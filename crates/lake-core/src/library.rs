@@ -78,12 +78,14 @@ impl Library {
     /// (local time for the folder names, so a day's memories sit together).
     pub fn new_memory_dir(&self, id: &str) -> Result<PathBuf> {
         let now = jiff::Zoned::now();
-        let day = now.strftime("%Y/%m/%d").to_string();
         let stamp = now.strftime("%Y%m%dT%H%M%S").to_string();
+        // one component per level so the path uses the platform's separators
         let dir = self
             .root
             .join("memories")
-            .join(day)
+            .join(now.strftime("%Y").to_string())
+            .join(now.strftime("%m").to_string())
+            .join(now.strftime("%d").to_string())
             .join(format!("{stamp}-{id}"));
         std::fs::create_dir_all(&dir).with_context(|| format!("create {}", dir.display()))?;
         Ok(dir)
