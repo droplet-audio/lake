@@ -1,0 +1,253 @@
+//! The whole loop without a speech model: a fake recogniser, a generated WAV,
+//! import, note, index, hooks, export, correction, reindex.
+use std::path::Path;
+
+use anyhow::Result;
+use lake_core::engines::{
+    Classifier, ClassifyInput, Engines, Enricher, Enrichment, Scored, Transcriber,
+};
+use lake_core::transcript::{Segment, Transcript, Word};
+use lake_core::{Index, Library};
+
+struct FakeTranscriber;
+impl Transcriber for FakeTranscriber {
+    fn id(&self) -> &str {
+        "fake"
+    }
+    fn model(&self) -> &str {
+        "fake-model"
+    }
+    fn transcribe(
+        &self,
+        pcm: &[f32],
+        _language: Option<&str>,
+        progress: &mut dyn FnMut(f32),
+    ) -> Result<Transcript> {
+        assert!(!pcm.is_empty());
+        progress(1.0);
+        let mut t = Transcript::new("fake", "fake-model");
+        t.language = Some("en".into());
+        t.segments.push(Segment {
+            start_ms: 0,
+            end_ms: 1500,
+            text: "Remember to buy milk tomorrow. We should call Anna about the gasket.".into(),
+            speaker: None,
+            words: vec![Word {
+                start_ms: 0,
+                end_ms: 400,
+                text: "Remember".into(),
+                confidence: None,
+            }],
+        });
+        Ok(t)
+    }
+}
+
+struct FixedClassifier(Vec<(String, String)>);
+impl Classifier for FixedClassifier {
+    fn id(&self) -> &str {
+        "fixed"
+    }
+    fn classify(&self, _input: &ClassifyInput) -> Result<Vec<Scored>> {
+        Ok(vec![
+            Scored {
+                category: "Note to self".into(),
+                score: 0.7,
+            },
+            Scored {
+                category: "Task".into(),
+                score: 0.3,
+            },
+        ])
+    }
+    fn learn(&mut self, input: &ClassifyInput, category: &str) -> Result<()> {
+        self.0.push((input.text.to_string(), category.to_string()));
+        Ok(())
+    }
+    fn save(&self) -> Result<()> {
+        Ok(())
+    }
+}
+
+struct FixedEnricher;
+impl Enricher for FixedEnricher {
+    fn id(&self) -> &str {
+        "fixed"
+    }
+    fn enrich(&self, t: &Transcript, _duration_ms: u64) -> Result<Enrichment> {
+        Ok(Enrichment {
+            title: t.text().split('.').next().unwrap_or("").to_string(),
+            summary: Some("A short memo.".into()),
+            actions: vec!["call Anna about the gasket".into()],
+            tags: vec!["memo".into()],
+            people: vec!["Anna".into()],
+        })
+    }
+}
+
+/// 1.5 s of a 440 Hz tone at 16 kHz, mono, 16-bit WAV.
+fn write_wav(path: &Path) {
+    let rate = 16_000u32;
+    let n = (rate as f32 * 1.5) as usize;
+    let mut pcm = Vec::with_capacity(n * 2);
+    for i in 0..n {
+        let v = (2.0 * std::f32::consts::PI * 440.0 * i as f32 / rate as f32).sin() * 0.3;
+        pcm.extend_from_slice(&((v * 32767.0) as i16).to_le_bytes());
+    }
+    let mut out = Vec::new();
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36 + pcm.len() as u32).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&rate.to_le_bytes());
+    out.extend_from_slice(&(rate * 2).to_le_bytes());
+    out.extend_from_slice(&2u16.to_le_bytes());
+    out.extend_from_slice(&16u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&(pcm.len() as u32).to_le_bytes());
+    out.extend_from_slice(&pcm);
+    std::fs::write(path, out).unwrap();
+}
+
+#[test]
+fn import_writes_note_index_export_and_learns() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path().join("Lake");
+    let lib = Library::open_or_create(&root)?;
+    let index = Index::open(&lib)?;
+    let wav = tmp.path().join("memo.wav");
+    write_wav(&wav);
+
+    // export to a vault folder, obsidian template
+    let mut cfg = lib.config()?;
+    cfg.export.enabled = true;
+    cfg.export.path = tmp.path().join("vault").to_string_lossy().into_owned();
+    cfg.save(&lib.config_path())?;
+
+    // a hook that adds a tag and a property (unix only)
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let script = lib.hooks_dir().join("on-memory").join("10-tag.sh");
+        std::fs::write(&script, "#!/bin/sh\ncat >/dev/null\nprintf '%s' '{\"tags\":[\"hooked\"],\"properties\":{\"reviewed\":\"no\"}}'\n")?;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))?;
+    }
+
+    let mut classifier = FixedClassifier(Vec::new());
+    let mut stages = Vec::new();
+    let m = {
+        let mut engines = Engines {
+            transcriber: &FakeTranscriber,
+            classifier: &mut classifier,
+            enricher: &FixedEnricher,
+        };
+        let mut on = |p: lake_core::pipeline::Progress| stages.push(p.stage);
+        lake_core::pipeline::import_file(&lib, &index, &mut engines, &wav, &mut on)?
+    };
+
+    assert_eq!(m.duration_ms, 1500);
+    assert_eq!(m.category.as_deref(), Some("Note to self"));
+    assert_eq!(m.category_source.as_deref(), Some("lake"));
+    assert_eq!(m.title, "Remember to buy milk tomorrow");
+    assert_eq!(m.people, vec!["Anna".to_string()]);
+    assert!(m.tags.contains(&"memo".to_string()));
+    #[cfg(unix)]
+    {
+        assert!(
+            m.tags.contains(&"hooked".to_string()),
+            "hook tag missing: {:?}",
+            m.tags
+        );
+        assert_eq!(m.extra.get("reviewed").and_then(|v| v.as_str()), Some("no"));
+    }
+    for s in lake_core::pipeline::STAGES {
+        assert!(m.stage_done(s), "stage {s} not done: {:?}", m.stages);
+    }
+    assert!(stages.contains(&"transcribe"));
+
+    // files
+    let dir = lib.find_dir(&m.id).expect("memory dir");
+    for f in [
+        "source.wav",
+        "peaks.json",
+        "transcript.json",
+        "memory.json",
+        "memory.md",
+    ] {
+        assert!(dir.join(f).exists(), "{f} missing");
+    }
+    let note = std::fs::read_to_string(dir.join("memory.md"))?;
+    assert!(note.starts_with("---\nlake_id: "));
+    assert!(note.contains("- [ ] call Anna about the gasket"));
+    assert!(note.contains("`00:00:00` Remember to buy milk tomorrow."));
+
+    // export happened, obsidian embed present
+    assert_eq!(m.exports.len(), 1, "{:?}", m.exports);
+    let exported = std::fs::read_to_string(&m.exports[0].path)?;
+    assert!(exported.contains("![["), "obsidian embed missing");
+    assert!(Path::new(&cfg.export.path)
+        .join("Lake")
+        .join("attachments")
+        .exists());
+
+    // index and search
+    assert_eq!(index.count()?, 1);
+    let hits = index.search("milk", 10)?;
+    assert_eq!(hits.len(), 1);
+    assert_eq!(index.list(10)?[0].title, m.title);
+
+    // a correction teaches the classifier and re-exports without clobbering
+    let m2 = lake_core::edit::set_category(&lib, &index, &mut classifier, &m.id, "Task")?;
+    assert_eq!(m2.category.as_deref(), Some("Task"));
+    assert_eq!(m2.category_source.as_deref(), Some("user"));
+    assert_eq!(classifier.0.len(), 1);
+    assert_eq!(classifier.0[0].1, "Task");
+    assert_eq!(
+        m2.exports.len(),
+        1,
+        "re-export must replace the record, not add one"
+    );
+    let exported2 = std::fs::read_to_string(&m2.exports[0].path)?;
+    assert!(exported2.contains("category: Task"));
+
+    // a title change renames the note; the user-edited old note is kept, untouched
+    std::fs::write(&m2.exports[0].path, format!("{exported2}\nmy own line\n"))?;
+    let old_path = m2.exports[0].path.clone();
+    let m3 = lake_core::edit::set_title(&lib, &index, &m.id, "Milk and Anna")?;
+    let new_path = m3.exports.last().unwrap().path.clone();
+    assert_ne!(new_path, old_path);
+    assert!(new_path.contains("Milk and Anna"), "{new_path}");
+    assert!(std::fs::read_to_string(&old_path)?.contains("my own line"));
+    assert_eq!(m3.exports.len(), 2, "{:?}", m3.exports);
+
+    // another rename: the previous note is still Lake's own, so it is replaced
+    let m4 = lake_core::edit::set_title(&lib, &index, &m.id, "Milk, Anna, gasket")?;
+    assert!(
+        !Path::new(&new_path).exists(),
+        "superseded note should be gone"
+    );
+    assert_eq!(m4.exports.len(), 2, "{:?}", m4.exports);
+
+    // reindex reproduces the index
+    let before = index.list(10)?;
+    let n = index.rebuild(&lib)?;
+    assert_eq!(n, 1);
+    let after = index.list(10)?;
+    assert_eq!(
+        serde_json::to_string(&before)?,
+        serde_json::to_string(&after)?
+    );
+
+    // resume is a no-op on a finished memory
+    let mut engines = Engines {
+        transcriber: &FakeTranscriber,
+        classifier: &mut classifier,
+        enricher: &FixedEnricher,
+    };
+    let mut on2 = |_p: lake_core::pipeline::Progress| {};
+    let m5 = lake_core::pipeline::process(&lib, &index, &mut engines, &dir, &mut on2)?;
+    assert_eq!(m5.title, "Milk, Anna, gasket");
+    Ok(())
+}

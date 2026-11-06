@@ -1,0 +1,725 @@
+// Browser mock of the contract, used when the UI runs outside Tauri (`pnpm dev`).
+// Add `?model=missing` to the URL to start in the "download the speech model" state.
+import type {
+  Config,
+  DragDropEvent,
+  LakeApi,
+  LibraryInfo,
+  Memory,
+  MemoryDetail,
+  MemoryStatus,
+  MemorySummary,
+  ModelProgressEvent,
+  ModelStatus,
+  Peaks,
+  ProgressEvent,
+  SearchHit,
+  Segment,
+  Status,
+  Transcript,
+  Unlisten,
+  Word,
+} from "./types";
+
+// ---------- tiny event bus ----------
+
+class Emitter {
+  private listeners = new Map<string, Set<(payload: unknown) => void>>();
+
+  on<T>(name: string, cb: (payload: T) => void): Unlisten {
+    const set = this.listeners.get(name) ?? new Set();
+    const fn = cb as (payload: unknown) => void;
+    set.add(fn);
+    this.listeners.set(name, set);
+    return () => {
+      set.delete(fn);
+    };
+  }
+
+  emit<T>(name: string, payload: T): void {
+    this.listeners.get(name)?.forEach((fn) => fn(payload));
+  }
+}
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/** Deterministic PRNG (mulberry32) so the fake data is stable between reloads. */
+function rng(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// ---------- default config (mirrors crates/lake-core/src/config.rs) ----------
+
+const defaultConfig = (): Config => ({
+  library: { format: 1 },
+  models: { transcriber: "parakeet-tdt-0.6b-v3-int8", vad: "silero-vad", language: "auto", threads: 0 },
+  categories: [
+    { name: "Meeting", description: "A planned discussion with two or more people about work: agenda, decisions, status, next steps, project names, deadlines." },
+    { name: "Conversation", description: "An informal talk with one or more people: catching up, stories, opinions, everyday plans, small talk." },
+    { name: "Note to self", description: "The wearer speaking alone to remember something: a reminder, a thought, a list, a short memo." },
+    { name: "Idea", description: "A new idea being worked out aloud: what if, we could, a concept, a design, a plan that does not exist yet." },
+    { name: "Call", description: "A phone or video call: one side clearly audible, greetings, 'can you hear me', hanging up." },
+    { name: "Talk or lecture", description: "One person speaking at length to an audience: a presentation, a class, a talk, a sermon, a tour." },
+    { name: "Task", description: "Things to do: errands, shopping, chores, appointments, instructions to follow, deadlines to meet." },
+    { name: "Other", description: "Anything else: media playing, ambient sound, music, unclear audio." },
+  ],
+  export: { enabled: false, path: "", folder: "Lake", template: "obsidian", attach_audio: true },
+  hooks: { enabled: true, timeout_seconds: 60 },
+});
+
+const modelSpecs = [
+  {
+    id: "parakeet-tdt-0.6b-v3-int8",
+    kind: "asr-transducer",
+    name: "NVIDIA Parakeet TDT 0.6B v3 (int8)",
+    url: "https://example.invalid/parakeet.tar.bz2",
+    sha256: "0".repeat(64),
+    size: 487170055,
+    license: "CC-BY-4.0",
+    languages: ["en", "de", "fr", "es", "it", "nl", "pt", "pl", "sv", "da", "fi", "cs"],
+    notes: "Default recogniser. 25 European languages with automatic language detection, word times. About 0.7 GB on disk.",
+  },
+  {
+    id: "whisper-tiny.en",
+    kind: "asr-whisper",
+    name: "OpenAI Whisper tiny (English, int8)",
+    url: "https://example.invalid/whisper-tiny.tar.bz2",
+    sha256: "1".repeat(64),
+    size: 118071777,
+    license: "MIT",
+    languages: ["en"],
+    notes: "Small and fast, lower accuracy. Used by the test suite.",
+  },
+  {
+    id: "silero-vad",
+    kind: "vad",
+    name: "Silero VAD",
+    url: "https://example.invalid/silero_vad.onnx",
+    sha256: "2".repeat(64),
+    size: 643854,
+    license: "MIT",
+    languages: [],
+    notes: "Voice activity detection: splits audio into speech regions before recognition.",
+  },
+];
+
+// ---------- fake library ----------
+
+interface Line {
+  speaker: string | null;
+  text: string;
+}
+
+interface SeedMemory {
+  id: string;
+  daysAgo: number;
+  hour: number;
+  minute: number;
+  durationMs: number;
+  title: string;
+  category: string | null;
+  categorySource: Memory["category_source"];
+  confidence: number | null;
+  people: string[];
+  tags: string[];
+  summary: string | null;
+  language: string | null;
+  sourceKind: "file" | "droplet";
+  sourceName: string;
+  status: MemoryStatus;
+  actions: string[];
+  lines: Line[];
+  failure?: string;
+}
+
+const seeds: SeedMemory[] = [
+  {
+    id: "m10",
+    daysAgo: 0, hour: 14, minute: 30, durationMs: 3 * 60_000 + 41_000,
+    title: "voice-memo-0412", category: null, categorySource: null, confidence: null,
+    people: [], tags: [], summary: null, language: null,
+    sourceKind: "file", sourceName: "voice-memo-0412.m4a", status: "transcribing", actions: [], lines: [],
+  },
+  {
+    id: "m09",
+    daysAgo: 0, hour: 9, minute: 12, durationMs: 14 * 60_000 + 2_000,
+    title: "Standup with Anna and Tom", category: "Meeting", categorySource: "lake", confidence: 0.91,
+    people: ["Anna", "Tom"], tags: ["rev-a3", "jlcpcb", "soak-test"],
+    summary: "Rev A3 boards are back from JLCPCB. Anna checks the mic rotation on the first unit, Tom sets up the soak-test rig before Thursday.",
+    language: "en", sourceKind: "droplet", sourceName: "droplet-0007.opus", status: "done",
+    actions: ["Anna checks the mic rotation on the first A3 board", "Tom sets up the soak-test rig by Thursday", "Order the extra USB-C cables"],
+    lines: [
+      { speaker: "You", text: "So the plan for the rev A3 boards is to get the first one powered today and look at the mics before we do anything else." },
+      { speaker: "Anna", text: "Did the boards actually arrive? The tracking said Monday." },
+      { speaker: "You", text: "They came yesterday afternoon, five boards, all assembled. The placement looked right in the preview but I want you to confirm the mic rotation under the scope." },
+      { speaker: "Anna", text: "Sure, I can do that this morning. If pin one is where the silk dot is we are fine." },
+      { speaker: "Tom", text: "I will set up the soak-test rig this week. The cable pull script from the firmware repo should port over, I need the second USB hub though." },
+      { speaker: "You", text: "Order whatever you need. Let us aim for Thursday so we have numbers before the review." },
+      { speaker: "Tom", text: "Thursday works. I will also grab a few extra USB-C cables, the old ones are flaky." },
+      { speaker: "Anna", text: "One more thing, the reverse-battery FET footprint. I want to double check it against the checker output before we trust the batch." },
+      { speaker: "You", text: "Good, do that first. That is everything from me." },
+    ],
+  },
+  {
+    id: "m08",
+    daysAgo: 0, hour: 11, minute: 40, durationMs: 2 * 60_000 + 17_000,
+    title: "Idea: enclosure gasket", category: "Idea", categorySource: "lake", confidence: 0.72,
+    people: [], tags: ["enclosure", "gasket"],
+    summary: "A moulded silicone gasket between the two shell halves could replace the adhesive ring and make the mic ports easier to seal.",
+    language: "en", sourceKind: "droplet", sourceName: "droplet-0008.opus", status: "done",
+    actions: ["Ask the moulder for a quote on a 0.8 mm silicone gasket"],
+    lines: [
+      { speaker: null, text: "Okay, idea while walking back. What if the two shell halves close on a moulded silicone gasket instead of the adhesive ring?" },
+      { speaker: null, text: "It would make the mic ports easier to seal because the gasket could have the acoustic mesh moulded right into it." },
+      { speaker: null, text: "Cost is probably similar at a thousand units. I should ask the moulder for a quote on a zero point eight millimetre part." },
+      { speaker: null, text: "The downside is one more part number and we would need a tool. Still, worth a quote." },
+    ],
+  },
+  {
+    id: "m07",
+    daysAgo: 0, hour: 13, minute: 5, durationMs: 48_000,
+    title: "Dentist and groceries", category: "Task", categorySource: "lake", confidence: 0.58,
+    people: [], tags: ["errands"],
+    summary: "Book the dentist for next week and pick up coffee, oat milk and batteries on the way home.",
+    language: "en", sourceKind: "droplet", sourceName: "droplet-0009.opus", status: "done",
+    actions: ["Book the dentist for next week", "Buy coffee, oat milk and AA batteries"],
+    lines: [
+      { speaker: null, text: "Reminder, call the dentist and book something for next week, Tuesday or Wednesday morning." },
+      { speaker: null, text: "And on the way home, coffee, oat milk, and the double A batteries for the scale." },
+    ],
+  },
+  {
+    id: "m06",
+    daysAgo: 1, hour: 16, minute: 5, durationMs: 41 * 60_000 + 12_000,
+    title: "Walk with Tom about hiring", category: "Conversation", categorySource: "user", confidence: null,
+    people: ["Tom"], tags: ["hiring"],
+    summary: "Tom thinks the next hire should be a firmware engineer rather than a second designer. Agreed to write the role this week and ask Priya for referrals.",
+    language: "en", sourceKind: "droplet", sourceName: "droplet-0006.opus", status: "done",
+    actions: ["Write the firmware role description this week", "Ask Priya for referrals"],
+    lines: [
+      { speaker: "Tom", text: "Honestly I think the next person should be firmware. We keep blocking on the encoder and the USB stack and neither of us is fast there." },
+      { speaker: "You", text: "I was leaning towards a second designer, but you are right that firmware is the long pole right now." },
+      { speaker: "Tom", text: "A designer helps in six months. A firmware person helps next week." },
+      { speaker: "You", text: "Okay. I will write the role this week. Short, honest, what the device does and what the first ninety days look like." },
+      { speaker: "Tom", text: "Ask Priya too, she knows people from her last company who did low-power audio." },
+      { speaker: "You", text: "Will do. Let us turn back, it is getting cold." },
+    ],
+  },
+  {
+    id: "m05",
+    daysAgo: 1, hour: 10, minute: 20, durationMs: 6 * 60_000 + 33_000,
+    title: "pcb-supplier-call", category: null, categorySource: null, confidence: null,
+    people: [], tags: [], summary: null, language: null,
+    sourceKind: "file", sourceName: "pcb-supplier-call.ogg", status: "failed", actions: [], lines: [],
+    failure: "The audio could not be decoded. The file may be damaged or in an unsupported format.",
+  },
+  {
+    id: "m04",
+    daysAgo: 3, hour: 18, minute: 40, durationMs: 28 * 60_000 + 50_000,
+    title: "Dinner plans with Maya", category: "Conversation", categorySource: "lake", confidence: 0.66,
+    people: ["Maya"], tags: ["weekend"],
+    summary: "Maya suggests the new Georgian place on Saturday; you will book for four at eight and invite Sam.",
+    language: "en", sourceKind: "droplet", sourceName: "droplet-0005.opus", status: "done",
+    actions: ["Book the Georgian restaurant for four on Saturday at eight", "Invite Sam"],
+    lines: [
+      { speaker: "Maya", text: "Have you tried the new Georgian place by the station? Everyone keeps talking about the khachapuri." },
+      { speaker: "You", text: "Not yet. Saturday? I could book for four if Sam and Lena are around." },
+      { speaker: "Maya", text: "Eight would be good, they are always packed earlier." },
+      { speaker: "You", text: "Eight it is. I will text Sam tonight." },
+    ],
+  },
+  {
+    id: "m03",
+    daysAgo: 3, hour: 9, minute: 0, durationMs: 52 * 60_000 + 10_000,
+    title: "Lecture: room acoustics and small microphones", category: "Talk or lecture", categorySource: "lake", confidence: 0.88,
+    people: [], tags: ["acoustics", "mems"],
+    summary: "A lecture on how room reflections and port geometry shape what a MEMS microphone captures, with a section on wind noise and mesh.",
+    language: "en", sourceKind: "file", sourceName: "acoustics-lecture.mp3", status: "done",
+    actions: [],
+    lines: [
+      { speaker: "Speaker", text: "Good morning. Today we look at what actually arrives at a very small microphone in a real room, and why the port in front of it matters as much as the sensor." },
+      { speaker: "Speaker", text: "A MEMS capsule behind a one millimetre port behaves like a Helmholtz resonator. Push the resonance above the band you care about and you can equalise the rest." },
+      { speaker: "Speaker", text: "Wind is a different problem. It is not sound, it is pressure, and the only real defences are distance, mesh and foam." },
+      { speaker: "Speaker", text: "Reflections in a small room arrive within a few milliseconds. Your ear fuses them, a speech recogniser mostly does too, until the room is reverberant." },
+      { speaker: "Speaker", text: "Let us take a break and then look at measurements from a wearable prototype." },
+    ],
+  },
+  {
+    id: "m02",
+    daysAgo: 6, hour: 8, minute: 15, durationMs: 90_000,
+    title: "Note: CPL rotations for rev A3", category: "Note to self", categorySource: "lake", confidence: 0.81,
+    people: [], tags: ["rev-a3", "cpl"],
+    summary: "Remember that the pick-and-place rotations are relative to the fab's footprint, not KiCad's; run the checker before sending the files.",
+    language: "en", sourceKind: "droplet", sourceName: "droplet-0003.opus", status: "done",
+    actions: ["Run the CPL checker before uploading the rev A3 package"],
+    lines: [
+      { speaker: null, text: "Note to self. The rotations in the pick and place file are relative to the fab's own footprint, not to KiCad's." },
+      { speaker: null, text: "Both mics were one eighty degrees off last time, and the module was ninety. Run the checker before uploading anything." },
+    ],
+  },
+  {
+    id: "m01",
+    daysAgo: 8, hour: 15, minute: 30, durationMs: 12 * 60_000 + 5_000,
+    title: "Pricing conversation with Priya", category: "Meeting", categorySource: "user", confidence: null,
+    people: ["Priya"], tags: ["pricing"],
+    summary: "Priya argues for one price with no subscription; you agree to model a one-off price with optional cloud sync later.",
+    language: "en", sourceKind: "file", sourceName: "pricing-call.m4a", status: "done",
+    actions: ["Model a one-off price with optional sync", "Send Priya the cost sheet"],
+    lines: [
+      { speaker: "Priya", text: "If the whole point is that nothing leaves the computer, charging a subscription for it feels wrong." },
+      { speaker: "You", text: "Agreed in principle. The question is whether one price covers support for years." },
+      { speaker: "Priya", text: "Model it. One-off price, and if you ever add sync, that is the thing people pay monthly for." },
+      { speaker: "You", text: "Okay, I will send you the cost sheet and a first version of that model." },
+    ],
+  },
+];
+
+// ---------- synthesis ----------
+
+function dateFor(seed: SeedMemory): Date {
+  const d = new Date();
+  d.setDate(d.getDate() - seed.daysAgo);
+  d.setHours(seed.hour, seed.minute, 0, 0);
+  return d;
+}
+
+function makeTranscript(seed: SeedMemory, rand: () => number): Transcript | null {
+  if (seed.lines.length === 0) return null;
+  const n = seed.lines.length;
+  const segments: Segment[] = seed.lines.map((line, i) => {
+    const words = line.text.split(/\s+/).filter(Boolean);
+    const spoken = words.length * (280 + rand() * 90);
+    const slot = seed.durationMs / n;
+    const start = Math.round(i * slot + Math.min(slot * 0.1, 1500) * rand());
+    const end = Math.min(seed.durationMs, Math.round(start + spoken));
+    let cursor = start;
+    const wordTimes: Word[] = words.map((text) => {
+      const len = Math.round(160 + rand() * 260 + text.length * 25);
+      const w: Word = { start_ms: cursor, end_ms: Math.min(end, cursor + len), text, confidence: 0.78 + rand() * 0.21 };
+      cursor = w.end_ms + Math.round(40 + rand() * 90);
+      return w;
+    });
+    return { start_ms: start, end_ms: end, text: line.text, speaker: line.speaker, words: wordTimes };
+  });
+  return { schema: 1, engine: "sherpa-onnx", model: "parakeet-tdt-0.6b-v3-int8", language: seed.language, segments };
+}
+
+function makePeaks(seed: SeedMemory, transcript: Transcript | null, rand: () => number): Peaks {
+  const buckets = 400;
+  const values: [number, number][] = [];
+  const spans = transcript?.segments.map((s) => [s.start_ms, s.end_ms] as const) ?? [[0, seed.durationMs] as const];
+  let smooth = 0.3;
+  for (let i = 0; i < buckets; i++) {
+    const t = (i / buckets) * seed.durationMs;
+    const speech = spans.some(([a, b]) => t >= a - 300 && t <= b + 300);
+    const target = speech ? 0.35 + rand() * 0.55 : 0.03 + rand() * 0.05;
+    smooth = smooth * 0.6 + target * 0.4;
+    const hi = Math.min(1, smooth * (0.85 + rand() * 0.3));
+    const lo = Math.min(1, smooth * (0.85 + rand() * 0.3));
+    values.push([-lo, hi]);
+  }
+  return { buckets, duration_ms: seed.durationMs, values };
+}
+
+/** A quiet 8 kHz, 8-bit WAV shaped by the peaks, so the player has something to play. */
+function makeWavUrl(peaks: Peaks): string {
+  const rate = 8000;
+  const samples = Math.floor((peaks.duration_ms / 1000) * rate);
+  const buf = new ArrayBuffer(44 + samples);
+  const v = new DataView(buf);
+  const str = (o: number, s: string) => {
+    for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i));
+  };
+  str(0, "RIFF"); v.setUint32(4, 36 + samples, true); str(8, "WAVE");
+  str(12, "fmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true);
+  str(36, "data"); v.setUint32(40, samples, true);
+  const bytes = new Uint8Array(buf, 44);
+  const n = peaks.values.length;
+  let phase = 0;
+  for (let i = 0; i < samples; i++) {
+    const amp = peaks.values[Math.min(n - 1, Math.floor((i / samples) * n))][1] * 0.12;
+    phase += 0.09 + Math.random() * 0.02;
+    bytes[i] = 128 + Math.round(amp * 127 * Math.sin(phase) * (0.6 + 0.4 * Math.random()));
+  }
+  return URL.createObjectURL(new Blob([buf], { type: "audio/wav" }));
+}
+
+interface Stored {
+  memory: Memory;
+  summary: MemorySummary;
+  transcript: Transcript | null;
+  peaks: Peaks | null;
+  dir: string;
+  failure?: string;
+}
+
+function build(seed: SeedMemory, libraryPath: string): Stored {
+  const rand = rng(seed.id.charCodeAt(1) * 131 + seed.id.charCodeAt(2));
+  const when = dateFor(seed);
+  const iso = when.toISOString();
+  const day = iso.slice(0, 10).replace(/-/g, "/");
+  const dir = `${libraryPath}/${day}/${iso.slice(11, 16).replace(":", "")}-${seed.id}`;
+  const transcript = seed.status === "done" ? makeTranscript(seed, rand) : null;
+  const peaks = seed.status === "failed" ? null : makePeaks(seed, transcript, rand);
+  const stageAt = new Date(when.getTime() + seed.durationMs + 60_000).toISOString();
+  const stages: Memory["stages"] = { copy: { state: "done", at: stageAt }, decode: { state: "done", at: stageAt } };
+  if (seed.status === "done") {
+    stages.transcribe = { state: "done", at: stageAt };
+    stages.enrich = { state: "done", at: stageAt };
+    stages.write = { state: "done", at: stageAt };
+  } else if (seed.status === "failed") {
+    stages.decode = { state: "failed", at: stageAt, error: seed.failure };
+  } else {
+    stages.transcribe = { state: "pending", at: stageAt };
+  }
+  const base = {
+    id: seed.id,
+    created_at: iso,
+    started_at: iso,
+    duration_ms: seed.durationMs,
+    title: seed.title,
+    category: seed.category,
+    tags: seed.tags,
+    people: seed.people,
+    summary: seed.summary,
+    language: seed.language,
+  };
+  const memory: Memory = {
+    ...base,
+    schema: 1,
+    source: seed.sourceKind === "file"
+      ? { kind: "file", original_name: seed.sourceName, original_path: `/Users/you/Downloads/${seed.sourceName}`, file: seed.sourceName }
+      : { kind: "droplet", original_name: seed.sourceName, file: seed.sourceName },
+    start_estimated: seed.sourceKind === "file",
+    category_confidence: seed.confidence,
+    category_source: seed.categorySource,
+    actions: seed.actions,
+    consent: seed.sourceKind === "droplet" ? "announced" : "unknown",
+    stages,
+    provenance: {
+      lake_version: "0.0.1",
+      transcriber: seed.status === "done" ? "sherpa-onnx" : undefined,
+      transcriber_model: seed.status === "done" ? "parakeet-tdt-0.6b-v3-int8" : undefined,
+      classifier: seed.status === "done" ? "bow-v1" : undefined,
+      transcribe_seconds: seed.status === "done" ? Math.round(seed.durationMs / 1000 / 11) : undefined,
+    },
+    exports: [],
+    extra: {},
+  };
+  const summary: MemorySummary = {
+    ...base,
+    dir,
+    when: iso,
+    source_kind: seed.sourceKind,
+    source_name: seed.sourceName,
+    status: seed.status,
+  };
+  return { memory, summary, transcript, peaks, dir, failure: seed.failure };
+}
+
+// ---------- the mock ----------
+
+export function createMockApi(): LakeApi {
+  const bus = new Emitter();
+  const libraryPath = "/Users/you/Lake";
+  let config = defaultConfig();
+  const params = new URLSearchParams(window.location.search);
+  const installed = new Set(modelSpecs.map((m) => m.id));
+  if (params.get("model") === "missing") installed.delete(config.models.transcriber);
+
+  const store = new Map<string, Stored>();
+  for (const s of seeds) store.set(s.id, build(s, libraryPath));
+  const audioUrls = new Map<string, string>();
+  let nextId = 11;
+  let queued = 0;
+
+  let status: Status = installed.has(config.models.transcriber)
+    ? { state: "ready" }
+    : { state: "attention", message: "The speech model is not installed yet.", action: "download-model" };
+
+  const setStatus = (s: Status) => {
+    status = s;
+    bus.emit("lake://status", s);
+  };
+  const touched = (id: string) => bus.emit("lake://memory-updated", id);
+
+  const sorted = () =>
+    [...store.values()].map((s) => s.summary).sort((a, b) => (a.when < b.when ? 1 : a.when > b.when ? -1 : 0));
+
+  const get = (id: string): Stored => {
+    const s = store.get(id);
+    if (!s) throw `No memory with id ${id}`;
+    return s;
+  };
+
+  const updateSummary = (s: Stored, patch: Partial<MemorySummary>) => {
+    s.summary = { ...s.summary, ...patch };
+  };
+
+  /** Simulates the pipeline for one memory: transcribing -> labelling -> done. */
+  async function run(s: Stored): Promise<void> {
+    const id = s.memory.id;
+    const progress = (stage: string, fraction: number, message: string) => {
+      const p: ProgressEvent = { memory_id: id, stage, fraction, message };
+      bus.emit("lake://progress", p);
+      setStatus({ state: "working", queued, memory_id: id, stage, fraction, message });
+    };
+    updateSummary(s, { status: "transcribing" });
+    s.memory.stages = { copy: { state: "done", at: new Date().toISOString() } };
+    touched(id);
+    progress("decode", 0, "Reading audio");
+    await sleep(500);
+    for (let f = 0; f <= 1; f += 0.1) {
+      progress("transcribe", f, "Transcribing");
+      await sleep(260);
+    }
+    const seed = seeds.find((x) => x.id === "m07")!;
+    const rand = rng(nextId * 7919);
+    s.transcript = makeTranscript({ ...seed, durationMs: s.memory.duration_ms }, rand);
+    s.peaks = makePeaks({ ...seed, durationMs: s.memory.duration_ms }, s.transcript, rand);
+    updateSummary(s, { status: "labelling", language: "en" });
+    s.memory.language = "en";
+    touched(id);
+    progress("enrich", 0, "Labelling");
+    await sleep(900);
+    const title = `Reminder about the dentist`;
+    Object.assign(s.memory, {
+      title,
+      category: "Task",
+      category_source: "lake",
+      category_confidence: 0.64,
+      summary: seed.summary,
+      actions: seed.actions,
+      people: [],
+      tags: ["errands"],
+      provenance: { ...s.memory.provenance, transcriber: "sherpa-onnx", transcriber_model: config.models.transcriber, classifier: "bow-v1", transcribe_seconds: 3 },
+    } satisfies Partial<Memory>);
+    s.memory.stages = {
+      copy: { state: "done", at: new Date().toISOString() },
+      decode: { state: "done", at: new Date().toISOString() },
+      transcribe: { state: "done", at: new Date().toISOString() },
+      enrich: { state: "done", at: new Date().toISOString() },
+      write: { state: "done", at: new Date().toISOString() },
+    };
+    updateSummary(s, { status: "done", title, category: "Task", summary: seed.summary, tags: ["errands"] });
+    progress("hooks", 1, "Done");
+    touched(id);
+  }
+
+  let pipeline: Promise<void> = Promise.resolve();
+  const enqueue = (s: Stored) => {
+    queued += 1;
+    setStatus({ state: "working", queued, memory_id: null, stage: "queued", fraction: 0, message: `${queued} to import` });
+    pipeline = pipeline
+      .then(() => run(s))
+      .catch(() => undefined)
+      .then(() => {
+        queued -= 1;
+        if (queued === 0) setStatus({ state: "ready" });
+      });
+  };
+
+  const snippetFor = (text: string, terms: string[]): string | null => {
+    const words = text.split(/\s+/);
+    const idx = words.findIndex((w) => terms.some((t) => w.toLowerCase().includes(t)));
+    if (idx < 0) return null;
+    const from = Math.max(0, idx - 6);
+    const to = Math.min(words.length, idx + 9);
+    const body = words
+      .slice(from, to)
+      .map((w) => (terms.some((t) => w.toLowerCase().includes(t)) ? `[${w}]` : w))
+      .join(" ");
+    return `${from > 0 ? "…" : ""}${body}${to < words.length ? "…" : ""}`;
+  };
+
+  // HTML5 drag events stand in for Tauri's; dropped files are "imported" by name.
+  const dragHandlers = (cb: (e: DragDropEvent) => void): Unlisten => {
+    let depth = 0;
+    const enter = (e: DragEvent) => {
+      e.preventDefault();
+      depth += 1;
+      if (depth === 1) cb({ type: "enter", paths: [] });
+    };
+    const over = (e: DragEvent) => {
+      e.preventDefault();
+      cb({ type: "over" });
+    };
+    const leave = () => {
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) cb({ type: "leave" });
+    };
+    const drop = (e: DragEvent) => {
+      e.preventDefault();
+      depth = 0;
+      const paths = Array.from(e.dataTransfer?.files ?? []).map((f) => `/Users/you/Desktop/${f.name}`);
+      cb({ type: "drop", paths });
+    };
+    window.addEventListener("dragenter", enter);
+    window.addEventListener("dragover", over);
+    window.addEventListener("dragleave", leave);
+    window.addEventListener("drop", drop);
+    return () => {
+      window.removeEventListener("dragenter", enter);
+      window.removeEventListener("dragover", over);
+      window.removeEventListener("dragleave", leave);
+      window.removeEventListener("drop", drop);
+    };
+  };
+
+  const info = (): LibraryInfo => {
+    const counts = new Map<string, number>();
+    for (const s of store.values()) {
+      const c = s.summary.category;
+      if (c) counts.set(c, (counts.get(c) ?? 0) + 1);
+    }
+    const categories = config.categories.map((c) => ({ name: c.name, count: counts.get(c.name) ?? 0 }));
+    for (const [name, count] of counts) if (!categories.some((c) => c.name === name)) categories.push({ name, count });
+    return { path: libraryPath, count: store.size, categories, config: structuredClone(config), status, version: "0.0.1 (browser mock)" };
+  };
+
+  return {
+    libraryInfo: async () => info(),
+    listMemories: async (limit) => sorted().slice(0, limit ?? 500),
+    getMemory: async (id) => {
+      const s = get(id);
+      let audio_path: string | null = null;
+      if (s.peaks) {
+        audio_path = `${s.dir}/${s.summary.source_name ?? "audio.opus"}`;
+        if (!audioUrls.has(audio_path)) audioUrls.set(audio_path, makeWavUrl(s.peaks));
+      }
+      const detail: MemoryDetail = {
+        memory: structuredClone(s.memory),
+        transcript: s.transcript ? structuredClone(s.transcript) : null,
+        peaks: s.peaks ? structuredClone(s.peaks) : null,
+        audio_path,
+        note: `# ${s.memory.title}\n\n${s.memory.summary ?? ""}`,
+        dir: s.dir,
+      };
+      return detail;
+    },
+    importPaths: async (paths) => {
+      if (!installed.has(config.models.transcriber)) throw "The speech model is not installed yet.";
+      for (const p of paths) {
+        const name = p.split(/[\\/]/).pop() ?? "recording";
+        const id = `m${String(nextId++).padStart(2, "0")}`;
+        const stem = name.replace(/\.[^.]+$/, "");
+        const seed: SeedMemory = {
+          id, daysAgo: 0, hour: new Date().getHours(), minute: new Date().getMinutes(),
+          durationMs: 48_000 + Math.round(Math.random() * 90_000),
+          title: stem, category: null, categorySource: null, confidence: null, people: [], tags: [],
+          summary: null, language: null, sourceKind: "file", sourceName: name, status: "transcribing", actions: [], lines: [],
+        };
+        const stored = build(seed, libraryPath);
+        stored.peaks = null;
+        store.set(id, stored);
+        enqueue(stored);
+      }
+      touched("");
+      return paths.length;
+    },
+    resumeMemory: async (id) => {
+      const s = get(id);
+      s.failure = undefined;
+      enqueue(s);
+    },
+    search: async (query) => {
+      const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+      if (terms.length === 0) return [];
+      const hits: SearchHit[] = [];
+      for (const s of store.values()) {
+        const text = [s.memory.title, s.memory.summary ?? "", ...(s.transcript?.segments.map((x) => x.text) ?? [])].join(" ");
+        const lower = text.toLowerCase();
+        const count = terms.reduce((n, t) => n + (lower.includes(t) ? 1 : 0), 0);
+        if (count < terms.length) continue;
+        const snippet = snippetFor(text, terms) ?? s.memory.title;
+        hits.push({ id: s.memory.id, snippet, rank: -count });
+      }
+      return hits.sort((a, b) => a.rank - b.rank);
+    },
+    setCategory: async (id, category) => {
+      const s = get(id);
+      s.memory.category = category;
+      s.memory.category_source = "user";
+      s.memory.category_confidence = null;
+      updateSummary(s, { category });
+      touched(id);
+      return structuredClone(s.memory);
+    },
+    setTitle: async (id, title) => {
+      const s = get(id);
+      s.memory.title = title;
+      updateSummary(s, { title });
+      touched(id);
+      return structuredClone(s.memory);
+    },
+    deleteMemory: async (id) => {
+      get(id);
+      store.delete(id);
+      touched(id);
+    },
+    modelsStatus: async () =>
+      modelSpecs.map<ModelStatus>((spec) => ({
+        spec,
+        installed: installed.has(spec.id),
+        path: `${libraryPath}/models/${spec.id}`,
+      })),
+    pullModel: async (id) => {
+      const spec = modelSpecs.find((m) => m.id === id);
+      if (!spec) throw `Unknown model ${id}`;
+      void (async () => {
+        const steps = 30;
+        for (let i = 1; i <= steps; i++) {
+          await sleep(100);
+          const p: ModelProgressEvent = { id, done: Math.round((spec.size * i) / steps), total: spec.size };
+          bus.emit("lake://model-progress", p);
+        }
+        installed.add(id);
+        bus.emit("lake://model-progress", { id, done: spec.size, total: spec.size, finished: true } satisfies ModelProgressEvent);
+        bus.emit("lake://models-changed", undefined);
+        if (status.state === "attention" && installed.has(config.models.transcriber)) setStatus({ state: "ready" });
+      })();
+    },
+    getConfig: async () => structuredClone(config),
+    setConfig: async (next) => {
+      config = structuredClone(next);
+      return structuredClone(config);
+    },
+    exportAll: async () => {
+      if (!config.export.enabled || config.export.path.trim() === "") throw "Export is not configured";
+      await sleep(400);
+      return [...store.values()].filter((s) => s.summary.status === "done").length;
+    },
+    reindex: async () => {
+      await sleep(300);
+      return store.size;
+    },
+    reveal: async (path) => {
+      console.info(`[mock] reveal ${path}`);
+    },
+
+    onStatus: async (cb) => bus.on<Status>("lake://status", cb),
+    onProgress: async (cb) => bus.on<ProgressEvent>("lake://progress", cb),
+    onMemoryUpdated: async (cb) => bus.on<string>("lake://memory-updated", cb),
+    onModelProgress: async (cb) => bus.on<ModelProgressEvent>("lake://model-progress", cb),
+    onModelsChanged: async (cb) => bus.on<undefined>("lake://models-changed", () => cb()),
+    onDragDrop: async (cb) => dragHandlers(cb),
+
+    audioUrl: (path) => audioUrls.get(path) ?? path,
+    pickAudioFiles: async () => {
+      await sleep(150);
+      return ["/Users/you/Downloads/voice-memo-0413.m4a"];
+    },
+    pickFolder: async () => {
+      await sleep(150);
+      return "/Users/you/Documents/Notes";
+    },
+  };
+}

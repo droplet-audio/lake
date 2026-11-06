@@ -346,9 +346,7 @@ fn export_all(state: State<AppState>) -> CmdResult<usize> {
     for dir in state.lib.memory_dirs() {
         let mut m = Library::read_memory(&dir).map_err(err)?;
         let t = Library::read_transcript(&dir).map_err(err)?;
-        if let Ok(rec) = lake_core::export::export_memory(&dir, &cfg.export, &m, t.as_ref()) {
-            m.exports.retain(|r| r.path != rec.path);
-            m.exports.push(rec);
+        if lake_core::export::export_memory(&dir, &cfg.export, &mut m, t.as_ref()).is_ok() {
             m.mark("export", "done", None);
             Library::write_memory(&dir, &m).map_err(err)?;
             index.upsert(&dir, &m, t.as_ref()).map_err(err)?;

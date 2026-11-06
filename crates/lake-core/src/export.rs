@@ -60,11 +60,12 @@ pub fn plan(cfg: &ExportConfig, m: &Memory) -> (PathBuf, PathBuf) {
     (note, attachments)
 }
 
-/// Write the note (and the audio copy). Returns the record to store.
+/// Write the note (and the audio copy), drop earlier notes of this memory that Lake
+/// still owns (unchanged since it wrote them), and record the export in `m`.
 pub fn export_memory(
     lib_dir: &Path,
     cfg: &ExportConfig,
-    m: &Memory,
+    m: &mut Memory,
     t: Option<&Transcript>,
 ) -> Result<ExportRecord> {
     if cfg.path.trim().is_empty() {
@@ -133,10 +134,29 @@ pub fn export_memory(
         candidate = note_path.with_file_name(format!("{stem} ({n}).md"));
     };
     write_atomic(&target, text.as_bytes())?;
-    Ok(ExportRecord {
+    let rec = ExportRecord {
         target: cfg.template.clone(),
         path: target.to_string_lossy().into_owned(),
         at: crate::now_rfc3339(),
         sha256: sha,
-    })
+    };
+    // earlier notes of this memory at other paths: remove them if they are still
+    // exactly what Lake wrote (a renamed title); keep anything the user touched
+    let mut keep = Vec::new();
+    for r in m.exports.drain(..) {
+        if r.path == rec.path {
+            continue;
+        }
+        let p = Path::new(&r.path);
+        match std::fs::read(p) {
+            Ok(bytes) if sha256_bytes(&bytes) == r.sha256 => {
+                let _ = std::fs::remove_file(p);
+            }
+            Ok(_) => keep.push(r),
+            Err(_) => {}
+        }
+    }
+    keep.push(rec.clone());
+    m.exports = keep;
+    Ok(rec)
 }

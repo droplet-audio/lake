@@ -26,9 +26,8 @@ fn after_edit(lib: &Library, index: &Index, dir: &Path, m: &mut Memory) -> Resul
     write_note(dir, m, t.as_ref())?;
     let cfg = lib.config()?;
     if cfg.export.enabled && m.stage_done("export") {
-        if let Ok(rec) = export_memory(dir, &cfg.export, m, t.as_ref()) {
-            m.exports.retain(|r| r.path != rec.path);
-            m.exports.push(rec);
+        if let Err(e) = export_memory(dir, &cfg.export, m, t.as_ref()) {
+            tracing::warn!("re-export: {e:#}");
         }
     }
     Library::write_memory(dir, m)?;

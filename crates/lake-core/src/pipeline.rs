@@ -253,12 +253,8 @@ pub fn process(
                 fraction: 0.0,
                 message: "Writing to your notes".into(),
             });
-            match export_memory(dir, &cfg.export, &m, Some(&t)) {
-                Ok(rec) => {
-                    m.exports.retain(|r| r.path != rec.path);
-                    m.exports.push(rec);
-                    m.mark("export", "done", None);
-                }
+            match export_memory(dir, &cfg.export, &mut m, Some(&t)) {
+                Ok(_) => m.mark("export", "done", None),
                 Err(e) => {
                     tracing::warn!("export: {e}");
                     m.mark("export", "failed", Some(e.to_string()));

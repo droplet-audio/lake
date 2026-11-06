@@ -336,11 +336,9 @@ fn main() -> Result<()> {
             for dir in lib.memory_dirs() {
                 let mut m = Library::read_memory(&dir)?;
                 let t = Library::read_transcript(&dir)?;
-                match lake_core::export::export_memory(&dir, &cfg.export, &m, t.as_ref()) {
+                match lake_core::export::export_memory(&dir, &cfg.export, &mut m, t.as_ref()) {
                     Ok(rec) => {
                         println!("{}", rec.path);
-                        m.exports.retain(|r| r.path != rec.path);
-                        m.exports.push(rec);
                         m.mark("export", "done", None);
                         Library::write_memory(&dir, &m)?;
                         index.upsert(&dir, &m, t.as_ref())?;

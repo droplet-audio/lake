@@ -1,0 +1,74 @@
+// Real implementation of the contract against the Tauri backend.
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { open } from "@tauri-apps/plugin-dialog";
+import { strings } from "../strings";
+import type {
+  Config,
+  DragDropEvent,
+  LakeApi,
+  LibraryInfo,
+  Memory,
+  MemoryDetail,
+  MemorySummary,
+  ModelProgressEvent,
+  ModelStatus,
+  ProgressEvent,
+  SearchHit,
+  Status,
+} from "./types";
+
+const AUDIO_EXTENSIONS = [
+  "wav", "mp3", "m4a", "aac", "flac", "ogg", "opus", "oga", "wma", "aiff", "aif", "caf", "amr", "webm", "mp4", "mov", "mkv",
+];
+
+export const tauriApi: LakeApi = {
+  libraryInfo: () => invoke<LibraryInfo>("library_info"),
+  listMemories: (limit) => invoke<MemorySummary[]>("list_memories", { limit }),
+  getMemory: (id) => invoke<MemoryDetail>("get_memory", { id }),
+  importPaths: (paths) => invoke<number>("import_paths", { paths }),
+  resumeMemory: (id) => invoke<void>("resume_memory", { id }),
+  search: (query) => invoke<SearchHit[]>("search", { query }),
+  setCategory: (id, category) => invoke<Memory>("set_category", { id, category }),
+  setTitle: (id, title) => invoke<Memory>("set_title", { id, title }),
+  deleteMemory: (id) => invoke<void>("delete_memory", { id }),
+  modelsStatus: () => invoke<ModelStatus[]>("models_status"),
+  pullModel: (id) => invoke<void>("pull_model", { id }),
+  getConfig: () => invoke<Config>("get_config"),
+  setConfig: (config) => invoke<Config>("set_config", { config }),
+  exportAll: () => invoke<number>("export_all"),
+  reindex: () => invoke<number>("reindex"),
+  reveal: (path) => invoke<void>("reveal", { path }),
+
+  onStatus: (cb) => listen<Status>("lake://status", (e) => cb(e.payload)),
+  onProgress: (cb) => listen<ProgressEvent>("lake://progress", (e) => cb(e.payload)),
+  onMemoryUpdated: (cb) => listen<string>("lake://memory-updated", (e) => cb(e.payload ?? "")),
+  onModelProgress: (cb) => listen<ModelProgressEvent>("lake://model-progress", (e) => cb(e.payload)),
+  onModelsChanged: (cb) => listen<unknown>("lake://models-changed", () => cb()),
+  onDragDrop: (cb) =>
+    getCurrentWebview().onDragDropEvent((e) => {
+      const p = e.payload;
+      const ev: DragDropEvent =
+        p.type === "enter" ? { type: "enter", paths: p.paths }
+        : p.type === "drop" ? { type: "drop", paths: p.paths }
+        : p.type === "over" ? { type: "over" }
+        : { type: "leave" };
+      cb(ev);
+    }),
+
+  audioUrl: (path) => convertFileSrc(path),
+  pickAudioFiles: async () => {
+    const picked = await open({
+      multiple: true,
+      directory: false,
+      title: strings.dialog.importTitle,
+      filters: [{ name: strings.dialog.audioFilter, extensions: AUDIO_EXTENSIONS }],
+    });
+    return picked ?? [];
+  },
+  pickFolder: async () => {
+    const picked = await open({ directory: true, multiple: false, title: strings.dialog.folderTitle });
+    return picked ?? null;
+  },
+};
