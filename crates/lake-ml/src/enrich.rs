@@ -263,13 +263,18 @@ mod tests {
             speaker: None,
             words: Vec::new(),
         };
-        let mut t = Transcript::default();
-        t.segments = vec![seg(
-            "Okay, let's get started. Quick standup for the Droplet firmware. Flo, where are we on the pairing bug?",
-        )];
+        let t = Transcript {
+            segments: vec![seg(
+                "Okay, let's get started. Quick standup for the Droplet firmware. Flo, where are we on the pairing bug?",
+            )],
+            ..Default::default()
+        };
         let e = HeuristicEnricher::new().enrich(&t, 1000).unwrap();
         assert_eq!(e.title, "Quick standup for the Droplet firmware");
-        t.segments = vec![seg("Testing, testing one, two, three.")];
+        let t = Transcript {
+            segments: vec![seg("Testing, testing one, two, three.")],
+            ..Default::default()
+        };
         let e = HeuristicEnricher::new().enrich(&t, 1000).unwrap();
         assert_eq!(e.title, "Testing, testing one, two, three");
     }
