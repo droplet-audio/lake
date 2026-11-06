@@ -134,7 +134,9 @@ fn locate(state: &AppState, id: &str) -> CmdResult<PathBuf> {
     if let Some(d) = from_index {
         let p = PathBuf::from(d);
         if p.join(lake_core::library::MEMORY_JSON).exists() {
-            return Ok(p);
+            // Older indexes may hold paths relative to a working directory;
+            // the asset protocol needs an absolute one.
+            return lake_core::library::absolute_path(&p).map_err(err);
         }
     }
     state

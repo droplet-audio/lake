@@ -35,7 +35,7 @@ impl Library {
     }
 
     pub fn open_or_create(root: impl Into<PathBuf>) -> Result<Library> {
-        let root: PathBuf = root.into();
+        let root = absolute_path(&root.into())?;
         for sub in ["memories", "learned", "models", "hooks"] {
             std::fs::create_dir_all(root.join(sub))
                 .with_context(|| format!("create {}", root.join(sub).display()))?;
@@ -166,6 +166,18 @@ impl Library {
 
 /// Write through a temporary file and rename, so a crash never leaves a
 /// half-written file.
+/// The path made absolute and without `.` components, so every path derived
+/// from the library root (and stored in the index) is meaningful from any
+/// working directory. Nothing is resolved on disk; symlinks stay symlinks.
+pub fn absolute_path(p: &Path) -> Result<PathBuf> {
+    let abs =
+        std::path::absolute(p).with_context(|| format!("absolute path of {}", p.display()))?;
+    Ok(abs
+        .components()
+        .filter(|c| !matches!(c, std::path::Component::CurDir))
+        .collect())
+}
+
 pub fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
     let tmp = path.with_extension(format!(
         "{}.tmp",
@@ -185,4 +197,23 @@ pub fn sha256_file(path: &Path) -> Result<String> {
 pub fn sha256_bytes(data: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     hex::encode(Sha256::digest(data))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn library_root_is_absolute_whatever_was_given() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::env::set_current_dir(tmp.path()).unwrap();
+        let lib = Library::open_or_create("./scratch/Lake").unwrap();
+        assert!(lib.root.is_absolute(), "{}", lib.root.display());
+        assert!(!lib
+            .root
+            .components()
+            .any(|c| matches!(c, std::path::Component::CurDir)));
+        assert!(lib.root.ends_with("scratch/Lake"));
+        assert!(lib.root.join("memories").is_dir());
+    }
 }

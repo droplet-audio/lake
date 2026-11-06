@@ -245,12 +245,18 @@ fn words_from_tokens(
     end_ms: u32,
 ) -> Vec<Word> {
     let mut words: Vec<Word> = Vec::new();
+    // A bare "▁" (SentencePiece emits one before digits and some symbols)
+    // carries no text but still opens the next word.
+    let mut boundary = false;
     for (i, tok) in tokens.iter().enumerate() {
-        let starts_word = tok.starts_with('▁') || tok.starts_with(' ') || words.is_empty();
+        let starts_word =
+            boundary || tok.starts_with('▁') || tok.starts_with(' ') || words.is_empty();
         let piece = tok.trim_start_matches('▁').trim_start();
         if piece.is_empty() {
+            boundary = boundary || tok.starts_with('▁') || tok.starts_with(' ');
             continue;
         }
+        boundary = false;
         let t0 = times
             .and_then(|t| t.get(i))
             .map(|t| offset_ms + (t * 1000.0) as u32)
@@ -310,5 +316,33 @@ impl Transcriber for SherpaTranscriber {
         }
         progress(1.0);
         Ok(t)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::words_from_tokens;
+
+    fn toks(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn bare_marker_opens_a_word_before_digits() {
+        let t = toks(&["▁cable", "▁of", "▁", "1", "8", "5", "8", ".", "▁For"]);
+        let times: Vec<f32> = (0..t.len()).map(|i| i as f32 * 0.1).collect();
+        let words = words_from_tokens(&t, Some(&times), None, 0, 1000);
+        let texts: Vec<&str> = words.iter().map(|w| w.text.as_str()).collect();
+        assert_eq!(texts, ["cable", "of", "1858.", "For"]);
+        assert_eq!(words[2].start_ms, 300);
+        assert!(words[2].end_ms >= 700);
+    }
+
+    #[test]
+    fn whisper_space_tokens_split_words() {
+        let t = toks(&[" Hello", ",", " world", "!"]);
+        let words = words_from_tokens(&t, None, None, 0, 1000);
+        let texts: Vec<&str> = words.iter().map(|w| w.text.as_str()).collect();
+        assert_eq!(texts, ["Hello,", "world!"]);
     }
 }
