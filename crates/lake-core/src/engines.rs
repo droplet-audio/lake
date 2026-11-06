@@ -38,6 +38,10 @@ pub trait Classifier: Send {
     fn classify(&self, input: &ClassifyInput) -> Result<Vec<Scored>>;
     /// A confirmed example: the user set `category` on a memory with this text.
     fn learn(&mut self, input: &ClassifyInput, category: &str) -> Result<()>;
+    /// The user moved a memory away from a category they had set before.
+    fn unlearn(&mut self, _input: &ClassifyInput, _category: &str) -> Result<()> {
+        Ok(())
+    }
     fn save(&self) -> Result<()>;
 }
 

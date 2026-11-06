@@ -46,6 +46,7 @@ pub fn set_category(
     let dir = locate(lib, index, id)?;
     let mut m = Library::read_memory(&dir)?;
     let old = m.category.clone();
+    let old_was_learned = m.category_source.as_deref() == Some("user");
     m.category = Some(category.to_string());
     m.category_confidence = Some(1.0);
     m.category_source = Some("user".into());
@@ -58,6 +59,11 @@ pub fn set_category(
             word_count: t.word_count(),
             speakers: t.speakers().len(),
         };
+        if old_was_learned {
+            if let Some(prev) = old.as_deref().filter(|p| *p != category) {
+                classifier.unlearn(&input, prev)?;
+            }
+        }
         classifier.learn(&input, category)?;
         classifier.save()?;
     }

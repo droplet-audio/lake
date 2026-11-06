@@ -13,10 +13,17 @@ use serde::{Deserialize, Serialize};
 const DIMS: u64 = 1 << 20;
 const SEED_WEIGHT: f32 = 1.0;
 const EXAMPLE_WEIGHT: f32 = 2.0;
+/// How much the clip's shape (length, pace, speakers) can add to the word
+/// score once a category has examples: a nudge, never a verdict.
+const SHAPE_BONUS: f32 = 0.05;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 struct Centroid {
+    /// Word features: the seed plus every confirmed example.
     weights: HashMap<u32, f32>,
+    /// How many examples carried each shape token.
+    #[serde(default)]
+    shape: HashMap<u32, f32>,
     examples: u32,
 }
 
@@ -54,7 +61,7 @@ fn tokens(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Sparse, L2-normalised feature vector.
+/// Sparse, L2-normalised feature vector of the words (unigrams, bigrams).
 pub fn featurize(input: &ClassifyInput) -> HashMap<u32, f32> {
     let toks = tokens(input.text);
     let mut counts: HashMap<u32, f32> = HashMap::new();
@@ -66,7 +73,23 @@ pub fn featurize(input: &ClassifyInput) -> HashMap<u32, f32> {
             .entry(hash(&format!("{} {}", w[0], w[1])))
             .or_insert(0.0) += 0.5;
     }
-    // shape tokens: the structure of the clip, not its words
+    // sub-linear term frequency, then L2 norm
+    let mut norm = 0.0f32;
+    for v in counts.values_mut() {
+        *v = 1.0 + v.ln();
+        norm += *v * *v;
+    }
+    let norm = norm.sqrt().max(1e-6);
+    for v in counts.values_mut() {
+        *v /= norm;
+    }
+    counts
+}
+
+/// The structure of the clip, not its words: three tokens for length, pace
+/// and speaker count. Kept apart from the words so that one learned example
+/// cannot make its category win every clip of the same shape.
+pub fn shape_tokens(input: &ClassifyInput) -> Vec<u32> {
     let minutes = input.duration_ms as f32 / 60_000.0;
     let dur = if minutes < 1.0 {
         "dur_under1"
@@ -95,20 +118,10 @@ pub fn featurize(input: &ClassifyInput) -> HashMap<u32, f32> {
         2 => "spk_two",
         _ => "spk_many",
     };
-    for s in [dur, pace, spk] {
-        *counts.entry(hash(&format!("__{s}__"))).or_insert(0.0) += 3.0;
-    }
-    // sub-linear term frequency, then L2 norm
-    let mut norm = 0.0f32;
-    for v in counts.values_mut() {
-        *v = 1.0 + v.ln();
-        norm += *v * *v;
-    }
-    let norm = norm.sqrt().max(1e-6);
-    for v in counts.values_mut() {
-        *v /= norm;
-    }
-    counts
+    [dur, pace, spk]
+        .iter()
+        .map(|s| hash(&format!("__{s}__")))
+        .collect()
 }
 
 fn dot(a: &HashMap<u32, f32>, b: &HashMap<u32, f32>) -> f32 {
@@ -144,15 +157,12 @@ impl BowClassifier {
                     speakers: 0,
                 };
                 let mut f = featurize(&seed);
-                // seeds carry no shape: drop shape tokens so they do not bias
-                for s in ["dur_under1", "pace_sparse", "spk_unknown"] {
-                    f.remove(&hash(&format!("__{s}__")));
-                }
                 for v in f.values_mut() {
                     *v *= SEED_WEIGHT;
                 }
                 Centroid {
                     weights: f,
+                    shape: HashMap::new(),
                     examples: 0,
                 }
             });
@@ -176,13 +186,27 @@ impl Classifier for BowClassifier {
 
     fn classify(&self, input: &ClassifyInput) -> Result<Vec<Scored>> {
         let f = featurize(input);
+        let shape = shape_tokens(input);
         let mut scored: Vec<Scored> = self
             .learned
             .categories
             .iter()
-            .map(|(name, c)| Scored {
-                category: name.clone(),
-                score: dot(&f, &c.weights) / norm(&c.weights),
+            .map(|(name, c)| {
+                let words = dot(&f, &c.weights) / norm(&c.weights);
+                // fraction of this clip's shape seen in the category's examples
+                let seen: f32 = if c.examples > 0 {
+                    shape
+                        .iter()
+                        .map(|k| c.shape.get(k).copied().unwrap_or(0.0) / c.examples as f32)
+                        .sum::<f32>()
+                        / shape.len().max(1) as f32
+                } else {
+                    0.0
+                };
+                Scored {
+                    category: name.clone(),
+                    score: words + SHAPE_BONUS * seen,
+                }
             })
             .collect();
         scored.sort_by(|a, b| {
@@ -214,7 +238,32 @@ impl Classifier for BowClassifier {
         for (k, v) in f {
             *c.weights.entry(k).or_insert(0.0) += v * EXAMPLE_WEIGHT;
         }
+        for k in shape_tokens(input) {
+            *c.shape.entry(k).or_insert(0.0) += 1.0;
+        }
         c.examples += 1;
+        Ok(())
+    }
+
+    /// Take back an example that was learned under the wrong category.
+    fn unlearn(&mut self, input: &ClassifyInput, category: &str) -> Result<()> {
+        let Some(c) = self.learned.categories.get_mut(category) else {
+            return Ok(());
+        };
+        if c.examples == 0 {
+            return Ok(());
+        }
+        for (k, v) in featurize(input) {
+            if let Some(w) = c.weights.get_mut(&k) {
+                *w = (*w - v * EXAMPLE_WEIGHT).max(0.0);
+            }
+        }
+        for k in shape_tokens(input) {
+            if let Some(w) = c.shape.get_mut(&k) {
+                *w = (*w - 1.0).max(0.0);
+            }
+        }
+        c.examples -= 1;
         Ok(())
     }
 
@@ -268,5 +317,27 @@ mod tests {
         c.save().unwrap();
         let again = BowClassifier::open(dir.path(), &default_categories()).unwrap();
         assert_eq!(again.examples()["Note to self"], 1);
+    }
+
+    #[test]
+    fn one_correction_does_not_claim_every_clip_of_that_shape() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut c = BowClassifier::open(dir.path(), &default_categories()).unwrap();
+        let chat = "it's been ages, how was the trip, the food was wonderful, there was this little place by the harbour, the roses finally bloomed";
+        c.learn(&input(chat, 0.45, 1), "Conversation").unwrap();
+        let errands = "things to do before the weekend. pick up the dry cleaning, groceries: eggs, oat milk, lemons, book the dentist, return the library books, they're due on Monday";
+        let top = c.classify(&input(errands, 0.2, 1)).unwrap();
+        assert_eq!(
+            top[0].category,
+            "Task",
+            "{:?}",
+            top.iter()
+                .take(3)
+                .map(|s| (&s.category, s.score))
+                .collect::<Vec<_>>()
+        );
+        // and taking the example back restores the seed
+        c.unlearn(&input(chat, 0.45, 1), "Conversation").unwrap();
+        assert_eq!(c.examples()["Conversation"], 0);
     }
 }

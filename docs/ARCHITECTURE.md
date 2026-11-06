@@ -29,8 +29,11 @@ states live in `memory.json`; `process(dir)` runs whatever is not done.
 
 ## Learning
 
-`learned/categories.json`: one sparse centroid per category (hashed unigrams, bigrams and
-shape tokens), seeded from the category description, updated on every `set_category`.
+`learned/categories.json`: one sparse centroid per category (hashed unigrams and bigrams),
+seeded from the category description, updated on every `set_category`; moving a memory away
+from a category the user had set takes that example back (`unlearn`). The clip's shape
+(length, pace, speaker count) is kept apart from the words and adds at most a small bonus
+once a category has examples, so one correction cannot claim every clip of the same shape.
 Corrections are also logged in the index (`corrections` table).
 
 ## Not built yet (Phase 1 backlog)

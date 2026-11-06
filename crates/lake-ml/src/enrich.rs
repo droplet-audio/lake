@@ -17,6 +17,8 @@ pub struct HeuristicEnricher {
     not_action: Regex,
     /// Filler to strip from the front of an action: "Okay, ", "And then ".
     filler: Regex,
+    /// Openers that make a poor title: "let's get started", "can you hear me".
+    small_talk: Regex,
     name: Regex,
 }
 
@@ -47,6 +49,10 @@ impl HeuristicEnricher {
             .unwrap(),
             filler: Regex::new(
                 r"(?i)^((okay|ok|alright|so|and|then|also|well|anyway|but|yeah|right|oh|um|uh|now|next|plus|first|second|third|finally|lastly)[,\s]+)+",
+            )
+            .unwrap(),
+            small_talk: Regex::new(
+                r"(?i)^(let's (get started|begin|start|go)|(hello|hi|hey)\b|can you hear me|good (morning|afternoon|evening)[.,!]?$|quick (standup|check-in|update)[.,!]?$|testing[, ]|thanks|thank you|is this (thing )?on|one[, ]+two[, ]+three)",
             )
             .unwrap(),
             name: Regex::new(r"\b([A-Z][a-z]{2,})\b").unwrap(),
@@ -122,10 +128,27 @@ impl Enricher for HeuristicEnricher {
     fn enrich(&self, t: &Transcript, _duration_ms: u64) -> Result<Enrichment> {
         let text = t.text();
         let sents = sentences(&text);
+        // the first sentence that says something: not "Okay, let's get started"
         let title = sents
             .iter()
-            .find(|s| s.split_whitespace().count() >= 3)
-            .map(|s| clip(s.trim_end_matches(['.', '!', '?']), 60))
+            .map(|s| self.filler.replace(s.trim(), "").trim().to_string())
+            .find(|s| s.split_whitespace().count() >= 3 && !self.small_talk.is_match(s))
+            .or_else(|| {
+                sents
+                    .iter()
+                    .find(|s| s.split_whitespace().count() >= 3)
+                    .cloned()
+            })
+            .map(|s| {
+                let s = s.trim_end_matches(['.', '!', '?']);
+                let mut t = s.to_string();
+                if let Some(first) = t.chars().next() {
+                    if first.is_lowercase() {
+                        t = first.to_uppercase().collect::<String>() + &t[first.len_utf8()..];
+                    }
+                }
+                clip(&t, 60)
+            })
             .unwrap_or_default();
         let summary = if sents.is_empty() {
             None
@@ -228,6 +251,27 @@ mod tests {
                 "I'll write up the release notes",
             ]
         );
+    }
+
+    #[test]
+    fn titles_skip_openers() {
+        use lake_core::transcript::{Segment, Transcript};
+        let seg = |text: &str| Segment {
+            start_ms: 0,
+            end_ms: 1000,
+            text: text.into(),
+            speaker: None,
+            words: Vec::new(),
+        };
+        let mut t = Transcript::default();
+        t.segments = vec![seg(
+            "Okay, let's get started. Quick standup for the Droplet firmware. Flo, where are we on the pairing bug?",
+        )];
+        let e = HeuristicEnricher::new().enrich(&t, 1000).unwrap();
+        assert_eq!(e.title, "Quick standup for the Droplet firmware");
+        t.segments = vec![seg("Testing, testing one, two, three.")];
+        let e = HeuristicEnricher::new().enrich(&t, 1000).unwrap();
+        assert_eq!(e.title, "Testing, testing one, two, three");
     }
 
     #[test]
