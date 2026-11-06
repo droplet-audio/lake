@@ -1,0 +1,16 @@
+[package]
+name = "lake-audio"
+description = "Decode any audio file to PCM, resample, peaks, normalisation"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow = "1"
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+symphonia = { version = "0.5", features = ["all"] }
+ogg = "0.9"
+opus = "0.4"

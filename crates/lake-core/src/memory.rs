@@ -1,0 +1,176 @@
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+/// One memory (`memory.json`): the record of an imported clip after Lake has
+/// worked on it. Files are the truth; the SQLite index is derived from them.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Memory {
+    pub schema: u32,
+    /// ULID, also the suffix of the directory name.
+    pub id: String,
+    pub source: Source,
+    /// When Lake imported it (RFC 3339, UTC).
+    pub created_at: String,
+    /// When the recording started, if known (RFC 3339, UTC).
+    #[serde(default)]
+    pub started_at: Option<String>,
+    #[serde(default)]
+    pub start_estimated: bool,
+    #[serde(default)]
+    pub duration_ms: u64,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub category: Option<String>,
+    #[serde(default)]
+    pub category_confidence: Option<f32>,
+    /// Who set the category: "lake", "user", "hook".
+    #[serde(default)]
+    pub category_source: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub people: Vec<String>,
+    #[serde(default)]
+    pub summary: Option<String>,
+    #[serde(default)]
+    pub actions: Vec<String>,
+    #[serde(default)]
+    pub language: Option<String>,
+    #[serde(default)]
+    pub consent: Consent,
+    #[serde(default)]
+    pub stages: BTreeMap<String, StageState>,
+    #[serde(default)]
+    pub provenance: Provenance,
+    #[serde(default)]
+    pub exports: Vec<ExportRecord>,
+    /// Free-form properties added by hooks; exported as note properties.
+    #[serde(default)]
+    pub extra: BTreeMap<String, serde_json::Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct Source {
+    /// "file" or "droplet".
+    pub kind: String,
+    #[serde(default)]
+    pub original_name: Option<String>,
+    #[serde(default)]
+    pub original_path: Option<String>,
+    /// File name of the copy inside the memory directory (e.g. `source.m4a`).
+    #[serde(default)]
+    pub file: Option<String>,
+    #[serde(default)]
+    pub device_serial: Option<String>,
+    #[serde(default)]
+    pub clip_id: Option<u32>,
+    #[serde(default)]
+    pub clip_start_unix: Option<u32>,
+    #[serde(default)]
+    pub flags: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Consent {
+    #[default]
+    Unknown,
+    Announced,
+    OneParty,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StageState {
+    /// "pending", "done" or "failed".
+    pub state: String,
+    pub at: String,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct Provenance {
+    #[serde(default)]
+    pub lake_version: String,
+    #[serde(default)]
+    pub transcriber: Option<String>,
+    #[serde(default)]
+    pub transcriber_model: Option<String>,
+    #[serde(default)]
+    pub classifier: Option<String>,
+    #[serde(default)]
+    pub enricher: Option<String>,
+    #[serde(default)]
+    pub transcribe_seconds: Option<f32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExportRecord {
+    pub target: String,
+    pub path: String,
+    pub at: String,
+    /// SHA-256 of what Lake wrote, so a user edit is never overwritten.
+    pub sha256: String,
+}
+
+impl Memory {
+    pub fn new(id: String, source: Source) -> Self {
+        Memory {
+            schema: crate::SCHEMA,
+            id,
+            source,
+            created_at: crate::now_rfc3339(),
+            started_at: None,
+            start_estimated: false,
+            duration_ms: 0,
+            title: String::new(),
+            category: None,
+            category_confidence: None,
+            category_source: None,
+            tags: Vec::new(),
+            people: Vec::new(),
+            summary: None,
+            actions: Vec::new(),
+            language: None,
+            consent: Consent::Unknown,
+            stages: BTreeMap::new(),
+            provenance: Provenance { lake_version: crate::LAKE_VERSION.into(), ..Default::default() },
+            exports: Vec::new(),
+            extra: BTreeMap::new(),
+        }
+    }
+
+    pub fn stage_done(&self, stage: &str) -> bool {
+        self.stages.get(stage).map(|s| s.state == "done").unwrap_or(false)
+    }
+
+    pub fn mark(&mut self, stage: &str, state: &str, error: Option<String>) {
+        self.stages.insert(stage.to_string(), StageState { state: state.into(), at: crate::now_rfc3339(), error });
+    }
+
+    /// The best time to show for the memory: the recording start if known,
+    /// else the import time.
+    pub fn when(&self) -> &str {
+        self.started_at.as_deref().unwrap_or(&self.created_at)
+    }
+
+    /// The overall pipeline state for a list: "copying", "transcribing",
+    /// "labelling", "done" or "failed".
+    pub fn status(&self) -> &'static str {
+        for (stage, st) in &self.stages {
+            if st.state == "failed" {
+                let _ = stage;
+                return "failed";
+            }
+        }
+        if !self.stage_done("transcribe") {
+            return "transcribing";
+        }
+        if !self.stage_done("write") {
+            return "labelling";
+        }
+        "done"
+    }
+}

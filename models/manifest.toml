@@ -1,0 +1,49 @@
+# Models Lake can download. No weights live in git. Every entry names its
+# licence; the defaults are permissive (Apache-2.0, MIT, CC-BY-4.0). SHA-256 is
+# verified after download; an empty sha256 means "not pinned yet" and Lake
+# prints the hash it saw so it can be pinned.
+
+[[model]]
+id = "parakeet-tdt-0.6b-v3-int8"
+kind = "asr-transducer"
+name = "NVIDIA Parakeet TDT 0.6B v3 (int8)"
+url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2"
+sha256 = "5793d0fd397c5778d2cf2126994d58e9d56b1be7c04d13c7a15bb1b4eafb16bf"
+size = 487170055
+license = "CC-BY-4.0"
+languages = ["bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de", "el", "hu", "it", "lv", "lt", "mt", "pl", "pt", "ro", "sk", "sl", "es", "sv", "ru", "uk"]
+archive_root = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8"
+notes = "Default recogniser. 25 European languages with automatic language detection, word times. About 0.7 GB on disk."
+[model.files]
+encoder = "encoder.int8.onnx"
+decoder = "decoder.int8.onnx"
+joiner = "joiner.int8.onnx"
+tokens = "tokens.txt"
+
+[[model]]
+id = "whisper-tiny.en"
+kind = "asr-whisper"
+name = "OpenAI Whisper tiny (English, int8)"
+url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-tiny.en.tar.bz2"
+sha256 = "2bd6cf965c8bb3e068ef9fa2191387ee63a9dfa2a4e37582a8109641c20005dd"
+size = 118071777
+license = "MIT"
+languages = ["en"]
+archive_root = "sherpa-onnx-whisper-tiny.en"
+notes = "Small and fast, lower accuracy. Used by the test suite."
+[model.files]
+encoder = "tiny.en-encoder.int8.onnx"
+decoder = "tiny.en-decoder.int8.onnx"
+tokens = "tiny.en-tokens.txt"
+
+[[model]]
+id = "silero-vad"
+kind = "vad"
+name = "Silero VAD"
+url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx"
+sha256 = "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6"
+size = 643854
+license = "MIT"
+notes = "Voice activity detection: splits audio into speech regions before recognition."
+[model.files]
+model = "silero_vad.onnx"

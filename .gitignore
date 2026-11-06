@@ -1,0 +1,14 @@
+/target/
+**/target/
+node_modules/
+dist/
+.vite/
+*.log
+.DS_Store
+/models/*/
+!/models/manifest.toml
+/bench/data/
+/bench/out/
+.lake-dev/
+apps/desktop/src-tauri/gen/
+apps/desktop/src-tauri/target/

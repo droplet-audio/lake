@@ -1,0 +1,216 @@
+//! The pipeline: copy, decode, transcribe, enrich, write, export, hooks.
+//! Each stage is recorded in memory.json so a crash resumes at the boundary.
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result};
+use lake_audio::{decode_file, normalize_rms, Audio};
+
+use crate::engines::{ClassifyInput, Engines};
+use crate::export::export_memory;
+use crate::hooks;
+use crate::index::Index;
+use crate::library::{write_atomic, Library, MEMORY_MD, PEAKS_JSON};
+use crate::markdown::{render, Flavor};
+use crate::memory::{Memory, Source};
+use crate::transcript::Transcript;
+
+pub const STAGES: &[&str] = &["copy", "decode", "transcribe", "enrich", "write", "export", "hooks"];
+/// Target RMS level for the recogniser input.
+pub const ASR_TARGET_DBFS: f32 = -20.0;
+pub const PEAK_BUCKETS: usize = 1600;
+
+#[derive(Debug, Clone)]
+pub struct Progress {
+    pub memory_id: String,
+    pub stage: &'static str,
+    /// 0..1 within the stage.
+    pub fraction: f32,
+    pub message: String,
+}
+
+pub type OnProgress<'a> = &'a mut dyn FnMut(Progress);
+
+/// Import a file: create the memory, copy the source, run every stage.
+pub fn import_file(lib: &Library, index: &Index, engines: &mut Engines, path: &Path, on: OnProgress) -> Result<Memory> {
+    let id = ulid::Ulid::generate().to_string();
+    let dir = lib.new_memory_dir(&id)?;
+    let ext = path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).unwrap_or_else(|| "bin".into());
+    let file = format!("source.{ext}");
+    let source = Source {
+        kind: "file".into(),
+        original_name: path.file_name().and_then(|n| n.to_str()).map(|s| s.to_string()),
+        original_path: Some(path.to_string_lossy().into_owned()),
+        file: Some(file.clone()),
+        ..Default::default()
+    };
+    let mut m = Memory::new(id.clone(), source);
+    m.title = path.file_stem().and_then(|n| n.to_str()).unwrap_or("Memory").to_string();
+    for s in STAGES {
+        m.mark(s, "pending", None);
+    }
+    on(Progress { memory_id: id.clone(), stage: "copy", fraction: 0.0, message: "Copying".into() });
+    std::fs::copy(path, dir.join(&file)).with_context(|| format!("copy {} into the library", path.display()))?;
+    m.mark("copy", "done", None);
+    Library::write_memory(&dir, &m)?;
+    index.upsert(&dir, &m, None)?;
+    process(lib, index, engines, &dir, on)
+}
+
+/// Run the stages a memory still needs. Safe to call again after a crash.
+pub fn process(lib: &Library, index: &Index, engines: &mut Engines, dir: &Path, on: OnProgress) -> Result<Memory> {
+    let cfg = lib.config()?;
+    let mut m = Library::read_memory(dir)?;
+    let id = m.id.clone();
+    let mut audio: Option<Audio> = None;
+    let src = Library::source_file(dir, &m).ok_or_else(|| anyhow::anyhow!("memory {} has no source audio", id))?;
+
+    // decode
+    if !m.stage_done("decode") {
+        on(Progress { memory_id: id.clone(), stage: "decode", fraction: 0.0, message: "Reading audio".into() });
+        let a = decode_file(&src)?;
+        m.duration_ms = a.duration_ms();
+        let mono = a.mono();
+        let peaks = lake_audio::peaks::peaks(&mono, a.sample_rate, PEAK_BUCKETS);
+        write_atomic(&dir.join(PEAKS_JSON), serde_json::to_string(&peaks)?.as_bytes())?;
+        audio = Some(a);
+        m.mark("decode", "done", None);
+        Library::write_memory(dir, &m)?;
+        index.upsert(dir, &m, None)?;
+    }
+
+    // transcribe
+    let mut transcript = Library::read_transcript(dir)?;
+    if !m.stage_done("transcribe") || transcript.is_none() {
+        let a = match audio.take() {
+            Some(a) => a,
+            None => decode_file(&src)?,
+        };
+        if m.duration_ms == 0 {
+            m.duration_ms = a.duration_ms();
+        }
+        on(Progress { memory_id: id.clone(), stage: "transcribe", fraction: 0.0, message: "Transcribing".into() });
+        let mut pcm = a.mono_16k();
+        normalize_rms(&mut pcm, ASR_TARGET_DBFS);
+        let lang = if cfg.models.language == "auto" { None } else { Some(cfg.models.language.as_str()) };
+        let started = Instant::now();
+        let mut report = |f: f32| on(Progress { memory_id: id.clone(), stage: "transcribe", fraction: f, message: "Transcribing".into() });
+        let t = match engines.transcriber.transcribe(&pcm, lang, &mut report) {
+            Ok(t) => t,
+            Err(e) => {
+                m.mark("transcribe", "failed", Some(e.to_string()));
+                Library::write_memory(dir, &m)?;
+                index.upsert(dir, &m, None)?;
+                return Err(e).context("transcription failed");
+            }
+        };
+        m.provenance.transcriber = Some(engines.transcriber.id().to_string());
+        m.provenance.transcriber_model = Some(engines.transcriber.model().to_string());
+        m.provenance.transcribe_seconds = Some(started.elapsed().as_secs_f32());
+        m.language = t.language.clone();
+        Library::write_transcript(dir, &t)?;
+        transcript = Some(t);
+        m.mark("transcribe", "done", None);
+        Library::write_memory(dir, &m)?;
+        index.upsert(dir, &m, transcript.as_ref())?;
+        if cfg.hooks.enabled {
+            let _ = hooks::run(lib, "on-transcript", dir, &m, Duration::from_secs(cfg.hooks.timeout_seconds));
+        }
+    }
+    let t: Transcript = transcript.unwrap_or_default();
+
+    // enrich: category, title, summary, actions
+    if !m.stage_done("enrich") {
+        on(Progress { memory_id: id.clone(), stage: "enrich", fraction: 0.0, message: "Labelling".into() });
+        let text = t.text();
+        let input = ClassifyInput { text: &text, duration_ms: m.duration_ms, word_count: t.word_count(), speakers: t.speakers().len() };
+        if m.category_source.as_deref() != Some("user") {
+            match engines.classifier.classify(&input) {
+                Ok(scores) => {
+                    if let Some(best) = scores.first() {
+                        m.category = Some(best.category.clone());
+                        m.category_confidence = Some(best.score);
+                        m.category_source = Some("lake".into());
+                    }
+                }
+                Err(e) => tracing::warn!("classifier: {e}"),
+            }
+            m.provenance.classifier = Some(engines.classifier.id().to_string());
+        }
+        match engines.enricher.enrich(&t, m.duration_ms) {
+            Ok(e) => {
+                if !e.title.trim().is_empty() {
+                    m.title = e.title.trim().to_string();
+                }
+                m.summary = e.summary;
+                m.actions = e.actions;
+                for tag in e.tags {
+                    if !m.tags.contains(&tag) {
+                        m.tags.push(tag);
+                    }
+                }
+                m.people = e.people;
+                m.provenance.enricher = Some(engines.enricher.id().to_string());
+            }
+            Err(e) => tracing::warn!("enricher: {e}"),
+        }
+        m.mark("enrich", "done", None);
+        Library::write_memory(dir, &m)?;
+    }
+
+    // write: memory.md + index
+    if !m.stage_done("write") {
+        write_note(dir, &m, Some(&t))?;
+        m.mark("write", "done", None);
+        Library::write_memory(dir, &m)?;
+        index.upsert(dir, &m, Some(&t))?;
+    }
+
+    // export (optional, never fatal)
+    if !m.stage_done("export") {
+        if cfg.export.enabled {
+            on(Progress { memory_id: id.clone(), stage: "export", fraction: 0.0, message: "Writing to your notes".into() });
+            match export_memory(dir, &cfg.export, &m, Some(&t)) {
+                Ok(rec) => {
+                    m.exports.retain(|r| r.path != rec.path);
+                    m.exports.push(rec);
+                    m.mark("export", "done", None);
+                }
+                Err(e) => {
+                    tracing::warn!("export: {e}");
+                    m.mark("export", "failed", Some(e.to_string()));
+                }
+            }
+        } else {
+            m.mark("export", "done", None);
+        }
+        Library::write_memory(dir, &m)?;
+    }
+
+    // hooks
+    if !m.stage_done("hooks") {
+        if cfg.hooks.enabled {
+            let results = hooks::run(lib, "on-memory", dir, &m, Duration::from_secs(cfg.hooks.timeout_seconds));
+            for r in &results {
+                if let Err(e) = hooks::result_ok(r) {
+                    tracing::warn!("hook: {e}");
+                }
+            }
+            if hooks::apply(&mut m, &results) {
+                write_note(dir, &m, Some(&t))?;
+                index.upsert(dir, &m, Some(&t))?;
+            }
+        }
+        m.mark("hooks", "done", None);
+        Library::write_memory(dir, &m)?;
+    }
+    index.upsert(dir, &m, Some(&t))?;
+    on(Progress { memory_id: id, stage: "hooks", fraction: 1.0, message: "Done".into() });
+    Ok(m)
+}
+
+pub fn write_note(dir: &Path, m: &Memory, t: Option<&Transcript>) -> Result<()> {
+    let audio = m.source.file.as_deref();
+    let text = render(m, t, audio, Flavor::Markdown);
+    write_atomic(&dir.join(MEMORY_MD), text.as_bytes())
+}

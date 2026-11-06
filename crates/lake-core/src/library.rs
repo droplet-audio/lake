@@ -1,0 +1,158 @@
+//! The library folder: `~/Lake` by default. Files are the truth.
+use std::path::{Path, PathBuf};
+
+use anyhow::{anyhow, Context, Result};
+use walkdir::WalkDir;
+
+use crate::config::Config;
+use crate::memory::Memory;
+use crate::transcript::Transcript;
+
+pub const CONFIG_FILE: &str = "lake.toml";
+pub const INDEX_FILE: &str = "lake.sqlite";
+pub const MEMORY_JSON: &str = "memory.json";
+pub const TRANSCRIPT_JSON: &str = "transcript.json";
+pub const MEMORY_MD: &str = "memory.md";
+pub const PEAKS_JSON: &str = "peaks.json";
+pub const HOOK_EVENTS: &[&str] = &["on-import", "on-transcript", "on-memory", "on-export"];
+
+#[derive(Debug, Clone)]
+pub struct Library {
+    pub root: PathBuf,
+}
+
+impl Library {
+    /// `~/Lake` (or `$LAKE_LIBRARY`).
+    pub fn default_root() -> PathBuf {
+        if let Ok(p) = std::env::var("LAKE_LIBRARY") {
+            if !p.is_empty() {
+                return PathBuf::from(p);
+            }
+        }
+        directories::UserDirs::new()
+            .map(|u| u.home_dir().join("Lake"))
+            .unwrap_or_else(|| PathBuf::from("Lake"))
+    }
+
+    pub fn open_or_create(root: impl Into<PathBuf>) -> Result<Library> {
+        let root: PathBuf = root.into();
+        for sub in ["memories", "learned", "models", "hooks"] {
+            std::fs::create_dir_all(root.join(sub)).with_context(|| format!("create {}", root.join(sub).display()))?;
+        }
+        for ev in HOOK_EVENTS {
+            std::fs::create_dir_all(root.join("hooks").join(ev))?;
+        }
+        let lib = Library { root };
+        if !lib.config_path().exists() {
+            Config::default().save(&lib.config_path())?;
+        }
+        Ok(lib)
+    }
+
+    pub fn config_path(&self) -> PathBuf {
+        self.root.join(CONFIG_FILE)
+    }
+
+    pub fn index_path(&self) -> PathBuf {
+        self.root.join(INDEX_FILE)
+    }
+
+    pub fn models_dir(&self) -> PathBuf {
+        self.root.join("models")
+    }
+
+    pub fn learned_dir(&self) -> PathBuf {
+        self.root.join("learned")
+    }
+
+    pub fn hooks_dir(&self) -> PathBuf {
+        self.root.join("hooks")
+    }
+
+    pub fn config(&self) -> Result<Config> {
+        Config::load(&self.config_path())
+    }
+
+    /// `memories/YYYY/MM/DD/YYYYMMDDTHHMMSS-<id>` for a memory created now
+    /// (local time for the folder names, so a day's memories sit together).
+    pub fn new_memory_dir(&self, id: &str) -> Result<PathBuf> {
+        let now = jiff::Zoned::now();
+        let day = now.strftime("%Y/%m/%d").to_string();
+        let stamp = now.strftime("%Y%m%dT%H%M%S").to_string();
+        let dir = self.root.join("memories").join(day).join(format!("{stamp}-{id}"));
+        std::fs::create_dir_all(&dir).with_context(|| format!("create {}", dir.display()))?;
+        Ok(dir)
+    }
+
+    /// Every directory holding a `memory.json`, newest path last.
+    pub fn memory_dirs(&self) -> Vec<PathBuf> {
+        let mut v: Vec<PathBuf> = WalkDir::new(self.root.join("memories"))
+            .min_depth(4)
+            .max_depth(4)
+            .into_iter()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_type().is_dir() && e.path().join(MEMORY_JSON).exists())
+            .map(|e| e.into_path())
+            .collect();
+        v.sort();
+        v
+    }
+
+    /// Find a memory directory by id (walks the library; the index is faster).
+    pub fn find_dir(&self, id: &str) -> Option<PathBuf> {
+        self.memory_dirs().into_iter().find(|d| d.file_name().and_then(|n| n.to_str()).map(|n| n.ends_with(id)).unwrap_or(false))
+    }
+
+    pub fn read_memory(dir: &Path) -> Result<Memory> {
+        let p = dir.join(MEMORY_JSON);
+        let text = std::fs::read_to_string(&p).with_context(|| format!("read {}", p.display()))?;
+        serde_json::from_str(&text).with_context(|| format!("parse {}", p.display()))
+    }
+
+    pub fn write_memory(dir: &Path, m: &Memory) -> Result<()> {
+        write_atomic(&dir.join(MEMORY_JSON), serde_json::to_string_pretty(m)?.as_bytes())
+    }
+
+    pub fn read_transcript(dir: &Path) -> Result<Option<Transcript>> {
+        let p = dir.join(TRANSCRIPT_JSON);
+        if !p.exists() {
+            return Ok(None);
+        }
+        let text = std::fs::read_to_string(&p)?;
+        Ok(Some(serde_json::from_str(&text).with_context(|| format!("parse {}", p.display()))?))
+    }
+
+    pub fn write_transcript(dir: &Path, t: &Transcript) -> Result<()> {
+        write_atomic(&dir.join(TRANSCRIPT_JSON), serde_json::to_string(t)?.as_bytes())
+    }
+
+    /// The copied source audio of a memory, if present.
+    pub fn source_file(dir: &Path, m: &Memory) -> Option<PathBuf> {
+        m.source.file.as_ref().map(|f| dir.join(f)).filter(|p| p.exists())
+    }
+
+    pub fn id_from_dir(dir: &Path) -> Result<String> {
+        let name = dir.file_name().and_then(|n| n.to_str()).ok_or_else(|| anyhow!("bad memory dir"))?;
+        Ok(name.rsplit('-').next().unwrap_or(name).to_string())
+    }
+}
+
+/// Write through a temporary file and rename, so a crash never leaves a
+/// half-written file.
+pub fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
+    let tmp = path.with_extension(format!("{}.tmp", path.extension().and_then(|e| e.to_str()).unwrap_or("new")));
+    std::fs::write(&tmp, data).with_context(|| format!("write {}", tmp.display()))?;
+    std::fs::rename(&tmp, path).with_context(|| format!("rename to {}", path.display()))?;
+    Ok(())
+}
+
+pub fn sha256_file(path: &Path) -> Result<String> {
+    use sha2::{Digest, Sha256};
+    let data = std::fs::read(path)?;
+    Ok(hex::encode(Sha256::digest(&data)))
+}
+
+pub fn sha256_bytes(data: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    hex::encode(Sha256::digest(data))
+}

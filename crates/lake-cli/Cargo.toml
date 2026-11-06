@@ -1,0 +1,26 @@
+[package]
+name = "lake-cli"
+description = "The lake command line: import, list, show, search, models, export, reindex, doctor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "lake"
+path = "src/main.rs"
+
+[features]
+default = ["sherpa"]
+sherpa = ["lake-ml/sherpa"]
+
+[dependencies]
+lake-core = { path = "../lake-core" }
+lake-audio = { path = "../lake-audio" }
+lake-ml = { path = "../lake-ml", default-features = false }
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+serde_json = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

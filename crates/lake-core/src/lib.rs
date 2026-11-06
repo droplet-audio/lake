@@ -1,0 +1,28 @@
+//! lake-core: everything about a memory that does not depend on a GUI or on
+//! a particular ML engine. See docs/ARCHITECTURE.md in the repository.
+pub mod config;
+pub mod edit;
+pub mod engines;
+pub mod export;
+pub mod hooks;
+pub mod index;
+pub mod library;
+pub mod markdown;
+pub mod memory;
+pub mod pipeline;
+pub mod transcript;
+
+pub use config::Config;
+pub use index::Index;
+pub use library::Library;
+pub use memory::Memory;
+pub use transcript::Transcript;
+
+pub const LAKE_VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Schema version written into memory.json and transcript.json.
+pub const SCHEMA: u32 = 1;
+
+/// RFC 3339 timestamp of now, UTC.
+pub fn now_rfc3339() -> String {
+    jiff::Timestamp::now().strftime("%Y-%m-%dT%H:%M:%SZ").to_string()
+}

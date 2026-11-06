@@ -1,0 +1,35 @@
+# Lake
+
+Lake is the desktop companion for [Droplet](https://github.com/droplet-audio/droplet-device), a
+wearable recorder. It turns audio into **memories**: transcribed, labelled, categorised,
+searchable, and written into your own notes. Everything runs on your computer. Nothing leaves it.
+
+**State: pre-alpha.** The first milestone is a working product for audio files you drop in
+(transcription, categories, a library, Markdown export). Direct sync from the Droplet and
+firmware update follow once the hardware exists. Builds are unsigned for now.
+
+- [docs/PHASE0.md](docs/PHASE0.md): the research and the architecture this repository follows.
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): the crates, the pipeline and the library format as built.
+- Licence: Apache-2.0.
+
+## Layout
+
+```
+crates/lake-core    domain model, library on disk, SQLite index, pipeline, categories, hooks, export
+crates/lake-audio   decoding any audio file to 16 kHz PCM, peaks, loudness
+crates/lake-ml      engine traits and backends (speech recognition, VAD, classification), model manager
+crates/lake-cli     the `lake` command line
+apps/desktop        the Tauri 2 desktop app (React + TypeScript UI)
+models/             manifest of downloadable models (no weights in git)
+hooks/examples      example scripts for the hooks directory
+docs/               design documents
+```
+
+## Build
+
+```sh
+cargo build --release -p lake-cli          # the CLI
+cd apps/desktop && pnpm install && pnpm tauri dev   # the desktop app (needs the Tauri prerequisites for your OS)
+```
+
+See [docs/DEVELOPING.md](docs/DEVELOPING.md).
