@@ -202,7 +202,21 @@ pub fn process(
             word_count: t.word_count(),
             speakers: t.speakers().len(),
         };
-        if m.category_source.as_deref() != Some("user") {
+        if input.word_count == 0 {
+            // Nothing was said: file it under "Other" (when configured) rather
+            // than let the classifier guess from an empty string.
+            if m.category_source.as_deref() != Some("user") {
+                m.category = cfg
+                    .categories
+                    .iter()
+                    .find(|c| c.name.eq_ignore_ascii_case("other"))
+                    .map(|c| c.name.clone());
+                m.category_confidence = None;
+                m.category_source = m.category.as_ref().map(|_| "lake".to_string());
+            }
+            m.summary = None;
+            m.actions.clear();
+        } else if m.category_source.as_deref() != Some("user") {
             match engines.classifier.classify(&input) {
                 Ok(scores) => {
                     if let Some(best) = scores.first() {
@@ -216,6 +230,7 @@ pub fn process(
             m.provenance.classifier = Some(engines.classifier.id().to_string());
         }
         match engines.enricher.enrich(&t, m.duration_ms) {
+            Ok(_) if input.word_count == 0 => {}
             Ok(e) => {
                 if !e.title.trim().is_empty() {
                     m.title = e.title.trim().to_string();

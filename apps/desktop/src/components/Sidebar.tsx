@@ -36,6 +36,8 @@ function NavItem({ label, count, active, onClick }: { label: string; count?: num
 }
 
 export function Sidebar({ view, total, categories, libraryPath, platform, onSelect, onReveal }: Props) {
+  // Only categories that hold something are worth a row; the full list lives in Settings.
+  const shown = categories.filter((c) => c.count > 0);
   return (
     <nav className="sidebar" aria-label={strings.a11y.sidebar}>
       <div className="sidebar__scroll">
@@ -47,11 +49,11 @@ export function Sidebar({ view, total, categories, libraryPath, platform, onSele
             onClick={() => onSelect({ kind: "timeline" })}
           />
         </ul>
-        {categories.length > 0 && (
+        {shown.length > 0 && (
           <>
             <div className="sidebar__heading">{strings.sidebar.categories}</div>
             <ul className="nav">
-              {categories.map((c) => (
+              {shown.map((c) => (
                 <NavItem
                   key={c.name}
                   label={c.name}
