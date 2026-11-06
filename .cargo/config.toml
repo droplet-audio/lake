@@ -1,0 +1,7 @@
+# The prebuilt sherpa-onnx static library for Windows is built with the static
+# MSVC runtime (/MT); link Rust the same way so the two agree.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
