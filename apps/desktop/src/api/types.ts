@@ -152,6 +152,16 @@ export interface SearchHit {
   rank: number;
 }
 
+export type RecordingStatus =
+  | { state: "idle" }
+  | { state: "recording"; started_at: string; elapsed_ms: number; level: number; device: string };
+
+export interface RecordingResult {
+  duration_ms: number;
+  /** False when the take was too short to keep. */
+  imported: boolean;
+}
+
 export interface ProgressEvent {
   memory_id: string;
   stage: string;
@@ -183,6 +193,9 @@ export interface LakeApi {
   listMemories(limit?: number): Promise<MemorySummary[]>;
   getMemory(id: string): Promise<MemoryDetail>;
   importPaths(paths: string[]): Promise<number>;
+  startRecording(): Promise<RecordingStatus>;
+  stopRecording(): Promise<RecordingResult>;
+  recordingState(): Promise<RecordingStatus>;
   resumeMemory(id: string): Promise<void>;
   search(query: string): Promise<SearchHit[]>;
   setCategory(id: string, category: string): Promise<Memory>;
@@ -199,6 +212,7 @@ export interface LakeApi {
   // Events
   onStatus(cb: (status: Status) => void): Promise<Unlisten>;
   onProgress(cb: (progress: ProgressEvent) => void): Promise<Unlisten>;
+  onRecording(cb: (status: RecordingStatus) => void): Promise<Unlisten>;
   onMemoryUpdated(cb: (id: string) => void): Promise<Unlisten>;
   onModelProgress(cb: (progress: ModelProgressEvent) => void): Promise<Unlisten>;
   onModelsChanged(cb: (payload: void) => void): Promise<Unlisten>;

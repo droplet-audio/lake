@@ -8,7 +8,7 @@ apps/desktop/src-tauri    Tauri 2 backend: commands, one worker thread, events
 crates/lake-cli           `lake`: the same core from a terminal
 crates/lake-ml            engines: sherpa-onnx (Parakeet/Whisper/Moonshine + Silero VAD), classifier, enricher, model manager
 crates/lake-core          memory + transcript model, library, SQLite index, pipeline, markdown, export, hooks, edits
-crates/lake-audio         decode (Symphonia, libopus), resample, peaks, normalise
+crates/lake-audio         decode (Symphonia, libopus), resample, peaks, normalise, microphone capture (cpal)
 ```
 
 ## Pipeline
@@ -21,8 +21,11 @@ states live in `memory.json`; `process(dir)` runs whatever is not done.
 ## Library
 
 ```
-<library>/lake.toml, lake.sqlite, memories/YYYY/MM/DD/<stamp>-<ulid>/, learned/, models/, hooks/<event>/, trash/
+<library>/lake.toml, lake.sqlite, memories/YYYY/MM/DD/<stamp>-<ulid>/, learned/, models/, hooks/<event>/, trash/, inbox/
 ```
+
+`inbox/` holds a recording from the moment Record is pressed until its import succeeds
+(then the copy inside the memory is the only one). A crash leaves the WAV there.
 
 ## Learning
 

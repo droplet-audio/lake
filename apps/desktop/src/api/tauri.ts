@@ -15,6 +15,8 @@ import type {
   ModelProgressEvent,
   ModelStatus,
   ProgressEvent,
+  RecordingResult,
+  RecordingStatus,
   SearchHit,
   Status,
 } from "./types";
@@ -28,6 +30,9 @@ export const tauriApi: LakeApi = {
   listMemories: (limit) => invoke<MemorySummary[]>("list_memories", { limit }),
   getMemory: (id) => invoke<MemoryDetail>("get_memory", { id }),
   importPaths: (paths) => invoke<number>("import_paths", { paths }),
+  startRecording: () => invoke<RecordingStatus>("start_recording"),
+  stopRecording: () => invoke<RecordingResult>("stop_recording"),
+  recordingState: () => invoke<RecordingStatus>("recording_state"),
   resumeMemory: (id) => invoke<void>("resume_memory", { id }),
   search: (query) => invoke<SearchHit[]>("search", { query }),
   setCategory: (id, category) => invoke<Memory>("set_category", { id, category }),
@@ -43,6 +48,7 @@ export const tauriApi: LakeApi = {
 
   onStatus: (cb) => listen<Status>("lake://status", (e) => cb(e.payload)),
   onProgress: (cb) => listen<ProgressEvent>("lake://progress", (e) => cb(e.payload)),
+  onRecording: (cb) => listen<RecordingStatus>("lake://recording", (e) => cb(e.payload)),
   onMemoryUpdated: (cb) => listen<string>("lake://memory-updated", (e) => cb(e.payload ?? "")),
   onModelProgress: (cb) => listen<ModelProgressEvent>("lake://model-progress", (e) => cb(e.payload)),
   onModelsChanged: (cb) => listen<unknown>("lake://models-changed", () => cb()),

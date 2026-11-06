@@ -1,19 +1,26 @@
 import { strings } from "../strings";
-import { WaveIcon } from "./Icons";
+import { MicIcon, WaveIcon } from "./Icons";
 
 interface Props {
+  onRecord: () => void;
   onImport: () => void;
 }
 
-export function EmptyState({ onImport }: Props) {
+export function EmptyState({ onRecord, onImport }: Props) {
   return (
     <div className="empty">
       <WaveIcon className="empty__glyph" />
       <h2 className="empty__title">{strings.empty.title}</h2>
       <p className="empty__body">{strings.empty.body}</p>
-      <button type="button" className="btn" onClick={onImport}>
-        {strings.empty.button}
-      </button>
+      <div className="empty__actions">
+        <button type="button" className="btn btn--primary" onClick={onRecord}>
+          <MicIcon />
+          {strings.empty.record}
+        </button>
+        <button type="button" className="btn" onClick={onImport}>
+          {strings.empty.button}
+        </button>
+      </div>
     </div>
   );
 }

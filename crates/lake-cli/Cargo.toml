@@ -24,6 +24,8 @@ clap = { version = "4", features = ["derive"] }
 serde_json = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+toml = "1.2.1"
+jiff = "0.2"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

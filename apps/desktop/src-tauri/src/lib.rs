@@ -34,6 +34,8 @@ pub enum Status {
 
 enum Job {
     Import(PathBuf),
+    /// A file Lake made itself (a recording); removed after a good import.
+    ImportOwned(PathBuf),
     Resume(PathBuf),
     /// Try again to load the engines and run the jobs kept back.
     Retry,
@@ -45,6 +47,56 @@ pub struct AppState {
     jobs: Sender<Job>,
     queued: Arc<Mutex<usize>>,
     status: Arc<Mutex<Status>>,
+    recording: Arc<Mutex<Option<ActiveRecording>>>,
+}
+
+struct ActiveRecording {
+    recorder: lake_audio::capture::Recorder,
+    started_at: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "state", rename_all = "lowercase")]
+pub enum RecordingStatus {
+    Idle,
+    Recording {
+        started_at: String,
+        elapsed_ms: u64,
+        /// RMS level of the latest audio, 0..1.
+        level: f32,
+        device: String,
+    },
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RecordingResult {
+    duration_ms: u64,
+    /// False when the recording was too short to keep.
+    imported: bool,
+}
+
+/// Recordings shorter than this are discarded on stop (an accidental click).
+const MIN_RECORDING_MS: u64 = 500;
+
+fn recording_status(rec: &Option<ActiveRecording>) -> RecordingStatus {
+    match rec {
+        Some(r) => RecordingStatus::Recording {
+            started_at: r.started_at.clone(),
+            elapsed_ms: r.recorder.elapsed_ms(),
+            level: r.recorder.level(),
+            device: r.recorder.device().to_string(),
+        },
+        None => RecordingStatus::Idle,
+    }
+}
+
+/// Where a recording is written until it is imported: `<library>/inbox`.
+pub fn recording_path(lib: &Library) -> PathBuf {
+    let now = jiff::Zoned::now();
+    lib.root.join("inbox").join(format!(
+        "Recording {}.wav",
+        now.strftime("%Y-%m-%d %H.%M.%S")
+    ))
 }
 
 #[derive(Serialize)]
@@ -204,6 +256,73 @@ fn import_paths(app: AppHandle, state: State<AppState>, paths: Vec<String>) -> C
         }
     }
     Ok(n)
+}
+
+#[tauri::command]
+fn start_recording(app: AppHandle, state: State<AppState>) -> CmdResult<RecordingStatus> {
+    let mut slot = state.recording.lock().unwrap();
+    if slot.is_some() {
+        return Ok(recording_status(&slot));
+    }
+    let path = recording_path(&state.lib);
+    let recorder = lake_audio::capture::Recorder::start(&path, None).map_err(err)?;
+    *slot = Some(ActiveRecording {
+        recorder,
+        started_at: jiff::Timestamp::now().to_string(),
+    });
+    let status = recording_status(&slot);
+    let _ = app.emit("lake://recording", &status);
+    // a ticker keeps the UI's clock and level meter moving
+    let shared = state.recording.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let st = recording_status(&shared.lock().unwrap());
+        let _ = app.emit("lake://recording", &st);
+        if matches!(st, RecordingStatus::Idle) {
+            break;
+        }
+    });
+    Ok(status)
+}
+
+#[tauri::command]
+fn stop_recording(app: AppHandle, state: State<AppState>) -> CmdResult<RecordingResult> {
+    let active = state.recording.lock().unwrap().take();
+    let Some(active) = active else {
+        return Err("Nothing is being recorded".into());
+    };
+    let _ = app.emit("lake://recording", &RecordingStatus::Idle);
+    let rec = active.recorder.stop().map_err(err)?;
+    if rec.duration_ms < MIN_RECORDING_MS {
+        let _ = std::fs::remove_file(&rec.path);
+        return Ok(RecordingResult {
+            duration_ms: rec.duration_ms,
+            imported: false,
+        });
+    }
+    *state.queued.lock().unwrap() += 1;
+    let queued = *state.queued.lock().unwrap();
+    set_status(
+        &app,
+        &state.status,
+        Status::Working {
+            queued,
+            memory_id: None,
+            stage: "queued".into(),
+            fraction: 0.0,
+            message: "Recording saved".into(),
+        },
+    );
+    state.jobs.send(Job::ImportOwned(rec.path)).map_err(err)?;
+    Ok(RecordingResult {
+        duration_ms: rec.duration_ms,
+        imported: true,
+    })
+}
+
+#[tauri::command]
+fn recording_state(state: State<AppState>) -> CmdResult<RecordingStatus> {
+    Ok(recording_status(&state.recording.lock().unwrap()))
 }
 
 #[tauri::command]
@@ -483,8 +602,13 @@ fn worker(
             let _ = app2.emit("lake://status", &s);
             let _ = app2.emit("lake://progress", serde_json::json!({ "memory_id": p.memory_id, "stage": p.stage, "fraction": p.fraction, "message": p.message }));
         };
+        let mut owned: Option<PathBuf> = None;
         let result = match job {
             Job::Import(path) => {
+                lake_core::pipeline::import_file(&lib, &index, &mut engines, &path, &mut on)
+            }
+            Job::ImportOwned(path) => {
+                owned = Some(path.clone());
                 lake_core::pipeline::import_file(&lib, &index, &mut engines, &path, &mut on)
             }
             Job::Resume(dir) => {
@@ -498,6 +622,9 @@ fn worker(
         }
         match result {
             Ok(m) => {
+                if let Some(p) = owned {
+                    let _ = std::fs::remove_file(p);
+                }
                 let _ = app.emit("lake://memory-updated", &m.id);
             }
             Err(e) => {
@@ -580,6 +707,7 @@ pub fn run() {
         jobs: tx,
         queued: queued.clone(),
         status: status.clone(),
+        recording: Arc::new(Mutex::new(None)),
     };
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -595,6 +723,9 @@ pub fn run() {
             list_memories,
             get_memory,
             import_paths,
+            start_recording,
+            stop_recording,
+            recording_state,
             resume_memory,
             search,
             set_category,

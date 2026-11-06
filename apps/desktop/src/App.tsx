@@ -9,6 +9,7 @@ import type {
   ModelProgressEvent,
   ModelStatus,
   ProgressEvent,
+  RecordingStatus,
   SearchHit,
   Status,
 } from "./api/types";
@@ -20,7 +21,7 @@ import type { PlayerHandle } from "./components/Player";
 import { Settings } from "./components/Settings";
 import { Sidebar, type View } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
-import { errorMessage } from "./lib/format";
+import { errorMessage, formatDuration } from "./lib/format";
 import { currentPlatform } from "./lib/platform";
 import { useEvent } from "./lib/useEvent";
 import { strings } from "./strings";
@@ -57,6 +58,8 @@ function Shell({ api }: { api: LakeApi }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [dropActive, setDropActive] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
+  const [recording, setRecording] = useState<RecordingStatus>({ state: "idle" });
+  const [recordBusy, setRecordBusy] = useState(false);
 
   const searchRef = useRef<HTMLInputElement>(null);
   const player = useRef<PlayerHandle | null>(null);
@@ -94,8 +97,9 @@ function Shell({ api }: { api: LakeApi }) {
   useEffect(() => {
     void refresh();
     loadModels();
+    api.recordingState().then(setRecording).catch(fail);
     return () => window.clearTimeout(refreshTimer.current);
-  }, [refresh, loadModels]);
+  }, [api, refresh, loadModels, fail]);
 
   // ---------- derived ----------
 
@@ -205,6 +209,30 @@ function Shell({ api }: { api: LakeApi }) {
       fail(e);
     }
   }, [api, importPaths, fail]);
+
+  const recordingRef = useRef<RecordingStatus>({ state: "idle" });
+  useEffect(() => {
+    recordingRef.current = recording;
+  }, [recording]);
+
+  const toggleRecord = useCallback(async () => {
+    setRecordBusy(true);
+    try {
+      if (recordingRef.current.state === "recording") {
+        const r = await api.stopRecording();
+        setRecording({ state: "idle" });
+        setNotice(r.imported ? strings.notice.recordingSaved(formatDuration(r.duration_ms)) : strings.notice.recordingTooShort);
+        scheduleRefresh();
+      } else {
+        setRecording(await api.startRecording());
+        setView((v) => (v.kind === "settings" ? { kind: "timeline" } : v));
+      }
+    } catch (e) {
+      fail(e);
+    } finally {
+      setRecordBusy(false);
+    }
+  }, [api, scheduleRefresh, fail]);
 
   const pullModel = useCallback(
     async (id: string) => {
@@ -327,6 +355,7 @@ function Shell({ api }: { api: LakeApi }) {
     setStatus(s);
   });
   useEvent(api.onProgress, (p) => setProgress((prev) => ({ ...prev, [p.memory_id]: p })));
+  useEvent(api.onRecording, setRecording);
   useEvent(api.onMemoryUpdated, (id) => {
     scheduleRefresh();
     if (!id || id === selectedRef.current) setDetailTick((t) => t + 1);
@@ -371,7 +400,10 @@ function Shell({ api }: { api: LakeApi }) {
         const next = i < 0 ? (delta > 0 ? 0 : ids.length - 1) : Math.max(0, Math.min(ids.length - 1, i + delta));
         select(ids[next]);
       };
-      if (e.key === "j" || e.key === "ArrowDown") {
+      if (e.key === "r") {
+        e.preventDefault();
+        void toggleRecord();
+      } else if (e.key === "j" || e.key === "ArrowDown") {
         e.preventDefault();
         move(1);
       } else if (e.key === "k" || e.key === "ArrowUp") {
@@ -387,7 +419,7 @@ function Shell({ api }: { api: LakeApi }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [select]);
+  }, [select, toggleRecord]);
 
   // ---------- render ----------
 
@@ -464,6 +496,9 @@ function Shell({ api }: { api: LakeApi }) {
         status={status}
         actionBusy={actionBusy}
         onStatusAction={onStatusAction}
+        recording={recording}
+        recordBusy={recordBusy}
+        onToggleRecord={() => void toggleRecord()}
         onImport={() => void onImport()}
         query={query}
         onQueryChange={setQuery}
@@ -496,7 +531,7 @@ function Shell({ api }: { api: LakeApi }) {
         {libraryEmpty && !showSettings && !searching ? (
           <section className="empty-pane">
             {modelCard}
-            <EmptyState onImport={() => void onImport()} />
+            <EmptyState onRecord={() => void toggleRecord()} onImport={() => void onImport()} />
           </section>
         ) : (
           <>

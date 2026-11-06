@@ -1,5 +1,6 @@
 //! Audio for Lake: decode any file to PCM, resample to 16 kHz, peaks for the
 //! waveform, level normalisation for the recogniser.
+pub mod capture;
 pub mod decode;
 pub mod peaks;
 pub mod resample;

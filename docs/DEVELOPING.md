@@ -31,12 +31,48 @@ Try it:
 ```sh
 lake --library ./.lake-dev models pull silero-vad
 lake --library ./.lake-dev models pull parakeet-tdt-0.6b-v3-int8
+lake --library ./.lake-dev record --seconds 10            # from the microphone
 lake --library ./.lake-dev import some-recording.m4a
 lake --library ./.lake-dev list
 lake --library ./.lake-dev show <id>
 lake --library ./.lake-dev category <id> "Note to self"    # Lake learns from it
 lake --library ./.lake-dev export --to ~/ObsidianVault
 ```
+
+## Testing without the app
+
+Every route through the desktop UI has a CLI twin, so the backend can be exercised
+from a terminal (or by an agent) and the UI alone can be checked in a browser:
+
+| In the app | From a terminal |
+|---|---|
+| Record / Stop | `lake record [--seconds N] [--device NAME] [--list-devices] [--no-import]` |
+| Import…, drag and drop | `lake import FILE…` |
+| Timeline, categories | `lake list` |
+| Search | `lake search QUERY` |
+| Detail pane | `lake show ID`, `lake where ID` |
+| Category menu | `lake category ID NAME` |
+| Title edit | `lake title ID TEXT` |
+| Delete | `lake delete ID` |
+| Try again | `lake resume ID` |
+| Settings | `lake config`, `lake config set KEY VALUE` (e.g. `export.enabled true`) |
+| Export all now | `lake export [--to DIR]` |
+| Rebuild index | `lake reindex` |
+| Model download card | `lake models pull ID` |
+| Status pill | `lake doctor` |
+
+The UI itself runs against a browser mock with `pnpm dev`; the mock simulates imports,
+model downloads and recording, so screenshots of every state can be taken headlessly:
+
+```sh
+cd apps/desktop && pnpm dev --port 1420 &
+"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --window-size=1180,760 \
+  --screenshot=ui.png http://localhost:1420/          # add ?model=missing for the download state
+```
+
+The recorder needs a microphone: on macOS the app bundle declares
+`NSMicrophoneUsageDescription` (`apps/desktop/src-tauri/Info.plist`) and the system asks once;
+a bare dev binary inherits the permission of the terminal that launched it.
 
 ## Layout and rules
 

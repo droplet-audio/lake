@@ -290,6 +290,85 @@ p {
   gap: var(--sp-2);
 }
 
+/* ---------- record ---------- */
+
+.record {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  height: 28px;
+  padding: 0 10px 0 8px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-pill);
+  background: var(--bg-raised);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  white-space: nowrap;
+  transition: background-color var(--dur) var(--ease), border-color var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+
+.record:hover {
+  background: color-mix(in srgb, var(--bg-raised) 90%, var(--text) 10%);
+}
+
+.record .icon {
+  color: var(--danger);
+}
+
+.record--on {
+  border-color: color-mix(in srgb, var(--danger) 55%, transparent);
+  background: color-mix(in srgb, var(--danger) 10%, var(--bg-raised));
+}
+
+.record--on:hover {
+  background: color-mix(in srgb, var(--danger) 16%, var(--bg-raised));
+}
+
+.record__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--danger);
+  flex: none;
+  animation: record-blink 1.2s ease-in-out infinite;
+}
+
+.record__time {
+  min-width: 3.2em;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+
+.record__meter {
+  width: 28px;
+  height: 8px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--danger) 18%, transparent);
+  overflow: hidden;
+  flex: none;
+}
+
+.record__meter-fill {
+  height: 100%;
+  background: var(--danger);
+  transition: width 120ms linear;
+}
+
+.record__stop {
+  display: inline-flex;
+  color: var(--text);
+}
+
+@keyframes record-blink {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
 .notice {
   display: flex;
   align-items: center;
@@ -717,7 +796,9 @@ p {
   color: var(--text-2);
 }
 
-.empty .btn {
+.empty__actions {
+  display: flex;
+  gap: var(--sp-2);
   margin-top: var(--sp-3);
 }
 

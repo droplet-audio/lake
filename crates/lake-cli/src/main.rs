@@ -34,6 +34,21 @@ enum Cmd {
         #[arg(long)]
         model: Option<String>,
     },
+    /// Record from the microphone, then import it (Enter or --seconds stops)
+    Record {
+        /// Stop after this many seconds
+        #[arg(long)]
+        seconds: Option<u64>,
+        /// Input device name (see --list-devices)
+        #[arg(long)]
+        device: Option<String>,
+        /// Print the input devices and exit
+        #[arg(long)]
+        list_devices: bool,
+        /// Keep the WAV in <library>/inbox instead of importing it
+        #[arg(long)]
+        no_import: bool,
+    },
     /// Re-run the stages a memory still needs (after a crash or a failure)
     Resume { id: String },
     /// List memories, newest first
@@ -49,6 +64,13 @@ enum Cmd {
     Category { id: String, category: String },
     /// Set the title of a memory
     Title { id: String, title: String },
+    /// Delete a memory (it moves to <library>/trash)
+    Delete { id: String },
+    /// Settings: print lake.toml, or set one key (`config set export.enabled true`)
+    Config {
+        #[command(subcommand)]
+        cmd: Option<ConfigCmd>,
+    },
     /// Export every memory to the configured notes folder (or --to DIR)
     Export {
         #[arg(long)]
@@ -65,8 +87,16 @@ enum Cmd {
         #[command(subcommand)]
         cmd: ModelsCmd,
     },
-    /// Print the library folder
-    Where,
+    /// Print the library folder, or the folder of one memory
+    Where { id: Option<String> },
+}
+
+#[derive(Subcommand)]
+enum ConfigCmd {
+    /// Print lake.toml (or --json)
+    Get,
+    /// Set one key: a dotted path and a value (true, 4, 1.5, or text)
+    Set { key: String, value: String },
 }
 
 #[derive(Subcommand)]
@@ -133,6 +163,77 @@ fn load_transcriber(
     }
 }
 
+/// The folder of a memory: the index first, then a walk of the library.
+fn locate(lib: &Library, index: &Index, id: &str) -> Result<PathBuf> {
+    index
+        .dir_of(id)?
+        .map(PathBuf::from)
+        .filter(|d| d.join(lake_core::library::MEMORY_JSON).exists())
+        .or_else(|| lib.find_dir(id))
+        .ok_or_else(|| anyhow!("memory {id} not found"))
+}
+
+/// Set `a.b.c` in a TOML table, parsing the value as a bool, integer, float
+/// or string. Array elements are addressed by index (`categories.2.name`).
+fn set_toml_key(table: &mut toml::Table, key: &str, value: &str) -> Result<()> {
+    let parts: Vec<&str> = key.split('.').collect();
+    let (last, path) = parts.split_last().ok_or_else(|| anyhow!("empty key"))?;
+    let mut cur = toml::Value::Table(std::mem::take(table));
+    {
+        let mut node = &mut cur;
+        for p in path {
+            node = match node {
+                toml::Value::Table(t) => t
+                    .get_mut(*p)
+                    .ok_or_else(|| anyhow!("no such key '{p}' in '{key}'"))?,
+                toml::Value::Array(a) => {
+                    let i: usize = p
+                        .parse()
+                        .with_context(|| format!("'{p}' is not an index"))?;
+                    a.get_mut(i)
+                        .ok_or_else(|| anyhow!("index {i} is out of range in '{key}'"))?
+                }
+                _ => bail!("'{p}' in '{key}' is not a table"),
+            };
+        }
+        let parsed = if value == "true" || value == "false" {
+            toml::Value::Boolean(value == "true")
+        } else if let Ok(i) = value.parse::<i64>() {
+            toml::Value::Integer(i)
+        } else if let Ok(f) = value.parse::<f64>() {
+            toml::Value::Float(f)
+        } else {
+            toml::Value::String(value.to_string())
+        };
+        match node {
+            toml::Value::Table(t) => {
+                if let Some(existing) = t.get(*last) {
+                    if std::mem::discriminant(existing) != std::mem::discriminant(&parsed) {
+                        // keep the type the config expects (e.g. a numeric-looking name)
+                        let coerced = match existing {
+                            toml::Value::String(_) => toml::Value::String(value.to_string()),
+                            _ => bail!("'{key}' expects a {}", existing.type_str()),
+                        };
+                        t.insert(last.to_string(), coerced);
+                        *table = match cur {
+                            toml::Value::Table(t) => t,
+                            _ => unreachable!(),
+                        };
+                        return Ok(());
+                    }
+                }
+                t.insert(last.to_string(), parsed);
+            }
+            _ => bail!("'{key}' is not inside a table"),
+        }
+    }
+    *table = match cur {
+        toml::Value::Table(t) => t,
+        _ => unreachable!(),
+    };
+    Ok(())
+}
+
 fn collect_files(paths: &[PathBuf]) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for p in paths {
@@ -167,14 +268,39 @@ fn main() -> Result<()> {
         .init();
     let cli = Cli::parse();
     match &cli.cmd {
-        Cmd::Where => {
-            println!(
-                "{}",
-                cli.library
-                    .clone()
-                    .unwrap_or_else(Library::default_root)
-                    .display()
-            );
+        Cmd::Where { id: None } => {
+            let (lib, _index) = open(&cli)?;
+            println!("{}", lib.root.display());
+        }
+        Cmd::Where { id: Some(id) } => {
+            let (lib, index) = open(&cli)?;
+            println!("{}", locate(&lib, &index, id)?.display());
+        }
+        Cmd::Delete { id } => {
+            let (lib, index) = open(&cli)?;
+            lake_core::edit::delete(&lib, &index, id)?;
+            eprintln!("{id} moved to {}", lib.root.join("trash").display());
+        }
+        Cmd::Config { cmd } => {
+            let (lib, _index) = open(&cli)?;
+            match cmd {
+                None | Some(ConfigCmd::Get) => {
+                    let cfg = lib.config()?;
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&cfg)?);
+                    } else {
+                        print!("{}", toml::to_string_pretty(&cfg)?);
+                    }
+                }
+                Some(ConfigCmd::Set { key, value }) => {
+                    let cfg = lib.config()?;
+                    let mut table: toml::Table = toml::Table::try_from(&cfg)?;
+                    set_toml_key(&mut table, key, value)?;
+                    let cfg: lake_core::config::Config = table.try_into()?;
+                    cfg.save(&lib.config_path())?;
+                    println!("{key} = {value}");
+                }
+            }
         }
         Cmd::Import { paths, model } => {
             let (lib, index) = open(&cli)?;
@@ -232,14 +358,76 @@ fn main() -> Result<()> {
                 bail!("{failures} of {} imports failed", files.len());
             }
         }
+        Cmd::Record {
+            seconds,
+            device,
+            list_devices,
+            no_import,
+        } => {
+            if *list_devices {
+                for d in lake_audio::capture::input_devices() {
+                    println!("{d}");
+                }
+                return Ok(());
+            }
+            let (lib, index) = open(&cli)?;
+            let now = jiff::Zoned::now();
+            let path = lib.root.join("inbox").join(format!(
+                "Recording {}.wav",
+                now.strftime("%Y-%m-%d %H.%M.%S")
+            ));
+            let recorder = lake_audio::capture::Recorder::start(&path, device.as_deref())?;
+            match seconds {
+                Some(n) => {
+                    eprintln!("recording from {} for {n} s", recorder.device());
+                    std::thread::sleep(std::time::Duration::from_secs(*n));
+                }
+                None => {
+                    eprintln!("recording from {}; press Enter to stop", recorder.device());
+                    let mut line = String::new();
+                    let _ = std::io::stdin().read_line(&mut line);
+                }
+            }
+            let rec = recorder.stop()?;
+            eprintln!(
+                "{} · {} at {} Hz",
+                rec.path.display(),
+                duration_text(rec.duration_ms),
+                rec.sample_rate
+            );
+            if *no_import {
+                println!("{}", rec.path.display());
+                return Ok(());
+            }
+            let cfg = lib.config()?;
+            let transcriber = load_transcriber(&lib, None)?;
+            let mut classifier = BowClassifier::open(&lib.learned_dir(), &cfg.categories)?;
+            let enricher = HeuristicEnricher::new();
+            let mut engines = Engines {
+                transcriber: transcriber.as_ref(),
+                classifier: &mut classifier,
+                enricher: &enricher,
+            };
+            let mut on =
+                |p: lake_core::pipeline::Progress| eprintln!("  {} {}", p.stage, p.message);
+            let m =
+                lake_core::pipeline::import_file(&lib, &index, &mut engines, &rec.path, &mut on)?;
+            let _ = std::fs::remove_file(&rec.path);
+            if cli.json {
+                println!("{}", serde_json::to_string(&m)?);
+            } else {
+                println!(
+                    "{} · {} · {}",
+                    m.id,
+                    m.title,
+                    m.category.clone().unwrap_or_default()
+                );
+            }
+        }
         Cmd::Resume { id } => {
             let (lib, index) = open(&cli)?;
             let cfg = lib.config()?;
-            let dir = index
-                .dir_of(id)?
-                .map(PathBuf::from)
-                .or_else(|| lib.find_dir(id))
-                .ok_or_else(|| anyhow!("memory {id} not found"))?;
+            let dir = locate(&lib, &index, id)?;
             let transcriber = load_transcriber(&lib, None)?;
             let mut classifier = BowClassifier::open(&lib.learned_dir(), &cfg.categories)?;
             let enricher = HeuristicEnricher::new();
@@ -273,11 +461,7 @@ fn main() -> Result<()> {
         }
         Cmd::Show { id } => {
             let (lib, index) = open(&cli)?;
-            let dir = index
-                .dir_of(id)?
-                .map(PathBuf::from)
-                .or_else(|| lib.find_dir(id))
-                .ok_or_else(|| anyhow!("memory {id} not found"))?;
+            let dir = locate(&lib, &index, id)?;
             if cli.json {
                 let m = Library::read_memory(&dir)?;
                 println!("{}", serde_json::to_string_pretty(&m)?);

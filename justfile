@@ -29,3 +29,8 @@ bundle:
 # the CLI against a scratch library
 cli *ARGS:
     cargo run -q -p lake-cli -- --library ./.lake-dev {{ARGS}}
+
+# build a debug .app bundle and launch it against the scratch library
+app:
+    cd apps/desktop && pnpm tauri build --debug --bundles app
+    LAKE_LIBRARY="$PWD/.lake-dev" target/debug/bundle/macos/Lake.app/Contents/MacOS/lake-desktop > .lake-dev/app.log 2>&1 &

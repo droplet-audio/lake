@@ -1,5 +1,6 @@
 // Browser mock of the contract, used when the UI runs outside Tauri (`pnpm dev`).
-// Add `?model=missing` to the URL to start in the "download the speech model" state.
+// URL switches: `?model=missing` starts in the "download the speech model" state,
+// `?empty=1` with an empty library, `?recording=1` mid-recording.
 import type {
   Config,
   DragDropEvent,
@@ -13,6 +14,8 @@ import type {
   ModelStatus,
   Peaks,
   ProgressEvent,
+  RecordingResult,
+  RecordingStatus,
   SearchHit,
   Segment,
   Status,
@@ -436,7 +439,8 @@ export function createMockApi(): LakeApi {
   if (params.get("model") === "missing") installed.delete(config.models.transcriber);
 
   const store = new Map<string, Stored>();
-  for (const s of seeds) store.set(s.id, build(s, libraryPath));
+  // `?empty=1` starts with no memories; `?recording=1` starts mid-take.
+  if (params.get("empty") !== "1") for (const s of seeds) store.set(s.id, build(s, libraryPath));
   const audioUrls = new Map<string, string>();
   let nextId = 11;
   let queued = 0;
@@ -574,6 +578,49 @@ export function createMockApi(): LakeApi {
     };
   };
 
+  // A pretend microphone: a ticking clock and a wandering level meter.
+  let recording: RecordingStatus = { state: "idle" };
+  let recordTimer = 0;
+  const startRecording = (): RecordingStatus => {
+    if (recording.state === "recording") return recording;
+    const startedAt = Date.now();
+    recording = { state: "recording", started_at: new Date(startedAt).toISOString(), elapsed_ms: 0, level: 0, device: "Built-in Microphone" };
+    bus.emit("lake://recording", recording);
+    recordTimer = window.setInterval(() => {
+      if (recording.state !== "recording") return;
+      const t = (Date.now() - startedAt) / 1000;
+      const level = 0.02 + 0.12 * Math.abs(Math.sin(t * 2.1)) * (0.6 + 0.4 * Math.abs(Math.sin(t * 7.3)));
+      recording = { ...recording, elapsed_ms: Date.now() - startedAt, level };
+      bus.emit("lake://recording", recording);
+    }, 200);
+    return recording;
+  };
+  const stopRecording = (): RecordingResult => {
+    if (recording.state !== "recording") throw "Nothing is being recorded";
+    window.clearInterval(recordTimer);
+    const duration_ms = recording.elapsed_ms;
+    recording = { state: "idle" };
+    bus.emit("lake://recording", recording);
+    if (duration_ms < 500) return { duration_ms, imported: false };
+    const now = new Date();
+    const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")} ${String(now.getHours()).padStart(2, "0")}.${String(now.getMinutes()).padStart(2, "0")}.${String(now.getSeconds()).padStart(2, "0")}`;
+    const name = `Recording ${stamp}.wav`;
+    const id = `m${String(nextId++).padStart(2, "0")}`;
+    const seed: SeedMemory = {
+      id, daysAgo: 0, hour: now.getHours(), minute: now.getMinutes(), durationMs: duration_ms,
+      title: name.replace(/\.wav$/, ""), category: null, categorySource: null, confidence: null, people: [], tags: [],
+      summary: null, language: null, sourceKind: "file", sourceName: name, status: "transcribing", actions: [], lines: [],
+    };
+    const stored = build(seed, libraryPath);
+    stored.peaks = null;
+    store.set(id, stored);
+    enqueue(stored);
+    touched("");
+    return { duration_ms, imported: true };
+  };
+
+  if (params.get("recording") === "1") startRecording();
+
   const info = (): LibraryInfo => {
     const counts = new Map<string, number>();
     for (const s of store.values()) {
@@ -625,6 +672,9 @@ export function createMockApi(): LakeApi {
       touched("");
       return paths.length;
     },
+    startRecording: async () => startRecording(),
+    stopRecording: async () => stopRecording(),
+    recordingState: async () => recording,
     resumeMemory: async (id) => {
       const s = get(id);
       s.failure = undefined;
@@ -707,6 +757,7 @@ export function createMockApi(): LakeApi {
 
     onStatus: async (cb) => bus.on<Status>("lake://status", cb),
     onProgress: async (cb) => bus.on<ProgressEvent>("lake://progress", cb),
+    onRecording: async (cb) => bus.on<RecordingStatus>("lake://recording", cb),
     onMemoryUpdated: async (cb) => bus.on<string>("lake://memory-updated", cb),
     onModelProgress: async (cb) => bus.on<ModelProgressEvent>("lake://model-progress", cb),
     onModelsChanged: async (cb) => bus.on<undefined>("lake://models-changed", () => cb()),

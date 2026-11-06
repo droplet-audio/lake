@@ -12,6 +12,9 @@ without Tauri) the UI runs against a mock that implements the same contract.
 | `list_memories` | `{ limit?: number }` | `MemorySummary[]` newest first |
 | `get_memory` | `{ id }` | `{ memory: Memory, transcript: Transcript \| null, peaks: Peaks \| null, audio_path: string \| null, note: string, dir: string }` |
 | `import_paths` | `{ paths: string[] }` | number of files queued (folders are expanded) |
+| `start_recording` | – | `RecordingStatus` (recording from the default microphone into `<library>/inbox`) |
+| `stop_recording` | – | `{ duration_ms, imported }`; the take is queued like an import, or dropped when under 500 ms |
+| `recording_state` | – | `RecordingStatus` |
 | `resume_memory` | `{ id }` | – |
 | `search` | `{ query }` | `[{ id, snippet, rank }]` |
 | `set_category` | `{ id, category }` | `Memory` (Lake learns from it) |
@@ -30,6 +33,7 @@ without Tauri) the UI runs against a mock that implements the same contract.
 |---|---|
 | `lake://status` | `Status` |
 | `lake://progress` | `{ memory_id, stage, fraction, message }` |
+| `lake://recording` | `RecordingStatus`, every 200 ms while recording and once on stop |
 | `lake://memory-updated` | `id` (string; empty = refresh the list) |
 | `lake://model-progress` | `{ id, done, total, finished?, error? }` |
 | `lake://models-changed` | – |
@@ -42,6 +46,10 @@ type Status =
   | { state: "ready" }
   | { state: "working"; queued: number; memory_id: string | null; stage: string; fraction: number; message: string }
   | { state: "attention"; message: string; action: string | null };   // action: "download-model" | "retry-model" | null
+
+type RecordingStatus =
+  | { state: "idle" }
+  | { state: "recording"; started_at: string; elapsed_ms: number; level: number; device: string }; // level: RMS 0..1
 
 interface MemorySummary {
   id: string; dir: string; created_at: string; started_at: string | null; when: string; // RFC 3339 UTC

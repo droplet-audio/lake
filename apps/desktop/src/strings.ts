@@ -17,6 +17,12 @@ export const strings = {
 
   topbar: {
     importButton: "Import…",
+    record: "Record",
+    recordHint: "Record from the microphone (R)",
+    stop: "Stop",
+    stopHint: "Stop and save the recording (R)",
+    recording: "Recording",
+    recordingFrom: (device: string) => `Recording from ${device}`,
     searchPlaceholder: "Search",
     searchLabel: "Search memories",
     shortcutMac: "⌘K",
@@ -47,8 +53,9 @@ export const strings = {
   },
 
   empty: {
-    title: "Drop an audio file here, or press Import",
+    title: "Record something, or drop an audio file here",
     body: "Lake transcribes it on this computer and files it as a memory. Nothing leaves your Mac or PC.",
+    record: "Record",
     button: "Import…",
   },
 
@@ -152,6 +159,8 @@ export const strings = {
 
   notice: {
     dismiss: "Dismiss",
+    recordingTooShort: "That recording was too short to keep.",
+    recordingSaved: (duration: string) => `Recording saved (${duration}). Lake is transcribing it.`,
     imported: (n: number) => (n === 1 ? "1 file queued." : `${n} files queued.`),
     nothingImported: "No audio files were found in what you dropped.",
   },
