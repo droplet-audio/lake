@@ -47,7 +47,19 @@ pub struct AppState {
     jobs: Sender<Job>,
     queued: Arc<Mutex<usize>>,
     status: Arc<Mutex<Status>>,
-    recording: Arc<Mutex<Option<ActiveRecording>>>,
+    recording: Arc<Mutex<RecSlot>>,
+    /// The microphone looked up ahead of time, so a click only has to open it.
+    primed: Arc<Mutex<Option<lake_audio::capture::PreparedInput>>>,
+}
+
+/// Look the default input up on a thread and keep it ready. Cheap, silent
+/// (no capture, no indicator); called at start-up, on hover, after a take.
+fn prime_input(primed: &Arc<Mutex<Option<lake_audio::capture::PreparedInput>>>) {
+    let primed = primed.clone();
+    std::thread::spawn(move || {
+        let fresh = lake_audio::capture::PreparedInput::open(None).ok();
+        *primed.lock().unwrap() = fresh;
+    });
 }
 
 struct ActiveRecording {
@@ -55,18 +67,33 @@ struct ActiveRecording {
     started_at: String,
 }
 
+/// The one recording the app can hold. Opening the microphone takes a
+/// moment, so there is a `Starting` step the UI can show at once.
+enum RecSlot {
+    Idle,
+    Starting,
+    Live(ActiveRecording),
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "state", rename_all = "lowercase")]
 pub enum RecordingStatus {
     Idle,
+    Starting,
     Recording {
         started_at: String,
         elapsed_ms: u64,
-        /// RMS level of the latest audio, 0..1.
+        /// Loudest RMS level since the last status, 0..1.
         level: f32,
         device: String,
     },
+    Failed {
+        message: String,
+    },
 }
+
+/// How often the UI hears about the clock and the level while recording.
+const RECORDING_TICK: std::time::Duration = std::time::Duration::from_millis(100);
 
 #[derive(Debug, Clone, Serialize)]
 pub struct RecordingResult {
@@ -78,15 +105,16 @@ pub struct RecordingResult {
 /// Recordings shorter than this are discarded on stop (an accidental click).
 const MIN_RECORDING_MS: u64 = 500;
 
-fn recording_status(rec: &Option<ActiveRecording>) -> RecordingStatus {
+fn recording_status(rec: &RecSlot) -> RecordingStatus {
     match rec {
-        Some(r) => RecordingStatus::Recording {
+        RecSlot::Live(r) => RecordingStatus::Recording {
             started_at: r.started_at.clone(),
             elapsed_ms: r.recorder.elapsed_ms(),
-            level: r.recorder.level(),
+            level: r.recorder.take_peak(),
             device: r.recorder.device().to_string(),
         },
-        None => RecordingStatus::Idle,
+        RecSlot::Starting => RecordingStatus::Starting,
+        RecSlot::Idle => RecordingStatus::Idle,
     }
 }
 
@@ -258,40 +286,92 @@ fn import_paths(app: AppHandle, state: State<AppState>, paths: Vec<String>) -> C
     Ok(n)
 }
 
+/// Returns at once with `Starting`; the microphone opens on a thread and the
+/// `lake://recording` event says when audio is flowing (or why it is not).
 #[tauri::command]
 fn start_recording(app: AppHandle, state: State<AppState>) -> CmdResult<RecordingStatus> {
-    let mut slot = state.recording.lock().unwrap();
-    if slot.is_some() {
-        return Ok(recording_status(&slot));
+    {
+        let mut slot = state.recording.lock().unwrap();
+        if !matches!(*slot, RecSlot::Idle) {
+            return Ok(recording_status(&slot));
+        }
+        *slot = RecSlot::Starting;
     }
+    let _ = app.emit("lake://recording", &RecordingStatus::Starting);
     let path = recording_path(&state.lib);
-    let recorder = lake_audio::capture::Recorder::start(&path, None).map_err(err)?;
-    *slot = Some(ActiveRecording {
-        recorder,
-        started_at: jiff::Timestamp::now().to_string(),
-    });
-    let status = recording_status(&slot);
-    let _ = app.emit("lake://recording", &status);
-    // a ticker keeps the UI's clock and level meter moving
     let shared = state.recording.clone();
-    std::thread::spawn(move || loop {
-        std::thread::sleep(std::time::Duration::from_millis(200));
-        let st = recording_status(&shared.lock().unwrap());
-        let _ = app.emit("lake://recording", &st);
-        if matches!(st, RecordingStatus::Idle) {
-            break;
+    let primed = state.primed.clone();
+    std::thread::spawn(move || {
+        let input = match primed.lock().unwrap().take() {
+            Some(p) => Ok(p),
+            None => lake_audio::capture::PreparedInput::open(None),
+        };
+        let started = match input.and_then(|p| lake_audio::capture::Recorder::start_with(p, &path))
+        {
+            Ok(r) => r,
+            Err(e) => {
+                *shared.lock().unwrap() = RecSlot::Idle;
+                let _ = app.emit(
+                    "lake://recording",
+                    &RecordingStatus::Failed {
+                        message: format!("{e:#}"),
+                    },
+                );
+                return;
+            }
+        };
+        {
+            let mut slot = shared.lock().unwrap();
+            if !matches!(*slot, RecSlot::Starting) {
+                // stopped while the microphone was still opening
+                if let Ok(rec) = started.stop() {
+                    let _ = std::fs::remove_file(rec.path);
+                }
+                return;
+            }
+            *slot = RecSlot::Live(ActiveRecording {
+                recorder: started,
+                started_at: jiff::Timestamp::now().to_string(),
+            });
+        }
+        // the ticker keeps the UI's clock and waveform moving
+        loop {
+            let st = recording_status(&shared.lock().unwrap());
+            let _ = app.emit("lake://recording", &st);
+            if !matches!(st, RecordingStatus::Recording { .. }) {
+                break;
+            }
+            std::thread::sleep(RECORDING_TICK);
         }
     });
-    Ok(status)
+    Ok(RecordingStatus::Starting)
+}
+
+/// Hovering Record: make sure the microphone is looked up and ready.
+#[tauri::command]
+fn prime_recording(state: State<AppState>) -> CmdResult<()> {
+    if state.primed.lock().unwrap().is_none() {
+        prime_input(&state.primed);
+    }
+    Ok(())
 }
 
 #[tauri::command]
 fn stop_recording(app: AppHandle, state: State<AppState>) -> CmdResult<RecordingResult> {
-    let active = state.recording.lock().unwrap().take();
-    let Some(active) = active else {
-        return Err("Nothing is being recorded".into());
-    };
+    let active = std::mem::replace(&mut *state.recording.lock().unwrap(), RecSlot::Idle);
     let _ = app.emit("lake://recording", &RecordingStatus::Idle);
+    prime_input(&state.primed);
+    let active = match active {
+        RecSlot::Live(a) => a,
+        // still opening: the start thread sees Idle and throws the take away
+        RecSlot::Starting => {
+            return Ok(RecordingResult {
+                duration_ms: 0,
+                imported: false,
+            })
+        }
+        RecSlot::Idle => return Err("Nothing is being recorded".into()),
+    };
     let rec = active.recorder.stop().map_err(err)?;
     if rec.duration_ms < MIN_RECORDING_MS {
         let _ = std::fs::remove_file(&rec.path);
@@ -707,8 +787,10 @@ pub fn run() {
         jobs: tx,
         queued: queued.clone(),
         status: status.clone(),
-        recording: Arc::new(Mutex::new(None)),
+        recording: Arc::new(Mutex::new(RecSlot::Idle)),
+        primed: Arc::new(Mutex::new(None)),
     };
+    prime_input(&state.primed);
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -725,6 +807,7 @@ pub fn run() {
             import_paths,
             start_recording,
             stop_recording,
+            prime_recording,
             recording_state,
             resume_memory,
             search,

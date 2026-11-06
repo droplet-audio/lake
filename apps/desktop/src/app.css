@@ -379,19 +379,19 @@ p {
   font-variant-numeric: tabular-nums;
 }
 
-.record__meter {
-  width: 28px;
-  height: 8px;
-  border-radius: 2px;
-  background: color-mix(in srgb, var(--danger) 18%, transparent);
-  overflow: hidden;
+.record__wave {
+  display: block;
   flex: none;
+  fill: var(--danger);
 }
 
-.record__meter-fill {
-  height: 100%;
-  background: var(--danger);
-  transition: width 120ms linear;
+.record--starting .record__dot {
+  animation: none;
+  opacity: 0.4;
+}
+
+.record--starting .record__wave {
+  opacity: 0.35;
 }
 
 .record__stop {

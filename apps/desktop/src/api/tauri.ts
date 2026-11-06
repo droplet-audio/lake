@@ -30,6 +30,7 @@ export const tauriApi: LakeApi = {
   listMemories: (limit) => invoke<MemorySummary[]>("list_memories", { limit }),
   getMemory: (id) => invoke<MemoryDetail>("get_memory", { id }),
   importPaths: (paths) => invoke<number>("import_paths", { paths }),
+  primeRecording: () => invoke<void>("prime_recording"),
   startRecording: () => invoke<RecordingStatus>("start_recording"),
   stopRecording: () => invoke<RecordingResult>("stop_recording"),
   recordingState: () => invoke<RecordingStatus>("recording_state"),

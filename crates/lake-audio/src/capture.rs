@@ -28,8 +28,38 @@ struct Shared {
     frames: AtomicU64,
     /// RMS of the last callback buffer, as f32 bits.
     level: AtomicU32,
+    /// Highest RMS since `take_peak`, as f32 bits.
+    peak: AtomicU32,
     sample_rate: AtomicU32,
     error: Mutex<Option<String>>,
+}
+
+/// An input device looked up and its format negotiated, but not opened:
+/// nothing is captured and no microphone indicator lights. Preparing takes
+/// most of the time a recording needs to start, so do it ahead of the click.
+pub struct PreparedInput {
+    device: cpal::Device,
+    config: cpal::SupportedStreamConfig,
+    label: String,
+}
+
+impl PreparedInput {
+    /// The named input device, or the default one.
+    pub fn open(device: Option<&str>) -> Result<PreparedInput> {
+        let (device, label) = open_device(device)?;
+        let config = device
+            .default_input_config()
+            .map_err(|e| anyhow!("{label}: {e}"))?;
+        Ok(PreparedInput {
+            device,
+            config,
+            label,
+        })
+    }
+
+    pub fn label(&self) -> &str {
+        &self.label
+    }
 }
 
 /// A recording in progress. Dropping it stops the recording and closes the
@@ -67,6 +97,11 @@ impl Recorder {
     /// Start recording into `path` (created or truncated) from the named
     /// input device, or the default one. Returns once audio is flowing.
     pub fn start(path: &Path, device: Option<&str>) -> Result<Recorder> {
+        Self::start_with(PreparedInput::open(device)?, path)
+    }
+
+    /// Start recording from an input prepared earlier.
+    pub fn start_with(input: PreparedInput, path: &Path) -> Result<Recorder> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)
                 .with_context(|| format!("create {}", parent.display()))?;
@@ -74,6 +109,7 @@ impl Recorder {
         let shared = Arc::new(Shared {
             frames: AtomicU64::new(0),
             level: AtomicU32::new(0f32.to_bits()),
+            peak: AtomicU32::new(0f32.to_bits()),
             sample_rate: AtomicU32::new(0),
             error: Mutex::new(None),
         });
@@ -81,12 +117,11 @@ impl Recorder {
         let (stop_tx, stop_rx) = channel::<()>();
         let (done_tx, done_rx) = channel::<Result<Recording>>();
         let path = path.to_path_buf();
-        let device = device.map(|s| s.to_string());
         let shared2 = shared.clone();
         std::thread::Builder::new()
             .name("lake-record".into())
             .spawn(move || {
-                let r = run(&path, device.as_deref(), shared2, ready_tx, stop_rx);
+                let r = run(&path, input, shared2, ready_tx, stop_rx);
                 let _ = done_tx.send(r);
             })
             .context("start the recording thread")?;
@@ -119,6 +154,12 @@ impl Recorder {
     /// RMS level of the latest audio, 0..1.
     pub fn level(&self) -> f32 {
         f32::from_bits(self.shared.level.load(Ordering::Relaxed))
+    }
+
+    /// The loudest RMS level since the last call, 0..1; for a meter that is
+    /// read less often than the audio arrives.
+    pub fn take_peak(&self) -> f32 {
+        f32::from_bits(self.shared.peak.swap(0f32.to_bits(), Ordering::Relaxed))
     }
 
     /// Stop, close the file and return the recording.
@@ -162,25 +203,16 @@ fn open_device(name: Option<&str>) -> Result<(cpal::Device, String)> {
 
 fn run(
     path: &Path,
-    device: Option<&str>,
+    input: PreparedInput,
     shared: Arc<Shared>,
     ready: Sender<Result<String>>,
     stop: Receiver<()>,
 ) -> Result<Recording> {
-    let (device, label) = match open_device(device) {
-        Ok(x) => x,
-        Err(e) => {
-            let _ = ready.send(Err(e));
-            bail!("no device");
-        }
-    };
-    let supported = match device.default_input_config() {
-        Ok(c) => c,
-        Err(e) => {
-            let _ = ready.send(Err(anyhow!("{label}: {e}")));
-            bail!("no config");
-        }
-    };
+    let PreparedInput {
+        device,
+        config: supported,
+        label,
+    } = input;
     let rate = supported.sample_rate();
     let channels = supported.channels().max(1) as usize;
     let config: StreamConfig = supported.config();
@@ -291,9 +323,13 @@ fn push<T: Copy>(
     if out.is_empty() {
         return;
     }
-    shared
-        .level
-        .store((sq / out.len() as f32).sqrt().to_bits(), Ordering::Relaxed);
+    let rms = (sq / out.len() as f32).sqrt();
+    shared.level.store(rms.to_bits(), Ordering::Relaxed);
+    let _ = shared
+        .peak
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |old| {
+            (rms > f32::from_bits(old)).then(|| rms.to_bits())
+        });
     shared.frames.fetch_add(out.len() as u64, Ordering::Relaxed);
     let _ = tx.send(out);
 }

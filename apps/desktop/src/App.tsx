@@ -63,6 +63,7 @@ function Shell({ api }: { api: LakeApi }) {
   const [dropActive, setDropActive] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
   const [recording, setRecording] = useState<RecordingStatus>({ state: "idle" });
+  const [recordLevels, setRecordLevels] = useState<number[]>([]);
   const [recordBusy, setRecordBusy] = useState(false);
 
   const searchRef = useRef<HTMLInputElement>(null);
@@ -220,23 +221,42 @@ function Shell({ api }: { api: LakeApi }) {
   }, [recording]);
 
   const toggleRecord = useCallback(async () => {
+    if (recordBusy) return;
     setRecordBusy(true);
     try {
-      if (recordingRef.current.state === "recording") {
+      const st = recordingRef.current.state;
+      if (st === "recording" || st === "starting") {
         const r = await api.stopRecording();
         setRecording({ state: "idle" });
-        setNotice(r.imported ? strings.notice.recordingSaved(formatDuration(r.duration_ms)) : strings.notice.recordingTooShort, true);
+        setRecordLevels([]);
+        if (st === "recording") {
+          setNotice(r.imported ? strings.notice.recordingSaved(formatDuration(r.duration_ms)) : strings.notice.recordingTooShort, true);
+        }
         scheduleRefresh();
       } else {
-        setRecording(await api.startRecording());
+        // show the take at once; the host confirms when audio is flowing
+        setRecording({ state: "starting" });
+        setRecordLevels([]);
         setView((v) => (v.kind === "settings" ? { kind: "timeline" } : v));
+        const s = await api.startRecording();
+        setRecording((cur) => (cur.state === "starting" ? s : cur));
       }
     } catch (e) {
+      setRecording({ state: "idle" });
       fail(e);
     } finally {
       setRecordBusy(false);
     }
-  }, [api, scheduleRefresh, fail, setNotice]);
+  }, [api, recordBusy, scheduleRefresh, fail, setNotice]);
+
+  // Hovering Record looks the microphone up so the click only has to open it.
+  const primedAt = useRef(0);
+  const primeRecord = useCallback(() => {
+    const now = Date.now();
+    if (now - primedAt.current < 2000) return;
+    primedAt.current = now;
+    api.primeRecording().catch(() => undefined);
+  }, [api]);
 
   const pullModel = useCallback(
     async (id: string) => {
@@ -362,7 +382,17 @@ function Shell({ api }: { api: LakeApi }) {
     setStatus(s);
   });
   useEvent(api.onProgress, (p) => setProgress((prev) => ({ ...prev, [p.memory_id]: p })));
-  useEvent(api.onRecording, setRecording);
+  useEvent(api.onRecording, (s) => {
+    if (s.state === "failed") {
+      setRecording({ state: "idle" });
+      setRecordLevels([]);
+      setNotice(s.message);
+      return;
+    }
+    if (s.state === "recording") setRecordLevels((prev) => [...prev.slice(-79), s.level]);
+    else if (s.state === "idle") setRecordLevels([]);
+    setRecording(s);
+  });
   useEvent(api.onMemoryUpdated, (id) => {
     scheduleRefresh();
     if (!id || id === selectedRef.current) setDetailTick((t) => t + 1);
@@ -504,8 +534,10 @@ function Shell({ api }: { api: LakeApi }) {
         actionBusy={actionBusy}
         onStatusAction={onStatusAction}
         recording={recording}
+        recordLevels={recordLevels}
         recordBusy={recordBusy}
         onToggleRecord={() => void toggleRecord()}
+        onPrimeRecord={primeRecord}
         onImport={() => void onImport()}
         query={query}
         onQueryChange={setQuery}
@@ -536,7 +568,7 @@ function Shell({ api }: { api: LakeApi }) {
         {libraryEmpty && !showSettings && !searching ? (
           <section className="empty-pane">
             {modelCard}
-            <EmptyState onRecord={() => void toggleRecord()} onImport={() => void onImport()} />
+            <EmptyState onRecord={() => void toggleRecord()} onPrimeRecord={primeRecord} onImport={() => void onImport()} />
           </section>
         ) : (
           <>

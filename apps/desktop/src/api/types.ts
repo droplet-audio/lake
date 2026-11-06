@@ -154,7 +154,9 @@ export interface SearchHit {
 
 export type RecordingStatus =
   | { state: "idle" }
-  | { state: "recording"; started_at: string; elapsed_ms: number; level: number; device: string };
+  | { state: "starting" }
+  | { state: "recording"; started_at: string; elapsed_ms: number; level: number; device: string } // level: peak RMS 0..1 since the last event
+  | { state: "failed"; message: string };
 
 export interface RecordingResult {
   duration_ms: number;
@@ -193,6 +195,8 @@ export interface LakeApi {
   listMemories(limit?: number): Promise<MemorySummary[]>;
   getMemory(id: string): Promise<MemoryDetail>;
   importPaths(paths: string[]): Promise<number>;
+  /** Look the microphone up ahead of a click (hover); cheap and silent. */
+  primeRecording(): Promise<void>;
   startRecording(): Promise<RecordingStatus>;
   stopRecording(): Promise<RecordingResult>;
   recordingState(): Promise<RecordingStatus>;

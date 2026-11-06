@@ -24,6 +24,8 @@ export const strings = {
     stop: "Stop",
     stopHint: "Stop and save the recording (R)",
     recording: "Recording",
+    starting: "Opening the microphone…",
+    cancelHint: "Cancel",
     recordingFrom: (device: string) => `Recording from ${device}`,
     searchPlaceholder: "Search",
     searchLabel: "Search memories",

@@ -12,8 +12,9 @@ without Tauri) the UI runs against a mock that implements the same contract.
 | `list_memories` | `{ limit?: number }` | `MemorySummary[]` newest first |
 | `get_memory` | `{ id }` | `{ memory: Memory, transcript: Transcript \| null, peaks: Peaks \| null, audio_path: string \| null, note: string, dir: string }` |
 | `import_paths` | `{ paths: string[] }` | number of files queued (folders are expanded) |
-| `start_recording` | – | `RecordingStatus` (recording from the default microphone into `<library>/inbox`) |
-| `stop_recording` | – | `{ duration_ms, imported }`; the take is queued like an import, or dropped when under 500 ms |
+| `prime_recording` | – | – (looks the microphone up ahead of a click; silent, nothing opens) |
+| `start_recording` | – | `RecordingStatus` `starting` at once; `lake://recording` says when audio flows (into `<library>/inbox`) |
+| `stop_recording` | – | `{ duration_ms, imported }`; the take is queued like an import, or dropped when under 500 ms; during `starting` it cancels |
 | `recording_state` | – | `RecordingStatus` |
 | `resume_memory` | `{ id }` | – |
 | `search` | `{ query }` | `[{ id, snippet, rank }]` |
@@ -33,7 +34,7 @@ without Tauri) the UI runs against a mock that implements the same contract.
 |---|---|
 | `lake://status` | `Status` |
 | `lake://progress` | `{ memory_id, stage, fraction, message }` |
-| `lake://recording` | `RecordingStatus`, every 200 ms while recording and once on stop |
+| `lake://recording` | `RecordingStatus`: `starting` on the click, then every 100 ms while recording (`level` is the loudest RMS since the last event, for a waveform), `idle` on stop, `failed` when the microphone cannot open |
 | `lake://memory-updated` | `id` (string; empty = refresh the list) |
 | `lake://model-progress` | `{ id, done, total, finished?, error? }` |
 | `lake://models-changed` | – |
@@ -49,7 +50,9 @@ type Status =
 
 type RecordingStatus =
   | { state: "idle" }
-  | { state: "recording"; started_at: string; elapsed_ms: number; level: number; device: string }; // level: RMS 0..1
+  | { state: "starting" }
+  | { state: "recording"; started_at: string; elapsed_ms: number; level: number; device: string } // level: peak RMS 0..1
+  | { state: "failed"; message: string };
 
 interface MemorySummary {
   id: string; dir: string; created_at: string; started_at: string | null; when: string; // RFC 3339 UTC

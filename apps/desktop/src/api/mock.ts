@@ -582,23 +582,30 @@ export function createMockApi(): LakeApi {
   let recording: RecordingStatus = { state: "idle" };
   let recordTimer = 0;
   const startRecording = (): RecordingStatus => {
-    if (recording.state === "recording") return recording;
-    const startedAt = Date.now();
-    recording = { state: "recording", started_at: new Date(startedAt).toISOString(), elapsed_ms: 0, level: 0, device: "Built-in Microphone" };
+    if (recording.state !== "idle") return recording;
+    recording = { state: "starting" };
     bus.emit("lake://recording", recording);
-    recordTimer = window.setInterval(() => {
-      if (recording.state !== "recording") return;
-      const t = (Date.now() - startedAt) / 1000;
-      const level = 0.02 + 0.12 * Math.abs(Math.sin(t * 2.1)) * (0.6 + 0.4 * Math.abs(Math.sin(t * 7.3)));
-      recording = { ...recording, elapsed_ms: Date.now() - startedAt, level };
+    // the microphone takes a moment to open
+    window.setTimeout(() => {
+      if (recording.state !== "starting") return;
+      const startedAt = Date.now();
+      recording = { state: "recording", started_at: new Date(startedAt).toISOString(), elapsed_ms: 0, level: 0, device: "Built-in Microphone" };
       bus.emit("lake://recording", recording);
-    }, 200);
+      recordTimer = window.setInterval(() => {
+        if (recording.state !== "recording") return;
+        const t = (Date.now() - startedAt) / 1000;
+        const talking = Math.sin(t * 0.9) > -0.3;
+        const level = talking ? 0.03 + 0.15 * Math.abs(Math.sin(t * 9.1)) * (0.5 + 0.5 * Math.abs(Math.sin(t * 2.3))) : 0.004;
+        recording = { ...recording, elapsed_ms: Date.now() - startedAt, level };
+        bus.emit("lake://recording", recording);
+      }, 100);
+    }, 350);
     return recording;
   };
   const stopRecording = (): RecordingResult => {
-    if (recording.state !== "recording") throw "Nothing is being recorded";
+    if (recording.state === "idle") throw "Nothing is being recorded";
     window.clearInterval(recordTimer);
-    const duration_ms = recording.elapsed_ms;
+    const duration_ms = recording.state === "recording" ? recording.elapsed_ms : 0;
     recording = { state: "idle" };
     bus.emit("lake://recording", recording);
     if (duration_ms < 500) return { duration_ms, imported: false };
@@ -619,7 +626,13 @@ export function createMockApi(): LakeApi {
     return { duration_ms, imported: true };
   };
 
-  if (params.get("recording") === "1") startRecording();
+  if (params.get("recording") === "1") {
+    startRecording();
+    // pre-fill a second of levels so a screenshot shows the waveform
+    window.setTimeout(() => {
+      for (let i = 0; i < 30; i++) bus.emit("lake://recording", { ...recording, level: 0.02 + 0.1 * Math.abs(Math.sin(i * 0.7)) });
+    }, 400);
+  }
 
   const info = (): LibraryInfo => {
     const counts = new Map<string, number>();
@@ -672,6 +685,7 @@ export function createMockApi(): LakeApi {
       touched("");
       return paths.length;
     },
+    primeRecording: async () => {},
     startRecording: async () => startRecording(),
     stopRecording: async () => stopRecording(),
     recordingState: async () => recording,

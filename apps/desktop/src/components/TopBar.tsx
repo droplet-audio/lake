@@ -11,8 +11,10 @@ interface Props {
   actionBusy: boolean;
   onStatusAction: (action: string) => void;
   recording: RecordingStatus;
+  recordLevels: number[];
   recordBusy: boolean;
   onToggleRecord: () => void;
+  onPrimeRecord: () => void;
   onImport: () => void;
   query: string;
   onQueryChange: (q: string) => void;
@@ -20,35 +22,58 @@ interface Props {
   platform: Platform;
 }
 
-/** One control that is a Record button when idle and a live take (clock, level, Stop) while recording. */
+/** Bars for the last few seconds of microphone level, newest at the right. */
+export const WAVE_BARS = 40;
+
+function LiveWave({ levels }: { levels: number[] }) {
+  const w = 3;
+  const gap = 1;
+  const h = 18;
+  const bars = levels.slice(-WAVE_BARS);
+  const pad = WAVE_BARS - bars.length;
+  return (
+    <svg className="record__wave" width={WAVE_BARS * (w + gap)} height={h} aria-hidden="true">
+      {bars.map((lv, i) => {
+        // speech RMS sits around 0.02-0.2; a square root spreads it out
+        const amp = Math.max(0.12, Math.min(1, Math.sqrt(lv) * 2.2));
+        const bh = Math.max(2, Math.round(amp * h));
+        return <rect key={i} x={(pad + i) * (w + gap)} y={(h - bh) / 2} width={w} height={bh} rx={1} />;
+      })}
+    </svg>
+  );
+}
+
+/** One control: Record when idle, then a live take (clock, waveform, Stop) while recording. */
 export function RecordButton({
   recording,
+  levels,
   busy,
   onToggle,
+  onPrime,
 }: {
   recording: RecordingStatus;
+  levels: number[];
   busy: boolean;
   onToggle: () => void;
+  onPrime?: () => void;
 }) {
-  if (recording.state === "recording") {
-    const level = Math.min(1, Math.sqrt(recording.level) * 1.6);
+  if (recording.state === "recording" || recording.state === "starting") {
+    const starting = recording.state === "starting";
     return (
       <button
         type="button"
-        className="record record--on"
-        title={strings.topbar.stopHint}
-        aria-label={strings.topbar.stop}
+        className={`record record--on${starting ? " record--starting" : ""}`}
+        title={starting ? strings.topbar.cancelHint : strings.topbar.stopHint}
+        aria-label={starting ? strings.topbar.starting : strings.topbar.stop}
         aria-pressed="true"
         disabled={busy}
         onClick={onToggle}
       >
         <span className="record__dot" aria-hidden="true" />
         <span className="record__time mono" aria-live="off">
-          {formatDuration(recording.elapsed_ms)}
+          {formatDuration(starting ? 0 : recording.elapsed_ms)}
         </span>
-        <span className="record__meter" aria-hidden="true">
-          <span className="record__meter-fill" style={{ width: `${Math.round(level * 100)}%` }} />
-        </span>
+        <LiveWave levels={starting ? [] : levels} />
         <span className="record__stop">
           <StopIcon />
         </span>
@@ -64,6 +89,8 @@ export function RecordButton({
       aria-pressed="false"
       disabled={busy}
       onClick={onToggle}
+      onMouseEnter={onPrime}
+      onFocus={onPrime}
     >
       <MicIcon />
     </button>
@@ -75,8 +102,10 @@ export function TopBar({
   actionBusy,
   onStatusAction,
   recording,
+  recordLevels,
   recordBusy,
   onToggleRecord,
+  onPrimeRecord,
   onImport,
   query,
   onQueryChange,
@@ -127,7 +156,13 @@ export function TopBar({
             </span>
           )}
         </div>
-        <RecordButton recording={recording} busy={recordBusy} onToggle={onToggleRecord} />
+        <RecordButton
+          recording={recording}
+          levels={recordLevels}
+          busy={recordBusy}
+          onToggle={onToggleRecord}
+          onPrime={onPrimeRecord}
+        />
         <button
           type="button"
           className="iconbtn"
