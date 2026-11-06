@@ -78,7 +78,8 @@ impl Index {
     pub fn open_path(path: &Path) -> Result<Index> {
         let conn = Connection::open(path).with_context(|| format!("open {}", path.display()))?;
         conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;")?;
-        conn.execute_batch(SCHEMA_SQL).context("create index schema")?;
+        conn.execute_batch(SCHEMA_SQL)
+            .context("create index schema")?;
         Ok(Index { conn })
     }
 
@@ -110,14 +111,20 @@ impl Index {
             ],
         )?;
         let body = t.map(|t| t.text()).unwrap_or_default();
-        self.conn.execute("DELETE FROM memory_fts WHERE id = ?1", params![m.id])?;
-        self.conn.execute("INSERT INTO memory_fts (id, title, body) VALUES (?1, ?2, ?3)", params![m.id, m.title, body])?;
+        self.conn
+            .execute("DELETE FROM memory_fts WHERE id = ?1", params![m.id])?;
+        self.conn.execute(
+            "INSERT INTO memory_fts (id, title, body) VALUES (?1, ?2, ?3)",
+            params![m.id, m.title, body],
+        )?;
         Ok(())
     }
 
     pub fn remove(&self, id: &str) -> Result<()> {
-        self.conn.execute("DELETE FROM memories WHERE id = ?1", params![id])?;
-        self.conn.execute("DELETE FROM memory_fts WHERE id = ?1", params![id])?;
+        self.conn
+            .execute("DELETE FROM memories WHERE id = ?1", params![id])?;
+        self.conn
+            .execute("DELETE FROM memory_fts WHERE id = ?1", params![id])?;
         Ok(())
     }
 
@@ -147,7 +154,10 @@ impl Index {
 
     /// Newest first.
     pub fn list(&self, limit: usize) -> Result<Vec<MemorySummary>> {
-        let sql = format!("SELECT {} FROM memories ORDER BY whenat DESC LIMIT ?1", Self::COLS);
+        let sql = format!(
+            "SELECT {} FROM memories ORDER BY whenat DESC LIMIT ?1",
+            Self::COLS
+        );
         let mut st = self.conn.prepare(&sql)?;
         let rows = st.query_map(params![limit as i64], Self::row_to_summary)?;
         Ok(rows.filter_map(|r| r.ok()).collect())
@@ -155,11 +165,19 @@ impl Index {
 
     pub fn get(&self, id: &str) -> Result<Option<MemorySummary>> {
         let sql = format!("SELECT {} FROM memories WHERE id = ?1", Self::COLS);
-        Ok(self.conn.query_row(&sql, params![id], Self::row_to_summary).optional()?)
+        Ok(self
+            .conn
+            .query_row(&sql, params![id], Self::row_to_summary)
+            .optional()?)
     }
 
     pub fn dir_of(&self, id: &str) -> Result<Option<String>> {
-        Ok(self.conn.query_row("SELECT dir FROM memories WHERE id = ?1", params![id], |r| r.get(0)).optional()?)
+        Ok(self
+            .conn
+            .query_row("SELECT dir FROM memories WHERE id = ?1", params![id], |r| {
+                r.get(0)
+            })
+            .optional()?)
     }
 
     /// Full-text search; every term is a prefix match.
@@ -178,12 +196,22 @@ impl Index {
             "SELECT id, snippet(memory_fts, 2, '[', ']', '…', 14), rank FROM memory_fts WHERE memory_fts MATCH ?1 ORDER BY rank LIMIT ?2",
         )?;
         let rows = st.query_map(params![q, limit as i64], |r| {
-            Ok(SearchHit { id: r.get(0)?, snippet: r.get(1)?, rank: r.get(2)? })
+            Ok(SearchHit {
+                id: r.get(0)?,
+                snippet: r.get(1)?,
+                rank: r.get(2)?,
+            })
         })?;
         Ok(rows.filter_map(|r| r.ok()).collect())
     }
 
-    pub fn record_correction(&self, memory_id: &str, field: &str, old: Option<&str>, new: Option<&str>) -> Result<()> {
+    pub fn record_correction(
+        &self,
+        memory_id: &str,
+        field: &str,
+        old: Option<&str>,
+        new: Option<&str>,
+    ) -> Result<()> {
         self.conn.execute(
             "INSERT INTO corrections (memory_id, field, old, new, at) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![memory_id, field, old, new, crate::now_rfc3339()],
@@ -192,19 +220,25 @@ impl Index {
     }
 
     pub fn count(&self) -> Result<usize> {
-        Ok(self.conn.query_row("SELECT COUNT(*) FROM memories", [], |r| r.get::<_, i64>(0))? as usize)
+        Ok(self
+            .conn
+            .query_row("SELECT COUNT(*) FROM memories", [], |r| r.get::<_, i64>(0))?
+            as usize)
     }
 
     /// Category counts for the sidebar.
     pub fn category_counts(&self) -> Result<Vec<(String, usize)>> {
         let mut st = self.conn.prepare("SELECT COALESCE(category, ''), COUNT(*) FROM memories GROUP BY category ORDER BY 2 DESC")?;
-        let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as usize)))?;
+        let rows = st.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as usize))
+        })?;
         Ok(rows.filter_map(|r| r.ok()).collect())
     }
 
     /// Drop everything and rebuild from the files in the library.
     pub fn rebuild(&self, lib: &Library) -> Result<usize> {
-        self.conn.execute_batch("DELETE FROM memories; DELETE FROM memory_fts;")?;
+        self.conn
+            .execute_batch("DELETE FROM memories; DELETE FROM memory_fts;")?;
         let mut n = 0;
         for dir in lib.memory_dirs() {
             match Library::read_memory(&dir) {

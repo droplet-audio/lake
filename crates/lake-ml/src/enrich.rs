@@ -70,8 +70,20 @@ impl Enricher for HeuristicEnricher {
             .find(|s| s.split_whitespace().count() >= 3)
             .map(|s| clip(s.trim_end_matches(['.', '!', '?']), 60))
             .unwrap_or_default();
-        let summary = if sents.is_empty() { None } else { Some(clip(&sents.iter().take(3).cloned().collect::<Vec<_>>().join(" "), 320)) };
-        let mut actions: Vec<String> = sents.iter().filter(|s| self.action.is_match(s)).map(|s| clip(s, 140)).take(8).collect();
+        let summary = if sents.is_empty() {
+            None
+        } else {
+            Some(clip(
+                &sents.iter().take(3).cloned().collect::<Vec<_>>().join(" "),
+                320,
+            ))
+        };
+        let mut actions: Vec<String> = sents
+            .iter()
+            .filter(|s| self.action.is_match(s))
+            .map(|s| clip(s, 140))
+            .take(8)
+            .collect();
         actions.dedup();
         // capitalised words that are not sentence starts and recur: people or places
         let mut counts: std::collections::BTreeMap<String, usize> = Default::default();
@@ -85,7 +97,18 @@ impl Enricher for HeuristicEnricher {
                 }
             }
         }
-        let people: Vec<String> = counts.into_iter().filter(|(_, n)| *n >= 2).map(|(w, _)| w).take(6).collect();
-        Ok(Enrichment { title, summary, actions, tags: Vec::new(), people })
+        let people: Vec<String> = counts
+            .into_iter()
+            .filter(|(_, n)| *n >= 2)
+            .map(|(w, _)| w)
+            .take(6)
+            .collect();
+        Ok(Enrichment {
+            title,
+            summary,
+            actions,
+            tags: Vec::new(),
+            people,
+        })
     }
 }

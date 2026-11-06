@@ -3,7 +3,7 @@ use std::path::Path;
 
 use anyhow::{anyhow, Result};
 
-use crate::engines::{ClassifyInput, Classifier};
+use crate::engines::{Classifier, ClassifyInput};
 use crate::export::export_memory;
 use crate::index::Index;
 use crate::library::Library;
@@ -17,7 +17,8 @@ fn locate(lib: &Library, index: &Index, id: &str) -> Result<std::path::PathBuf> 
             return Ok(p);
         }
     }
-    lib.find_dir(id).ok_or_else(|| anyhow!("memory {id} not found"))
+    lib.find_dir(id)
+        .ok_or_else(|| anyhow!("memory {id} not found"))
 }
 
 fn after_edit(lib: &Library, index: &Index, dir: &Path, m: &mut Memory) -> Result<()> {
@@ -36,7 +37,13 @@ fn after_edit(lib: &Library, index: &Index, dir: &Path, m: &mut Memory) -> Resul
 }
 
 /// Set the category by hand; the classifier learns the example.
-pub fn set_category(lib: &Library, index: &Index, classifier: &mut dyn Classifier, id: &str, category: &str) -> Result<Memory> {
+pub fn set_category(
+    lib: &Library,
+    index: &Index,
+    classifier: &mut dyn Classifier,
+    id: &str,
+    category: &str,
+) -> Result<Memory> {
     let dir = locate(lib, index, id)?;
     let mut m = Library::read_memory(&dir)?;
     let old = m.category.clone();
@@ -46,7 +53,12 @@ pub fn set_category(lib: &Library, index: &Index, classifier: &mut dyn Classifie
     index.record_correction(id, "category", old.as_deref(), Some(category))?;
     if let Some(t) = Library::read_transcript(&dir)? {
         let text = t.text();
-        let input = ClassifyInput { text: &text, duration_ms: m.duration_ms, word_count: t.word_count(), speakers: t.speakers().len() };
+        let input = ClassifyInput {
+            text: &text,
+            duration_ms: m.duration_ms,
+            word_count: t.word_count(),
+            speakers: t.speakers().len(),
+        };
         classifier.learn(&input, category)?;
         classifier.save()?;
     }
@@ -77,7 +89,10 @@ pub fn delete(lib: &Library, index: &Index, id: &str) -> Result<()> {
     let dir = locate(lib, index, id)?;
     let trash = lib.root.join("trash");
     std::fs::create_dir_all(&trash)?;
-    let name = dir.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+    let name = dir
+        .file_name()
+        .map(|n| n.to_os_string())
+        .unwrap_or_default();
     std::fs::rename(&dir, trash.join(name))?;
     index.remove(id)?;
     Ok(())

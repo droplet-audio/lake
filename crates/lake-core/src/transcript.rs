@@ -34,7 +34,12 @@ pub struct Word {
 
 impl Transcript {
     pub fn new(engine: &str, model: &str) -> Self {
-        Transcript { schema: crate::SCHEMA, engine: engine.into(), model: model.into(), ..Default::default() }
+        Transcript {
+            schema: crate::SCHEMA,
+            engine: engine.into(),
+            model: model.into(),
+            ..Default::default()
+        }
     }
 
     /// All text, segments joined by a space.
@@ -54,7 +59,16 @@ impl Transcript {
     }
 
     pub fn word_count(&self) -> usize {
-        self.segments.iter().map(|s| if s.words.is_empty() { s.text.split_whitespace().count() } else { s.words.len() }).sum()
+        self.segments
+            .iter()
+            .map(|s| {
+                if s.words.is_empty() {
+                    s.text.split_whitespace().count()
+                } else {
+                    s.words.len()
+                }
+            })
+            .sum()
     }
 
     pub fn speakers(&self) -> Vec<String> {
@@ -71,7 +85,10 @@ impl Transcript {
 
     /// Total speech time covered by segments, ms.
     pub fn speech_ms(&self) -> u64 {
-        self.segments.iter().map(|s| s.end_ms.saturating_sub(s.start_ms) as u64).sum()
+        self.segments
+            .iter()
+            .map(|s| s.end_ms.saturating_sub(s.start_ms) as u64)
+            .sum()
     }
 }
 
@@ -84,5 +101,9 @@ pub fn hms(ms: u64) -> String {
 /// `MM:SS` or `H:MM:SS` for durations.
 pub fn duration_text(ms: u64) -> String {
     let s = ms / 1000;
-    if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, (s / 60) % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
+    if s >= 3600 {
+        format!("{}:{:02}:{:02}", s / 3600, (s / 60) % 60, s % 60)
+    } else {
+        format!("{}:{:02}", s / 60, s % 60)
+    }
 }

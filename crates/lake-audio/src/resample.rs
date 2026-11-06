@@ -4,11 +4,19 @@
 //! the lower of the two rates, enough for speech recognition.
 
 fn gcd(a: u32, b: u32) -> u32 {
-    if b == 0 { a } else { gcd(b, a % b) }
+    if b == 0 {
+        a
+    } else {
+        gcd(b, a % b)
+    }
 }
 
 fn sinc(x: f64) -> f64 {
-    if x.abs() < 1e-9 { 1.0 } else { (std::f64::consts::PI * x).sin() / (std::f64::consts::PI * x) }
+    if x.abs() < 1e-9 {
+        1.0
+    } else {
+        (std::f64::consts::PI * x).sin() / (std::f64::consts::PI * x)
+    }
 }
 
 /// Resample `input` from `from` Hz to `to` Hz.
@@ -39,7 +47,8 @@ pub fn resample(input: &[f32], from: u32, to: u32) -> Vec<f32> {
                 0.0
             } else {
                 let t = x / half as f64;
-                0.42 + 0.5 * (std::f64::consts::PI * t).cos() + 0.08 * (2.0 * std::f64::consts::PI * t).cos()
+                0.42 + 0.5 * (std::f64::consts::PI * t).cos()
+                    + 0.08 * (2.0 * std::f64::consts::PI * t).cos()
             };
             let v = 2.0 * cutoff * sinc(2.0 * cutoff * x) * w;
             sum += v;
@@ -97,7 +106,10 @@ mod tests {
         let peak = out[2000..14_000].iter().fold(0f32, |m, v| m.max(v.abs()));
         assert!((peak - 1.0).abs() < 0.05, "peak {peak}");
         // zero crossings of a 440 Hz tone over 0.75 s: about 660
-        let zc = out[2000..14_000].windows(2).filter(|w| (w[0] >= 0.0) != (w[1] >= 0.0)).count();
+        let zc = out[2000..14_000]
+            .windows(2)
+            .filter(|w| (w[0] >= 0.0) != (w[1] >= 0.0))
+            .count();
         assert!((zc as i64 - 660).abs() < 6, "zero crossings {zc}");
     }
 

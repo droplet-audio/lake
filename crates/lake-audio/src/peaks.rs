@@ -13,7 +13,11 @@ pub fn peaks(mono: &[f32], sample_rate: u32, buckets: usize) -> Peaks {
     let buckets = buckets.max(1);
     let mut values = Vec::with_capacity(buckets);
     if mono.is_empty() {
-        return Peaks { buckets, duration_ms: 0, values };
+        return Peaks {
+            buckets,
+            duration_ms: 0,
+            values,
+        };
     }
     let per = (mono.len() as f64 / buckets as f64).max(1.0);
     for b in 0..buckets {
@@ -28,8 +32,19 @@ pub fn peaks(mono: &[f32], sample_rate: u32, buckets: usize) -> Peaks {
             lo = lo.min(v);
             hi = hi.max(v);
         }
-        values.push([(lo * 1000.0).round() / 1000.0, (hi * 1000.0).round() / 1000.0]);
+        values.push([
+            (lo * 1000.0).round() / 1000.0,
+            (hi * 1000.0).round() / 1000.0,
+        ]);
     }
-    let duration_ms = if sample_rate > 0 { mono.len() as u64 * 1000 / sample_rate as u64 } else { 0 };
-    Peaks { buckets, duration_ms, values }
+    let duration_ms = if sample_rate > 0 {
+        mono.len() as u64 * 1000 / sample_rate as u64
+    } else {
+        0
+    };
+    Peaks {
+        buckets,
+        duration_ms,
+        values,
+    }
 }

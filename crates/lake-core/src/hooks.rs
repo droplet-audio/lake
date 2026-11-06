@@ -57,7 +57,9 @@ fn is_executable(p: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::metadata(p).map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0).unwrap_or(false)
+        std::fs::metadata(p)
+            .map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+            .unwrap_or(false)
     }
     #[cfg(not(unix))]
     {
@@ -69,14 +71,25 @@ fn is_executable(p: &Path) -> bool {
 pub fn scripts(lib: &Library, event: &str) -> Vec<std::path::PathBuf> {
     let dir = lib.hooks_dir().join(event);
     let mut v: Vec<_> = std::fs::read_dir(&dir)
-        .map(|rd| rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| is_executable(p)).collect())
+        .map(|rd| {
+            rd.filter_map(|e| e.ok())
+                .map(|e| e.path())
+                .filter(|p| is_executable(p))
+                .collect()
+        })
         .unwrap_or_default();
     v.sort();
     v
 }
 
 /// Run every script for `event`. Never fails the pipeline.
-pub fn run(lib: &Library, event: &str, dir: &Path, m: &Memory, timeout: Duration) -> Vec<HookResult> {
+pub fn run(
+    lib: &Library,
+    event: &str,
+    dir: &Path,
+    m: &Memory,
+    timeout: Duration,
+) -> Vec<HookResult> {
     let ev = HookEvent {
         event,
         lake_version: crate::LAKE_VERSION,
@@ -85,9 +98,18 @@ pub fn run(lib: &Library, event: &str, dir: &Path, m: &Memory, timeout: Duration
         memory_dir: dir.to_string_lossy().into_owned(),
         memory: m,
         files: HookFiles {
-            memory_json: dir.join(crate::library::MEMORY_JSON).to_string_lossy().into_owned(),
-            transcript_json: dir.join(crate::library::TRANSCRIPT_JSON).to_string_lossy().into_owned(),
-            memory_md: dir.join(crate::library::MEMORY_MD).to_string_lossy().into_owned(),
+            memory_json: dir
+                .join(crate::library::MEMORY_JSON)
+                .to_string_lossy()
+                .into_owned(),
+            transcript_json: dir
+                .join(crate::library::TRANSCRIPT_JSON)
+                .to_string_lossy()
+                .into_owned(),
+            memory_md: dir
+                .join(crate::library::MEMORY_MD)
+                .to_string_lossy()
+                .into_owned(),
             source: Library::source_file(dir, m).map(|p| p.to_string_lossy().into_owned()),
         },
     };
@@ -99,10 +121,28 @@ pub fn run(lib: &Library, event: &str, dir: &Path, m: &Memory, timeout: Duration
     results
 }
 
-fn run_one(script: &Path, payload: &[u8], dir: &Path, m: &Memory, event: &str, timeout: Duration) -> HookResult {
-    let name = script.file_name().and_then(|n| n.to_str()).unwrap_or("?").to_string();
+fn run_one(
+    script: &Path,
+    payload: &[u8],
+    dir: &Path,
+    m: &Memory,
+    event: &str,
+    timeout: Duration,
+) -> HookResult {
+    let name = script
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("?")
+        .to_string();
     let started = Instant::now();
-    let fail = |msg: String| HookResult { script: name.clone(), exit: -1, seconds: 0.0, stderr: msg, vetoed: false, output: None };
+    let fail = |msg: String| HookResult {
+        script: name.clone(),
+        exit: -1,
+        seconds: 0.0,
+        stderr: msg,
+        vetoed: false,
+        output: None,
+    };
     let mut child = match Command::new(script)
         .current_dir(dir)
         .env("LAKE_EVENT", event)
@@ -123,8 +163,24 @@ fn run_one(script: &Path, payload: &[u8], dir: &Path, m: &Memory, event: &str, t
     // wait with a timeout, reading pipes on threads so a chatty script cannot block
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
-    let out_h = std::thread::spawn(move || stdout.map(|mut s| { let mut v = Vec::new(); let _ = std::io::Read::read_to_end(&mut s, &mut v); v }).unwrap_or_default());
-    let err_h = std::thread::spawn(move || stderr.map(|mut s| { let mut v = Vec::new(); let _ = std::io::Read::read_to_end(&mut s, &mut v); v }).unwrap_or_default());
+    let out_h = std::thread::spawn(move || {
+        stdout
+            .map(|mut s| {
+                let mut v = Vec::new();
+                let _ = std::io::Read::read_to_end(&mut s, &mut v);
+                v
+            })
+            .unwrap_or_default()
+    });
+    let err_h = std::thread::spawn(move || {
+        stderr
+            .map(|mut s| {
+                let mut v = Vec::new();
+                let _ = std::io::Read::read_to_end(&mut s, &mut v);
+                v
+            })
+            .unwrap_or_default()
+    });
     let status = loop {
         match child.try_wait() {
             Ok(Some(s)) => break Some(s),
@@ -140,14 +196,34 @@ fn run_one(script: &Path, payload: &[u8], dir: &Path, m: &Memory, event: &str, t
         }
     };
     let out = out_h.join().unwrap_or_default();
-    let err = String::from_utf8_lossy(&err_h.join().unwrap_or_default()).trim().to_string();
+    let err = String::from_utf8_lossy(&err_h.join().unwrap_or_default())
+        .trim()
+        .to_string();
     let seconds = started.elapsed().as_secs_f32();
     match status {
-        None => HookResult { script: name, exit: -1, seconds, stderr: format!("timed out after {} s; {err}", timeout.as_secs()), vetoed: false, output: None },
+        None => HookResult {
+            script: name,
+            exit: -1,
+            seconds,
+            stderr: format!("timed out after {} s; {err}", timeout.as_secs()),
+            vetoed: false,
+            output: None,
+        },
         Some(s) => {
             let code = s.code().unwrap_or(-1);
-            let output = if code == 0 && !out.is_empty() { serde_json::from_slice::<HookOutput>(&out).ok() } else { None };
-            HookResult { script: name, exit: code, seconds, stderr: err, vetoed: code == 2, output }
+            let output = if code == 0 && !out.is_empty() {
+                serde_json::from_slice::<HookOutput>(&out).ok()
+            } else {
+                None
+            };
+            HookResult {
+                script: name,
+                exit: code,
+                seconds,
+                stderr: err,
+                vetoed: code == 2,
+                output,
+            }
         }
     }
 }
@@ -184,5 +260,9 @@ pub fn vetoed(results: &[HookResult]) -> bool {
 }
 
 pub fn result_ok(r: &HookResult) -> Result<()> {
-    if r.exit == 0 || r.exit == 2 { Ok(()) } else { anyhow::bail!("{} exited {}: {}", r.script, r.exit, r.stderr) }
+    if r.exit == 0 || r.exit == 2 {
+        Ok(())
+    } else {
+        anyhow::bail!("{} exited {}: {}", r.script, r.exit, r.stderr)
+    }
 }

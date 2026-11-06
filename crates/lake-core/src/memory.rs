@@ -136,18 +136,31 @@ impl Memory {
             language: None,
             consent: Consent::Unknown,
             stages: BTreeMap::new(),
-            provenance: Provenance { lake_version: crate::LAKE_VERSION.into(), ..Default::default() },
+            provenance: Provenance {
+                lake_version: crate::LAKE_VERSION.into(),
+                ..Default::default()
+            },
             exports: Vec::new(),
             extra: BTreeMap::new(),
         }
     }
 
     pub fn stage_done(&self, stage: &str) -> bool {
-        self.stages.get(stage).map(|s| s.state == "done").unwrap_or(false)
+        self.stages
+            .get(stage)
+            .map(|s| s.state == "done")
+            .unwrap_or(false)
     }
 
     pub fn mark(&mut self, stage: &str, state: &str, error: Option<String>) {
-        self.stages.insert(stage.to_string(), StageState { state: state.into(), at: crate::now_rfc3339(), error });
+        self.stages.insert(
+            stage.to_string(),
+            StageState {
+                state: state.into(),
+                at: crate::now_rfc3339(),
+                error,
+            },
+        );
     }
 
     /// The best time to show for the memory: the recording start if known,

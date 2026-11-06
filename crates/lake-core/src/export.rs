@@ -36,8 +36,18 @@ fn slug(s: &str, max: usize) -> String {
 pub fn note_name(m: &Memory) -> String {
     let when = m.when();
     let date = when.get(..10).unwrap_or("undated");
-    let time = when.get(11..16).map(|t| t.replace(':', "")).unwrap_or_default();
-    let title = slug(if m.title.is_empty() { "Memory" } else { &m.title }, 60);
+    let time = when
+        .get(11..16)
+        .map(|t| t.replace(':', ""))
+        .unwrap_or_default();
+    let title = slug(
+        if m.title.is_empty() {
+            "Memory"
+        } else {
+            &m.title
+        },
+        60,
+    );
     format!("{date} {time} {title}.md")
 }
 
@@ -51,12 +61,21 @@ pub fn plan(cfg: &ExportConfig, m: &Memory) -> (PathBuf, PathBuf) {
 }
 
 /// Write the note (and the audio copy). Returns the record to store.
-pub fn export_memory(lib_dir: &Path, cfg: &ExportConfig, m: &Memory, t: Option<&Transcript>) -> Result<ExportRecord> {
+pub fn export_memory(
+    lib_dir: &Path,
+    cfg: &ExportConfig,
+    m: &Memory,
+    t: Option<&Transcript>,
+) -> Result<ExportRecord> {
     if cfg.path.trim().is_empty() {
         anyhow::bail!("export path is not set");
     }
     let (note_path, attachments) = plan(cfg, m);
-    let flavor = if cfg.template == "markdown" { Flavor::Markdown } else { Flavor::Obsidian };
+    let flavor = if cfg.template == "markdown" {
+        Flavor::Markdown
+    } else {
+        Flavor::Obsidian
+    };
     let mut audio_ref: Option<String> = None;
     if cfg.attach_audio {
         if let Some(src) = Library::source_file(lib_dir, m) {
@@ -65,7 +84,8 @@ pub fn export_memory(lib_dir: &Path, cfg: &ExportConfig, m: &Memory, t: Option<&
             let name = format!("{} {}.{ext}", m.when().get(..10).unwrap_or("undated"), m.id);
             let dst = attachments.join(&name);
             if !dst.exists() {
-                std::fs::copy(&src, &dst).with_context(|| format!("copy audio to {}", dst.display()))?;
+                std::fs::copy(&src, &dst)
+                    .with_context(|| format!("copy audio to {}", dst.display()))?;
             }
             audio_ref = Some(match flavor {
                 Flavor::Obsidian => name,
@@ -76,18 +96,47 @@ pub fn export_memory(lib_dir: &Path, cfg: &ExportConfig, m: &Memory, t: Option<&
     let text = render(m, t, audio_ref.as_deref(), flavor);
     let sha = sha256_bytes(text.as_bytes());
     std::fs::create_dir_all(note_path.parent().unwrap())?;
-    // never overwrite a note the user edited: compare with what we wrote last time
-    let target = if note_path.exists() {
-        let existing = std::fs::read(&note_path).unwrap_or_default();
-        let ours = m.exports.iter().any(|r| Path::new(&r.path) == note_path && r.sha256 == sha256_bytes(&existing));
-        if ours || existing == text.as_bytes() {
-            note_path.clone()
-        } else {
-            note_path.with_file_name(format!("{} (lake update).md", note_path.file_stem().and_then(|s| s.to_str()).unwrap_or("note")))
+    // a different memory with the same name gets " (2)", " (3)", ...; a note of
+    // this memory that the user edited is never overwritten: it gets a sibling
+    let stem = note_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("note")
+        .to_string();
+    let mut candidate = note_path.clone();
+    let mut n = 1;
+    let target = loop {
+        if !candidate.exists() {
+            break candidate;
         }
-    } else {
-        note_path.clone()
+        let existing = std::fs::read(&candidate).unwrap_or_default();
+        let existing_id = String::from_utf8_lossy(&existing)
+            .lines()
+            .find_map(|l| l.strip_prefix("lake_id: ").map(|s| s.trim().to_string()));
+        if existing_id.as_deref() == Some(m.id.as_str()) {
+            let ours = m
+                .exports
+                .iter()
+                .any(|r| Path::new(&r.path) == candidate && r.sha256 == sha256_bytes(&existing));
+            if ours || existing == text.as_bytes() {
+                break candidate;
+            }
+            break candidate.with_file_name(format!(
+                "{} (lake update).md",
+                candidate
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("note")
+            ));
+        }
+        n += 1;
+        candidate = note_path.with_file_name(format!("{stem} ({n}).md"));
     };
     write_atomic(&target, text.as_bytes())?;
-    Ok(ExportRecord { target: cfg.template.clone(), path: target.to_string_lossy().into_owned(), at: crate::now_rfc3339(), sha256: sha })
+    Ok(ExportRecord {
+        target: cfg.template.clone(),
+        path: target.to_string_lossy().into_owned(),
+        at: crate::now_rfc3339(),
+        sha256: sha,
+    })
 }

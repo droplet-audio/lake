@@ -7,8 +7,9 @@ use anyhow::{anyhow, bail, Result};
 use lake_core::engines::Transcriber;
 use lake_core::transcript::{Segment, Transcript, Word};
 use sherpa_onnx::{
-    OfflineModelConfig, OfflineRecognizer, OfflineRecognizerConfig, OfflineTransducerModelConfig, OfflineWhisperModelConfig,
-    OfflineMoonshineModelConfig, SileroVadModelConfig, VadModelConfig, VoiceActivityDetector,
+    OfflineModelConfig, OfflineMoonshineModelConfig, OfflineRecognizer, OfflineRecognizerConfig,
+    OfflineTransducerModelConfig, OfflineWhisperModelConfig, SileroVadModelConfig, VadModelConfig,
+    VoiceActivityDetector,
 };
 
 use crate::models::ModelSpec;
@@ -33,24 +34,46 @@ fn s(p: &Path) -> Option<String> {
 
 impl SherpaTranscriber {
     /// `model_dir` holds the files the spec names; `vad` is the Silero model.
-    pub fn load(spec: &ModelSpec, model_dir: &Path, vad: Option<&Path>, threads: usize) -> Result<Self> {
+    pub fn load(
+        spec: &ModelSpec,
+        model_dir: &Path,
+        vad: Option<&Path>,
+        threads: usize,
+    ) -> Result<Self> {
         let threads = if threads == 0 {
-            (std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).saturating_sub(2)).clamp(1, 8) as i32
+            (std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(4)
+                .saturating_sub(2))
+            .clamp(1, 8) as i32
         } else {
             threads as i32
         };
         let file = |role: &str| -> Result<PathBuf> {
-            let name = spec.files.get(role).ok_or_else(|| anyhow!("model {} has no '{role}' file", spec.id))?;
+            let name = spec
+                .files
+                .get(role)
+                .ok_or_else(|| anyhow!("model {} has no '{role}' file", spec.id))?;
             let p = model_dir.join(name);
             if !p.exists() {
                 bail!("model file missing: {}", p.display());
             }
             Ok(p)
         };
-        let mut model_config = OfflineModelConfig { tokens: s(&file("tokens")?), num_threads: threads, debug: false, provider: Some("cpu".into()), ..Default::default() };
+        let mut model_config = OfflineModelConfig {
+            tokens: s(&file("tokens")?),
+            num_threads: threads,
+            debug: false,
+            provider: Some("cpu".into()),
+            ..Default::default()
+        };
         match spec.kind.as_str() {
             "asr-transducer" => {
-                model_config.transducer = OfflineTransducerModelConfig { encoder: s(&file("encoder")?), decoder: s(&file("decoder")?), joiner: s(&file("joiner")?) };
+                model_config.transducer = OfflineTransducerModelConfig {
+                    encoder: s(&file("encoder")?),
+                    decoder: s(&file("decoder")?),
+                    joiner: s(&file("joiner")?),
+                };
                 model_config.model_type = Some("nemo_transducer".into());
             }
             "asr-whisper" => {
@@ -68,16 +91,42 @@ impl SherpaTranscriber {
                 model_config.moonshine = OfflineMoonshineModelConfig {
                     preprocessor: s(&file("preprocessor")?),
                     encoder: s(&file("encoder")?),
-                    uncached_decoder: spec.files.get("uncached_decoder").map(|f| model_dir.join(f).to_string_lossy().into_owned()),
-                    cached_decoder: spec.files.get("cached_decoder").map(|f| model_dir.join(f).to_string_lossy().into_owned()),
-                    merged_decoder: spec.files.get("merged_decoder").map(|f| model_dir.join(f).to_string_lossy().into_owned()),
+                    uncached_decoder: spec
+                        .files
+                        .get("uncached_decoder")
+                        .map(|f| model_dir.join(f).to_string_lossy().into_owned()),
+                    cached_decoder: spec
+                        .files
+                        .get("cached_decoder")
+                        .map(|f| model_dir.join(f).to_string_lossy().into_owned()),
+                    merged_decoder: spec
+                        .files
+                        .get("merged_decoder")
+                        .map(|f| model_dir.join(f).to_string_lossy().into_owned()),
                 };
             }
             other => bail!("unsupported model kind {other}"),
         }
-        let config = OfflineRecognizerConfig { model_config, decoding_method: Some("greedy_search".into()), max_active_paths: 4, ..Default::default() };
-        let rec = OfflineRecognizer::create(&config).ok_or_else(|| anyhow!("sherpa-onnx could not load model {} from {}", spec.id, model_dir.display()))?;
-        Ok(SherpaTranscriber { rec, vad_model: vad.map(|p| p.to_path_buf()), model_id: spec.id.clone(), kind: spec.kind.clone(), threads })
+        let config = OfflineRecognizerConfig {
+            model_config,
+            decoding_method: Some("greedy_search".into()),
+            max_active_paths: 4,
+            ..Default::default()
+        };
+        let rec = OfflineRecognizer::create(&config).ok_or_else(|| {
+            anyhow!(
+                "sherpa-onnx could not load model {} from {}",
+                spec.id,
+                model_dir.display()
+            )
+        })?;
+        Ok(SherpaTranscriber {
+            rec,
+            vad_model: vad.map(|p| p.to_path_buf()),
+            model_id: spec.id.clone(),
+            kind: spec.kind.clone(),
+            threads,
+        })
     }
 
     fn vad(&self) -> Option<VoiceActivityDetector> {
@@ -169,14 +218,32 @@ impl SherpaTranscriber {
             return None;
         }
         let end_ms = offset_ms + (samples.len() as u64 * 1000 / RATE as u64) as u32;
-        let words = words_from_tokens(&r.tokens, r.timestamps.as_deref(), r.durations.as_deref(), offset_ms, end_ms);
-        Some(Segment { start_ms: offset_ms, end_ms, text, speaker: None, words })
+        let words = words_from_tokens(
+            &r.tokens,
+            r.timestamps.as_deref(),
+            r.durations.as_deref(),
+            offset_ms,
+            end_ms,
+        );
+        Some(Segment {
+            start_ms: offset_ms,
+            end_ms,
+            text,
+            speaker: None,
+            words,
+        })
     }
 }
 
 /// Merge sub-word tokens into words. Transducer tokens start a word with "▁",
 /// Whisper byte-level tokens with a space.
-fn words_from_tokens(tokens: &[String], times: Option<&[f32]>, durs: Option<&[f32]>, offset_ms: u32, end_ms: u32) -> Vec<Word> {
+fn words_from_tokens(
+    tokens: &[String],
+    times: Option<&[f32]>,
+    durs: Option<&[f32]>,
+    offset_ms: u32,
+    end_ms: u32,
+) -> Vec<Word> {
     let mut words: Vec<Word> = Vec::new();
     for (i, tok) in tokens.iter().enumerate() {
         let starts_word = tok.starts_with('▁') || tok.starts_with(' ') || words.is_empty();
@@ -184,13 +251,24 @@ fn words_from_tokens(tokens: &[String], times: Option<&[f32]>, durs: Option<&[f3
         if piece.is_empty() {
             continue;
         }
-        let t0 = times.and_then(|t| t.get(i)).map(|t| offset_ms + (t * 1000.0) as u32).unwrap_or(offset_ms);
+        let t0 = times
+            .and_then(|t| t.get(i))
+            .map(|t| offset_ms + (t * 1000.0) as u32)
+            .unwrap_or(offset_ms);
         let t1 = match durs.and_then(|d| d.get(i)) {
             Some(d) if *d > 0.0 => t0 + (d * 1000.0) as u32,
-            _ => times.and_then(|t| t.get(i + 1)).map(|t| offset_ms + (t * 1000.0) as u32).unwrap_or(end_ms),
+            _ => times
+                .and_then(|t| t.get(i + 1))
+                .map(|t| offset_ms + (t * 1000.0) as u32)
+                .unwrap_or(end_ms),
         };
         if starts_word || words.is_empty() {
-            words.push(Word { start_ms: t0, end_ms: t1.max(t0), text: piece.to_string(), confidence: None });
+            words.push(Word {
+                start_ms: t0,
+                end_ms: t1.max(t0),
+                text: piece.to_string(),
+                confidence: None,
+            });
         } else if let Some(w) = words.last_mut() {
             w.text.push_str(piece);
             w.end_ms = w.end_ms.max(t1);
@@ -210,7 +288,12 @@ impl Transcriber for SherpaTranscriber {
         &self.model_id
     }
 
-    fn transcribe(&self, pcm: &[f32], _language: Option<&str>, progress: &mut dyn FnMut(f32)) -> Result<Transcript> {
+    fn transcribe(
+        &self,
+        pcm: &[f32],
+        _language: Option<&str>,
+        progress: &mut dyn FnMut(f32),
+    ) -> Result<Transcript> {
         let mut t = Transcript::new(self.id(), &self.model_id);
         if pcm.is_empty() {
             return Ok(t);

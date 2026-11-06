@@ -11,15 +11,29 @@ pub enum Flavor {
 }
 
 fn yaml_str(s: &str) -> String {
-    let needs = s.is_empty() || s.contains(|c: char| ":#[]{}&*!|>'\"%@`,".contains(c)) || s.starts_with(' ') || s.ends_with(' ');
-    if needs { format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"")) } else { s.to_string() }
+    let needs = s.is_empty()
+        || s.contains(|c: char| ":#[]{}&*!|>'\"%@`,".contains(c))
+        || s.starts_with(' ')
+        || s.ends_with(' ');
+    if needs {
+        format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+    } else {
+        s.to_string()
+    }
 }
 
 fn yaml_list(items: &[String]) -> String {
     if items.is_empty() {
         return "[]".into();
     }
-    format!("[{}]", items.iter().map(|s| yaml_str(s)).collect::<Vec<_>>().join(", "))
+    format!(
+        "[{}]",
+        items
+            .iter()
+            .map(|s| yaml_str(s))
+            .collect::<Vec<_>>()
+            .join(", ")
+    )
 }
 
 /// Render the note. `audio` is the file name to reference (already placed
@@ -34,7 +48,10 @@ pub fn render(m: &Memory, t: Option<&Transcript>, audio: Option<&str>, flavor: F
         out.push_str("date_estimated: true\n");
     }
     out.push_str(&format!("duration: {}\n", duration_text(m.duration_ms)));
-    out.push_str(&format!("category: {}\n", yaml_str(m.category.as_deref().unwrap_or(""))));
+    out.push_str(&format!(
+        "category: {}\n",
+        yaml_str(m.category.as_deref().unwrap_or(""))
+    ));
     let mut tags = vec!["lake".to_string()];
     for t in &m.tags {
         if !tags.contains(t) {
@@ -50,7 +67,10 @@ pub fn render(m: &Memory, t: Option<&Transcript>, audio: Option<&str>, flavor: F
         "source: {}\n",
         yaml_str(&match (&m.source.kind[..], &m.source.original_name) {
             ("file", Some(n)) => format!("file: {n}"),
-            ("droplet", _) => format!("droplet {}", m.source.device_serial.clone().unwrap_or_default()),
+            ("droplet", _) => format!(
+                "droplet {}",
+                m.source.device_serial.clone().unwrap_or_default()
+            ),
             (k, _) => k.to_string(),
         })
     ));
@@ -73,7 +93,14 @@ pub fn render(m: &Memory, t: Option<&Transcript>, audio: Option<&str>, flavor: F
         out.push_str(&format!("{k}: {vs}\n"));
     }
     out.push_str("---\n\n");
-    out.push_str(&format!("# {}\n\n", if m.title.is_empty() { "Untitled memory" } else { &m.title }));
+    out.push_str(&format!(
+        "# {}\n\n",
+        if m.title.is_empty() {
+            "Untitled memory"
+        } else {
+            &m.title
+        }
+    ));
     if let Some(a) = audio {
         match flavor {
             Flavor::Obsidian => out.push_str(&format!("![[{a}]]\n\n")),

@@ -90,18 +90,30 @@ impl Default for ModelsConfig {
 
 impl Default for ExportConfig {
     fn default() -> Self {
-        ExportConfig { enabled: false, path: String::new(), folder: "Lake".into(), template: "obsidian".into(), attach_audio: true }
+        ExportConfig {
+            enabled: false,
+            path: String::new(),
+            folder: "Lake".into(),
+            template: "obsidian".into(),
+            attach_audio: true,
+        }
     }
 }
 
 impl Default for HooksConfig {
     fn default() -> Self {
-        HooksConfig { enabled: true, timeout_seconds: 60 }
+        HooksConfig {
+            enabled: true,
+            timeout_seconds: 60,
+        }
     }
 }
 
 pub fn default_categories() -> Vec<Category> {
-    let c = |name: &str, description: &str| Category { name: name.into(), description: description.into() };
+    let c = |name: &str, description: &str| Category {
+        name: name.into(),
+        description: description.into(),
+    };
     vec![
         c("Meeting", "A planned discussion with two or more people about work: agenda, decisions, status, next steps, project names, deadlines."),
         c("Conversation", "An informal talk with one or more people: catching up, stories, opinions, everyday plans, small talk."),
@@ -116,8 +128,10 @@ pub fn default_categories() -> Vec<Category> {
 
 impl Config {
     pub fn load(path: &Path) -> Result<Config> {
-        let text = std::fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
-        let cfg: Config = toml::from_str(&text).with_context(|| format!("parse {}", path.display()))?;
+        let text =
+            std::fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
+        let cfg: Config =
+            toml::from_str(&text).with_context(|| format!("parse {}", path.display()))?;
         Ok(cfg)
     }
 

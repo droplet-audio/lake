@@ -9,7 +9,11 @@ use lake_core::{Index, Library};
 use lake_ml::{BowClassifier, HeuristicEnricher, ModelManager};
 
 #[derive(Parser)]
-#[command(name = "lake", version, about = "Lake: memories from your recordings, all on this computer")]
+#[command(
+    name = "lake",
+    version,
+    about = "Lake: memories from your recordings, all on this computer"
+)]
 struct Cli {
     /// Library folder (default: ~/Lake or $LAKE_LIBRARY)
     #[arg(long, global = true)]
@@ -79,23 +83,47 @@ fn open(cli: &Cli) -> Result<(Library, Index)> {
     Ok((lib, index))
 }
 
-fn load_transcriber(lib: &Library, model_override: Option<&str>) -> Result<Box<dyn lake_core::engines::Transcriber>> {
+fn load_transcriber(
+    lib: &Library,
+    model_override: Option<&str>,
+) -> Result<Box<dyn lake_core::engines::Transcriber>> {
     let cfg = lib.config()?;
     let mm = ModelManager::new(lib.models_dir())?;
-    let id = model_override.map(|s| s.to_string()).unwrap_or(cfg.models.transcriber.clone());
-    let spec = mm.spec(&id).ok_or_else(|| anyhow!("unknown model '{id}'; see `lake models list`"))?.clone();
+    let id = model_override
+        .map(|s| s.to_string())
+        .unwrap_or(cfg.models.transcriber.clone());
+    let spec = mm
+        .spec(&id)
+        .ok_or_else(|| anyhow!("unknown model '{id}'; see `lake models list`"))?
+        .clone();
     if !mm.installed(&id) {
-        bail!("model '{id}' is not downloaded; run `lake models pull {id}` ({} MB)", spec.size / 1_000_000);
+        bail!(
+            "model '{id}' is not downloaded; run `lake models pull {id}` ({} MB)",
+            spec.size / 1_000_000
+        );
     }
     let vad = if mm.installed(&cfg.models.vad) {
-        mm.spec(&cfg.models.vad).and_then(|s| s.files.get("model").map(|f| mm.path(&cfg.models.vad).join(f)))
+        mm.spec(&cfg.models.vad).and_then(|s| {
+            s.files
+                .get("model")
+                .map(|f| mm.path(&cfg.models.vad).join(f))
+        })
     } else {
-        tracing::warn!("VAD model '{}' is not downloaded; using fixed windows (`lake models pull {}`)", cfg.models.vad, cfg.models.vad);
+        tracing::warn!(
+            "VAD model '{}' is not downloaded; using fixed windows (`lake models pull {}`)",
+            cfg.models.vad,
+            cfg.models.vad
+        );
         None
     };
     #[cfg(feature = "sherpa")]
     {
-        let t = lake_ml::sherpa::SherpaTranscriber::load(&spec, &mm.path(&id), vad.as_deref(), cfg.models.threads)?;
+        let t = lake_ml::sherpa::SherpaTranscriber::load(
+            &spec,
+            &mm.path(&id),
+            vad.as_deref(),
+            cfg.models.threads,
+        )?;
         Ok(Box::new(t))
     }
     #[cfg(not(feature = "sherpa"))]
@@ -109,7 +137,9 @@ fn collect_files(paths: &[PathBuf]) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for p in paths {
         if p.is_dir() {
-            let mut entries: Vec<_> = std::fs::read_dir(p).map(|rd| rd.filter_map(|e| e.ok()).map(|e| e.path()).collect()).unwrap_or_default();
+            let mut entries: Vec<_> = std::fs::read_dir(p)
+                .map(|rd| rd.filter_map(|e| e.ok()).map(|e| e.path()).collect())
+                .unwrap_or_default();
             entries.sort();
             for e in entries {
                 if e.is_file() && lake_audio::decode::is_importable(&e) {
@@ -124,11 +154,27 @@ fn collect_files(paths: &[PathBuf]) -> Vec<PathBuf> {
 }
 
 fn main() -> Result<()> {
-    tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_default_env().add_directive("lake=info".parse()?)).with_target(false).without_time().init();
+    #[cfg(unix)]
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    }
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::from_default_env().add_directive("lake=info".parse()?),
+        )
+        .with_target(false)
+        .without_time()
+        .init();
     let cli = Cli::parse();
     match &cli.cmd {
         Cmd::Where => {
-            println!("{}", cli.library.clone().unwrap_or_else(Library::default_root).display());
+            println!(
+                "{}",
+                cli.library
+                    .clone()
+                    .unwrap_or_else(Library::default_root)
+                    .display()
+            );
         }
         Cmd::Import { paths, model } => {
             let (lib, index) = open(&cli)?;
@@ -143,7 +189,11 @@ fn main() -> Result<()> {
             let mut failures = 0;
             for f in &files {
                 let started = std::time::Instant::now();
-                let mut engines = Engines { transcriber: transcriber.as_ref(), classifier: &mut classifier, enricher: &enricher };
+                let mut engines = Engines {
+                    transcriber: transcriber.as_ref(),
+                    classifier: &mut classifier,
+                    enricher: &enricher,
+                };
                 let mut last = String::new();
                 let mut on = |p: lake_core::pipeline::Progress| {
                     let line = format!("{} {}", p.stage, p.message);
@@ -156,8 +206,18 @@ fn main() -> Result<()> {
                 match lake_core::pipeline::import_file(&lib, &index, &mut engines, f, &mut on) {
                     Ok(m) => {
                         let secs = started.elapsed().as_secs_f32();
-                        let rt = if secs > 0.0 { m.duration_ms as f32 / 1000.0 / secs } else { 0.0 };
-                        eprintln!("  {} · {} · {} · {:.0}x real time", m.id, m.title, m.category.clone().unwrap_or_default(), rt);
+                        let rt = if secs > 0.0 {
+                            m.duration_ms as f32 / 1000.0 / secs
+                        } else {
+                            0.0
+                        };
+                        eprintln!(
+                            "  {} · {} · {} · {:.0}x real time",
+                            m.id,
+                            m.title,
+                            m.category.clone().unwrap_or_default(),
+                            rt
+                        );
                         if cli.json {
                             println!("{}", serde_json::to_string(&m)?);
                         }
@@ -175,12 +235,21 @@ fn main() -> Result<()> {
         Cmd::Resume { id } => {
             let (lib, index) = open(&cli)?;
             let cfg = lib.config()?;
-            let dir = index.dir_of(id)?.map(PathBuf::from).or_else(|| lib.find_dir(id)).ok_or_else(|| anyhow!("memory {id} not found"))?;
+            let dir = index
+                .dir_of(id)?
+                .map(PathBuf::from)
+                .or_else(|| lib.find_dir(id))
+                .ok_or_else(|| anyhow!("memory {id} not found"))?;
             let transcriber = load_transcriber(&lib, None)?;
             let mut classifier = BowClassifier::open(&lib.learned_dir(), &cfg.categories)?;
             let enricher = HeuristicEnricher::new();
-            let mut engines = Engines { transcriber: transcriber.as_ref(), classifier: &mut classifier, enricher: &enricher };
-            let mut on = |p: lake_core::pipeline::Progress| eprintln!("  {} {}", p.stage, p.message);
+            let mut engines = Engines {
+                transcriber: transcriber.as_ref(),
+                classifier: &mut classifier,
+                enricher: &enricher,
+            };
+            let mut on =
+                |p: lake_core::pipeline::Progress| eprintln!("  {} {}", p.stage, p.message);
             let m = lake_core::pipeline::process(&lib, &index, &mut engines, &dir, &mut on)?;
             println!("{} · {} · {}", m.id, m.title, m.status());
         }
@@ -191,18 +260,33 @@ fn main() -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&rows)?);
             } else {
                 for r in rows {
-                    println!("{}  {}  {:>7}  {:<14} {}", r.id, r.when.get(..16).unwrap_or(&r.when), duration_text(r.duration_ms), r.category.unwrap_or_default(), r.title);
+                    println!(
+                        "{}  {}  {:>7}  {:<14} {}",
+                        r.id,
+                        r.when.get(..16).unwrap_or(&r.when),
+                        duration_text(r.duration_ms),
+                        r.category.unwrap_or_default(),
+                        r.title
+                    );
                 }
             }
         }
         Cmd::Show { id } => {
             let (lib, index) = open(&cli)?;
-            let dir = index.dir_of(id)?.map(PathBuf::from).or_else(|| lib.find_dir(id)).ok_or_else(|| anyhow!("memory {id} not found"))?;
+            let dir = index
+                .dir_of(id)?
+                .map(PathBuf::from)
+                .or_else(|| lib.find_dir(id))
+                .ok_or_else(|| anyhow!("memory {id} not found"))?;
             if cli.json {
                 let m = Library::read_memory(&dir)?;
                 println!("{}", serde_json::to_string_pretty(&m)?);
             } else {
-                print!("{}", std::fs::read_to_string(dir.join(lake_core::library::MEMORY_MD)).unwrap_or_else(|_| "(no note yet)\n".into()));
+                print!(
+                    "{}",
+                    std::fs::read_to_string(dir.join(lake_core::library::MEMORY_MD))
+                        .unwrap_or_else(|_| "(no note yet)\n".into())
+                );
             }
         }
         Cmd::Search { query } => {
@@ -222,7 +306,12 @@ fn main() -> Result<()> {
             let cfg = lib.config()?;
             let mut classifier = BowClassifier::open(&lib.learned_dir(), &cfg.categories)?;
             let m = lake_core::edit::set_category(&lib, &index, &mut classifier, id, category)?;
-            println!("{} · {} · {}", m.id, m.title, m.category.unwrap_or_default());
+            println!(
+                "{} · {} · {}",
+                m.id,
+                m.title,
+                m.category.unwrap_or_default()
+            );
         }
         Cmd::Title { id, title } => {
             let (lib, index) = open(&cli)?;
@@ -238,7 +327,10 @@ fn main() -> Result<()> {
                 cfg.export.template = template.clone();
             }
             if !cfg.export.enabled || cfg.export.path.is_empty() {
-                bail!("export is not configured: pass --to DIR or set [export] in {}", lib.config_path().display());
+                bail!(
+                    "export is not configured: pass --to DIR or set [export] in {}",
+                    lib.config_path().display()
+                );
             }
             let mut n = 0;
             for dir in lib.memory_dirs() {
@@ -270,15 +362,40 @@ fn main() -> Result<()> {
             let mm = ModelManager::new(lib.models_dir())?;
             println!("library   {}", lib.root.display());
             println!("memories  {}", index.count()?);
-            println!("cpu       {} threads", std::thread::available_parallelism().map(|n| n.get()).unwrap_or(0));
+            println!(
+                "cpu       {} threads",
+                std::thread::available_parallelism()
+                    .map(|n| n.get())
+                    .unwrap_or(0)
+            );
             for s in mm.status() {
                 let mark = if s.installed { "ok " } else { "-- " };
-                let default = if s.spec.id == cfg.models.transcriber || s.spec.id == cfg.models.vad { " (configured)" } else { "" };
-                println!("model {mark}{:<28} {:>5} MB  {}{default}", s.spec.id, s.spec.size / 1_000_000, s.spec.license);
+                let default = if s.spec.id == cfg.models.transcriber || s.spec.id == cfg.models.vad
+                {
+                    " (configured)"
+                } else {
+                    ""
+                };
+                println!(
+                    "model {mark}{:<28} {:>5} MB  {}{default}",
+                    s.spec.id,
+                    s.spec.size / 1_000_000,
+                    s.spec.license
+                );
             }
-            let hooks: usize = lake_core::library::HOOK_EVENTS.iter().map(|e| lake_core::hooks::scripts(&lib, e).len()).sum();
+            let hooks: usize = lake_core::library::HOOK_EVENTS
+                .iter()
+                .map(|e| lake_core::hooks::scripts(&lib, e).len())
+                .sum();
             println!("hooks     {hooks} scripts");
-            println!("export    {}", if cfg.export.enabled { cfg.export.path.clone() } else { "off".into() });
+            println!(
+                "export    {}",
+                if cfg.export.enabled {
+                    cfg.export.path.clone()
+                } else {
+                    "off".into()
+                }
+            );
         }
         Cmd::Models { cmd } => {
             let (lib, _index) = open(&cli)?;
@@ -286,7 +403,14 @@ fn main() -> Result<()> {
             match cmd {
                 ModelsCmd::List => {
                     for s in mm.status() {
-                        println!("{} {:<28} {:>5} MB  {:<10} {}", if s.installed { "ok" } else { "--" }, s.spec.id, s.spec.size / 1_000_000, s.spec.license, s.spec.name);
+                        println!(
+                            "{} {:<28} {:>5} MB  {:<10} {}",
+                            if s.installed { "ok" } else { "--" },
+                            s.spec.id,
+                            s.spec.size / 1_000_000,
+                            s.spec.license,
+                            s.spec.name
+                        );
                     }
                 }
                 ModelsCmd::Pull { id } => {

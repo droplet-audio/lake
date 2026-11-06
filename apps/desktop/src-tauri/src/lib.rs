@@ -19,13 +19,24 @@ use tauri::{AppHandle, Emitter, State};
 #[serde(tag = "state", rename_all = "lowercase")]
 pub enum Status {
     Ready,
-    Working { queued: usize, memory_id: Option<String>, stage: String, fraction: f32, message: String },
-    Attention { message: String, action: Option<String> },
+    Working {
+        queued: usize,
+        memory_id: Option<String>,
+        stage: String,
+        fraction: f32,
+        message: String,
+    },
+    Attention {
+        message: String,
+        action: Option<String>,
+    },
 }
 
 enum Job {
     Import(PathBuf),
     Resume(PathBuf),
+    /// Try again to load the engines and run the jobs kept back.
+    Retry,
 }
 
 pub struct AppState {
@@ -81,11 +92,21 @@ fn library_info(state: State<AppState>) -> CmdResult<LibraryInfo> {
     let mut categories: Vec<CategoryCount> = cfg
         .categories
         .iter()
-        .map(|c| CategoryCount { name: c.name.clone(), count: counts.iter().find(|(n, _)| n == &c.name).map(|(_, k)| *k).unwrap_or(0) })
+        .map(|c| CategoryCount {
+            name: c.name.clone(),
+            count: counts
+                .iter()
+                .find(|(n, _)| n == &c.name)
+                .map(|(_, k)| *k)
+                .unwrap_or(0),
+        })
         .collect();
     for (n, k) in &counts {
         if !n.is_empty() && !categories.iter().any(|c| &c.name == n) {
-            categories.push(CategoryCount { name: n.clone(), count: *k });
+            categories.push(CategoryCount {
+                name: n.clone(),
+                count: *k,
+            });
         }
     }
     Ok(LibraryInfo {
@@ -100,7 +121,12 @@ fn library_info(state: State<AppState>) -> CmdResult<LibraryInfo> {
 
 #[tauri::command]
 fn list_memories(state: State<AppState>, limit: Option<usize>) -> CmdResult<Vec<MemorySummary>> {
-    state.index.lock().unwrap().list(limit.unwrap_or(500)).map_err(err)
+    state
+        .index
+        .lock()
+        .unwrap()
+        .list(limit.unwrap_or(500))
+        .map_err(err)
 }
 
 fn locate(state: &AppState, id: &str) -> CmdResult<PathBuf> {
@@ -111,7 +137,10 @@ fn locate(state: &AppState, id: &str) -> CmdResult<PathBuf> {
             return Ok(p);
         }
     }
-    state.lib.find_dir(id).ok_or_else(|| format!("memory {id} not found"))
+    state
+        .lib
+        .find_dir(id)
+        .ok_or_else(|| format!("memory {id} not found"))
 }
 
 #[tauri::command]
@@ -119,10 +148,19 @@ fn get_memory(state: State<AppState>, id: String) -> CmdResult<MemoryDetail> {
     let dir = locate(&state, &id)?;
     let memory = Library::read_memory(&dir).map_err(err)?;
     let transcript = Library::read_transcript(&dir).map_err(err)?;
-    let peaks = std::fs::read_to_string(dir.join(PEAKS_JSON)).ok().and_then(|s| serde_json::from_str(&s).ok());
+    let peaks = std::fs::read_to_string(dir.join(PEAKS_JSON))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok());
     let audio_path = Library::source_file(&dir, &memory).map(|p| p.to_string_lossy().into_owned());
     let note = std::fs::read_to_string(dir.join(MEMORY_MD)).unwrap_or_default();
-    Ok(MemoryDetail { memory, transcript, peaks, audio_path, note, dir: dir.to_string_lossy().into_owned() })
+    Ok(MemoryDetail {
+        memory,
+        transcript,
+        peaks,
+        audio_path,
+        note,
+        dir: dir.to_string_lossy().into_owned(),
+    })
 }
 
 #[tauri::command]
@@ -132,7 +170,11 @@ fn import_paths(app: AppHandle, state: State<AppState>, paths: Vec<String>) -> C
         let p = PathBuf::from(p);
         if p.is_dir() {
             if let Ok(rd) = std::fs::read_dir(&p) {
-                let mut v: Vec<PathBuf> = rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|e| e.is_file() && lake_audio::decode::is_importable(e)).collect();
+                let mut v: Vec<PathBuf> = rd
+                    .filter_map(|e| e.ok())
+                    .map(|e| e.path())
+                    .filter(|e| e.is_file() && lake_audio::decode::is_importable(e))
+                    .collect();
                 v.sort();
                 files.extend(v);
             }
@@ -144,7 +186,17 @@ fn import_paths(app: AppHandle, state: State<AppState>, paths: Vec<String>) -> C
     if n > 0 {
         *state.queued.lock().unwrap() += n;
         let queued = *state.queued.lock().unwrap();
-        set_status(&app, &state.status, Status::Working { queued, memory_id: None, stage: "queued".into(), fraction: 0.0, message: format!("{queued} to import") });
+        set_status(
+            &app,
+            &state.status,
+            Status::Working {
+                queued,
+                memory_id: None,
+                stage: "queued".into(),
+                fraction: 0.0,
+                message: format!("{queued} to import"),
+            },
+        );
         for f in files {
             state.jobs.send(Job::Import(f)).map_err(err)?;
         }
@@ -165,19 +217,31 @@ fn search(state: State<AppState>, query: String) -> CmdResult<Vec<SearchHit>> {
 }
 
 #[tauri::command]
-fn set_category(app: AppHandle, state: State<AppState>, id: String, category: String) -> CmdResult<Memory> {
+fn set_category(
+    app: AppHandle,
+    state: State<AppState>,
+    id: String,
+    category: String,
+) -> CmdResult<Memory> {
     let cfg = state.lib.config().map_err(err)?;
-    let mut classifier = BowClassifier::open(&state.lib.learned_dir(), &cfg.categories).map_err(err)?;
+    let mut classifier =
+        BowClassifier::open(&state.lib.learned_dir(), &cfg.categories).map_err(err)?;
     let m = {
         let index = state.index.lock().unwrap();
-        lake_core::edit::set_category(&state.lib, &index, &mut classifier, &id, &category).map_err(err)?
+        lake_core::edit::set_category(&state.lib, &index, &mut classifier, &id, &category)
+            .map_err(err)?
     };
     let _ = app.emit("lake://memory-updated", &id);
     Ok(m)
 }
 
 #[tauri::command]
-fn set_title(app: AppHandle, state: State<AppState>, id: String, title: String) -> CmdResult<Memory> {
+fn set_title(
+    app: AppHandle,
+    state: State<AppState>,
+    id: String,
+    title: String,
+) -> CmdResult<Memory> {
     let m = {
         let index = state.index.lock().unwrap();
         lake_core::edit::set_title(&state.lib, &index, &id, &title).map_err(err)?
@@ -198,34 +262,62 @@ fn delete_memory(app: AppHandle, state: State<AppState>, id: String) -> CmdResul
 
 #[tauri::command]
 fn models_status(state: State<AppState>) -> CmdResult<Vec<lake_ml::models::ModelStatus>> {
-    Ok(ModelManager::new(state.lib.models_dir()).map_err(err)?.status())
+    Ok(ModelManager::new(state.lib.models_dir())
+        .map_err(err)?
+        .status())
 }
 
 #[tauri::command]
 fn pull_model(app: AppHandle, state: State<AppState>, id: String) -> CmdResult<()> {
     let models_dir = state.lib.models_dir();
     let status = state.status.clone();
+    let jobs = state.jobs.clone();
     std::thread::spawn(move || {
         let mm = match ModelManager::new(&models_dir) {
             Ok(m) => m,
             Err(e) => {
-                set_status(&app, &status, Status::Attention { message: format!("{e:#}"), action: None });
+                set_status(
+                    &app,
+                    &status,
+                    Status::Attention {
+                        message: format!("{e:#}"),
+                        action: None,
+                    },
+                );
                 return;
             }
         };
         let app2 = app.clone();
         let id2 = id.clone();
         let mut on = move |done: u64, total: u64| {
-            let _ = app2.emit("lake://model-progress", serde_json::json!({ "id": id2, "done": done, "total": total }));
+            let _ = app2.emit(
+                "lake://model-progress",
+                serde_json::json!({ "id": id2, "done": done, "total": total }),
+            );
         };
         match mm.pull(&id, &mut on) {
             Ok(_) => {
-                let _ = app.emit("lake://model-progress", serde_json::json!({ "id": id, "done": 1, "total": 1, "finished": true }));
+                let _ = app.emit(
+                    "lake://model-progress",
+                    serde_json::json!({ "id": id, "done": 1, "total": 1, "finished": true }),
+                );
                 let _ = app.emit("lake://models-changed", ());
+                set_status(&app, &status, Status::Ready);
+                let _ = jobs.send(Job::Retry);
             }
             Err(e) => {
-                let _ = app.emit("lake://model-progress", serde_json::json!({ "id": id, "error": format!("{e:#}") }));
-                set_status(&app, &status, Status::Attention { message: format!("Model download failed: {e:#}"), action: Some("retry-model".into()) });
+                let _ = app.emit(
+                    "lake://model-progress",
+                    serde_json::json!({ "id": id, "error": format!("{e:#}") }),
+                );
+                set_status(
+                    &app,
+                    &status,
+                    Status::Attention {
+                        message: format!("Model download failed: {e:#}"),
+                        action: Some("retry-model".into()),
+                    },
+                );
             }
         }
     });
@@ -274,26 +366,66 @@ fn reindex(state: State<AppState>) -> CmdResult<usize> {
 #[tauri::command]
 fn reveal(path: String) -> CmdResult<()> {
     let p = Path::new(&path);
-    let dir = if p.is_dir() { p.to_path_buf() } else { p.parent().map(|d| d.to_path_buf()).unwrap_or_default() };
+    let dir = if p.is_dir() {
+        p.to_path_buf()
+    } else {
+        p.parent().map(|d| d.to_path_buf()).unwrap_or_default()
+    };
     open::that_detached(&dir).map_err(err)
 }
 
 /// The worker: loads the engines once, then processes jobs forever.
-fn worker(app: AppHandle, lib: Library, jobs: std::sync::mpsc::Receiver<Job>, queued: Arc<Mutex<usize>>, status: Arc<Mutex<Status>>) {
+fn worker(
+    app: AppHandle,
+    lib: Library,
+    jobs: std::sync::mpsc::Receiver<Job>,
+    queued: Arc<Mutex<usize>>,
+    status: Arc<Mutex<Status>>,
+) {
     let index = match Index::open(&lib) {
         Ok(i) => i,
         Err(e) => {
-            set_status(&app, &status, Status::Attention { message: format!("Cannot open the library index: {e:#}"), action: None });
+            set_status(
+                &app,
+                &status,
+                Status::Attention {
+                    message: format!("Cannot open the library index: {e:#}"),
+                    action: None,
+                },
+            );
             return;
         }
     };
     let mut transcriber: Option<Box<dyn Transcriber>> = None;
     let enricher = HeuristicEnricher::new();
-    while let Ok(job) = jobs.recv() {
+    // jobs that could not run because the speech model was missing
+    let mut pending: Vec<Job> = Vec::new();
+    let mut backlog: std::collections::VecDeque<Job> = std::collections::VecDeque::new();
+    loop {
+        let job = match backlog.pop_front() {
+            Some(j) => j,
+            None => match jobs.recv() {
+                Ok(j) => j,
+                Err(_) => break,
+            },
+        };
+        if matches!(job, Job::Retry) {
+            transcriber = None;
+            backlog.extend(pending.drain(..));
+            *queued.lock().unwrap() = backlog.len();
+            continue;
+        }
         let cfg = match lib.config() {
             Ok(c) => c,
             Err(e) => {
-                set_status(&app, &status, Status::Attention { message: format!("Cannot read lake.toml: {e:#}"), action: None });
+                set_status(
+                    &app,
+                    &status,
+                    Status::Attention {
+                        message: format!("Cannot read lake.toml: {e:#}"),
+                        action: None,
+                    },
+                );
                 continue;
             }
         };
@@ -301,8 +433,17 @@ fn worker(app: AppHandle, lib: Library, jobs: std::sync::mpsc::Receiver<Job>, qu
             match load_transcriber(&lib, &cfg) {
                 Ok(t) => transcriber = Some(t),
                 Err(e) => {
+                    pending.push(job);
+                    pending.extend(backlog.drain(..));
                     *queued.lock().unwrap() = 0;
-                    set_status(&app, &status, Status::Attention { message: e, action: Some("download-model".into()) });
+                    set_status(
+                        &app,
+                        &status,
+                        Status::Attention {
+                            message: e,
+                            action: Some("download-model".into()),
+                        },
+                    );
                     continue;
                 }
             }
@@ -310,24 +451,46 @@ fn worker(app: AppHandle, lib: Library, jobs: std::sync::mpsc::Receiver<Job>, qu
         let mut classifier = match BowClassifier::open(&lib.learned_dir(), &cfg.categories) {
             Ok(c) => c,
             Err(e) => {
-                set_status(&app, &status, Status::Attention { message: format!("{e:#}"), action: None });
+                set_status(
+                    &app,
+                    &status,
+                    Status::Attention {
+                        message: format!("{e:#}"),
+                        action: None,
+                    },
+                );
                 continue;
             }
         };
-        let mut engines = Engines { transcriber: transcriber.as_ref().unwrap().as_ref(), classifier: &mut classifier, enricher: &enricher };
+        let mut engines = Engines {
+            transcriber: transcriber.as_ref().unwrap().as_ref(),
+            classifier: &mut classifier,
+            enricher: &enricher,
+        };
         let app2 = app.clone();
         let status2 = status.clone();
         let queued2 = queued.clone();
         let mut on = move |p: lake_core::pipeline::Progress| {
             let q = *queued2.lock().unwrap();
-            let s = Status::Working { queued: q, memory_id: Some(p.memory_id.clone()), stage: p.stage.into(), fraction: p.fraction, message: p.message.clone() };
+            let s = Status::Working {
+                queued: q,
+                memory_id: Some(p.memory_id.clone()),
+                stage: p.stage.into(),
+                fraction: p.fraction,
+                message: p.message.clone(),
+            };
             *status2.lock().unwrap() = s.clone();
             let _ = app2.emit("lake://status", &s);
             let _ = app2.emit("lake://progress", serde_json::json!({ "memory_id": p.memory_id, "stage": p.stage, "fraction": p.fraction, "message": p.message }));
         };
         let result = match job {
-            Job::Import(path) => lake_core::pipeline::import_file(&lib, &index, &mut engines, &path, &mut on),
-            Job::Resume(dir) => lake_core::pipeline::process(&lib, &index, &mut engines, &dir, &mut on),
+            Job::Import(path) => {
+                lake_core::pipeline::import_file(&lib, &index, &mut engines, &path, &mut on)
+            }
+            Job::Resume(dir) => {
+                lake_core::pipeline::process(&lib, &index, &mut engines, &dir, &mut on)
+            }
+            Job::Retry => unreachable!(),
         };
         {
             let mut q = queued.lock().unwrap();
@@ -340,7 +503,14 @@ fn worker(app: AppHandle, lib: Library, jobs: std::sync::mpsc::Receiver<Job>, qu
             Err(e) => {
                 tracing::warn!("import failed: {e:#}");
                 let _ = app.emit("lake://memory-updated", "");
-                set_status(&app, &status, Status::Attention { message: format!("{e:#}"), action: None });
+                set_status(
+                    &app,
+                    &status,
+                    Status::Attention {
+                        message: format!("{e:#}"),
+                        action: None,
+                    },
+                );
                 continue;
             }
         }
@@ -353,18 +523,34 @@ fn worker(app: AppHandle, lib: Library, jobs: std::sync::mpsc::Receiver<Job>, qu
 fn load_transcriber(lib: &Library, cfg: &Config) -> Result<Box<dyn Transcriber>, String> {
     let mm = ModelManager::new(lib.models_dir()).map_err(err)?;
     let id = cfg.models.transcriber.clone();
-    let spec = mm.spec(&id).ok_or_else(|| format!("Unknown speech model '{id}' in lake.toml"))?.clone();
+    let spec = mm
+        .spec(&id)
+        .ok_or_else(|| format!("Unknown speech model '{id}' in lake.toml"))?
+        .clone();
     if !mm.installed(&id) {
-        return Err(format!("Download the speech model ({} MB) to start transcribing", spec.size / 1_000_000));
+        return Err(format!(
+            "Download the speech model ({} MB) to start transcribing",
+            spec.size / 1_000_000
+        ));
     }
     let vad = if mm.installed(&cfg.models.vad) {
-        mm.spec(&cfg.models.vad).and_then(|s| s.files.get("model").map(|f| mm.path(&cfg.models.vad).join(f)))
+        mm.spec(&cfg.models.vad).and_then(|s| {
+            s.files
+                .get("model")
+                .map(|f| mm.path(&cfg.models.vad).join(f))
+        })
     } else {
         None
     };
     #[cfg(feature = "sherpa")]
     {
-        let t = lake_ml::sherpa::SherpaTranscriber::load(&spec, &mm.path(&id), vad.as_deref(), cfg.models.threads).map_err(err)?;
+        let t = lake_ml::sherpa::SherpaTranscriber::load(
+            &spec,
+            &mm.path(&id),
+            vad.as_deref(),
+            cfg.models.threads,
+        )
+        .map_err(err)?;
         Ok(Box::new(t))
     }
     #[cfg(not(feature = "sherpa"))]
@@ -376,14 +562,25 @@ fn load_transcriber(lib: &Library, cfg: &Config) -> Result<Box<dyn Transcriber>,
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let _ = tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_default_env().add_directive("lake=info".parse().unwrap())).try_init();
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::from_default_env()
+                .add_directive("lake=info".parse().unwrap()),
+        )
+        .try_init();
     let root = Library::default_root();
     let lib = Library::open_or_create(&root).expect("create the library folder");
     let index = Index::open(&lib).expect("open the library index");
     let (tx, rx) = channel::<Job>();
     let queued = Arc::new(Mutex::new(0usize));
     let status = Arc::new(Mutex::new(Status::Ready));
-    let state = AppState { lib: lib.clone(), index: Mutex::new(index), jobs: tx, queued: queued.clone(), status: status.clone() };
+    let state = AppState {
+        lib: lib.clone(),
+        index: Mutex::new(index),
+        jobs: tx,
+        queued: queued.clone(),
+        status: status.clone(),
+    };
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())

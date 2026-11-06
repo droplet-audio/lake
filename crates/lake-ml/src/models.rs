@@ -52,7 +52,10 @@ pub struct ModelStatus {
 impl ModelManager {
     pub fn new(models_dir: impl Into<PathBuf>) -> Result<Self> {
         let m: Manifest = toml::from_str(MANIFEST_TOML).context("parse models/manifest.toml")?;
-        Ok(ModelManager { dir: models_dir.into(), specs: m.models })
+        Ok(ModelManager {
+            dir: models_dir.into(),
+            specs: m.models,
+        })
     }
 
     pub fn spec(&self, id: &str) -> Option<&ModelSpec> {
@@ -68,31 +71,53 @@ impl ModelManager {
         match self.spec(id) {
             Some(s) => {
                 let dir = self.path(id);
-                if s.files.is_empty() { dir.join(".ok").exists() } else { s.files.values().all(|f| dir.join(f).exists()) }
+                if s.files.is_empty() {
+                    dir.join(".ok").exists()
+                } else {
+                    s.files.values().all(|f| dir.join(f).exists())
+                }
             }
             None => false,
         }
     }
 
     pub fn status(&self) -> Vec<ModelStatus> {
-        self.specs.iter().map(|s| ModelStatus { spec: s.clone(), installed: self.installed(&s.id), path: self.path(&s.id).to_string_lossy().into_owned() }).collect()
+        self.specs
+            .iter()
+            .map(|s| ModelStatus {
+                spec: s.clone(),
+                installed: self.installed(&s.id),
+                path: self.path(&s.id).to_string_lossy().into_owned(),
+            })
+            .collect()
     }
 
     /// Download, verify and unpack. `progress(done, total)`.
     pub fn pull(&self, id: &str, progress: &mut dyn FnMut(u64, u64)) -> Result<PathBuf> {
-        let spec = self.spec(id).ok_or_else(|| anyhow!("unknown model {id}"))?.clone();
+        let spec = self
+            .spec(id)
+            .ok_or_else(|| anyhow!("unknown model {id}"))?
+            .clone();
         let target = self.path(id);
         std::fs::create_dir_all(&self.dir)?;
         let tmp_dir = self.dir.join(format!(".{id}.download"));
         let _ = std::fs::remove_dir_all(&tmp_dir);
         std::fs::create_dir_all(&tmp_dir)?;
-        let file_name = spec.url.rsplit('/').next().unwrap_or("model.bin").to_string();
+        let file_name = spec
+            .url
+            .rsplit('/')
+            .next()
+            .unwrap_or("model.bin")
+            .to_string();
         let archive = tmp_dir.join(&file_name);
         download(&spec.url, &archive, spec.size, progress)?;
         let sha = sha256_of(&archive)?;
         if !spec.sha256.is_empty() && sha != spec.sha256 {
             let _ = std::fs::remove_dir_all(&tmp_dir);
-            bail!("{id}: checksum mismatch (got {sha}, expected {}); the download is discarded", spec.sha256);
+            bail!(
+                "{id}: checksum mismatch (got {sha}, expected {}); the download is discarded",
+                spec.sha256
+            );
         }
         let staged = tmp_dir.join("unpacked");
         std::fs::create_dir_all(&staged)?;
@@ -106,7 +131,12 @@ impl ModelManager {
             bail!("gzip archives are not supported yet");
         } else {
             // a single file model (e.g. silero_vad.onnx)
-            let dst = staged.join(spec.files.get("model").cloned().unwrap_or(file_name.clone()));
+            let dst = staged.join(
+                spec.files
+                    .get("model")
+                    .cloned()
+                    .unwrap_or(file_name.clone()),
+            );
             std::fs::rename(&archive, &dst)?;
         }
         let src_root = match &spec.archive_root {
@@ -121,7 +151,8 @@ impl ModelManager {
             }
         }
         let _ = std::fs::remove_dir_all(&target);
-        std::fs::rename(&src_root, &target).with_context(|| format!("move model into {}", target.display()))?;
+        std::fs::rename(&src_root, &target)
+            .with_context(|| format!("move model into {}", target.display()))?;
         std::fs::write(target.join(".ok"), sha.as_bytes())?;
         let _ = std::fs::remove_dir_all(&tmp_dir);
         Ok(target)
@@ -136,12 +167,20 @@ impl ModelManager {
     }
 }
 
-fn download(url: &str, dest: &Path, expected: u64, progress: &mut dyn FnMut(u64, u64)) -> Result<()> {
+fn download(
+    url: &str,
+    dest: &Path,
+    expected: u64,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<()> {
     let client = reqwest::blocking::Client::builder()
         .user_agent(format!("lake/{}", lake_core::LAKE_VERSION))
         .timeout(None)
         .build()?;
-    let mut resp = client.get(url).send().with_context(|| format!("GET {url}"))?;
+    let mut resp = client
+        .get(url)
+        .send()
+        .with_context(|| format!("GET {url}"))?;
     if !resp.status().is_success() {
         bail!("GET {url}: HTTP {}", resp.status());
     }

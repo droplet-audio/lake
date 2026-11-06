@@ -10,7 +10,12 @@ pub trait Transcriber: Send + Sync {
     /// Model id from the manifest.
     fn model(&self) -> &str;
     /// `pcm` is mono at 16 kHz. `progress` gets 0..1.
-    fn transcribe(&self, pcm: &[f32], language: Option<&str>, progress: &mut dyn FnMut(f32)) -> Result<Transcript>;
+    fn transcribe(
+        &self,
+        pcm: &[f32],
+        language: Option<&str>,
+        progress: &mut dyn FnMut(f32),
+    ) -> Result<Transcript>;
 }
 
 #[derive(Debug, Clone)]

@@ -2358,6 +2358,7 @@ dependencies = [
  "lake-audio",
  "lake-core",
  "lake-ml",
+ "libc",
  "serde_json",
  "tracing",
  "tracing-subscriber",

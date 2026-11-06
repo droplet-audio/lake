@@ -37,7 +37,8 @@ impl Library {
     pub fn open_or_create(root: impl Into<PathBuf>) -> Result<Library> {
         let root: PathBuf = root.into();
         for sub in ["memories", "learned", "models", "hooks"] {
-            std::fs::create_dir_all(root.join(sub)).with_context(|| format!("create {}", root.join(sub).display()))?;
+            std::fs::create_dir_all(root.join(sub))
+                .with_context(|| format!("create {}", root.join(sub).display()))?;
         }
         for ev in HOOK_EVENTS {
             std::fs::create_dir_all(root.join("hooks").join(ev))?;
@@ -79,7 +80,11 @@ impl Library {
         let now = jiff::Zoned::now();
         let day = now.strftime("%Y/%m/%d").to_string();
         let stamp = now.strftime("%Y%m%dT%H%M%S").to_string();
-        let dir = self.root.join("memories").join(day).join(format!("{stamp}-{id}"));
+        let dir = self
+            .root
+            .join("memories")
+            .join(day)
+            .join(format!("{stamp}-{id}"));
         std::fs::create_dir_all(&dir).with_context(|| format!("create {}", dir.display()))?;
         Ok(dir)
     }
@@ -100,7 +105,12 @@ impl Library {
 
     /// Find a memory directory by id (walks the library; the index is faster).
     pub fn find_dir(&self, id: &str) -> Option<PathBuf> {
-        self.memory_dirs().into_iter().find(|d| d.file_name().and_then(|n| n.to_str()).map(|n| n.ends_with(id)).unwrap_or(false))
+        self.memory_dirs().into_iter().find(|d| {
+            d.file_name()
+                .and_then(|n| n.to_str())
+                .map(|n| n.ends_with(id))
+                .unwrap_or(false)
+        })
     }
 
     pub fn read_memory(dir: &Path) -> Result<Memory> {
@@ -110,7 +120,10 @@ impl Library {
     }
 
     pub fn write_memory(dir: &Path, m: &Memory) -> Result<()> {
-        write_atomic(&dir.join(MEMORY_JSON), serde_json::to_string_pretty(m)?.as_bytes())
+        write_atomic(
+            &dir.join(MEMORY_JSON),
+            serde_json::to_string_pretty(m)?.as_bytes(),
+        )
     }
 
     pub fn read_transcript(dir: &Path) -> Result<Option<Transcript>> {
@@ -119,20 +132,32 @@ impl Library {
             return Ok(None);
         }
         let text = std::fs::read_to_string(&p)?;
-        Ok(Some(serde_json::from_str(&text).with_context(|| format!("parse {}", p.display()))?))
+        Ok(Some(
+            serde_json::from_str(&text).with_context(|| format!("parse {}", p.display()))?,
+        ))
     }
 
     pub fn write_transcript(dir: &Path, t: &Transcript) -> Result<()> {
-        write_atomic(&dir.join(TRANSCRIPT_JSON), serde_json::to_string(t)?.as_bytes())
+        write_atomic(
+            &dir.join(TRANSCRIPT_JSON),
+            serde_json::to_string(t)?.as_bytes(),
+        )
     }
 
     /// The copied source audio of a memory, if present.
     pub fn source_file(dir: &Path, m: &Memory) -> Option<PathBuf> {
-        m.source.file.as_ref().map(|f| dir.join(f)).filter(|p| p.exists())
+        m.source
+            .file
+            .as_ref()
+            .map(|f| dir.join(f))
+            .filter(|p| p.exists())
     }
 
     pub fn id_from_dir(dir: &Path) -> Result<String> {
-        let name = dir.file_name().and_then(|n| n.to_str()).ok_or_else(|| anyhow!("bad memory dir"))?;
+        let name = dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| anyhow!("bad memory dir"))?;
         Ok(name.rsplit('-').next().unwrap_or(name).to_string())
     }
 }
@@ -140,7 +165,10 @@ impl Library {
 /// Write through a temporary file and rename, so a crash never leaves a
 /// half-written file.
 pub fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
-    let tmp = path.with_extension(format!("{}.tmp", path.extension().and_then(|e| e.to_str()).unwrap_or("new")));
+    let tmp = path.with_extension(format!(
+        "{}.tmp",
+        path.extension().and_then(|e| e.to_str()).unwrap_or("new")
+    ));
     std::fs::write(&tmp, data).with_context(|| format!("write {}", tmp.display()))?;
     std::fs::rename(&tmp, path).with_context(|| format!("rename to {}", path.display()))?;
     Ok(())

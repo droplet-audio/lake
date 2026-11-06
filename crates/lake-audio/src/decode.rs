@@ -94,7 +94,12 @@ fn decode_symphonia(path: &Path) -> Result<Audio> {
         hint.with_extension(ext);
     }
     let probed = symphonia::default::get_probe()
-        .format(&hint, mss, &FormatOptions::default(), &MetadataOptions::default())
+        .format(
+            &hint,
+            mss,
+            &FormatOptions::default(),
+            &MetadataOptions::default(),
+        )
         .with_context(|| format!("unsupported or damaged file: {}", path.display()))?;
     let mut format = probed.format;
     let track = format
@@ -139,7 +144,10 @@ fn decode_symphonia(path: &Path) -> Result<Audio> {
         if frames == 0 {
             continue;
         }
-        let need = sbuf.as_ref().map(|b| b.capacity() < frames * nch).unwrap_or(true);
+        let need = sbuf
+            .as_ref()
+            .map(|b| b.capacity() < frames * nch)
+            .unwrap_or(true);
         if need {
             sbuf = Some(SampleBuffer::<f32>::new(decoded.capacity() as u64, spec));
         }
@@ -156,13 +164,18 @@ fn decode_symphonia(path: &Path) -> Result<Audio> {
     if channels.is_empty() || sample_rate == 0 {
         bail!("no audio decoded from {}", path.display());
     }
-    Ok(Audio { sample_rate, channels })
+    Ok(Audio {
+        sample_rate,
+        channels,
+    })
 }
 
 fn decode_ogg_opus(path: &Path) -> Result<Audio> {
     let file = File::open(path).with_context(|| format!("open {}", path.display()))?;
     let mut rdr = ogg::PacketReader::new(file);
-    let head = rdr.read_packet_expected().context("Ogg Opus: no first packet")?;
+    let head = rdr
+        .read_packet_expected()
+        .context("Ogg Opus: no first packet")?;
     if !head.data.starts_with(b"OpusHead") || head.data.len() < 19 {
         bail!("{}: not an Ogg Opus file", path.display());
     }
@@ -170,10 +183,21 @@ fn decode_ogg_opus(path: &Path) -> Result<Audio> {
     let pre_skip = u16::from_le_bytes([head.data[10], head.data[11]]) as usize;
     let mapping_family = head.data[18];
     if mapping_family != 0 || !(1..=2).contains(&nch) {
-        bail!("{}: Opus channel mapping family {} with {} channels is not supported yet", path.display(), mapping_family, nch);
+        bail!(
+            "{}: Opus channel mapping family {} with {} channels is not supported yet",
+            path.display(),
+            mapping_family,
+            nch
+        );
     }
-    let _tags = rdr.read_packet_expected().context("Ogg Opus: no tags packet")?;
-    let ch = if nch == 2 { opus::Channels::Stereo } else { opus::Channels::Mono };
+    let _tags = rdr
+        .read_packet_expected()
+        .context("Ogg Opus: no tags packet")?;
+    let ch = if nch == 2 {
+        opus::Channels::Stereo
+    } else {
+        opus::Channels::Mono
+    };
     let mut dec = opus::Decoder::new(48_000, ch).map_err(|e| anyhow!("libopus: {e}"))?;
     let mut channels: Vec<Vec<f32>> = vec![Vec::new(); nch];
     let mut out = vec![0f32; 5760 * nch];
@@ -198,5 +222,8 @@ fn decode_ogg_opus(path: &Path) -> Result<Audio> {
             c.clear();
         }
     }
-    Ok(Audio { sample_rate: 48_000, channels })
+    Ok(Audio {
+        sample_rate: 48_000,
+        channels,
+    })
 }
