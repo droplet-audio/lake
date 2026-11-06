@@ -265,7 +265,7 @@ p {
 
 .topbar {
   display: grid;
-  grid-template-columns: var(--sidebar-w) 1fr auto;
+  grid-template-columns: 1fr auto;
   align-items: center;
   gap: var(--sp-3);
   padding: 0 var(--sp-3) 0 calc(var(--sp-3) + var(--titlebar-inset));
@@ -273,21 +273,62 @@ p {
   background: var(--bg-sunken);
 }
 
-.topbar__brand {
-  font-weight: 600;
-  letter-spacing: 0.01em;
-}
-
-.topbar__center {
+.topbar__status {
   display: flex;
-  justify-content: center;
   min-width: 0;
 }
 
 .topbar__right {
   display: flex;
   align-items: center;
-  gap: var(--sp-2);
+  gap: var(--sp-1);
+}
+
+/* icon-only buttons: the quiet controls in the top bar and the sidebar */
+.iconbtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-2);
+  transition: background-color var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+
+.iconbtn .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.iconbtn:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.iconbtn:active {
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+}
+
+.iconbtn:disabled {
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+.iconbtn--active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.iconbtn--record {
+  color: var(--danger);
+}
+
+.iconbtn--record:hover {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
 }
 
 /* ---------- record ---------- */
@@ -298,11 +339,10 @@ p {
   gap: var(--sp-2);
   height: 28px;
   padding: 0 10px 0 8px;
-  border: 1px solid var(--hairline-strong);
+  border: 1px solid transparent;
   border-radius: var(--radius-pill);
-  background: var(--bg-raised);
+  background: transparent;
   color: var(--text);
-  box-shadow: var(--shadow);
   white-space: nowrap;
   transition: background-color var(--dur) var(--ease), border-color var(--dur) var(--ease), color var(--dur) var(--ease);
 }
@@ -423,7 +463,8 @@ p {
   position: relative;
   display: flex;
   align-items: center;
-  width: 240px;
+  width: 200px;
+  margin-right: var(--sp-1);
 }
 
 .search .icon {
@@ -629,7 +670,8 @@ p {
 }
 
 .sidebar__footer {
-  padding: var(--sp-2) var(--sp-2) var(--sp-3);
+  display: flex;
+  padding: var(--sp-2);
   border-top: 1px solid var(--hairline);
 }
 

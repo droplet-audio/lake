@@ -3,7 +3,7 @@ import type { RecordingStatus, Status } from "../api/types";
 import { formatDuration } from "../lib/format";
 import type { Platform } from "../lib/platform";
 import { strings } from "../strings";
-import { CloseIcon, MicIcon, SearchIcon, StopIcon } from "./Icons";
+import { CloseIcon, ImportIcon, MicIcon, SearchIcon, StopIcon } from "./Icons";
 import { StatusPill } from "./StatusPill";
 
 interface Props {
@@ -58,7 +58,7 @@ export function RecordButton({
   return (
     <button
       type="button"
-      className="record"
+      className="iconbtn iconbtn--record"
       title={strings.topbar.recordHint}
       aria-label={strings.topbar.record}
       aria-pressed="false"
@@ -66,7 +66,6 @@ export function RecordButton({
       onClick={onToggle}
     >
       <MicIcon />
-      <span>{strings.topbar.record}</span>
     </button>
   );
 }
@@ -86,8 +85,7 @@ export function TopBar({
 }: Props) {
   return (
     <header className="topbar">
-      <div className="topbar__brand">{strings.appName}</div>
-      <div className="topbar__center">
+      <div className="topbar__status">
         <StatusPill status={status} busy={actionBusy} onAction={onStatusAction} />
       </div>
       <div className="topbar__right">
@@ -130,8 +128,14 @@ export function TopBar({
           )}
         </div>
         <RecordButton recording={recording} busy={recordBusy} onToggle={onToggleRecord} />
-        <button type="button" className="btn" onClick={onImport}>
-          {strings.topbar.importButton}
+        <button
+          type="button"
+          className="iconbtn"
+          title={strings.topbar.importHint}
+          aria-label={strings.topbar.importButton}
+          onClick={onImport}
+        >
+          <ImportIcon />
         </button>
       </div>
     </header>

@@ -91,3 +91,20 @@ export function StopIcon({ className }: IconProps) {
     </svg>
   );
 }
+
+export function GearIcon({ className }: IconProps) {
+  return (
+    <svg {...base(className)}>
+      <circle cx="8" cy="8" r="2.2" />
+      <path d="M8 1.8v1.7M8 12.5v1.7M1.8 8h1.7M12.5 8h1.7M3.6 3.6l1.2 1.2M11.2 11.2l1.2 1.2M3.6 12.4l1.2-1.2M11.2 4.8l1.2-1.2" />
+    </svg>
+  );
+}
+
+export function ImportIcon({ className }: IconProps) {
+  return (
+    <svg {...base(className)}>
+      <path d="M8 2v8M4.8 6.8 8 10l3.2-3.2M2.5 11.5v1.5a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-1.5" />
+    </svg>
+  );
+}

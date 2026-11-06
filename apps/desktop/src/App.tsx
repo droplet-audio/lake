@@ -55,7 +55,11 @@ function Shell({ api }: { api: LakeApi }) {
   const [detailTick, setDetailTick] = useState(0);
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<{ q: string; items: SearchHit[] } | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  // A notice is either sticky (an error) or transient: gone when the worker goes idle.
+  const [notice, setNoticeState] = useState<{ text: string; transient: boolean } | null>(null);
+  const setNotice = useCallback((text: string | null, transient = false) => {
+    setNoticeState(text ? { text, transient } : null);
+  }, []);
   const [dropActive, setDropActive] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
   const [recording, setRecording] = useState<RecordingStatus>({ state: "idle" });
@@ -68,7 +72,7 @@ function Shell({ api }: { api: LakeApi }) {
   const statusRef = useRef<Status>({ state: "ready" });
   const refreshTimer = useRef(0);
 
-  const fail = useCallback((e: unknown) => setNotice(errorMessage(e)), []);
+  const fail = useCallback((e: unknown) => setNotice(errorMessage(e)), [setNotice]);
 
   // ---------- loading ----------
 
@@ -198,7 +202,7 @@ function Shell({ api }: { api: LakeApi }) {
         fail(e);
       }
     },
-    [api, refresh, fail],
+    [api, refresh, fail, setNotice],
   );
 
   const onImport = useCallback(async () => {
@@ -221,7 +225,7 @@ function Shell({ api }: { api: LakeApi }) {
       if (recordingRef.current.state === "recording") {
         const r = await api.stopRecording();
         setRecording({ state: "idle" });
-        setNotice(r.imported ? strings.notice.recordingSaved(formatDuration(r.duration_ms)) : strings.notice.recordingTooShort);
+        setNotice(r.imported ? strings.notice.recordingSaved(formatDuration(r.duration_ms)) : strings.notice.recordingTooShort, true);
         scheduleRefresh();
       } else {
         setRecording(await api.startRecording());
@@ -232,7 +236,7 @@ function Shell({ api }: { api: LakeApi }) {
     } finally {
       setRecordBusy(false);
     }
-  }, [api, scheduleRefresh, fail]);
+  }, [api, scheduleRefresh, fail, setNotice]);
 
   const pullModel = useCallback(
     async (id: string) => {
@@ -351,7 +355,10 @@ function Shell({ api }: { api: LakeApi }) {
 
   useEvent(api.onStatus, (s) => {
     // Leaving the working state means the list changed underneath us.
-    if (statusRef.current.state === "working" && s.state !== "working") scheduleRefresh();
+    if (statusRef.current.state === "working" && s.state !== "working") {
+      scheduleRefresh();
+      setNoticeState((n) => (n?.transient ? null : n));
+    }
     setStatus(s);
   });
   useEvent(api.onProgress, (p) => setProgress((prev) => ({ ...prev, [p.memory_id]: p })));
@@ -506,8 +513,8 @@ function Shell({ api }: { api: LakeApi }) {
         platform={platform}
       />
       {notice ? (
-        <div className="notice" role="alert">
-          <span className="notice__text">{notice}</span>
+        <div className="notice" role={notice.transient ? "status" : "alert"}>
+          <span className="notice__text">{notice.text}</span>
           <button type="button" className="btn btn--quiet btn--small" onClick={() => setNotice(null)}>
             {strings.notice.dismiss}
           </button>
@@ -521,12 +528,10 @@ function Shell({ api }: { api: LakeApi }) {
           total={info?.count ?? memories.length}
           categories={info?.categories ?? []}
           libraryPath={info?.path ?? ""}
-          platform={platform}
           onSelect={(v) => {
             setView(v);
             if (v.kind !== "settings") setQuery("");
           }}
-          onReveal={reveal}
         />
         {libraryEmpty && !showSettings && !searching ? (
           <section className="empty-pane">

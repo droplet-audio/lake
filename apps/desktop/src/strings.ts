@@ -7,6 +7,7 @@ export const strings = {
     timeline: "Timeline",
     categories: "Categories",
     settings: "Settings",
+    settingsHint: "Settings",
     library: "Library",
     showIn: {
       macos: "Show in Finder",
@@ -17,6 +18,7 @@ export const strings = {
 
   topbar: {
     importButton: "Import…",
+    importHint: "Import audio files (or drop them anywhere)",
     record: "Record",
     recordHint: "Record from the microphone (R)",
     stop: "Stop",

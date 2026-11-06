@@ -1,6 +1,6 @@
 import type { CategoryCount } from "../api/types";
-import type { Platform } from "../lib/platform";
 import { strings } from "../strings";
+import { GearIcon } from "./Icons";
 
 export type View = { kind: "timeline" } | { kind: "category"; name: string } | { kind: "settings" };
 
@@ -9,9 +9,7 @@ interface Props {
   total: number;
   categories: CategoryCount[];
   libraryPath: string;
-  platform: Platform;
   onSelect: (view: View) => void;
-  onReveal: (path: string) => void;
 }
 
 function isActive(view: View, other: View): boolean {
@@ -35,7 +33,7 @@ function NavItem({ label, count, active, onClick }: { label: string; count?: num
   );
 }
 
-export function Sidebar({ view, total, categories, libraryPath, platform, onSelect, onReveal }: Props) {
+export function Sidebar({ view, total, categories, libraryPath, onSelect }: Props) {
   // Only categories that hold something are worth a row; the full list lives in Settings.
   const shown = categories.filter((c) => c.count > 0);
   return (
@@ -67,25 +65,16 @@ export function Sidebar({ view, total, categories, libraryPath, platform, onSele
         )}
       </div>
       <div className="sidebar__footer">
-        <ul className="nav" style={{ padding: 0 }}>
-          <NavItem
-            label={strings.sidebar.settings}
-            active={isActive(view, { kind: "settings" })}
-            onClick={() => onSelect({ kind: "settings" })}
-          />
-        </ul>
-        {libraryPath && (
-          <>
-            <div className="sidebar__path" title={libraryPath}>
-              {libraryPath}
-            </div>
-            <div className="sidebar__reveal">
-              <button type="button" className="link" onClick={() => onReveal(libraryPath)}>
-                {strings.sidebar.showIn[platform]}
-              </button>
-            </div>
-          </>
-        )}
+        <button
+          type="button"
+          className={`iconbtn iconbtn--quiet${isActive(view, { kind: "settings" }) ? " iconbtn--active" : ""}`}
+          title={libraryPath ? `${strings.sidebar.settingsHint} · ${libraryPath}` : strings.sidebar.settingsHint}
+          aria-label={strings.sidebar.settings}
+          aria-current={isActive(view, { kind: "settings" }) ? "page" : undefined}
+          onClick={() => onSelect({ kind: "settings" })}
+        >
+          <GearIcon />
+        </button>
       </div>
     </nav>
   );
