@@ -12,7 +12,7 @@ export function formatDuration(ms: number): string {
 }
 
 export function formatTime(iso: string): string {
-  return new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  return new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 }
 
 export function formatDateTime(iso: string): string {
@@ -21,7 +21,7 @@ export function formatDateTime(iso: string): string {
     day: "numeric",
     month: "short",
     year: "numeric",
-    hour: "2-digit",
+    hour: "numeric",
     minute: "2-digit",
   });
 }
@@ -72,7 +72,5 @@ export function errorMessage(err: unknown): string {
 }
 
 export function listJoin(items: string[]): string {
-  if (items.length === 0) return "";
-  if ("ListFormat" in Intl) return new Intl.ListFormat(undefined, { style: "narrow", type: "unit" }).format(items);
   return items.join(", ");
 }

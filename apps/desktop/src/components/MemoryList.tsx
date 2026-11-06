@@ -1,0 +1,151 @@
+import { memo, useEffect, useRef } from "react";
+import type { MemorySummary, ProgressEvent } from "../api/types";
+import { dayKey, dayLabel, formatDuration, formatTime, listJoin } from "../lib/format";
+import { strings } from "../strings";
+import { DotIcon, WarningIcon } from "./Icons";
+
+export interface RowItem {
+  memory: MemorySummary;
+  snippet?: string;
+}
+
+interface Props {
+  rows: RowItem[];
+  grouped: boolean;
+  selectedId: string | null;
+  progress: Record<string, ProgressEvent>;
+  onSelect: (id: string) => void;
+}
+
+/** Renders a search snippet whose matches are wrapped in `[` and `]`. */
+function Snippet({ text }: { text: string }) {
+  const parts = text.split(/(\[[^\]]*\])/);
+  return (
+    <span className="row__snippet">
+      {parts.map((p, i) =>
+        p.startsWith("[") && p.endsWith("]") ? <mark key={i}>{p.slice(1, -1)}</mark> : <span key={i}>{p}</span>,
+      )}
+    </span>
+  );
+}
+
+interface RowProps {
+  memory: MemorySummary;
+  snippet?: string;
+  selected: boolean;
+  tabbable: boolean;
+  progress?: ProgressEvent;
+  onSelect: (id: string) => void;
+}
+
+const MemoryRow = memo(function MemoryRow({ memory, snippet, selected, tabbable, progress, onSelect }: RowProps) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (selected) ref.current?.scrollIntoView({ block: "nearest" });
+  }, [selected]);
+
+  const pending = memory.status === "transcribing" || memory.status === "labelling";
+  const failed = memory.status === "failed";
+  const people = listJoin(memory.people);
+  const className = ["row", selected ? "row--selected" : "", pending ? "row--pending" : "", failed ? "row--failed" : ""]
+    .filter(Boolean)
+    .join(" ");
+
+  return (
+    <div
+      ref={ref}
+      role="option"
+      aria-selected={selected}
+      tabIndex={tabbable ? 0 : -1}
+      className={className}
+      onClick={() => onSelect(memory.id)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          onSelect(memory.id);
+        }
+      }}
+    >
+      <span className="row__time mono">{formatTime(memory.when)}</span>
+      <span className="row__title ellipsis" title={memory.title}>
+        {memory.title}
+      </span>
+      <span className="row__duration mono">{formatDuration(memory.duration_ms)}</span>
+      <span className="row__meta">
+        {failed ? (
+          <span className="row__warning">
+            <WarningIcon />
+            {strings.list.failed}
+          </span>
+        ) : pending ? (
+          <span className="row__status">
+            <DotIcon />
+            {memory.status === "transcribing" ? strings.list.transcribing : strings.list.labelling}
+          </span>
+        ) : (
+          memory.category && <span className="chip">{memory.category}</span>
+        )}
+        {people && (
+          <span className="row__people ellipsis" title={people}>
+            {people}
+          </span>
+        )}
+      </span>
+      {snippet ? (
+        <span className="row__summary ellipsis">
+          <Snippet text={snippet} />
+        </span>
+      ) : pending ? (
+        progress?.message && (
+          <span className="row__summary ellipsis faint">{progress.message}</span>
+        )
+      ) : (
+        memory.summary && (
+          <span className="row__summary ellipsis" title={memory.summary}>
+            {memory.summary}
+          </span>
+        )
+      )}
+    </div>
+  );
+});
+
+export function MemoryList({ rows, grouped, selectedId, progress, onSelect }: Props) {
+  const groups: { key: string; label: string; items: RowItem[] }[] = [];
+  if (grouped) {
+    for (const row of rows) {
+      const key = dayKey(row.memory.when);
+      const last = groups[groups.length - 1];
+      if (last && last.key === key) last.items.push(row);
+      else groups.push({ key, label: dayLabel(key), items: [row] });
+    }
+  } else {
+    groups.push({ key: "results", label: strings.list.results, items: rows });
+  }
+
+  let first = true;
+  return (
+    <div role="listbox" aria-label={strings.a11y.list}>
+      {groups.map((g) => (
+        <section key={g.key}>
+          <div className="list__day">{g.label}</div>
+          {g.items.map((row) => {
+            const tabbable = selectedId ? row.memory.id === selectedId : first;
+            first = false;
+            return (
+              <MemoryRow
+                key={row.memory.id}
+                memory={row.memory}
+                snippet={row.snippet}
+                selected={row.memory.id === selectedId}
+                tabbable={tabbable}
+                progress={progress[row.memory.id]}
+                onSelect={onSelect}
+              />
+            );
+          })}
+        </section>
+      ))}
+    </div>
+  );
+}

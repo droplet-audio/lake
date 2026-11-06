@@ -63,6 +63,7 @@ export const strings = {
       `Lake needs ${name} (${size}) to transcribe on this computer. It downloads once and stays on this computer.`,
     bodyUnknown: "Lake needs a speech model to transcribe on this computer. It downloads once and stays on this computer.",
     button: "Download",
+    starting: "Starting the download…",
     downloading: (done: string, total: string) => `Downloading · ${done} of ${total}`,
     finished: "Installed. Lake is ready.",
     failed: (message: string) => `The download failed: ${message}`,

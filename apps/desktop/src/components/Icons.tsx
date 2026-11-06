@@ -1,0 +1,76 @@
+// Small inline icons, 14 px, currentColor. No icon font, no runtime dependency.
+
+interface IconProps {
+  className?: string;
+}
+
+const base = (className?: string) => ({
+  className: className ?? "icon",
+  viewBox: "0 0 16 16",
+  fill: "none",
+  stroke: "currentColor",
+  strokeWidth: 1.5,
+  strokeLinecap: "round" as const,
+  strokeLinejoin: "round" as const,
+  "aria-hidden": true,
+  focusable: false,
+});
+
+export function SearchIcon({ className }: IconProps) {
+  return (
+    <svg {...base(className)}>
+      <circle cx="7" cy="7" r="4.5" />
+      <path d="M10.5 10.5 14 14" />
+    </svg>
+  );
+}
+
+export function CloseIcon({ className }: IconProps) {
+  return (
+    <svg {...base(className)}>
+      <path d="M4 4l8 8M12 4l-8 8" />
+    </svg>
+  );
+}
+
+export function WarningIcon({ className }: IconProps) {
+  return (
+    <svg {...base(className)}>
+      <path d="M8 2.5 14 13H2L8 2.5Z" />
+      <path d="M8 6.5v3M8 11.6v.2" />
+    </svg>
+  );
+}
+
+export function PlayIcon({ className }: IconProps) {
+  return (
+    <svg {...base(className)} fill="currentColor" stroke="none">
+      <path d="M4.5 3.2v9.6c0 .5.5.8.9.5l7.2-4.8a.6.6 0 0 0 0-1L5.4 2.7a.6.6 0 0 0-.9.5Z" />
+    </svg>
+  );
+}
+
+export function PauseIcon({ className }: IconProps) {
+  return (
+    <svg {...base(className)} fill="currentColor" stroke="none">
+      <rect x="3.5" y="3" width="3.2" height="10" rx="0.8" />
+      <rect x="9.3" y="3" width="3.2" height="10" rx="0.8" />
+    </svg>
+  );
+}
+
+export function WaveIcon({ className }: IconProps) {
+  return (
+    <svg {...base(className)} viewBox="0 0 56 56" strokeWidth={2}>
+      <path d="M6 28v0M14 20v16M22 12v32M30 18v20M38 8v40M46 22v12M54 28v0" />
+    </svg>
+  );
+}
+
+export function DotIcon({ className }: IconProps) {
+  return (
+    <svg {...base(className)} fill="currentColor" stroke="none">
+      <circle cx="8" cy="8" r="3" />
+    </svg>
+  );
+}

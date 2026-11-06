@@ -201,7 +201,7 @@ export interface LakeApi {
   onProgress(cb: (progress: ProgressEvent) => void): Promise<Unlisten>;
   onMemoryUpdated(cb: (id: string) => void): Promise<Unlisten>;
   onModelProgress(cb: (progress: ModelProgressEvent) => void): Promise<Unlisten>;
-  onModelsChanged(cb: () => void): Promise<Unlisten>;
+  onModelsChanged(cb: (payload: void) => void): Promise<Unlisten>;
   onDragDrop(cb: (event: DragDropEvent) => void): Promise<Unlisten>;
 
   // Host helpers

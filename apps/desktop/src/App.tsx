@@ -1,122 +1,511 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import './App.css'
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { apiReady } from "./api";
+import type {
+  Config,
+  LakeApi,
+  LibraryInfo,
+  MemoryDetail,
+  MemorySummary,
+  ModelProgressEvent,
+  ModelStatus,
+  ProgressEvent,
+  SearchHit,
+  Status,
+} from "./api/types";
+import { Detail } from "./components/Detail";
+import { DropOverlay, EmptyState } from "./components/EmptyState";
+import { MemoryList, type RowItem } from "./components/MemoryList";
+import { ModelCard } from "./components/ModelCard";
+import type { PlayerHandle } from "./components/Player";
+import { Settings } from "./components/Settings";
+import { Sidebar, type View } from "./components/Sidebar";
+import { TopBar } from "./components/TopBar";
+import { errorMessage } from "./lib/format";
+import { currentPlatform } from "./lib/platform";
+import { useEvent } from "./lib/useEvent";
+import { strings } from "./strings";
 
-function App() {
-  const [count, setCount] = useState(0)
-
-  return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.tsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
-
-      <div className="ticks"></div>
-
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
-  )
+export default function App() {
+  const [api, setApi] = useState<LakeApi | null>(null);
+  useEffect(() => {
+    apiReady.then(setApi);
+  }, []);
+  return api ? <Shell api={api} /> : null;
 }
 
-export default App
+function isEditable(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
+}
+
+function Shell({ api }: { api: LakeApi }) {
+  const platform = useMemo(() => currentPlatform(), []);
+  const [info, setInfo] = useState<LibraryInfo | null>(null);
+  const [status, setStatus] = useState<Status>({ state: "ready" });
+  const [memories, setMemories] = useState<MemorySummary[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [models, setModels] = useState<ModelStatus[]>([]);
+  const [modelProgress, setModelProgress] = useState<ModelProgressEvent | null>(null);
+  const [progress, setProgress] = useState<Record<string, ProgressEvent>>({});
+  const [view, setView] = useState<View>({ kind: "timeline" });
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [detail, setDetail] = useState<MemoryDetail | null>(null);
+  const [detailTick, setDetailTick] = useState(0);
+  const [query, setQuery] = useState("");
+  const [hits, setHits] = useState<{ q: string; items: SearchHit[] } | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [dropActive, setDropActive] = useState(false);
+  const [actionBusy, setActionBusy] = useState(false);
+
+  const searchRef = useRef<HTMLInputElement>(null);
+  const player = useRef<PlayerHandle | null>(null);
+  const selectedRef = useRef<string | null>(null);
+  const orderedRef = useRef<string[]>([]);
+  const statusRef = useRef<Status>({ state: "ready" });
+  const refreshTimer = useRef(0);
+
+  const fail = useCallback((e: unknown) => setNotice(errorMessage(e)), []);
+
+  // ---------- loading ----------
+
+  const refresh = useCallback(
+    () =>
+      Promise.all([api.libraryInfo(), api.listMemories()])
+        .then(([i, list]) => {
+          setInfo(i);
+          setStatus(i.status);
+          setMemories(list);
+          setLoaded(true);
+        })
+        .catch(fail),
+    [api, fail],
+  );
+
+  const scheduleRefresh = useCallback(() => {
+    window.clearTimeout(refreshTimer.current);
+    refreshTimer.current = window.setTimeout(() => void refresh(), 150);
+  }, [refresh]);
+
+  const loadModels = useCallback(() => {
+    api.modelsStatus().then(setModels).catch(fail);
+  }, [api, fail]);
+
+  useEffect(() => {
+    void refresh();
+    loadModels();
+    return () => window.clearTimeout(refreshTimer.current);
+  }, [refresh, loadModels]);
+
+  // ---------- derived ----------
+
+  const byId = useMemo(() => new Map(memories.map((m) => [m.id, m])), [memories]);
+  const trimmedQuery = query.trim();
+  const searching = trimmedQuery !== "";
+  const searchPending = searching && (!hits || hits.q !== trimmedQuery);
+  // A selection only counts while the memory is still in the library.
+  const activeId = selectedId && byId.has(selectedId) ? selectedId : null;
+
+  const rows: RowItem[] = useMemo(() => {
+    if (searching) {
+      // The last result set stays visible while a newer query is in flight.
+      const out: RowItem[] = [];
+      for (const h of hits?.items ?? []) {
+        const m = byId.get(h.id);
+        if (m) out.push({ memory: m, snippet: h.snippet });
+      }
+      return out;
+    }
+    const filtered = view.kind === "category" ? memories.filter((m) => m.category === view.name) : memories;
+    return filtered.map((memory) => ({ memory }));
+  }, [searching, hits, byId, memories, view]);
+
+  useEffect(() => {
+    orderedRef.current = rows.map((r) => r.memory.id);
+  }, [rows]);
+
+  useEffect(() => {
+    selectedRef.current = activeId;
+  }, [activeId]);
+
+  useEffect(() => {
+    statusRef.current = status;
+  }, [status]);
+
+  const needsModel = status.state === "attention" && status.action === "download-model";
+  const transcriberId = info?.config.models.transcriber;
+  const transcriberSpec = models.find((m) => m.spec.id === transcriberId)?.spec;
+
+  // ---------- selection and detail ----------
+
+  useEffect(() => {
+    if (!activeId) return;
+    const req = { live: true };
+    api
+      .getMemory(activeId)
+      .then((d) => {
+        if (req.live) setDetail(d);
+      })
+      .catch((e: unknown) => {
+        if (req.live) fail(e);
+      });
+    return () => {
+      req.live = false;
+    };
+  }, [api, activeId, detailTick, fail]);
+
+  const currentDetail = detail && detail.memory.id === activeId ? detail : null;
+
+  const select = useCallback((id: string) => {
+    setSelectedId(id);
+    setView((v) => (v.kind === "settings" ? { kind: "timeline" } : v));
+  }, []);
+
+  // ---------- search ----------
+
+  useEffect(() => {
+    if (!trimmedQuery) return;
+    const req = { live: true };
+    const t = window.setTimeout(() => {
+      api
+        .search(trimmedQuery)
+        .then((items) => {
+          if (req.live) setHits({ q: trimmedQuery, items });
+        })
+        .catch((e: unknown) => {
+          if (req.live) fail(e);
+        });
+    }, 120);
+    return () => {
+      req.live = false;
+      window.clearTimeout(t);
+    };
+  }, [api, trimmedQuery, fail]);
+
+  // ---------- actions ----------
+
+  const importPaths = useCallback(
+    async (paths: string[]) => {
+      try {
+        const n = await api.importPaths(paths);
+        if (n === 0) setNotice(strings.notice.nothingImported);
+        await refresh();
+      } catch (e) {
+        fail(e);
+      }
+    },
+    [api, refresh, fail],
+  );
+
+  const onImport = useCallback(async () => {
+    try {
+      const paths = await api.pickAudioFiles();
+      if (paths.length > 0) await importPaths(paths);
+    } catch (e) {
+      fail(e);
+    }
+  }, [api, importPaths, fail]);
+
+  const pullModel = useCallback(
+    async (id: string) => {
+      setActionBusy(true);
+      try {
+        setModelProgress({ id, done: 0, total: 0 });
+        await api.pullModel(id);
+      } catch (e) {
+        setModelProgress(null);
+        fail(e);
+      } finally {
+        setActionBusy(false);
+      }
+    },
+    [api, fail],
+  );
+
+  const onStatusAction = useCallback(
+    (action: string) => {
+      if ((action === "download-model" || action === "retry-model") && transcriberId) void pullModel(transcriberId);
+    },
+    [pullModel, transcriberId],
+  );
+
+  const reveal = useCallback((path: string) => api.reveal(path).catch(fail), [api, fail]);
+
+  const setTitle = useCallback(
+    async (id: string, title: string) => {
+      try {
+        const m = await api.setTitle(id, title);
+        setDetail((d) => (d && d.memory.id === id ? { ...d, memory: m } : d));
+        scheduleRefresh();
+      } catch (e) {
+        fail(e);
+      }
+    },
+    [api, scheduleRefresh, fail],
+  );
+
+  const setCategory = useCallback(
+    async (id: string, category: string) => {
+      try {
+        const m = await api.setCategory(id, category);
+        setDetail((d) => (d && d.memory.id === id ? { ...d, memory: m } : d));
+        scheduleRefresh();
+      } catch (e) {
+        fail(e);
+      }
+    },
+    [api, scheduleRefresh, fail],
+  );
+
+  const deleteMemory = useCallback(
+    async (id: string) => {
+      const ids = orderedRef.current;
+      const i = ids.indexOf(id);
+      const next = ids[i + 1] ?? ids[i - 1] ?? null;
+      try {
+        await api.deleteMemory(id);
+        setSelectedId(next);
+        await refresh();
+      } catch (e) {
+        fail(e);
+      }
+    },
+    [api, refresh, fail],
+  );
+
+  const resume = useCallback(
+    async (id: string) => {
+      try {
+        await api.resumeMemory(id);
+        scheduleRefresh();
+      } catch (e) {
+        fail(e);
+      }
+    },
+    [api, scheduleRefresh, fail],
+  );
+
+  const saveConfig = useCallback(
+    async (config: Config) => {
+      try {
+        const saved = await api.setConfig(config);
+        setInfo((i) => (i ? { ...i, config: saved } : i));
+        scheduleRefresh();
+      } catch (e) {
+        fail(e);
+        throw e;
+      }
+    },
+    [api, scheduleRefresh, fail],
+  );
+
+  const exportAll = useCallback(async () => {
+    try {
+      return await api.exportAll();
+    } catch (e) {
+      fail(e);
+      throw e;
+    }
+  }, [api, fail]);
+
+  const reindex = useCallback(async () => {
+    try {
+      const n = await api.reindex();
+      scheduleRefresh();
+      return n;
+    } catch (e) {
+      fail(e);
+      throw e;
+    }
+  }, [api, scheduleRefresh, fail]);
+
+  // ---------- host events ----------
+
+  useEvent(api.onStatus, (s) => {
+    // Leaving the working state means the list changed underneath us.
+    if (statusRef.current.state === "working" && s.state !== "working") scheduleRefresh();
+    setStatus(s);
+  });
+  useEvent(api.onProgress, (p) => setProgress((prev) => ({ ...prev, [p.memory_id]: p })));
+  useEvent(api.onMemoryUpdated, (id) => {
+    scheduleRefresh();
+    if (!id || id === selectedRef.current) setDetailTick((t) => t + 1);
+  });
+  useEvent(api.onModelProgress, (p) => {
+    setModelProgress(p);
+    if (p.finished || p.error) {
+      loadModels();
+      scheduleRefresh();
+    }
+  });
+  useEvent(api.onModelsChanged, () => {
+    loadModels();
+    scheduleRefresh();
+  });
+  useEvent(api.onDragDrop, (e) => {
+    if (e.type === "enter" || e.type === "over") setDropActive(true);
+    else if (e.type === "leave") setDropActive(false);
+    else {
+      setDropActive(false);
+      if (e.paths.length > 0) void importPaths(e.paths);
+    }
+  });
+
+  // ---------- keyboard ----------
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        searchRef.current?.focus();
+        searchRef.current?.select();
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target;
+      if (isEditable(target)) return;
+      const ids = orderedRef.current;
+      const move = (delta: number) => {
+        if (ids.length === 0) return;
+        const i = selectedRef.current ? ids.indexOf(selectedRef.current) : -1;
+        const next = i < 0 ? (delta > 0 ? 0 : ids.length - 1) : Math.max(0, Math.min(ids.length - 1, i + delta));
+        select(ids[next]);
+      };
+      if (e.key === "j" || e.key === "ArrowDown") {
+        e.preventDefault();
+        move(1);
+      } else if (e.key === "k" || e.key === "ArrowUp") {
+        e.preventDefault();
+        move(-1);
+      } else if (e.key === " ") {
+        const el = target instanceof HTMLElement ? target : null;
+        const tag = el?.tagName ?? "";
+        if (tag === "BUTTON" || tag === "A" || el?.getAttribute("role") === "slider") return;
+        e.preventDefault();
+        player.current?.toggle();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [select]);
+
+  // ---------- render ----------
+
+  const libraryEmpty = loaded && memories.length === 0;
+  const showSettings = view.kind === "settings";
+  const selectedSummary = activeId ? byId.get(activeId) : undefined;
+
+  const modelCard = needsModel && (
+    <ModelCard
+      spec={transcriberSpec}
+      progress={modelProgress}
+      busy={actionBusy}
+      onDownload={() => {
+        if (transcriberId) void pullModel(transcriberId);
+      }}
+    />
+  );
+
+  const listPane = (
+    <section className="list">
+      {modelCard}
+      {rows.length === 0 ? (
+        <div className="list__note">
+          {searching
+            ? searchPending ? null : strings.list.noResults(trimmedQuery)
+            : view.kind === "category" ? strings.list.noneInCategory : null}
+        </div>
+      ) : (
+        <MemoryList rows={rows} grouped={!searching} selectedId={activeId} progress={progress} onSelect={select} />
+      )}
+    </section>
+  );
+
+  const detailPane = (
+    <section className="detail">
+      {showSettings && info ? (
+        <Settings
+          config={info.config}
+          libraryPath={info.path}
+          version={info.version}
+          models={models}
+          modelProgress={modelProgress}
+          revealLabel={strings.sidebar.showIn[platform]}
+          onSave={saveConfig}
+          onReveal={reveal}
+          onPickFolder={() => api.pickFolder()}
+          onExportAll={exportAll}
+          onPullModel={pullModel}
+          onReindex={reindex}
+        />
+      ) : currentDetail ? (
+        <Detail
+          key={currentDetail.memory.id}
+          detail={currentDetail}
+          summary={selectedSummary}
+          categories={info?.config.categories ?? []}
+          audioUrl={api.audioUrl}
+          player={player}
+          onSetTitle={setTitle}
+          onSetCategory={setCategory}
+          onDelete={deleteMemory}
+          onResume={resume}
+          onReveal={reveal}
+        />
+      ) : (
+        !activeId && <div className="detail__placeholder">{strings.detail.placeholder}</div>
+      )}
+    </section>
+  );
+
+  return (
+    <div className="app">
+      <TopBar
+        status={status}
+        actionBusy={actionBusy}
+        onStatusAction={onStatusAction}
+        onImport={() => void onImport()}
+        query={query}
+        onQueryChange={setQuery}
+        searchRef={searchRef}
+        platform={platform}
+      />
+      {notice ? (
+        <div className="notice" role="alert">
+          <span className="notice__text">{notice}</span>
+          <button type="button" className="btn btn--quiet btn--small" onClick={() => setNotice(null)}>
+            {strings.notice.dismiss}
+          </button>
+        </div>
+      ) : (
+        <div />
+      )}
+      <div className="main">
+        <Sidebar
+          view={view}
+          total={info?.count ?? memories.length}
+          categories={info?.categories ?? []}
+          libraryPath={info?.path ?? ""}
+          platform={platform}
+          onSelect={(v) => {
+            setView(v);
+            if (v.kind !== "settings") setQuery("");
+          }}
+          onReveal={reveal}
+        />
+        {libraryEmpty && !showSettings && !searching ? (
+          <section className="empty-pane">
+            {modelCard}
+            <EmptyState onImport={() => void onImport()} />
+          </section>
+        ) : (
+          <>
+            {listPane}
+            {detailPane}
+          </>
+        )}
+      </div>
+      <DropOverlay active={dropActive} />
+    </div>
+  );
+}

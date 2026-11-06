@@ -9,18 +9,19 @@ type Subscribe<T> = (cb: (payload: T) => void) => Promise<Unlisten>;
  */
 export function useEvent<T>(subscribe: Subscribe<T> | null, handler: (payload: T) => void): void {
   const ref = useRef(handler);
-  ref.current = handler;
+  useEffect(() => {
+    ref.current = handler;
+  });
   useEffect(() => {
     if (!subscribe) return;
-    let unlisten: Unlisten | undefined;
-    let dead = false;
+    const sub: { unlisten?: Unlisten; dead: boolean } = { dead: false };
     subscribe((p) => ref.current(p)).then((u) => {
-      if (dead) u();
-      else unlisten = u;
+      if (sub.dead) u();
+      else sub.unlisten = u;
     });
     return () => {
-      dead = true;
-      unlisten?.();
+      sub.dead = true;
+      sub.unlisten?.();
     };
   }, [subscribe]);
 }

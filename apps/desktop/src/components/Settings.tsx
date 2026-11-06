@@ -1,0 +1,330 @@
+import { useEffect, useRef, useState } from "react";
+import type { Config, ExportTemplate, ModelProgressEvent, ModelStatus } from "../api/types";
+import { formatMB, formatPercent } from "../lib/format";
+import { strings } from "../strings";
+
+interface Props {
+  config: Config;
+  libraryPath: string;
+  version: string;
+  models: ModelStatus[];
+  modelProgress: ModelProgressEvent | null;
+  revealLabel: string;
+  onSave: (config: Config) => Promise<void>;
+  onReveal: (path: string) => void;
+  onPickFolder: () => Promise<string | null>;
+  onExportAll: () => Promise<number>;
+  onPullModel: (id: string) => Promise<void>;
+  onReindex: () => Promise<number>;
+}
+
+export function Settings({
+  config,
+  libraryPath,
+  version,
+  models,
+  modelProgress,
+  revealLabel,
+  onSave,
+  onReveal,
+  onPickFolder,
+  onExportAll,
+  onPullModel,
+  onReindex,
+}: Props) {
+  const [draft, setDraft] = useState<Config>(config);
+  const [saved, setSaved] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [exportResult, setExportResult] = useState<string | null>(null);
+  const [reindexResult, setReindexResult] = useState<string | null>(null);
+  const [seenConfig, setSeenConfig] = useState(config);
+  const savedTimer = useRef(0);
+
+  // A new config from the host (after a save, or an external change) replaces the draft.
+  if (config !== seenConfig) {
+    setSeenConfig(config);
+    setDraft(config);
+  }
+
+  useEffect(() => () => window.clearTimeout(savedTimer.current), []);
+
+  const save = async (next: Config) => {
+    if (JSON.stringify(next) === JSON.stringify(config)) return;
+    await onSave(next);
+    setSaved(true);
+    window.clearTimeout(savedTimer.current);
+    savedTimer.current = window.setTimeout(() => setSaved(false), 1500);
+  };
+
+  /** Immediate save for toggles and selects. */
+  const commit = (next: Config) => {
+    setDraft(next);
+    void save(next);
+  };
+
+  /** Deferred save for text inputs, on blur or Enter. */
+  const flush = () => void save(draft);
+
+  const run = async (key: string, fn: () => Promise<void>) => {
+    setBusy(key);
+    try {
+      await fn();
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const blurOnEnter = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Enter") e.currentTarget.blur();
+  };
+
+  const updateCategory = (i: number, patch: Partial<Config["categories"][number]>) => {
+    const categories = draft.categories.map((c, j) => (j === i ? { ...c, ...patch } : c));
+    setDraft({ ...draft, categories });
+  };
+
+  const downloadingId = modelProgress && !modelProgress.finished && !modelProgress.error ? modelProgress.id : null;
+  const s = strings.settings;
+
+  return (
+    <div className="settings">
+      <header className="settings__header">
+        <h1>{s.title}</h1>
+        {saved && (
+          <span className="settings__saved" role="status">
+            {s.saved}
+          </span>
+        )}
+      </header>
+
+      <section className="panel" aria-label={s.library.title}>
+        <h2 className="panel__title">{s.library.title}</h2>
+        <div className="field">
+          <div className="field__label">
+            <span>{s.library.pathLabel}</span>
+            <span className="field__hint ellipsis" title={libraryPath}>
+              {libraryPath}
+            </span>
+          </div>
+          <div className="field__control">
+            <button type="button" className="btn btn--small" onClick={() => onReveal(libraryPath)}>
+              {revealLabel}
+            </button>
+          </div>
+        </div>
+        <div className="field">
+          <span className="field__hint">{s.library.version(version)}</span>
+        </div>
+      </section>
+
+      <section className="panel" aria-label={s.export.title}>
+        <h2 className="panel__title">{s.export.title}</h2>
+        <label className="field">
+          <span className="field__label">{s.export.enabled}</span>
+          <input
+            type="checkbox"
+            className="switch"
+            checked={draft.export.enabled}
+            onChange={(e) => commit({ ...draft, export: { ...draft.export, enabled: e.target.checked } })}
+          />
+        </label>
+        <div className="field">
+          <div className="field__label">
+            <span>{s.export.folder}</span>
+            <span className="field__hint ellipsis" title={draft.export.path}>
+              {draft.export.path || s.export.noFolder}
+            </span>
+          </div>
+          <div className="field__control">
+            <button
+              type="button"
+              className="btn btn--small"
+              disabled={busy === "folder"}
+              onClick={() =>
+                void run("folder", async () => {
+                  const path = await onPickFolder();
+                  if (path) commit({ ...draft, export: { ...draft.export, path } });
+                })
+              }
+            >
+              {s.export.choose}
+            </button>
+          </div>
+        </div>
+        <label className="field">
+          <span className="field__label">{s.export.subfolder}</span>
+          <input
+            className="input"
+            value={draft.export.folder}
+            onChange={(e) => setDraft({ ...draft, export: { ...draft.export, folder: e.target.value } })}
+            onBlur={flush}
+            onKeyDown={blurOnEnter}
+          />
+        </label>
+        <label className="field">
+          <span className="field__label">{s.export.template}</span>
+          <select
+            className="select"
+            value={draft.export.template}
+            onChange={(e) => commit({ ...draft, export: { ...draft.export, template: e.target.value as ExportTemplate } })}
+          >
+            <option value="obsidian">{s.export.templateObsidian}</option>
+            <option value="markdown">{s.export.templateMarkdown}</option>
+          </select>
+        </label>
+        <label className="field">
+          <span className="field__label">{s.export.attachAudio}</span>
+          <input
+            type="checkbox"
+            className="switch"
+            checked={draft.export.attach_audio}
+            onChange={(e) => commit({ ...draft, export: { ...draft.export, attach_audio: e.target.checked } })}
+          />
+        </label>
+        <div className="panel__footer">
+          <button
+            type="button"
+            className="btn"
+            disabled={busy === "export"}
+            onClick={() =>
+              void run("export", async () => {
+                setExportResult(null);
+                const n = await onExportAll();
+                setExportResult(s.export.exported(n));
+              })
+            }
+          >
+            {s.export.exportAll}
+          </button>
+          {exportResult && <span className="muted">{exportResult}</span>}
+        </div>
+      </section>
+
+      <section className="panel" aria-label={s.categories.title}>
+        <h2 className="panel__title">{s.categories.title}</h2>
+        <p className="panel__hint">{s.categories.hint}</p>
+        <div>
+          {draft.categories.map((c, i) => (
+            <div className="cat-row" key={i}>
+              <input
+                className="input"
+                aria-label={s.categories.name}
+                placeholder={s.categories.name}
+                value={c.name}
+                onChange={(e) => updateCategory(i, { name: e.target.value })}
+                onBlur={flush}
+                onKeyDown={blurOnEnter}
+              />
+              <input
+                className="input"
+                aria-label={s.categories.description}
+                placeholder={s.categories.description}
+                value={c.description}
+                onChange={(e) => updateCategory(i, { description: e.target.value })}
+                onBlur={flush}
+                onKeyDown={blurOnEnter}
+              />
+              <button
+                type="button"
+                className="btn btn--quiet btn--small"
+                onClick={() => commit({ ...draft, categories: draft.categories.filter((_, j) => j !== i) })}
+              >
+                {s.categories.remove}
+              </button>
+            </div>
+          ))}
+        </div>
+        <div className="panel__footer">
+          <button
+            type="button"
+            className="btn btn--small"
+            onClick={() => setDraft({ ...draft, categories: [...draft.categories, { name: "", description: "" }] })}
+          >
+            {s.categories.add}
+          </button>
+        </div>
+      </section>
+
+      <section className="panel" aria-label={s.models.title}>
+        <h2 className="panel__title">{s.models.title}</h2>
+        {models.map((m) => {
+          const isDefault = m.spec.id === config.models.transcriber || m.spec.id === config.models.vad;
+          const downloading = downloadingId === m.spec.id;
+          return (
+            <div className="field" key={m.spec.id}>
+              <div className="field__label">
+                <span>
+                  {m.spec.name}
+                  {isDefault && (
+                    <>
+                      {" "}
+                      <span className="chip">{s.models.default}</span>
+                    </>
+                  )}
+                </span>
+                <span className="model-row__meta">
+                  {m.spec.kind} · {s.models.size(formatMB(m.spec.size))}
+                </span>
+              </div>
+              <div className="field__control">
+                {m.installed ? (
+                  <span className="badge">{s.models.installed}</span>
+                ) : downloading && modelProgress ? (
+                  <div className="model-row__progress">
+                    <span className="mono faint">
+                      {modelProgress.total > 0
+                        ? `${formatMB(modelProgress.done)} / ${formatMB(modelProgress.total)}`
+                        : s.models.downloading}
+                    </span>
+                    <div className="progress" style={{ width: "100%" }}>
+                      <div
+                        className="progress__fill"
+                        style={{ width: `${formatPercent(modelProgress.total ? modelProgress.done / modelProgress.total : 0)}%` }}
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn--small"
+                    disabled={busy === `model:${m.spec.id}` || downloadingId !== null}
+                    onClick={() => void run(`model:${m.spec.id}`, () => onPullModel(m.spec.id))}
+                  >
+                    {s.models.download}
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </section>
+
+      <section className="panel" aria-label={s.maintenance.title}>
+        <h2 className="panel__title">{s.maintenance.title}</h2>
+        <div className="field">
+          <div className="field__label">
+            <span>{s.maintenance.reindex}</span>
+            <span className="field__hint">{s.maintenance.reindexHint}</span>
+          </div>
+          <div className="field__control">
+            {reindexResult && <span className="muted">{reindexResult}</span>}
+            <button
+              type="button"
+              className="btn btn--small"
+              disabled={busy === "reindex"}
+              onClick={() =>
+                void run("reindex", async () => {
+                  setReindexResult(null);
+                  const n = await onReindex();
+                  setReindexResult(s.maintenance.reindexed(n));
+                })
+              }
+            >
+              {s.maintenance.reindex}
+            </button>
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+}
