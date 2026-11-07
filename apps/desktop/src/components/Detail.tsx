@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import type { Category, Memory, MemoryDetail, MemoryStatus, MemorySummary } from "../api/types";
+import type { Category, Memory, MemoryDetail, MemoryStatus, MemorySummary, ModelStatus } from "../api/types";
 import { formatDateTime, formatDuration } from "../lib/format";
 import { strings } from "../strings";
 import { WarningIcon } from "./Icons";
@@ -10,6 +10,7 @@ interface Props {
   detail: MemoryDetail;
   summary: MemorySummary | undefined;
   categories: Category[];
+  models: ModelStatus[];
   audioUrl: (path: string) => string;
   player: RefObject<PlayerHandle | null>;
   onSetTitle: (id: string, title: string) => Promise<void>;
@@ -83,10 +84,76 @@ function TitleEditor({ title, onSave }: { title: string; onSave: (t: string) => 
   );
 }
 
-export function Detail({ detail, summary, categories, audioUrl, player, onSetTitle, onSetCategory, onDelete, onResume, onReveal }: Props) {
+/** Everything Lake knows about how a memory was made, for the curious. */
+function Details({ memory, transcript, dir }: { memory: Memory; transcript: MemoryDetail["transcript"]; dir: string }) {
+  const d = strings.detail.details;
+  const stageOrder = ["copy", "decode", "transcribe", "enrich", "write", "export", "hooks"];
+  const stages = stageOrder.filter((k) => memory.stages[k]).map((k) => [k, memory.stages[k]] as const);
+  const processedAt = stages.map(([, v]) => v.at).sort().at(-1);
+  const secs = memory.provenance.transcribe_seconds;
+  const rows: [string, string | null | undefined][] = [
+    [d.processed, processedAt ? formatDateTime(processedAt) : null],
+    [d.engine, transcript?.engine ?? memory.provenance.transcriber],
+    [d.model, transcript?.model ?? memory.provenance.transcriber_model],
+    [
+      d.transcribeTime,
+      secs != null
+        ? `${d.transcribeSeconds(secs)}${secs > 0 ? ` · ${d.speed(memory.duration_ms / 1000 / secs)}` : ""}`
+        : null,
+    ],
+    [d.language, memory.language ? strings.detail.language(memory.language) : null],
+    [d.classifier, memory.provenance.classifier],
+    [
+      d.categorySource,
+      memory.category_source
+        ? `${d.categoryBy[memory.category_source]}${
+            memory.category_source === "lake" && memory.category_confidence != null
+              ? ` · ${d.confidence(Math.round(memory.category_confidence * 100))}`
+              : ""
+          }`
+        : null,
+    ],
+    [d.source, memory.source.original_name ?? memory.source.file],
+    [d.originalPath, memory.source.original_path],
+    [d.folder, dir],
+    [d.consent, memory.consent],
+    [d.exports, memory.exports.length ? memory.exports.map((e) => e.path).join(", ") : null],
+    [d.lakeVersion, memory.provenance.lake_version],
+    [d.id, memory.id],
+  ];
+  return (
+    <dl className="details">
+      {rows
+        .filter(([, v]) => v)
+        .map(([k, v]) => (
+          <div key={k} className="details__row">
+            <dt>{k}</dt>
+            <dd className="ellipsis" title={v ?? ""}>
+              {v}
+            </dd>
+          </div>
+        ))}
+      <div className="details__row">
+        <dt>{d.stages}</dt>
+        <dd>
+          <ul className="details__stages">
+            {stages.map(([k, v]) => (
+              <li key={k} className={`details__stage details__stage--${v.state}`} title={v.error ?? ""}>
+                <span className="mono">{k}</span> {v.state} <span className="faint">{formatDateTime(v.at)}</span>
+              </li>
+            ))}
+          </ul>
+        </dd>
+      </div>
+    </dl>
+  );
+}
+
+export function Detail({ detail, summary, categories, models, audioUrl, player, onSetTitle, onSetCategory, onDelete, onResume, onReveal }: Props) {
   const { memory, transcript, peaks, audio_path, dir } = detail;
   const [currentMs, setCurrentMs] = useState(0);
   const [confirming, setConfirming] = useState(false);
+  const [showDetails, setShowDetails] = useState(false);
   const [done, setDone] = useState<Set<number>>(() => new Set());
   const [busy, setBusy] = useState(false);
 
@@ -109,8 +176,8 @@ export function Detail({ detail, summary, categories, audioUrl, player, onSetTit
         : strings.detail.guessNoConfidence
       : null;
 
-  const engine = transcript?.engine ?? memory.provenance.transcriber;
-  const model = transcript?.model ?? memory.provenance.transcriber_model;
+  const modelId = transcript?.model ?? memory.provenance.transcriber_model;
+  const modelName = modelId ? (models.find((m) => m.spec.id === modelId)?.spec.name ?? modelId) : null;
 
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -228,13 +295,20 @@ export function Detail({ detail, summary, categories, audioUrl, player, onSetTit
         </section>
       )}
 
+      {showDetails && <Details memory={memory} transcript={transcript} dir={dir} />}
+
       <footer className="detail__footer">
-        <span className="detail__provenance ellipsis">
-          {engine && model ? strings.detail.provenance(engine, model) : strings.detail.provenanceUnknown}
-          {memory.provenance.transcribe_seconds != null && engine && (
-            <> {strings.detail.transcribeSeconds(memory.provenance.transcribe_seconds)}</>
-          )}
+        <span className="detail__provenance ellipsis" title={modelId ?? undefined}>
+          {modelName ? strings.detail.provenance(modelName) : strings.detail.provenanceUnknown}
         </span>
+        <button
+          type="button"
+          className="btn btn--quiet btn--small"
+          aria-expanded={showDetails}
+          onClick={() => setShowDetails((v) => !v)}
+        >
+          {showDetails ? strings.detail.hideDetails : strings.detail.seeDetails}
+        </button>
         <button type="button" className="btn btn--quiet btn--small" onClick={() => onReveal(dir)}>
           {strings.detail.showFiles}
         </button>

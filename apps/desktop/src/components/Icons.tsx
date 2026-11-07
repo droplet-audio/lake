@@ -94,9 +94,8 @@ export function StopIcon({ className }: IconProps) {
 
 export function GearIcon({ className }: IconProps) {
   return (
-    <svg {...base(className)}>
-      <circle cx="8" cy="8" r="2.2" />
-      <path d="M8 1.8v1.7M8 12.5v1.7M1.8 8h1.7M12.5 8h1.7M3.6 3.6l1.2 1.2M11.2 11.2l1.2 1.2M3.6 12.4l1.2-1.2M11.2 4.8l1.2-1.2" />
+    <svg {...base(className)} fill="currentColor" stroke="none" fillRule="evenodd">
+      <path d="M13.52 7.04 L15.37 7.36 L15.37 8.64 L13.52 8.96 L12.58 11.22 L13.66 12.76 L12.76 13.66 L11.22 12.58 L8.96 13.52 L8.64 15.37 L7.36 15.37 L7.04 13.52 L4.78 12.58 L3.24 13.66 L2.34 12.76 L3.42 11.22 L2.48 8.96 L0.63 8.64 L0.63 7.36 L2.48 7.04 L3.42 4.78 L2.34 3.24 L3.24 2.34 L4.78 3.42 L7.04 2.48 L7.36 0.63 L8.64 0.63 L8.96 2.48 L11.22 3.42 L12.76 2.34 L13.66 3.24 L12.58 4.78 Z M8 5.6a2.4 2.4 0 1 0 0 4.8a2.4 2.4 0 1 0 0-4.8Z" />
     </svg>
   );
 }

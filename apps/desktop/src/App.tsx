@@ -513,6 +513,7 @@ function Shell({ api }: { api: LakeApi }) {
           detail={currentDetail}
           summary={selectedSummary}
           categories={info?.config.categories ?? []}
+          models={models}
           audioUrl={api.audioUrl}
           player={player}
           onSetTitle={setTitle}

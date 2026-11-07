@@ -60,8 +60,10 @@
   --titlebar-inset: 0px;
 }
 
+/* Dark values apply when the system is dark (unless the user chose light)
+   or when the user chose dark; data-theme is set from Settings > Appearance. */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #1e1e20;
     --bg-sunken: #19191b;
     --bg-raised: #27272a;
@@ -74,6 +76,25 @@
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
     --wave-alpha: 0.34;
   }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #1e1e20;
+  --bg-sunken: #19191b;
+  --bg-raised: #27272a;
+  --text: #f2f2f4;
+  --accent: #4a9eff;
+  --on-accent: #0b1a2b;
+  --danger: #ff6b63;
+  --warn: #e8a33a;
+  --success: #5bc98a;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --wave-alpha: 0.34;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
 }
 
 @media (prefers-reduced-motion: reduce) {

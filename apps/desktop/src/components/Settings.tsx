@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Config, ExportTemplate, ModelProgressEvent, ModelStatus } from "../api/types";
 import { formatMB, formatPercent } from "../lib/format";
+import { applyTheme, loadTheme, type Theme } from "../lib/theme";
 import { strings } from "../strings";
 
 interface Props {
@@ -38,6 +39,7 @@ export function Settings({
   const [exportResult, setExportResult] = useState<string | null>(null);
   const [reindexResult, setReindexResult] = useState<string | null>(null);
   const [seenConfig, setSeenConfig] = useState(config);
+  const [theme, setTheme] = useState<Theme>(() => loadTheme());
   const savedTimer = useRef(0);
 
   // A new config from the host (after a save, or an external change) replaces the draft.
@@ -114,6 +116,31 @@ export function Settings({
         </div>
         <div className="field">
           <span className="field__hint">{s.library.version(version)}</span>
+        </div>
+      </section>
+
+      <section className="panel" aria-label={s.appearance.title}>
+        <h2 className="panel__title">{s.appearance.title}</h2>
+        <div className="field">
+          <div className="field__label">
+            <span>{s.appearance.theme}</span>
+          </div>
+          <div className="field__control">
+            <select
+              className="select"
+              aria-label={s.appearance.theme}
+              value={theme}
+              onChange={(e) => {
+                const t = e.target.value as Theme;
+                setTheme(t);
+                applyTheme(t);
+              }}
+            >
+              <option value="system">{s.appearance.system}</option>
+              <option value="light">{s.appearance.light}</option>
+              <option value="dark">{s.appearance.dark}</option>
+            </select>
+          </div>
         </div>
       </section>
 

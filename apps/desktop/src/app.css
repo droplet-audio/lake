@@ -1131,6 +1131,45 @@ p {
   background: var(--accent-soft-strong);
 }
 
+.details {
+  margin: 0 0 var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  background: var(--bg-sunken);
+  font-size: var(--fs-sm);
+}
+
+.details__row {
+  display: grid;
+  grid-template-columns: 140px 1fr;
+  gap: var(--sp-2);
+  padding: 3px 0;
+}
+
+.details__row dt {
+  color: var(--text-2);
+}
+
+.details__row dd {
+  min-width: 0;
+  margin: 0;
+}
+
+.details__stages {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.details__stage--failed {
+  color: var(--danger);
+}
+
+.details__stage--pending {
+  color: var(--text-3);
+}
+
 .detail__footer {
   display: flex;
   flex-wrap: wrap;
