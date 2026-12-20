@@ -23,18 +23,19 @@ average Lake used until now; "after" is `lake prep` as shipped.
 
 | Scene | Before (set 1 / set 2) | After (set 1 / set 2) |
 |---|---|---|
-| Clean speech, no noise | 1.8 / 2.3 % | 2.4 / 2.0 % |
-| Quiet room with a 345 + 690 Hz lamp hum | 4.0 / 3.8 % | 2.0 / 4.3 % |
-| Quiet room, no hum | 5.5 / 6.2 % | 2.1 / 2.3 % |
-| Partner at 1 m (reverberant) in the hum room | 81.2 / 53.4 % | 39.2 / 22.0 % |
-| TV playing music, hum | 7.2 / 4.9 % | 4.3 / 2.9 % |
-| Café babble | 17.1 / 16.6 % | 12.8 / 11.1 % |
-| Lapel rubbing one port, hum | 12.3 / 15.4 % | 4.6 / 3.2 % |
-| Mains hum (60 Hz + harmonics) and a fan | 17.4 / 19.8 % | 10.7 / 10.4 % |
-| **Mean of all 16** | **16.8 %** | **8.5 %** |
+| Clean speech, no noise | 1.8 / 2.3 % | 3.0 / 2.4 % |
+| Quiet room with a 345 + 690 Hz lamp hum | 4.0 / 3.8 % | 2.1 / 2.0 % |
+| Quiet room, no hum | 5.5 / 6.2 % | 2.3 / 2.6 % |
+| Partner at 1 m (reverberant) in the hum room | 81.2 / 53.4 % | 39.3 / 20.7 % |
+| TV playing music, hum | 7.2 / 4.9 % | 4.1 / 3.4 % |
+| Café babble | 17.1 / 16.6 % | 12.0 / 10.2 % |
+| Lapel rubbing one port, hum | 12.3 / 15.4 % | 4.6 / 3.4 % |
+| Mains hum (60 Hz + harmonics) and a fan | 17.4 / 19.8 % | 9.6 / 9.9 % |
+| **Mean of all 16** | **16.8 %** | **8.2 %** |
 
-One reference word is 0.15 %, so differences under about 1 % are noise (the
-clean and hum-room rows move both ways between sets). Cost: 1.5 to 2 s on one
+One reference word is 0.15 %, so differences of about 1 % are noise: clean
+speech moved by +1.2 and +0.1 points (8 and 1 words), every other scene
+improved on both sets. Cost: 1.5 to 2 s on one
 core for 4 minutes of stereo audio (`lake prep`, release build, including
 decoding).
 

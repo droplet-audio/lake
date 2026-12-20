@@ -541,26 +541,22 @@ fn merge_two_mics(x1: &Spec, x2: &Spec) -> (Spec, MergeInfo) {
     let thr = percentile(&mut es, 70.0);
     let loud: Vec<bool> = e.iter().map(|&v| v > thr).collect();
 
-    // gain match, ±3 dB: medians of the speech band on loud frames
-    let mut a1 = Vec::new();
-    let mut a2 = Vec::new();
+    // gain match, ±3 dB: median level difference over the speech band of the
+    // loud frames, leaving out cells where one port is disturbed (a rub on
+    // one mic would otherwise set the gain)
+    let mut diff_db: Vec<f32> = Vec::new();
     for t in (0..t_n).filter(|&t| loud[t]) {
         for &k in &speech {
-            a1.push(p(&x1[t][k]));
-            a2.push(p(&x2[t][k]));
+            let r = 10.0 * ((p(&x1[t][k]) + 1e-20) / (p(&x2[t][k]) + 1e-20)).log10();
+            if r.abs() < ONE_MIC_DB {
+                diff_db.push(r);
+            }
         }
     }
-    let g = if a1.is_empty() {
+    let g = if diff_db.is_empty() {
         1.0
     } else {
-        let (m1, m2) = (median(&mut a1), median(&mut a2));
-        if m2 > 0.0 {
-            (m1 / m2)
-                .sqrt()
-                .clamp(10f32.powf(-3.0 / 20.0), 10f32.powf(3.0 / 20.0))
-        } else {
-            1.0
-        }
+        10f32.powf(median(&mut diff_db).clamp(-3.0, 3.0) / 20.0)
     };
 
     // GCC-PHAT score per candidate delay per frame, 200 Hz - 4 kHz
