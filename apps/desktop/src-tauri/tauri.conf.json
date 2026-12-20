@@ -43,6 +43,10 @@
     ],
     "category": "Productivity",
     "shortDescription": "Memories from your recordings, all on this computer.",
-    "longDescription": "Lake turns recordings from the Droplet wearable, or any audio file, into transcribed, categorised, searchable memories. Everything runs locally."
+    "longDescription": "Lake turns recordings from the Droplet wearable, or any audio file, into transcribed, categorised, searchable memories. Everything runs locally.",
+    "macOS": {
+      "entitlements": "./Entitlements.plist",
+      "hardenedRuntime": true
+    }
   }
 }
