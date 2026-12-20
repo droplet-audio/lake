@@ -19,6 +19,7 @@ without Tauri) the UI runs against a mock that implements the same contract.
 | `resume_memory` | `{ id }` | – |
 | `search` | `{ query }` | `[{ id, snippet, rank }]` |
 | `set_label` | `{ id, label, on: boolean \| null }` | `Memory`; `null` hands the label back to Lake (Lake learns from corrections) |
+| `warm_router` | – | – (a memory is open: loads the sorting model in the background if it was let go after 10 min idle) |
 | `set_title` | `{ id, title }` | `Memory` |
 | `delete_memory` | `{ id }` | – |
 | `models_status` | – | `[{ spec: ModelSpec, installed, path }]` |
