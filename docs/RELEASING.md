@@ -123,7 +123,6 @@ The next release build signs with the Hardened Runtime, keeps the microphone ent
 | `LAKE_DOWNLOAD_BASE` | this repository's releases | where the manifests say installers are, if a proxy serves them |
 | `LAKE_RELEASE_ENVIRONMENT` | `release` when the plan allows it | the protected environment holding the secrets |
 
-While the repository is private, GitHub serves its release files only to people signed in with
-access, so installed copies elsewhere cannot reach the default feed. Making the repository
-public, publishing to a public releases repository, or a dropletaudio.com route fixes that;
-which one is still open.
+The repository is public, so its release files and the `feed` release are what every installed
+Lake downloads, with no account. Moving the feed to another host (a dropletaudio.com route, R2)
+later takes one `LAKE_UPDATE_URL` change and one release that carries the new URL.

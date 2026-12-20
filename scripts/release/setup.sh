@@ -83,7 +83,7 @@ then
   # only release tags and main (the feed workflow) may use it
   gh api -X POST "repos/$REPO/environments/release/deployment-branch-policies" -f name='v*' -f type=tag >/dev/null 2>&1 || true
   gh api -X POST "repos/$REPO/environments/release/deployment-branch-policies" -f name=main -f type=branch >/dev/null 2>&1 || true
-  # you approve each release build (needs a paid plan on private repositories; skipped quietly otherwise)
+  # you approve each release build (free on public repositories; skipped quietly where the plan lacks it)
   gh api -X PUT "repos/$REPO/environments/release" --input - >/dev/null 2>&1 <<JSON || true
 { "reviewers": [ { "type": "User", "id": $me } ],
   "deployment_branch_policy": { "protected_branches": false, "custom_branch_policies": true } }
