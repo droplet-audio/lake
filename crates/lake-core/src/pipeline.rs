@@ -1,6 +1,6 @@
 //! The pipeline: copy, decode, transcribe, enrich, write, export, hooks.
 //! Each stage is recorded in memory.json so a crash resumes at the boundary.
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
@@ -47,6 +47,14 @@ pub fn import_file(
     path: &Path,
     on: OnProgress,
 ) -> Result<Memory> {
+    let dir = ingest(lib, index, path, on)?;
+    process(lib, index, engines, &dir, on)
+}
+
+/// The stages that need no models: create the memory, copy the source in and
+/// read it (length, waveform). The memory is in the library and the timeline
+/// from here on; `process` runs the rest when the engines are ready.
+pub fn ingest(lib: &Library, index: &Index, path: &Path, on: OnProgress) -> Result<PathBuf> {
     let id = ulid::Ulid::generate().to_string();
     let dir = lib.new_memory_dir(&id)?;
     let ext = path
@@ -85,7 +93,32 @@ pub fn import_file(
     m.mark("copy", "done", None);
     Library::write_memory(&dir, &m)?;
     index.upsert(&dir, &m, None)?;
-    process(lib, index, engines, &dir, on)
+    decode_stage(index, &dir, &mut m, on)?;
+    Ok(dir)
+}
+
+/// Reads the source: duration and waveform peaks. Returns the audio.
+fn decode_stage(index: &Index, dir: &Path, m: &mut Memory, on: OnProgress) -> Result<Audio> {
+    let src = Library::source_file(dir, m)
+        .ok_or_else(|| anyhow::anyhow!("memory {} has no source audio", m.id))?;
+    on(Progress {
+        memory_id: m.id.clone(),
+        stage: "decode",
+        fraction: 0.0,
+        message: "Reading audio".into(),
+    });
+    let a = decode_file(&src)?;
+    m.duration_ms = a.duration_ms();
+    let mono = a.mono();
+    let peaks = lake_audio::peaks::peaks(&mono, a.sample_rate, PEAK_BUCKETS);
+    write_atomic(
+        &dir.join(PEAKS_JSON),
+        serde_json::to_string(&peaks)?.as_bytes(),
+    )?;
+    m.mark("decode", "done", None);
+    Library::write_memory(dir, m)?;
+    index.upsert(dir, m, None)?;
+    Ok(a)
 }
 
 /// Run the stages a memory still needs. Safe to call again after a crash.
@@ -105,24 +138,7 @@ pub fn process(
 
     // decode
     if !m.stage_done("decode") {
-        on(Progress {
-            memory_id: id.clone(),
-            stage: "decode",
-            fraction: 0.0,
-            message: "Reading audio".into(),
-        });
-        let a = decode_file(&src)?;
-        m.duration_ms = a.duration_ms();
-        let mono = a.mono();
-        let peaks = lake_audio::peaks::peaks(&mono, a.sample_rate, PEAK_BUCKETS);
-        write_atomic(
-            &dir.join(PEAKS_JSON),
-            serde_json::to_string(&peaks)?.as_bytes(),
-        )?;
-        audio = Some(a);
-        m.mark("decode", "done", None);
-        Library::write_memory(dir, &m)?;
-        index.upsert(dir, &m, None)?;
+        audio = Some(decode_stage(index, dir, &mut m, on)?);
     }
 
     // transcribe

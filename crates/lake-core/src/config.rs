@@ -12,6 +12,26 @@ pub struct Config {
     pub categories: Vec<Category>,
     pub export: ExportConfig,
     pub hooks: HooksConfig,
+    pub droplet: DropletConfig,
+}
+
+/// The Droplet recorder on USB.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DropletConfig {
+    /// Copy new clips into the library as soon as a Droplet is plugged in.
+    pub auto_sync: bool,
+    /// Remove a clip from the Droplet once its copy has been read back whole.
+    pub delete_after_sync: bool,
+}
+
+impl Default for DropletConfig {
+    fn default() -> Self {
+        DropletConfig {
+            auto_sync: true,
+            delete_after_sync: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -67,6 +87,7 @@ impl Default for Config {
             categories: default_categories(),
             export: ExportConfig::default(),
             hooks: HooksConfig::default(),
+            droplet: DropletConfig::default(),
         }
     }
 }

@@ -80,6 +80,7 @@ const defaultConfig = (): Config => ({
   ],
   export: { enabled: false, path: "", folder: "Lake", template: "obsidian", attach_audio: true },
   hooks: { enabled: true, timeout_seconds: 60 },
+  droplet: { auto_sync: true, delete_after_sync: true },
 });
 
 const modelSpecs = [
@@ -465,9 +466,10 @@ function mockDroplet(params: URLSearchParams, bus: Emitter) {
   const map = (): GestureMap => ({ power_off_tenths: powerOff, rules: structuredClone(rules), ...limits });
   const state = async (): Promise<DeviceState> => {
     await delay(120);
-    if (mode === "none") return { connected: false, hello: null, status: null, gestures: null, gestures_error: null, clips: [], error: null };
+    if (mode === "none") return { connected: false, serial: null, hello: null, status: null, gestures: null, gestures_error: null, clips: [], error: null };
     return {
       connected: true,
+      serial: "2CE413F1A9BF090D",
       hello: { protocol: 1, firmware: mode === "old" ? "0.6.2" : "0.7.0", free_bytes: 400e6, clips: 23, time_valid: true },
       status: {
         recording: false,

@@ -62,6 +62,11 @@ pub type Result<T> = std::result::Result<T, DeviceError>;
 pub trait Transport: Send {
     fn write(&mut self, data: &[u8]) -> Result<()>;
     fn read(&mut self) -> Result<Vec<u8>>;
+    /// The device's USB serial number: on a Droplet, the nRF5340's factory
+    /// DEVICEID in hex, unique per chip and fixed for its life.
+    fn serial(&self) -> Option<String> {
+        None
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -186,6 +191,11 @@ impl<T: Transport> Client<T> {
             seq: 0,
             buf: Vec::new(),
         }
+    }
+
+    /// The unique serial of the connected Droplet, when the transport knows it.
+    pub fn serial(&self) -> Option<String> {
+        self.t.serial()
     }
 
     /// Sends one request and returns its response. Stale responses (an older
@@ -412,6 +422,11 @@ impl Drop for PipeTransport {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+/// Serial numbers of the Droplets on USB, without claiming them.
+pub fn present() -> Result<Vec<String>> {
+    usb::present(USB_VID, USB_PID)
 }
 
 /// Opens the first Droplet on USB.

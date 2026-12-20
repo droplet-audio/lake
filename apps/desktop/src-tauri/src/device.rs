@@ -1,18 +1,23 @@
 //! The Droplet tab: status and the button gesture map of a Droplet on USB.
 //! USB calls block (up to 5 s), so they run off the main thread. One
 //! connection is kept and dropped on any error; the next call reconnects.
+//!
+//! Every Droplet has a unique USB serial number (the nRF5340's factory
+//! DEVICEID), so its clips go to `<library>/droplet/<serial>/`. A watcher
+//! syncs new clips when a Droplet is plugged in (`[droplet] auto_sync`).
 use std::collections::HashSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use lake_device::{
     clips::FLAG_DAMAGED, Client, ClipInfo, DeviceError, DeviceStatus, GestureMap, Hello, Rule,
     UsbTransport,
 };
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::AppState;
 
@@ -29,6 +34,8 @@ pub struct ClipRow {
 #[derive(Debug, Serialize)]
 pub struct DeviceState {
     connected: bool,
+    /// The Droplet's own ID (USB serial number), unique per device.
+    serial: Option<String>,
     hello: Option<Hello>,
     status: Option<DeviceStatus>,
     /// None with `gestures_error` set when the firmware has no gesture map yet.
@@ -61,8 +68,9 @@ fn with_client<T>(
     r
 }
 
-fn read_state(slot: &DeviceSlot, droplet_dir: &Path) -> DeviceState {
+fn read_state(slot: &DeviceSlot, root: &Path) -> DeviceState {
     let r = with_client(slot, |c| {
+        let serial = c.serial();
         let hello = c.hello()?;
         let status = c.status()?;
         let g = match c.gestures() {
@@ -71,12 +79,12 @@ fn read_state(slot: &DeviceSlot, droplet_dir: &Path) -> DeviceState {
             Err(e) => return Err(e),
         };
         let clips = c.clips().unwrap_or_default();
-        Ok((hello, status, g, clips))
+        Ok((serial, hello, status, g, clips))
     });
     match r {
-        Ok((hello, status, g, clips)) => DeviceState {
+        Ok((serial, hello, status, g, clips)) => DeviceState {
             clips: {
-                let done = synced_keys(droplet_dir);
+                let done = synced_keys(root, &clip_dir(root, serial.as_deref()));
                 clips
                     .into_iter()
                     .map(|clip| ClipRow {
@@ -86,6 +94,7 @@ fn read_state(slot: &DeviceSlot, droplet_dir: &Path) -> DeviceState {
                     .collect()
             },
             connected: true,
+            serial,
             hello: Some(hello),
             status: Some(status),
             gestures_error: g.as_ref().err().cloned(),
@@ -94,6 +103,7 @@ fn read_state(slot: &DeviceSlot, droplet_dir: &Path) -> DeviceState {
         },
         Err(e) => DeviceState {
             connected: false,
+            serial: None,
             hello: None,
             status: None,
             gestures: None,
@@ -110,8 +120,8 @@ pub async fn device_state(
     state: State<'_, AppState>,
 ) -> Result<DeviceState, String> {
     let slot = slot.inner().clone();
-    let dir = droplet_dir(&state.lib.root);
-    tauri::async_runtime::spawn_blocking(move || read_state(&slot, &dir))
+    let root = state.lib.root.clone();
+    tauri::async_runtime::spawn_blocking(move || read_state(&slot, &root))
         .await
         .map_err(|e| e.to_string())
 }
@@ -180,13 +190,18 @@ fn droplet_dir(root: &Path) -> PathBuf {
     root.join("droplet")
 }
 
-fn key(c: &ClipInfo) -> String {
-    format!("{} {}", c.start, c.id)
+/// `<library>/droplet/<serial>/`: one folder per Droplet.
+fn clip_dir(root: &Path, serial: Option<&str>) -> PathBuf {
+    let s: String = serial
+        .unwrap_or("")
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect();
+    droplet_dir(root).join(if s.is_empty() { "unknown".into() } else { s })
 }
 
-/// Clips already copied, from `<library>/droplet/synced.txt` ("start id" lines).
-fn synced_keys(dir: &Path) -> HashSet<String> {
-    std::fs::read_to_string(dir.join("synced.txt"))
+fn read_lines(path: &Path) -> HashSet<String> {
+    std::fs::read_to_string(path)
         .map(|t| {
             t.lines()
                 .map(|l| l.trim().to_string())
@@ -194,6 +209,74 @@ fn synced_keys(dir: &Path) -> HashSet<String> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+fn append_line(path: &Path, line: &str) -> std::io::Result<()> {
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .and_then(|mut f| writeln!(f, "{line}"))
+}
+
+/// After a clip's FLAC is in the library: noted in `imported.txt` beside it,
+/// so a copy that never got imported (Lake quit first) is picked up at start.
+pub fn note_imported(flac: &Path) {
+    let (Some(dir), Some(name)) = (flac.parent(), flac.file_name().and_then(|n| n.to_str())) else {
+        return;
+    };
+    if dir.join("synced.txt").is_file() {
+        let _ = append_line(&dir.join("imported.txt"), name);
+    }
+}
+
+/// Clip FLACs copied from a Droplet but not imported yet, oldest first.
+/// `known` holds the file names of sources already in the library.
+pub fn unimported_clips(root: &Path, known: &HashSet<String>) -> Vec<PathBuf> {
+    let base = droplet_dir(root);
+    let mut dirs = vec![base.clone()];
+    if let Ok(rd) = std::fs::read_dir(&base) {
+        dirs.extend(
+            rd.filter_map(|e| e.ok())
+                .map(|e| e.path())
+                .filter(|p| p.is_dir()),
+        );
+    }
+    let mut out = Vec::new();
+    for d in dirs {
+        if !d.join("synced.txt").is_file() {
+            continue;
+        }
+        let done = read_lines(&d.join("imported.txt"));
+        let Ok(rd) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        let mut v: Vec<PathBuf> = rd
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|e| e == "flac"))
+            .filter(|p| {
+                let n = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                !done.contains(n) && !known.contains(n)
+            })
+            .collect();
+        v.sort();
+        out.extend(v);
+    }
+    out
+}
+
+fn key(c: &ClipInfo) -> String {
+    format!("{} {}", c.start, c.id)
+}
+
+/// Clips already copied, from `synced.txt` ("start id" lines) in the
+/// Droplet's folder, plus `<library>/droplet/synced.txt` from before clips
+/// were kept per Droplet.
+fn synced_keys(root: &Path, dir: &Path) -> HashSet<String> {
+    let mut k = read_lines(&dir.join("synced.txt"));
+    k.extend(read_lines(&droplet_dir(root).join("synced.txt")));
+    k
 }
 
 fn clip_name(c: &ClipInfo) -> String {
@@ -238,17 +321,19 @@ fn copy_clip(
 }
 
 fn run_sync(
-    app: AppHandle,
-    slot: DeviceSlot,
+    app: &AppHandle,
+    slot: &DeviceSlot,
     delete: bool,
-    dir: PathBuf,
+    root: &Path,
     queue: impl Fn(PathBuf) -> Result<(), String>,
 ) {
     let mut errors = Vec::new();
     let (mut imported, mut deleted, mut kept) = (0, 0, 0);
-    let todo: Vec<ClipInfo> = match with_client(&slot, |c| c.clips()) {
-        Ok(list) => {
-            let done = synced_keys(&dir);
+    let mut dir = clip_dir(root, None);
+    let todo: Vec<ClipInfo> = match with_client(slot, |c| Ok((c.serial(), c.clips()?))) {
+        Ok((serial, list)) => {
+            dir = clip_dir(root, serial.as_deref());
+            let done = synced_keys(root, &dir);
             list.into_iter()
                 .filter(|c| !c.open && !done.contains(&key(c)))
                 .collect()
@@ -281,7 +366,7 @@ fn run_sync(
         };
         let (flac, whole) = match std::fs::create_dir_all(&dir)
             .map_err(|e| e.to_string())
-            .and_then(|_| copy_clip(&slot, &dir, c, &mut on))
+            .and_then(|_| copy_clip(slot, &dir, c, &mut on))
         {
             Ok(r) => r,
             Err(e) => {
@@ -294,18 +379,13 @@ fn run_sync(
             continue;
         }
         imported += 1;
-        let line = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(dir.join("synced.txt"))
-            .and_then(|mut f| writeln!(f, "{}", key(c)));
-        if let Err(e) = line {
+        if let Err(e) = append_line(&dir.join("synced.txt"), &key(c)) {
             errors.push(format!("synced.txt: {e}"));
             kept += 1;
             continue;
         }
         if delete && whole {
-            match with_client(&slot, |cl| cl.delete_clip(c)) {
+            match with_client(slot, |cl| cl.delete_clip(c)) {
                 Ok(()) => deleted += 1,
                 Err(e) => {
                     errors.push(format!(
@@ -331,36 +411,114 @@ fn run_sync(
 }
 
 /// Copies every finished clip Lake does not have yet into
-/// `<library>/droplet/` (a stereo FLAC, plus the raw stream under `raw/`),
-/// imports it, and with `delete` removes it from the Droplet once the FLAC
-/// has been read back whole. Returns at once; progress comes as
+/// `<library>/droplet/<serial>/` (a stereo FLAC, plus the raw stream under
+/// `raw/`), imports it, and with `delete` removes it from the Droplet once the
+/// FLAC has been read back whole. Returns at once; progress comes as
 /// `lake://device-sync` events.
 #[tauri::command]
-pub fn device_sync(
-    app: AppHandle,
-    slot: State<'_, DeviceSlot>,
-    sync: State<'_, SyncState>,
-    state: State<'_, AppState>,
-    delete: bool,
-) -> Result<(), String> {
+pub fn device_sync(app: AppHandle, delete: bool) -> Result<(), String> {
+    start_sync(&app, delete, false)
+}
+
+/// Runs a sync on a thread unless one is running. With `release`, the USB
+/// connection is dropped afterwards so other tools can claim the Droplet.
+fn start_sync(app: &AppHandle, delete: bool, release: bool) -> Result<(), String> {
+    let sync = app.state::<SyncState>().inner().clone();
     if sync.0.swap(true, Ordering::SeqCst) {
         return Err("a sync is already running".into());
     }
-    let flag = sync.0.clone();
-    let slot = slot.inner().clone();
-    let dir = droplet_dir(&state.lib.root);
+    let slot = app.state::<DeviceSlot>().inner().clone();
+    let state = app.state::<AppState>();
+    let root = state.lib.root.clone();
     let (jobs, queued, status) = (
         state.jobs.clone(),
         state.queued.clone(),
         state.status.clone(),
     );
+    let app = app.clone();
     std::thread::spawn(move || {
         let a2 = app.clone();
         let queue = move |p: PathBuf| {
             crate::queue_imports(&a2, &jobs, &queued, &status, vec![p]).map_err(|e| e.to_string())
         };
-        run_sync(app, slot, delete, dir, queue);
-        flag.store(false, Ordering::SeqCst);
+        run_sync(&app, &slot, delete, &root, queue);
+        if release {
+            if let Ok(mut g) = slot.0.lock() {
+                *g = None;
+            }
+        }
+        sync.0.store(false, Ordering::SeqCst);
     });
     Ok(())
+}
+
+/// Watches USB for a Droplet being plugged in (or waking up) and syncs its
+/// new clips when `[droplet] auto_sync` is on. Listing devices does not open
+/// them, so polling is cheap and leaves the Droplet free for other tools.
+pub fn watch(app: AppHandle) {
+    std::thread::spawn(move || {
+        let mut seen: HashSet<String> = HashSet::new();
+        loop {
+            if let Ok(now) = lake_device::present() {
+                let now: HashSet<String> = now.into_iter().collect();
+                let arrived = now.iter().any(|s| !seen.contains(s));
+                seen = now;
+                if arrived {
+                    let cfg = app.state::<AppState>().lib.config().unwrap_or_default();
+                    if cfg.droplet.auto_sync {
+                        // let the host finish setting the device up first
+                        std::thread::sleep(Duration::from_millis(1500));
+                        let _ = start_sync(&app, cfg.droplet.delete_after_sync, true);
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_secs(3));
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clips_are_kept_per_droplet() {
+        let root = Path::new("/lib");
+        assert_eq!(
+            clip_dir(root, Some("2CE413F1A9BF090D")),
+            Path::new("/lib/droplet/2CE413F1A9BF090D")
+        );
+        assert_eq!(clip_dir(root, Some("../x")), Path::new("/lib/droplet/x"));
+        assert_eq!(clip_dir(root, None), Path::new("/lib/droplet/unknown"));
+    }
+
+    #[test]
+    fn copies_not_yet_imported_are_found_once() {
+        let tmp = std::env::temp_dir().join(format!("lake-drop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let legacy = droplet_dir(&tmp);
+        let dev = clip_dir(&tmp, Some("AB12"));
+        for d in [&legacy, &dev] {
+            std::fs::create_dir_all(d).unwrap();
+            std::fs::write(d.join("synced.txt"), "1 1\n").unwrap();
+        }
+        std::fs::write(legacy.join("Droplet a.flac"), b"").unwrap();
+        std::fs::write(dev.join("Droplet b.flac"), b"").unwrap();
+        std::fs::write(dev.join("Droplet c.flac"), b"").unwrap();
+        let known: HashSet<String> = ["Droplet c.flac".to_string()].into();
+        let names = |v: Vec<PathBuf>| -> Vec<String> {
+            v.iter()
+                .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+                .collect()
+        };
+        assert_eq!(
+            names(unimported_clips(&tmp, &known)),
+            ["Droplet a.flac", "Droplet b.flac"]
+        );
+        note_imported(&dev.join("Droplet b.flac"));
+        assert_eq!(names(unimported_clips(&tmp, &known)), ["Droplet a.flac"]);
+        // the legacy synced.txt still counts for any Droplet
+        assert!(synced_keys(&tmp, &clip_dir(&tmp, Some("CD34"))).contains("1 1"));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 }

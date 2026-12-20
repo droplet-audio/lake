@@ -102,6 +102,7 @@ export interface Config {
   categories: Category[];
   export: { enabled: boolean; path: string; folder: string; template: ExportTemplate; attach_audio: boolean };
   hooks: { enabled: boolean; timeout_seconds: number };
+  droplet: { auto_sync: boolean; delete_after_sync: boolean };
 }
 
 export interface ModelSpec {
@@ -270,6 +271,8 @@ export type SyncEvent =
 
 export interface DeviceState {
   connected: boolean;
+  /** The Droplet's own ID (its USB serial number), unique per device. */
+  serial: string | null;
   hello: { protocol: number; firmware: string; free_bytes: number; clips: number; time_valid: boolean } | null;
   status: DeviceStatus | null;
   gestures: GestureMap | null;

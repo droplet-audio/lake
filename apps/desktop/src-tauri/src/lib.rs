@@ -648,9 +648,17 @@ fn worker(
             match load_transcriber(&lib, &cfg) {
                 Ok(t) => transcriber = Some(t),
                 Err(e) => {
-                    pending.push(job);
-                    pending.extend(backlog.drain(..));
-                    *queued.lock().unwrap() = 0;
+                    // No speech model yet: bring the file into the library now
+                    // (it shows in the timeline as waiting) and transcribe later.
+                    let mut quiet = |_: lake_core::pipeline::Progress| {};
+                    match ingest_job(&app, &lib, &index, job, &mut quiet) {
+                        Ok(dir) => pending.push(Job::Resume(dir)),
+                        Err(err) => tracing::warn!("import failed: {err:#}"),
+                    }
+                    {
+                        let mut q = queued.lock().unwrap();
+                        *q = q.saturating_sub(1);
+                    }
                     set_status(
                         &app,
                         &status,
@@ -698,29 +706,15 @@ fn worker(
             let _ = app2.emit("lake://status", &s);
             let _ = app2.emit("lake://progress", serde_json::json!({ "memory_id": p.memory_id, "stage": p.stage, "fraction": p.fraction, "message": p.message }));
         };
-        let mut owned: Option<PathBuf> = None;
-        let result = match job {
-            Job::Import(path) => {
-                lake_core::pipeline::import_file(&lib, &index, &mut engines, &path, &mut on)
-            }
-            Job::ImportOwned(path) => {
-                owned = Some(path.clone());
-                lake_core::pipeline::import_file(&lib, &index, &mut engines, &path, &mut on)
-            }
-            Job::Resume(dir) => {
-                lake_core::pipeline::process(&lib, &index, &mut engines, &dir, &mut on)
-            }
-            Job::Retry => unreachable!(),
-        };
+        let result = ingest_job(&app, &lib, &index, job, &mut on).and_then(|dir| {
+            lake_core::pipeline::process(&lib, &index, &mut engines, &dir, &mut on)
+        });
         {
             let mut q = queued.lock().unwrap();
             *q = q.saturating_sub(1);
         }
         match result {
             Ok(m) => {
-                if let Some(p) = owned {
-                    let _ = std::fs::remove_file(p);
-                }
                 let _ = app.emit("lake://memory-updated", &m.id);
             }
             Err(e) => {
@@ -741,6 +735,33 @@ fn worker(
             set_status(&app, &status, Status::Ready);
         }
     }
+}
+
+/// The memory folder a job works on: an import is copied into the library
+/// first (its own file removed if Lake made it, a Droplet clip noted as
+/// imported), so it is in the timeline before any model runs.
+fn ingest_job(
+    app: &AppHandle,
+    lib: &Library,
+    index: &Index,
+    job: Job,
+    on: lake_core::pipeline::OnProgress,
+) -> anyhow::Result<PathBuf> {
+    let (path, owned) = match job {
+        Job::Resume(dir) => return Ok(dir),
+        Job::Import(p) => (p, false),
+        Job::ImportOwned(p) => (p, true),
+        Job::Retry => anyhow::bail!("not an import"),
+    };
+    let dir = lake_core::pipeline::ingest(lib, index, &path, on)?;
+    if owned {
+        let _ = std::fs::remove_file(&path);
+    }
+    device::note_imported(&path);
+    if let Ok(id) = Library::id_from_dir(&dir) {
+        let _ = app.emit("lake://memory-updated", &id);
+    }
+    Ok(dir)
 }
 
 fn load_transcriber(lib: &Library, cfg: &Config) -> Result<Box<dyn Transcriber>, String> {
@@ -783,6 +804,29 @@ fn load_transcriber(lib: &Library, cfg: &Config) -> Result<Box<dyn Transcriber>,
     }
 }
 
+fn startup_jobs(lib: &Library, index: &Index) -> Vec<Job> {
+    let mut jobs: Vec<Job> = index
+        .list(100_000)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|m| m.status == "transcribing" || m.status == "labelling")
+        .filter_map(|m| lib.find_dir(&m.id))
+        .map(Job::Resume)
+        .collect();
+    let known: std::collections::HashSet<String> = index
+        .list(100_000)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|m| m.source_name)
+        .collect();
+    jobs.extend(
+        device::unimported_clips(&lib.root, &known)
+            .into_iter()
+            .map(Job::Import),
+    );
+    jobs
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let _ = tracing_subscriber::fmt()
@@ -795,7 +839,13 @@ pub fn run() {
     let lib = Library::open_or_create(&root).expect("create the library folder");
     let index = Index::open(&lib).expect("open the library index");
     let (tx, rx) = channel::<Job>();
-    let queued = Arc::new(Mutex::new(0usize));
+    // left over from the last run: memories not finished, Droplet clips copied
+    // but not yet in the library
+    let leftover = startup_jobs(&lib, &index);
+    let queued = Arc::new(Mutex::new(leftover.len()));
+    for j in leftover {
+        let _ = tx.send(j);
+    }
     let status = Arc::new(Mutex::new(Status::Ready));
     let state = AppState {
         lib: lib.clone(),
@@ -816,6 +866,7 @@ pub fn run() {
         .setup(move |app| {
             let handle = app.handle().clone();
             std::thread::spawn(move || worker(handle, lib, rx, queued, status));
+            device::watch(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

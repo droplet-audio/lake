@@ -14,6 +14,7 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 const READ_LEN: usize = 66 * 1024;
 
 pub struct UsbTransport {
+    serial: Option<String>,
     ep_out: Endpoint<Bulk, Out>,
     ep_in: Endpoint<Bulk, In>,
 }
@@ -29,6 +30,7 @@ impl UsbTransport {
             .map_err(usb)?
             .find(|d| d.vendor_id() == vid && d.product_id() == pid)
             .ok_or(DeviceError::NotConnected)?;
+        let serial = info.serial_number().map(str::to_string);
         let dev = info.open().wait().map_err(usb)?;
         let (num, ep_out, ep_in) = {
             let cfg = dev.active_configuration().map_err(usb)?;
@@ -51,13 +53,29 @@ impl UsbTransport {
         };
         let intf = dev.detach_and_claim_interface(num).wait().map_err(usb)?;
         Ok(UsbTransport {
+            serial,
             ep_out: intf.endpoint::<Bulk, Out>(ep_out).map_err(usb)?,
             ep_in: intf.endpoint::<Bulk, In>(ep_in).map_err(usb)?,
         })
     }
 }
 
+/// Serial numbers of the Droplets on USB, without opening them (cheap enough
+/// to poll). A Droplet without a serial string is listed as "".
+pub fn present(vid: u16, pid: u16) -> Result<Vec<String>> {
+    Ok(nusb::list_devices()
+        .wait()
+        .map_err(usb)?
+        .filter(|d| d.vendor_id() == vid && d.product_id() == pid)
+        .map(|d| d.serial_number().unwrap_or("").to_string())
+        .collect())
+}
+
 impl Transport for UsbTransport {
+    fn serial(&self) -> Option<String> {
+        self.serial.clone()
+    }
+
     fn write(&mut self, data: &[u8]) -> Result<()> {
         self.ep_out.submit(data.to_vec().into());
         let c = self

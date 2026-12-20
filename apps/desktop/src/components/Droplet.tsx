@@ -43,7 +43,7 @@ export function Droplet({ api, onConnected }: { api: LakeApi; onConnected?: (con
     try {
       setState(await api.deviceState());
     } catch (e) {
-      setState({ connected: false, hello: null, status: null, gestures: null, gestures_error: null, clips: [], error: errorMessage(e) });
+      setState({ connected: false, serial: null, hello: null, status: null, gestures: null, gestures_error: null, clips: [], error: errorMessage(e) });
     } finally {
       busy.current = false;
       setChecking(false);
@@ -123,7 +123,22 @@ export function Droplet({ api, onConnected }: { api: LakeApi; onConnected?: (con
 
 function ClipsPanel({ api, clips, onChanged }: { api: LakeApi; clips: DeviceClip[]; onChanged: () => void }) {
   const c = s.clips;
-  const [deleteAfter, setDeleteAfter] = useState(true);
+  // stored in lake.toml [droplet]: the plug-in sync reads them too
+  const [prefs, setPrefs] = useState({ auto_sync: true, delete_after_sync: true });
+  const deleteAfter = prefs.delete_after_sync;
+  useEffect(() => {
+    void api.getConfig().then((cfg) => setPrefs(cfg.droplet));
+  }, [api]);
+  const savePref = async (change: Partial<typeof prefs>) => {
+    setPrefs((p) => ({ ...p, ...change }));
+    try {
+      const cfg = await api.getConfig();
+      const saved = await api.setConfig({ ...cfg, droplet: { ...cfg.droplet, ...change } });
+      setPrefs(saved.droplet);
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  };
   const [progress, setProgress] = useState<SyncEvent | null>(null);
   const [error, setError] = useState<string | null>(null);
   const running = progress?.state === "running";
@@ -196,7 +211,11 @@ function ClipsPanel({ api, clips, onChanged }: { api: LakeApi; clips: DeviceClip
       )}
       <div className="panel__footer droplet__footer">
         <label className="gform__check">
-          <input type="checkbox" checked={deleteAfter} disabled={running} onChange={(e) => setDeleteAfter(e.target.checked)} />
+          <input type="checkbox" checked={prefs.auto_sync} onChange={(e) => void savePref({ auto_sync: e.target.checked })} />
+          {c.autoSync}
+        </label>
+        <label className="gform__check">
+          <input type="checkbox" checked={deleteAfter} disabled={running} onChange={(e) => void savePref({ delete_after_sync: e.target.checked })} />
           {c.deleteAfter}
         </label>
         <span className="droplet__spacer" />
@@ -303,6 +322,15 @@ function DevicePanel({ api, state, onChanged }: { api: LakeApi; state: DeviceSta
         <span>{d.storage}</span>
         <span className="field__value">{d.storageValue(st.free_s, state.hello.clips)}</span>
       </div>
+      {state.serial && (
+        <div className="field">
+          <div className="field__label">
+            <span>{d.id}</span>
+            <span className="field__hint">{d.idHint}</span>
+          </div>
+          <span className="field__value mono">{state.serial}</span>
+        </div>
+      )}
     </section>
   );
 }
