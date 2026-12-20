@@ -94,7 +94,8 @@ Clips are addressed by **(id, start_unix)**; ids can repeat after a delete and a
 ```
 record stream = stamp record, then one frame-pair record per 20 ms:
   [u16 len_L][u16 len_R][len_L bytes Opus L][len_R bytes Opus R]       (L = MIC1 at the point, R = MIC2 at the bottom)
-stamp record  = u16 0 | u16 28 | "DCM1" | u32 boot_id | u64 boot_ms | u32 last_unix | u32 flags | u32 prev_id
+stamp record  = u16 0 | u16 len | "DCM1" | u32 boot_id | u64 boot_ms | u32 last_unix | u32 flags | u32 prev_id [| u32 press_ms]
+                (len 28 before Dec 2026, 32 with press_ms; read any len >= 28 and skip 4 + len)
 ```
 
 Opus CELT (`RESTRICTED_LOWDELAY`), 16 kHz mono per mic, 20 ms frames, 40 kbit/s CBR: exactly

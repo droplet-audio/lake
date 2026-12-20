@@ -44,6 +44,12 @@ url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero
 sha256 = "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6"
 size = 643854
 license = "MIT"
+# Licence checked 2026-12-20: upstream LICENSE (snakers4/silero-vad, master) is
+# MIT, "Copyright (c) 2020-present Silero Team", and the README says "Published
+# under permissive license (MIT)". The README's licence badge has stale alt text
+# "License: CC BY-NC 4.0" but its image reads "License-MIT" and links to that
+# MIT LICENSE; the CC BY-NC wording dates from Silero's older model licence.
+# This file is sherpa-onnx's mirror of the upstream ONNX export, not a retrain.
 notes = "Voice activity detection: splits audio into speech regions before recognition."
 [model.files]
 model = "silero_vad.onnx"
