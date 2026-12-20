@@ -102,6 +102,15 @@ export interface Config {
   categories: Category[];
   export: { enabled: boolean; path: string; folder: string; template: ExportTemplate; attach_audio: boolean };
   hooks: { enabled: boolean; timeout_seconds: number };
+  droplet: { auto_sync: boolean; delete_after_sync: boolean };
+  audio: {
+    clean: boolean;
+    remove_hum: boolean;
+    highpass_hz: number;
+    merge_mics: boolean;
+    denoise: boolean;
+    denoise_max_db: number;
+  };
 }
 
 export interface ModelSpec {
@@ -188,6 +197,100 @@ export type DragDropEvent =
 
 export type Unlisten = () => void;
 
+// ---------- Droplet (USB) ----------
+
+/** A button gesture: `count` clicks in a row, or a hold let go after `tenths` x 0.1 s. */
+export type Gesture = { kind: "click"; count: number } | { kind: "hold"; tenths: number };
+/** When a rule applies: any time, only when not recording, only while recording. */
+export type GestureWhen = "always" | "idle" | "recording";
+export type GestureEffect =
+  | "clip"
+  | "start"
+  | "stop"
+  | "toggle"
+  | "preroll_on"
+  | "preroll_off"
+  | "preroll_toggle";
+
+export type LightColour = "battery" | "red" | "orange" | "yellow" | "green" | "cyan" | "blue" | "purple" | "pink" | "white";
+export type LightLength = "short" | "medium" | "long" | "glow";
+/** The LED's answer that a gesture was recognised. */
+export interface GestureLight {
+  colour: LightColour;
+  /** 1 to 4. */
+  blinks: number;
+  length: LightLength;
+}
+
+export interface GestureRule {
+  gesture: Gesture;
+  when: GestureWhen;
+  effects: GestureEffect[];
+  light?: GestureLight | null;
+}
+
+export interface GestureMap {
+  /** Holding this long (x 0.1 s) switches the Droplet off. Mandatory. */
+  power_off_tenths: number;
+  rules: GestureRule[];
+  max_rules: number;
+  max_clicks: number;
+  hold_min_tenths: number;
+  power_off_min_tenths: number;
+  power_off_max_tenths: number;
+  /** The red countdown starts this long before power-off; holds stay below it. */
+  countdown_tenths: number;
+}
+
+export interface DeviceStatus {
+  recording: boolean;
+  error: boolean;
+  preroll_on: boolean;
+  usb_power: boolean;
+  charging: boolean;
+  battery_mv: number | null;
+  /** 1 red, 2 yellow, 3 green. */
+  battery_color: number | null;
+  preroll_s: number | null;
+  preroll_min_s: number | null;
+  preroll_max_s: number | null;
+  led_pct: number | null;
+  /** Recording time left on the device, seconds. */
+  free_s: number | null;
+}
+
+export interface DeviceClip {
+  id: number;
+  /** Unix seconds by the Droplet's clock (approximate if time_approx). */
+  start: number;
+  duration_ms: number;
+  bytes: number;
+  flags: number;
+  /** Being recorded right now; synced once it ends. */
+  open: boolean;
+  time_approx: boolean;
+  /** Lake already has a copy. */
+  synced: boolean;
+}
+
+export type SyncEvent =
+  | { state: "running"; index: number; total: number; bytes: number; clip_bytes: number }
+  | { state: "done"; imported: number; deleted: number; kept: number; errors: string[] };
+
+export interface DeviceState {
+  connected: boolean;
+  /** The Droplet's own ID (its USB serial number), unique per device. */
+  serial: string | null;
+  hello: { protocol: number; firmware: string; free_bytes: number; clips: number; time_valid: boolean } | null;
+  status: DeviceStatus | null;
+  gestures: GestureMap | null;
+  /** Set when the firmware cannot report a gesture map (too old). */
+  gestures_error: string | null;
+  clips: DeviceClip[];
+  /** Why talking to the device failed, other than nothing being plugged in. */
+  error: string | null;
+}
+
 /** Everything the UI needs from the host, implemented by `tauri.ts` and `mock.ts`. */
 export interface LakeApi {
   // Commands
@@ -212,12 +315,25 @@ export interface LakeApi {
   exportAll(): Promise<number>;
   reindex(): Promise<number>;
   reveal(path: string): Promise<void>;
+  /** The Droplet on USB, if any. Never throws for "not plugged in". */
+  deviceState(): Promise<DeviceState>;
+  /** Stores the map on the Droplet and returns what it now holds. */
+  setGestures(powerOffTenths: number, rules: GestureRule[]): Promise<GestureMap>;
+  /** Preroll length in seconds, stored on the Droplet (preroll_min_s..preroll_max_s). */
+  setPreroll(seconds: number): Promise<void>;
+  /** Copies new clips into the library and imports them; with deleteAfter,
+   * removes each from the Droplet once its copy reads back whole. Progress
+   * comes through onDeviceSync. */
+  deviceSync(deleteAfter: boolean): Promise<void>;
+  /** Lets go of the USB interface (the tab closed), so other tools can use it. */
+  deviceRelease(): Promise<void>;
 
   // Events
   onStatus(cb: (status: Status) => void): Promise<Unlisten>;
   onProgress(cb: (progress: ProgressEvent) => void): Promise<Unlisten>;
   onRecording(cb: (status: RecordingStatus) => void): Promise<Unlisten>;
   onMemoryUpdated(cb: (id: string) => void): Promise<Unlisten>;
+  onDeviceSync(cb: (e: SyncEvent) => void): Promise<Unlisten>;
   onModelProgress(cb: (progress: ModelProgressEvent) => void): Promise<Unlisten>;
   onModelsChanged(cb: (payload: void) => void): Promise<Unlisten>;
   onDragDrop(cb: (event: DragDropEvent) => void): Promise<Unlisten>;
