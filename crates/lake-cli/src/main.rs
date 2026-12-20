@@ -64,7 +64,11 @@ enum Cmd {
     /// audio file (prints the turns, or RTTM with --rttm)
     Speakers {
         /// A memory id, or the path of an audio file
-        target: String,
+        #[arg(required_unless_present = "droplet")]
+        target: Option<String>,
+        /// Every Droplet clip in the library, oldest first
+        #[arg(long, conflicts_with = "target")]
+        droplet: bool,
         /// Print RTTM lines (for scoring against a reference)
         #[arg(long)]
         rttm: bool,
@@ -549,15 +553,38 @@ fn main() -> Result<()> {
         }
         Cmd::Speakers {
             target,
+            droplet,
             rttm,
             every,
             threshold,
             threads,
         } => {
             let (lib, index) = open(&cli)?;
-            speakers_cmd(
-                &lib, &index, target, *rttm, *every, *threshold, *threads, cli.json,
-            )?;
+            let mut targets = Vec::new();
+            if *droplet {
+                for r in index.list(usize::MAX >> 1)?.into_iter().rev() {
+                    let m = Library::read_memory(&locate(&lib, &index, &r.id)?)?;
+                    if m.source.is_droplet() {
+                        let name = m.source.original_name.unwrap_or(r.id.clone());
+                        targets.push((r.id, Some(name)));
+                    }
+                }
+                if targets.is_empty() {
+                    bail!("no Droplet clips in this library");
+                }
+            } else if let Some(t) = target {
+                targets.push((t.clone(), None));
+            }
+            for (t, name) in &targets {
+                if let Some(n) = name {
+                    if !cli.json {
+                        println!("\n{n} ({t})");
+                    }
+                }
+                speakers_cmd(
+                    &lib, &index, t, *rttm, *every, *threshold, *threads, cli.json,
+                )?;
+            }
         }
         Cmd::Name { id, speaker, name } => {
             let (lib, index) = open(&cli)?;
