@@ -188,6 +188,56 @@ export type DragDropEvent =
 
 export type Unlisten = () => void;
 
+// ---------- Droplet (USB) ----------
+
+/** A button gesture: `count` clicks in a row, or a hold let go after `tenths` x 0.1 s. */
+export type Gesture = { kind: "click"; count: number } | { kind: "hold"; tenths: number };
+/** When a rule applies: any time, only when not recording, only while recording. */
+export type GestureWhen = "always" | "idle" | "recording";
+export type GestureEffect = "clip" | "start" | "stop" | "toggle" | "preroll_on" | "preroll_off" | "preroll_toggle";
+
+export interface GestureRule {
+  gesture: Gesture;
+  when: GestureWhen;
+  effects: GestureEffect[];
+}
+
+export interface GestureMap {
+  rules: GestureRule[];
+  max_rules: number;
+  max_clicks: number;
+  hold_min_tenths: number;
+  hold_max_tenths: number;
+  power_off_tenths: number;
+}
+
+export interface DeviceStatus {
+  recording: boolean;
+  error: boolean;
+  preroll_on: boolean;
+  usb_power: boolean;
+  charging: boolean;
+  battery_mv: number | null;
+  /** 1 red, 2 yellow, 3 green. */
+  battery_color: number | null;
+  preroll_s: number | null;
+  preroll_max_s: number | null;
+  led_pct: number | null;
+  /** Recording time left on the device, seconds. */
+  free_s: number | null;
+}
+
+export interface DeviceState {
+  connected: boolean;
+  hello: { protocol: number; firmware: string; free_bytes: number; clips: number; time_valid: boolean } | null;
+  status: DeviceStatus | null;
+  gestures: GestureMap | null;
+  /** Set when the firmware cannot report a gesture map (too old). */
+  gestures_error: string | null;
+  /** Why talking to the device failed, other than nothing being plugged in. */
+  error: string | null;
+}
+
 /** Everything the UI needs from the host, implemented by `tauri.ts` and `mock.ts`. */
 export interface LakeApi {
   // Commands
@@ -212,6 +262,12 @@ export interface LakeApi {
   exportAll(): Promise<number>;
   reindex(): Promise<number>;
   reveal(path: string): Promise<void>;
+  /** The Droplet on USB, if any. Never throws for "not plugged in". */
+  deviceState(): Promise<DeviceState>;
+  /** Stores the map on the Droplet and returns what it now holds. */
+  setGestures(rules: GestureRule[]): Promise<GestureMap>;
+  /** Lets go of the USB interface (the tab closed), so other tools can use it. */
+  deviceRelease(): Promise<void>;
 
   // Events
   onStatus(cb: (status: Status) => void): Promise<Unlisten>;

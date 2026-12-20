@@ -1,5 +1,7 @@
 //! Lake desktop: a thin Tauri layer over lake-core. One worker thread runs
 //! the pipeline; the UI gets events, never blocks.
+mod device;
+
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
@@ -795,6 +797,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(state)
+        .manage(device::DeviceSlot::default())
         .setup(move |app| {
             let handle = app.handle().clone();
             std::thread::spawn(move || worker(handle, lib, rx, queued, status));
@@ -820,7 +823,10 @@ pub fn run() {
             set_config,
             export_all,
             reindex,
-            reveal
+            reveal,
+            device::device_state,
+            device::device_set_gestures,
+            device::device_release
         ])
         .run(tauri::generate_context!())
         .expect("error while running Lake");

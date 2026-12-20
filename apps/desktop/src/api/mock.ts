@@ -3,6 +3,9 @@
 // `?empty=1` with an empty library, `?recording=1` mid-recording.
 import type {
   Config,
+  DeviceState,
+  GestureMap,
+  GestureRule,
   DragDropEvent,
   LakeApi,
   LibraryInfo,
@@ -430,6 +433,54 @@ function build(seed: SeedMemory, libraryPath: string): Stored {
 
 // ---------- the mock ----------
 
+// ---------- a Droplet on "USB" ----------
+// `?droplet=none` starts unplugged, `?droplet=old` with firmware that has no gesture map.
+
+const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function mockDroplet(params: URLSearchParams) {
+  const mode = params.get("droplet");
+  let rules: GestureRule[] = [
+    { gesture: { kind: "click", count: 1 }, when: "always", effects: ["toggle"] },
+    { gesture: { kind: "click", count: 2 }, when: "idle", effects: ["clip"] },
+    { gesture: { kind: "click", count: 2 }, when: "recording", effects: ["stop"] },
+    { gesture: { kind: "hold", tenths: 12 }, when: "always", effects: ["preroll_toggle"] },
+  ];
+  const limits = { max_rules: 8, max_clicks: 8, hold_min_tenths: 11, hold_max_tenths: 24, power_off_tenths: 40 };
+  const map = (): GestureMap => ({ rules: structuredClone(rules), ...limits });
+  const state = async (): Promise<DeviceState> => {
+    await delay(120);
+    if (mode === "none") return { connected: false, hello: null, status: null, gestures: null, gestures_error: null, error: null };
+    return {
+      connected: true,
+      hello: { protocol: 1, firmware: mode === "old" ? "0.6.2" : "0.7.0", free_bytes: 400e6, clips: 23, time_valid: true },
+      status: {
+        recording: false,
+        error: false,
+        preroll_on: true,
+        usb_power: true,
+        charging: true,
+        battery_mv: 3964,
+        battery_color: 3,
+        preroll_s: 30,
+        preroll_max_s: 30,
+        led_pct: 40,
+        free_s: 6 * 3600 + 1200,
+      },
+      gestures: mode === "old" ? null : map(),
+      gestures_error: mode === "old" ? "this Droplet's firmware is too old for that; update it first" : null,
+      error: null,
+    };
+  };
+  const set = async (next: GestureRule[]): Promise<GestureMap> => {
+    await delay(400);
+    if (mode === "none") throw "no Droplet is connected";
+    rules = structuredClone(next);
+    return map();
+  };
+  return { state, set };
+}
+
 export function createMockApi(): LakeApi {
   const bus = new Emitter();
   const libraryPath = "/Users/you/Lake";
@@ -438,6 +489,7 @@ export function createMockApi(): LakeApi {
   const installed = new Set(modelSpecs.map((m) => m.id));
   if (params.get("model") === "missing") installed.delete(config.models.transcriber);
 
+  const droplet = mockDroplet(params);
   const store = new Map<string, Stored>();
   // `?empty=1` starts with no memories; `?recording=1` starts mid-take.
   if (params.get("empty") !== "1") for (const s of seeds) store.set(s.id, build(s, libraryPath));
@@ -765,6 +817,9 @@ export function createMockApi(): LakeApi {
       await sleep(300);
       return store.size;
     },
+    deviceState: () => droplet.state(),
+    setGestures: (rules) => droplet.set(rules),
+    deviceRelease: async () => undefined,
     reveal: async (path) => {
       console.info(`[mock] reveal ${path}`);
     },

@@ -6,6 +6,9 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { strings } from "../strings";
 import type {
   Config,
+  DeviceState,
+  GestureMap,
+  GestureRule,
   DragDropEvent,
   LakeApi,
   LibraryInfo,
@@ -46,6 +49,9 @@ export const tauriApi: LakeApi = {
   exportAll: () => invoke<number>("export_all"),
   reindex: () => invoke<number>("reindex"),
   reveal: (path) => invoke<void>("reveal", { path }),
+  deviceState: () => invoke<DeviceState>("device_state"),
+  setGestures: (rules: GestureRule[]) => invoke<GestureMap>("device_set_gestures", { rules }),
+  deviceRelease: () => invoke<void>("device_release"),
 
   onStatus: (cb) => listen<Status>("lake://status", (e) => cb(e.payload)),
   onProgress: (cb) => listen<ProgressEvent>("lake://progress", (e) => cb(e.payload)),

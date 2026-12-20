@@ -27,6 +27,9 @@ without Tauri) the UI runs against a mock that implements the same contract.
 | `export_all` | – | notes written |
 | `reindex` | – | memories indexed |
 | `reveal` | `{ path }` | opens the folder in the file manager |
+| `device_state` | - | the Droplet on USB (lake-device crate): `{ connected, hello, status, gestures, gestures_error, error }`; never fails for "not plugged in". Only polled while the Droplet tab is open |
+| `device_set_gestures` | `{ rules }` | validates and stores the button gesture map on the Droplet (firmware offload command 11), returns the map read back |
+| `device_release` | - | lets go of the USB interface (Droplet tab closed) so `droplet_sync.py` can claim it |
 
 ## Events (`listen`)
 
