@@ -446,8 +446,9 @@ function mockDroplet(params: URLSearchParams) {
     { gesture: { kind: "click", count: 2 }, when: "recording", effects: ["stop"] },
     { gesture: { kind: "hold", tenths: 12 }, when: "always", effects: ["preroll_toggle"] },
   ];
-  const limits = { max_rules: 8, max_clicks: 8, hold_min_tenths: 11, hold_max_tenths: 24, power_off_tenths: 40 };
-  const map = (): GestureMap => ({ rules: structuredClone(rules), ...limits });
+  let powerOff = 40;
+  const limits = { max_rules: 7, max_clicks: 8, hold_min_tenths: 11, power_off_min_tenths: 30, power_off_max_tenths: 60, countdown_tenths: 15 };
+  const map = (): GestureMap => ({ power_off_tenths: powerOff, rules: structuredClone(rules), ...limits });
   const state = async (): Promise<DeviceState> => {
     await delay(120);
     if (mode === "none") return { connected: false, hello: null, status: null, gestures: null, gestures_error: null, error: null };
@@ -472,9 +473,10 @@ function mockDroplet(params: URLSearchParams) {
       error: null,
     };
   };
-  const set = async (next: GestureRule[]): Promise<GestureMap> => {
+  const set = async (off: number, next: GestureRule[]): Promise<GestureMap> => {
     await delay(400);
     if (mode === "none") throw "no Droplet is connected";
+    powerOff = off;
     rules = structuredClone(next);
     return map();
   };
@@ -818,7 +820,7 @@ export function createMockApi(): LakeApi {
       return store.size;
     },
     deviceState: () => droplet.state(),
-    setGestures: (rules) => droplet.set(rules),
+    setGestures: (off, rules) => droplet.set(off, rules),
     deviceRelease: async () => undefined,
     reveal: async (path) => {
       console.info(`[mock] reveal ${path}`);

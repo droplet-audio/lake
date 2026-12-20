@@ -23,14 +23,17 @@ fn gesture_map_round_trip_on_the_firmware_handler() {
 
     let m = c.gestures().unwrap();
     assert_eq!(m.rules, gestures::default_map());
+    assert_eq!(m.power_off_tenths, 40);
     assert_eq!(
         (
             m.max_rules,
             m.max_clicks,
             m.hold_min_tenths,
-            m.hold_max_tenths
+            m.power_off_min_tenths,
+            m.power_off_max_tenths,
+            m.countdown_tenths
         ),
-        (8, 8, 11, 24)
+        (7, 8, 11, 30, 60, 15)
     );
 
     let mine = vec![
@@ -42,7 +45,12 @@ fn gesture_map_round_trip_on_the_firmware_handler() {
         Rule {
             gesture: Gesture::Click { count: 2 },
             when: When::Always,
-            effects: vec![Effect::Clip, Effect::Start],
+            effects: vec![Effect::Clip, Effect::Start, Effect::Confirm],
+        },
+        Rule {
+            gesture: Gesture::Hold { tenths: 30 },
+            when: When::Always,
+            effects: vec![Effect::ShowBattery],
         },
         Rule {
             gesture: Gesture::Hold { tenths: 15 },
@@ -50,7 +58,8 @@ fn gesture_map_round_trip_on_the_firmware_handler() {
             effects: vec![Effect::Stop, Effect::PrerollOff],
         },
     ];
-    let back = c.set_gestures(&mine).unwrap();
-    assert_eq!(back.rules, mine);
+    let back = c.set_gestures(55, &mine).unwrap();
+    assert_eq!((back.power_off_tenths, &back.rules), (55, &mine));
+    assert!(c.set_gestures(40, &mine).is_err()); // a 3 s hold needs power-off past 4.6 s
     assert_eq!(c.gestures().unwrap().rules, mine);
 }

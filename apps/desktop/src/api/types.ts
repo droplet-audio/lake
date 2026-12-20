@@ -194,7 +194,16 @@ export type Unlisten = () => void;
 export type Gesture = { kind: "click"; count: number } | { kind: "hold"; tenths: number };
 /** When a rule applies: any time, only when not recording, only while recording. */
 export type GestureWhen = "always" | "idle" | "recording";
-export type GestureEffect = "clip" | "start" | "stop" | "toggle" | "preroll_on" | "preroll_off" | "preroll_toggle";
+export type GestureEffect =
+  | "clip"
+  | "start"
+  | "stop"
+  | "toggle"
+  | "preroll_on"
+  | "preroll_off"
+  | "preroll_toggle"
+  | "confirm"
+  | "show_battery";
 
 export interface GestureRule {
   gesture: Gesture;
@@ -203,12 +212,16 @@ export interface GestureRule {
 }
 
 export interface GestureMap {
+  /** Holding this long (x 0.1 s) switches the Droplet off. Mandatory. */
+  power_off_tenths: number;
   rules: GestureRule[];
   max_rules: number;
   max_clicks: number;
   hold_min_tenths: number;
-  hold_max_tenths: number;
-  power_off_tenths: number;
+  power_off_min_tenths: number;
+  power_off_max_tenths: number;
+  /** The red countdown starts this long before power-off; holds stay below it. */
+  countdown_tenths: number;
 }
 
 export interface DeviceStatus {
@@ -265,7 +278,7 @@ export interface LakeApi {
   /** The Droplet on USB, if any. Never throws for "not plugged in". */
   deviceState(): Promise<DeviceState>;
   /** Stores the map on the Droplet and returns what it now holds. */
-  setGestures(rules: GestureRule[]): Promise<GestureMap>;
+  setGestures(powerOffTenths: number, rules: GestureRule[]): Promise<GestureMap>;
   /** Lets go of the USB interface (the tab closed), so other tools can use it. */
   deviceRelease(): Promise<void>;
 

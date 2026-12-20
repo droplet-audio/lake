@@ -1701,3 +1701,9 @@ p {
 .rule__say--bad {
   color: var(--danger);
 }
+
+.effect__name--fixed {
+  padding-right: 10px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--danger) 85%, var(--bg));
+}

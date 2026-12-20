@@ -85,13 +85,16 @@ pub async fn device_state(slot: State<'_, DeviceSlot>) -> Result<DeviceState, St
 #[tauri::command]
 pub async fn device_set_gestures(
     slot: State<'_, DeviceSlot>,
+    power_off_tenths: u8,
     rules: Vec<Rule>,
 ) -> Result<GestureMap, String> {
     let slot = slot.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || with_client(&slot, |c| c.set_gestures(&rules)))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        with_client(&slot, |c| c.set_gestures(power_off_tenths, &rules))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
 }
 
 /// Drops the connection so other programs can claim the interface.

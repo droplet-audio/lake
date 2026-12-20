@@ -4,9 +4,13 @@ import { errorMessage } from "../lib/format";
 import {
   canAdd,
   DEFAULT_LIMITS,
+  DEFAULT_POWER_OFF,
   describeRule,
   EFFECTS,
   formatSeconds,
+  holdMax,
+  type Limits,
+  powerOffProblem,
   PRESETS,
   problems,
   sameRules,
@@ -146,17 +150,24 @@ interface ButtonPanelProps {
 function ButtonPanel({ api, map, unsupported, prerollS, onSaved }: ButtonPanelProps) {
   const b = s.button;
   const deviceRules = map?.rules ?? null;
-  const limits = map ?? DEFAULT_LIMITS;
+  const deviceOff = map?.power_off_tenths ?? DEFAULT_POWER_OFF;
+  const limits: Limits = map ?? DEFAULT_LIMITS;
   const [draft, setDraft] = useState<GestureRule[] | null>(deviceRules);
   const [seen, setSeen] = useState<GestureRule[] | null>(deviceRules);
+  const [off, setOff] = useState(deviceOff);
+  const [seenOff, setSeenOff] = useState(deviceOff);
   const [saving, setSaving] = useState(false);
   const [savedAt, setSavedAt] = useState(0);
   const [saveError, setSaveError] = useState<string | null>(null);
 
   // A changed map on the device replaces the draft only while nothing is edited.
-  if (deviceRules && (!seen || !sameRules(deviceRules, seen))) {
-    if (!draft || !seen || sameRules(draft, seen)) setDraft(deviceRules);
+  if (deviceRules && (!seen || !sameRules(deviceRules, seen) || deviceOff !== seenOff)) {
+    if (!draft || !seen || (sameRules(draft, seen) && off === seenOff)) {
+      setDraft(deviceRules);
+      setOff(deviceOff);
+    }
     setSeen(deviceRules);
+    setSeenOff(deviceOff);
   }
 
   useEffect(() => {
@@ -174,13 +185,15 @@ function ButtonPanel({ api, map, unsupported, prerollS, onSaved }: ButtonPanelPr
     );
   }
 
-  const issues = problems(draft, limits);
-  const valid = issues.every((p) => p === null);
-  const dirty = !sameRules(draft, map.rules);
-  const preset = PRESETS.find((p) => sameRules(p.rules(), draft))?.id ?? "custom";
+  const issues = problems(draft, off, limits);
+  const offIssue = powerOffProblem(off, limits);
+  const valid = issues.every((p) => p === null) && !offIssue;
+  const dirty = !sameRules(draft, map.rules) || off !== map.power_off_tenths;
+  const preset = PRESETS.find((p) => sameRules(p.rules(), draft) && p.powerOff === off)?.id ?? "custom";
 
-  const edit = (next: GestureRule[]) => {
+  const edit = (next: GestureRule[], nextOff = off) => {
     setDraft(next);
+    setOff(nextOff);
     setSaveError(null);
   };
   const update = (i: number, r: GestureRule) => edit(draft.map((x, j) => (j === i ? r : x)));
@@ -189,9 +202,14 @@ function ButtonPanel({ api, map, unsupported, prerollS, onSaved }: ButtonPanelPr
     setSaving(true);
     setSaveError(null);
     try {
-      const m = await api.setGestures(draft.map((r) => ({ ...r, effects: sortEffects(r.effects) })));
+      const m = await api.setGestures(
+        off,
+        draft.map((r) => ({ ...r, effects: sortEffects(r.effects) })),
+      );
       setDraft(m.rules);
       setSeen(m.rules);
+      setOff(m.power_off_tenths);
+      setSeenOff(m.power_off_tenths);
       onSaved(m);
       setSavedAt(Date.now());
     } catch (e) {
@@ -219,6 +237,7 @@ function ButtonPanel({ api, map, unsupported, prerollS, onSaved }: ButtonPanelPr
             index={i}
             rule={r}
             limits={limits}
+            holdMax={holdMax(off, limits)}
             problem={issues[i]}
             prerollS={prerollS}
             onChange={(next) => update(i, next)}
@@ -226,18 +245,44 @@ function ButtonPanel({ api, map, unsupported, prerollS, onSaved }: ButtonPanelPr
           />
         ))}
         {draft.length === 0 && <li className="rules__empty">{b.empty}</li>}
-        <li className="rule rule--fixed">
+        <li className={`rule rule--fixed${offIssue ? " rule--bad" : ""}`} aria-label={b.offEffect}>
           <div className="rule__blocks">
             <span className="block block--when">
               <span className="block__label">{b.when}</span>
-              <span className="block__static">{b.fixedTitle(formatSeconds(limits.power_off_tenths))}</span>
+              <span className="block__static">{b.hold}</span>
+              <span className="stepper">
+                <button
+                  type="button"
+                  className="stepper__btn"
+                  aria-label={b.shorter}
+                  disabled={off <= limits.power_off_min_tenths}
+                  onClick={() => edit(draft, Math.max(limits.power_off_min_tenths, off - 5))}
+                >
+                  −
+                </button>
+                <span className="stepper__value">{b.seconds(formatSeconds(off))}</span>
+                <button
+                  type="button"
+                  className="stepper__btn"
+                  aria-label={b.longer}
+                  disabled={off >= limits.power_off_max_tenths}
+                  onClick={() => edit(draft, Math.min(limits.power_off_max_tenths, off + 5))}
+                >
+                  +
+                </button>
+              </span>
             </span>
             <span className="block block--do">
               <span className="block__label">{b.do}</span>
-              <span className="block__static">{b.fixedBody}</span>
+              <span className="effect">
+                <span className="effect__name effect__name--fixed">{b.offEffect}</span>
+              </span>
             </span>
           </div>
-          <span className="rule__lock">{b.fixedLock}</span>
+          <span className="rule__lock">{b.offLock}</span>
+          <p className={`rule__say${offIssue ? " rule__say--bad" : ""}`}>
+            {offIssue ?? b.offSay(formatSeconds(off), formatSeconds(off - limits.countdown_tenths))}
+          </p>
         </li>
       </ol>
       <div className="panel__footer droplet__footer">
@@ -248,7 +293,7 @@ function ButtonPanel({ api, map, unsupported, prerollS, onSaved }: ButtonPanelPr
             value={preset}
             onChange={(e) => {
               const p = PRESETS.find((x) => x.id === e.target.value);
-              if (p) edit(p.rules());
+              if (p) edit(p.rules(), p.powerOff);
             }}
           >
             {PRESETS.map((p) => (
@@ -279,7 +324,7 @@ function ButtonPanel({ api, map, unsupported, prerollS, onSaved }: ButtonPanelPr
             {saveError}
           </span>
         )}
-        <button type="button" className="btn btn--small btn--quiet" disabled={!dirty || saving} onClick={() => edit(map.rules)}>
+        <button type="button" className="btn btn--small btn--quiet" disabled={!dirty || saving} onClick={() => edit(map.rules, map.power_off_tenths)}>
           {b.reset}
         </button>
         <button type="button" className="btn btn--small btn--primary" disabled={!dirty || !valid || saving} onClick={() => void save()}>
@@ -293,21 +338,22 @@ function ButtonPanel({ api, map, unsupported, prerollS, onSaved }: ButtonPanelPr
 interface RuleRowProps {
   index: number;
   rule: GestureRule;
-  limits: Omit<GestureMap, "rules">;
+  limits: Limits;
+  holdMax: number;
   problem: string | null;
   prerollS: number | null;
   onChange: (r: GestureRule) => void;
   onRemove: () => void;
 }
 
-function RuleRow({ index, rule, limits, problem, prerollS, onChange, onRemove }: RuleRowProps) {
+function RuleRow({ index, rule, limits, holdMax: hMax, problem, prerollS, onChange, onRemove }: RuleRowProps) {
   const b = s.button;
   const g = rule.gesture;
   const step = (delta: number) => {
     if (g.kind === "click") {
       onChange({ ...rule, gesture: { kind: "click", count: Math.min(limits.max_clicks, Math.max(1, g.count + delta)) } });
     } else {
-      const t = Math.min(limits.hold_max_tenths, Math.max(limits.hold_min_tenths, g.tenths + delta));
+      const t = Math.min(hMax, Math.max(limits.hold_min_tenths, g.tenths + delta));
       onChange({ ...rule, gesture: { kind: "hold", tenths: t } });
     }
   };
@@ -319,7 +365,7 @@ function RuleRow({ index, rule, limits, problem, prerollS, onChange, onRemove }:
   const effects = sortEffects(rule.effects);
   const label = (e: GestureEffect) => (e === "start" && rule.effects.includes("clip") ? s.effectWithClip.start : s.effect[e]);
   const atMin = g.kind === "click" ? g.count <= 1 : g.tenths <= limits.hold_min_tenths;
-  const atMax = g.kind === "click" ? g.count >= limits.max_clicks : g.tenths >= limits.hold_max_tenths;
+  const atMax = g.kind === "click" ? g.count >= limits.max_clicks : g.tenths >= hMax;
 
   return (
     <li className={`rule${problem ? " rule--bad" : ""}`} aria-label={`Rule ${index + 1}`}>

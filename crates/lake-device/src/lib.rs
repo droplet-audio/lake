@@ -154,12 +154,16 @@ pub struct DeviceStatus {
 /// The device's gesture map and the limits it reported.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct GestureMap {
+    /// Holding this long (x 0.1 s) switches the Droplet off. Mandatory.
+    pub power_off_tenths: u8,
     pub rules: Vec<Rule>,
     pub max_rules: u8,
     pub max_clicks: u8,
     pub hold_min_tenths: u8,
-    pub hold_max_tenths: u8,
-    pub power_off_tenths: u8,
+    pub power_off_min_tenths: u8,
+    pub power_off_max_tenths: u8,
+    /// The red countdown starts this long before power-off; holds stay below it.
+    pub countdown_tenths: u8,
 }
 
 pub struct Client<T: Transport> {
@@ -269,22 +273,25 @@ impl<T: Transport> Client<T> {
 
     pub fn gestures(&mut self) -> Result<GestureMap> {
         let p = self.ok(GET_GESTURES, [0; 4])?;
-        if p.len() < 24 || p[0] != 1 {
-            return Err(DeviceError::Protocol("unknown gesture map format".into()));
+        if p.len() < 24 || p[0] != gestures::FORMAT {
+            return Err(DeviceError::Unsupported);
         }
+        let (power_off_tenths, rules) = gestures::decode(&p[8..24])?;
         Ok(GestureMap {
-            rules: gestures::decode(&p[8..24])?,
+            power_off_tenths,
+            rules,
             max_rules: p[1],
             max_clicks: p[2],
             hold_min_tenths: p[3],
-            hold_max_tenths: p[4],
-            power_off_tenths: p[5],
+            power_off_min_tenths: p[4],
+            power_off_max_tenths: p[5],
+            countdown_tenths: p[6],
         })
     }
 
     /// Validates, stores on the device (persisted) and reads the map back.
-    pub fn set_gestures(&mut self, rules: &[Rule]) -> Result<GestureMap> {
-        let b = gestures::encode(rules)?;
+    pub fn set_gestures(&mut self, power_off_tenths: u8, rules: &[Rule]) -> Result<GestureMap> {
+        let b = gestures::encode(power_off_tenths, rules)?;
         let mut a = [0u32; 4];
         for (i, v) in a.iter_mut().enumerate() {
             *v = u32::from_le_bytes(b[4 * i..4 * i + 4].try_into().unwrap());
@@ -413,8 +420,8 @@ mod tests {
 
     #[test]
     fn stale_and_garbage_skipped() {
-        let mut payload = vec![1u8, 8, 8, 11, 24, 40, 0x7F, 0];
-        payload.extend_from_slice(&[0x01, 0x01, 0x02, 0x03]);
+        let mut payload = vec![2u8, 7, 8, 11, 30, 60, 15, 0x7F];
+        payload.extend_from_slice(&[45, 0, 0x01, 0x01, 0x02, 0x03]);
         payload.resize(24, 0);
         let mut out = b"junk".to_vec();
         out.extend(rsp(GET_GESTURES, 9, 0, &[0; 24])); // an old answer
@@ -427,7 +434,7 @@ mod tests {
         let m = c.gestures().unwrap();
         assert_eq!(m.rules.len(), 2);
         assert_eq!(m.rules[1].effects, vec![Effect::Clip, Effect::Start]);
-        assert_eq!(m.hold_max_tenths, 24);
+        assert_eq!((m.power_off_tenths, m.countdown_tenths), (45, 15));
     }
 
     #[test]
@@ -453,7 +460,7 @@ mod tests {
             when: When::Always,
             effects: vec![],
         }];
-        assert!(matches!(c.set_gestures(&bad), Err(DeviceError::Map(_))));
+        assert!(matches!(c.set_gestures(40, &bad), Err(DeviceError::Map(_))));
         assert!(c.t.sent.is_empty());
     }
 }

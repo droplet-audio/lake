@@ -4,18 +4,37 @@
 import type { Gesture, GestureEffect, GestureMap, GestureRule, GestureWhen } from "../api/types";
 import { strings } from "../strings";
 
-export const EFFECTS: GestureEffect[] = ["clip", "start", "stop", "toggle", "preroll_on", "preroll_off", "preroll_toggle"];
+export const EFFECTS: GestureEffect[] = [
+  "clip",
+  "start",
+  "stop",
+  "toggle",
+  "preroll_on",
+  "preroll_off",
+  "preroll_toggle",
+  "confirm",
+  "show_battery",
+];
 const RECORDING: GestureEffect[] = ["start", "stop", "toggle"];
 const PREROLL: GestureEffect[] = ["preroll_on", "preroll_off", "preroll_toggle"];
+const LIGHT: GestureEffect[] = ["confirm", "show_battery"];
 
 /** The firmware's own limits when the device does not say (it always does). */
-export const DEFAULT_LIMITS: Omit<GestureMap, "rules"> = {
-  max_rules: 8,
+export type Limits = Omit<GestureMap, "rules" | "power_off_tenths">;
+export const DEFAULT_LIMITS: Limits = {
+  max_rules: 7,
   max_clicks: 8,
   hold_min_tenths: 11,
-  hold_max_tenths: 24,
-  power_off_tenths: 40,
+  power_off_min_tenths: 30,
+  power_off_max_tenths: 60,
+  countdown_tenths: 15,
 };
+export const DEFAULT_POWER_OFF = 40;
+
+/** Longest hold a rule may use: one step below the countdown (5 bits on the device). */
+export function holdMax(powerOff: number, limits: Limits = DEFAULT_LIMITS): number {
+  return Math.min(31, powerOff - limits.countdown_tenths - 1);
+}
 
 export function defaultRules(): GestureRule[] {
   return [
@@ -28,18 +47,20 @@ export function defaultRules(): GestureRule[] {
 
 export interface Preset {
   id: string;
+  powerOff: number;
   rules: () => GestureRule[];
 }
 
 export const PRESETS: Preset[] = [
-  { id: "default", rules: defaultRules },
+  { id: "default", powerOff: DEFAULT_POWER_OFF, rules: defaultRules },
   {
     // single click = just clip, double click = clip AND keep recording
     id: "clipFirst",
+    powerOff: DEFAULT_POWER_OFF,
     rules: () => [
       { gesture: { kind: "click", count: 1 }, when: "idle", effects: ["clip"] },
       { gesture: { kind: "click", count: 1 }, when: "recording", effects: ["stop"] },
-      { gesture: { kind: "click", count: 2 }, when: "idle", effects: ["clip", "start"] },
+      { gesture: { kind: "click", count: 2 }, when: "idle", effects: ["clip", "start", "confirm"] },
       { gesture: { kind: "hold", tenths: 12 }, when: "always", effects: ["preroll_toggle"] },
     ],
   },
@@ -63,18 +84,20 @@ export function canAdd(effects: GestureEffect[], e: GestureEffect): boolean {
   if (effects.includes(e)) return false;
   if (RECORDING.includes(e) && effects.some((x) => RECORDING.includes(x))) return false;
   if (PREROLL.includes(e) && effects.some((x) => PREROLL.includes(x))) return false;
+  if (LIGHT.includes(e) && effects.some((x) => LIGHT.includes(x))) return false;
   const withClip = e === "clip" ? effects : effects.includes("clip") ? [e] : [];
   if (withClip.some((x) => x === "stop" || x === "toggle")) return false;
   return true;
 }
 
 /** One message per rule that the device would refuse (null = fine). */
-export function problems(rules: GestureRule[], limits = DEFAULT_LIMITS): (string | null)[] {
+export function problems(rules: GestureRule[], powerOff: number, limits: Limits = DEFAULT_LIMITS): (string | null)[] {
   const p = strings.droplet.problems;
+  const max = holdMax(powerOff, limits);
   return rules.map((r, i) => {
     if (r.gesture.kind === "click" && (r.gesture.count < 1 || r.gesture.count > limits.max_clicks)) return p.clicks(limits.max_clicks);
-    if (r.gesture.kind === "hold" && (r.gesture.tenths < limits.hold_min_tenths || r.gesture.tenths > limits.hold_max_tenths))
-      return p.hold(limits.hold_min_tenths / 10, limits.hold_max_tenths / 10);
+    if (r.gesture.kind === "hold" && (r.gesture.tenths < limits.hold_min_tenths || r.gesture.tenths > max))
+      return p.hold(formatSeconds(limits.hold_min_tenths), formatSeconds(max));
     if (r.effects.length === 0) return p.noEffect;
     for (let k = 0; k < r.effects.length; k++) if (!canAdd(r.effects.slice(0, k), r.effects[k])) return p.clash;
     const j = rules.slice(0, i).findIndex((o) => sameGesture(o.gesture, r.gesture) && overlaps(o.when, r.when));
@@ -103,6 +126,12 @@ export function describeRule(r: GestureRule, prerollS: number | null): string {
   for (const e of fx) if (e !== "clip" && !(e === "start" && fx.includes("clip"))) parts.push(d.effectPhrase[e]);
   const body = parts.length ? parts.join(d.then) : d.effectPhrase.nothing;
   return `${gestureName(r.gesture)}${when}: ${body}.`;
+}
+
+export function powerOffProblem(powerOff: number, limits: Limits = DEFAULT_LIMITS): string | null {
+  return powerOff < limits.power_off_min_tenths || powerOff > limits.power_off_max_tenths
+    ? strings.droplet.problems.powerOff(formatSeconds(limits.power_off_min_tenths), formatSeconds(limits.power_off_max_tenths))
+    : null;
 }
 
 export function sameRules(a: GestureRule[], b: GestureRule[]): boolean {
