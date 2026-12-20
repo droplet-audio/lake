@@ -781,6 +781,7 @@ export function createMockApi(): LakeApi {
       touched(id);
       return structuredClone(s.memory);
     },
+    warmRouter: async () => {},
     setTitle: async (id, title) => {
       const s = get(id);
       s.memory.title = title;

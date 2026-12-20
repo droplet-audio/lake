@@ -37,6 +37,7 @@ export const tauriApi: LakeApi = {
   resumeMemory: (id) => invoke<void>("resume_memory", { id }),
   search: (query) => invoke<SearchHit[]>("search", { query }),
   setLabel: (id, label, on) => invoke<Memory>("set_label", { id, label, on }),
+  warmRouter: () => invoke<void>("warm_router"),
   setTitle: (id, title) => invoke<Memory>("set_title", { id, title }),
   deleteMemory: (id) => invoke<void>("delete_memory", { id }),
   modelsStatus: () => invoke<ModelStatus[]>("models_status"),

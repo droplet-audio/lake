@@ -222,6 +222,8 @@ export interface LakeApi {
   /** Turn a label on or off by hand, or hand it back to Lake with `null`. */
   setLabel(id: string, label: string, on: boolean | null): Promise<Memory>;
   setTitle(id: string, title: string): Promise<Memory>;
+  /** A memory is open: load the sorting model in the background if it was unloaded while idle. */
+  warmRouter(): Promise<void>;
   deleteMemory(id: string): Promise<void>;
   modelsStatus(): Promise<ModelStatus[]>;
   pullModel(id: string): Promise<void>;

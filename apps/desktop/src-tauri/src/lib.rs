@@ -47,12 +47,47 @@ enum Job {
 
 /// The router, loaded once its model is installed, shared by the worker (to
 /// sort memories) and the label command (to learn from corrections).
-type RouterSlot = Arc<Mutex<Option<Arc<E5Router>>>>;
+/// The sorting model, loaded on first use and let go after `ROUTER_IDLE` without
+/// use (it holds about 1.1 GB of RAM; loading it again takes 1 to 2 s).
+type RouterSlot = Arc<Mutex<RouterCell>>;
+
+#[derive(Default)]
+struct RouterCell {
+    router: Option<Arc<E5Router>>,
+    used: Option<std::time::Instant>,
+}
+
+const ROUTER_IDLE: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// Unloads the router once it has been idle for `ROUTER_IDLE` and nobody holds
+/// it. Corrections are saved as they are made, so nothing is lost.
+fn router_idler(slot: RouterSlot) {
+    loop {
+        std::thread::sleep(std::time::Duration::from_secs(30));
+        let mut c = slot.lock().unwrap();
+        let idle = c.used.is_some_and(|t| t.elapsed() >= ROUTER_IDLE);
+        let free = c.router.as_ref().is_some_and(|r| Arc::strong_count(r) == 1);
+        if idle && free {
+            c.router = None;
+            tracing::info!(
+                "router unloaded after {} min idle",
+                ROUTER_IDLE.as_secs() / 60
+            );
+        }
+    }
+}
+
+/// Whether the sorting model is downloaded (without loading it).
+fn router_installed(lib: &Library) -> bool {
+    let Ok(cfg) = lib.config() else { return false };
+    ModelManager::new(lib.models_dir()).is_ok_and(|mm| mm.installed(&cfg.models.router))
+}
 
 /// The router if its model is installed, loading it the first time.
 fn router_of(lib: &Library, slot: &RouterSlot) -> Option<Arc<E5Router>> {
-    let mut s = slot.lock().unwrap();
-    if s.is_none() {
+    let mut c = slot.lock().unwrap();
+    c.used = Some(std::time::Instant::now());
+    if c.router.is_none() {
         let cfg = lib.config().ok()?;
         let mm = ModelManager::new(lib.models_dir()).ok()?;
         if !mm.installed(&cfg.models.router) {
@@ -62,7 +97,7 @@ fn router_of(lib: &Library, slot: &RouterSlot) -> Option<Arc<E5Router>> {
         match E5Router::open(&mm.path(&cfg.models.router), &lib.learned_dir()) {
             Ok(r) => {
                 tracing::info!("router loaded in {:.1} s", started.elapsed().as_secs_f32());
-                *s = Some(Arc::new(r));
+                c.router = Some(Arc::new(r));
             }
             Err(e) => {
                 tracing::warn!("router: {e:#}");
@@ -70,7 +105,7 @@ fn router_of(lib: &Library, slot: &RouterSlot) -> Option<Arc<E5Router>> {
             }
         }
     }
-    s.clone()
+    c.router.clone()
 }
 
 /// Memories transcribed but not yet sorted (made before the router's model
@@ -504,6 +539,21 @@ fn search(state: State<AppState>, query: String) -> CmdResult<Vec<SearchHit>> {
     state.index.lock().unwrap().search(&query, 50).map_err(err)
 }
 
+/// A memory is open, so a label click may follow: load the sorting model now
+/// in the background (1 to 2 s) if it was unloaded while idle. Returns at once.
+#[tauri::command]
+fn warm_router(state: State<AppState>) -> CmdResult<()> {
+    let ready = state.router.lock().unwrap().router.is_some();
+    if !ready && router_installed(&state.lib) {
+        let lib = state.lib.clone();
+        let slot = state.router.clone();
+        std::thread::spawn(move || {
+            router_of(&lib, &slot);
+        });
+    }
+    Ok(())
+}
+
 /// Turn a label on (`true`) or off (`false`) by hand, or hand it back to Lake
 /// (`null`). Lake learns from it when the router is loaded.
 #[tauri::command]
@@ -716,7 +766,7 @@ fn worker(
     // Memories from before the router (or before its model was downloaded)
     // are sorted in the background, after anything the user asked for.
     let catch_up = |backlog: &mut std::collections::VecDeque<Job>| {
-        if router_of(&lib, &router_slot).is_none() {
+        if !router_installed(&lib) {
             return;
         }
         let mut n = 0;
@@ -950,6 +1000,10 @@ pub fn run() {
     };
     let inflight = state.inflight.clone();
     let router = state.router.clone();
+    {
+        let slot = state.router.clone();
+        std::thread::spawn(move || router_idler(slot));
+    }
     prime_input(&state.primed);
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -972,6 +1026,7 @@ pub fn run() {
             resume_memory,
             search,
             set_label,
+            warm_router,
             set_title,
             delete_memory,
             models_status,

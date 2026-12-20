@@ -156,6 +156,8 @@ function Shell({ api }: { api: LakeApi }) {
       .getMemory(activeId)
       .then((d) => {
         if (req.live) setDetail(d);
+        // A label click may follow: have the sorting model ready for it.
+        if (d.transcript) api.warmRouter().catch(() => undefined);
       })
       .catch((e: unknown) => {
         if (req.live) fail(e);
