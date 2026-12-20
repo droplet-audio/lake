@@ -91,7 +91,10 @@ impl Effect {
     }
 
     fn is_preroll(self) -> bool {
-        matches!(self, Effect::PrerollOn | Effect::PrerollOff | Effect::PrerollToggle)
+        matches!(
+            self,
+            Effect::PrerollOn | Effect::PrerollOff | Effect::PrerollToggle
+        )
     }
 }
 
@@ -112,7 +115,10 @@ pub struct MapError {
 }
 
 fn bad(rule: usize, message: impl Into<String>) -> MapError {
-    MapError { rule, message: message.into() }
+    MapError {
+        rule,
+        message: message.into(),
+    }
 }
 
 fn describe(g: Gesture) -> String {
@@ -131,7 +137,10 @@ fn overlaps(a: When, b: When) -> bool {
 /// Checks a map against the firmware's rules (`gmap_validate`).
 pub fn validate(rules: &[Rule]) -> Result<(), MapError> {
     if rules.len() > MAX_RULES {
-        return Err(bad(MAX_RULES, format!("a Droplet holds at most {MAX_RULES} rules")));
+        return Err(bad(
+            MAX_RULES,
+            format!("a Droplet holds at most {MAX_RULES} rules"),
+        ));
     }
     for (i, r) in rules.iter().enumerate() {
         match r.gesture {
@@ -139,7 +148,10 @@ pub fn validate(rules: &[Rule]) -> Result<(), MapError> {
                 return Err(bad(i, format!("clicks go from 1 to {MAX_CLICKS}")));
             }
             Gesture::Hold { tenths } if !(HOLD_MIN_TENTHS..=HOLD_MAX_TENTHS).contains(&tenths) => {
-                return Err(bad(i, "a hold is 1.1 to 2.4 s (from 2.5 s the Droplet counts down to off)"));
+                return Err(bad(
+                    i,
+                    "a hold is 1.1 to 2.4 s (from 2.5 s the Droplet counts down to off)",
+                ));
             }
             _ => {}
         }
@@ -159,12 +171,20 @@ pub fn validate(rules: &[Rule]) -> Result<(), MapError> {
         if r.effects.iter().filter(|e| e.is_preroll()).count() > 1 {
             return Err(bad(i, "pick one preroll effect"));
         }
-        if r.effects.contains(&Effect::Clip) && (r.effects.contains(&Effect::Stop) || r.effects.contains(&Effect::Toggle)) {
-            return Err(bad(i, "clip goes alone or with start recording (clip and keep recording)"));
+        if r.effects.contains(&Effect::Clip)
+            && (r.effects.contains(&Effect::Stop) || r.effects.contains(&Effect::Toggle))
+        {
+            return Err(bad(
+                i,
+                "clip goes alone or with start recording (clip and keep recording)",
+            ));
         }
         for (j, o) in rules[..i].iter().enumerate() {
             if o.gesture == r.gesture && overlaps(o.when, r.when) {
-                return Err(bad(i, format!("{} is already used by rule {}", describe(r.gesture), j + 1)));
+                return Err(bad(
+                    i,
+                    format!("{} is already used by rule {}", describe(r.gesture), j + 1),
+                ));
             }
         }
     }
@@ -203,7 +223,11 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<Rule>, MapError> {
             break;
         }
         let n = trig & N_MASK;
-        let gesture = if trig & KIND_HOLD != 0 { Gesture::Hold { tenths: n } } else { Gesture::Click { count: n } };
+        let gesture = if trig & KIND_HOLD != 0 {
+            Gesture::Hold { tenths: n }
+        } else {
+            Gesture::Click { count: n }
+        };
         let when = match (trig >> WHEN_SHIFT) & 3 {
             0 => When::Always,
             1 => When::Idle,
@@ -213,8 +237,16 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<Rule>, MapError> {
         if act & !0x7F != 0 {
             return Err(bad(i, "unknown effect from the device (newer firmware?)"));
         }
-        let effects = Effect::ALL.iter().copied().filter(|e| act & e.bit() != 0).collect();
-        rules.push(Rule { gesture, when, effects });
+        let effects = Effect::ALL
+            .iter()
+            .copied()
+            .filter(|e| act & e.bit() != 0)
+            .collect();
+        rules.push(Rule {
+            gesture,
+            when,
+            effects,
+        });
     }
     validate(&rules)?;
     Ok(rules)
@@ -223,10 +255,26 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<Rule>, MapError> {
 /// Today's firmware behaviour, the map a Droplet ships with.
 pub fn default_map() -> Vec<Rule> {
     vec![
-        Rule { gesture: Gesture::Click { count: 1 }, when: When::Always, effects: vec![Effect::Toggle] },
-        Rule { gesture: Gesture::Click { count: 2 }, when: When::Idle, effects: vec![Effect::Clip] },
-        Rule { gesture: Gesture::Click { count: 2 }, when: When::Recording, effects: vec![Effect::Stop] },
-        Rule { gesture: Gesture::Hold { tenths: 12 }, when: When::Always, effects: vec![Effect::PrerollToggle] },
+        Rule {
+            gesture: Gesture::Click { count: 1 },
+            when: When::Always,
+            effects: vec![Effect::Toggle],
+        },
+        Rule {
+            gesture: Gesture::Click { count: 2 },
+            when: When::Idle,
+            effects: vec![Effect::Clip],
+        },
+        Rule {
+            gesture: Gesture::Click { count: 2 },
+            when: When::Recording,
+            effects: vec![Effect::Stop],
+        },
+        Rule {
+            gesture: Gesture::Hold { tenths: 12 },
+            when: When::Always,
+            effects: vec![Effect::PrerollToggle],
+        },
     ]
 }
 
@@ -235,7 +283,11 @@ mod tests {
     use super::*;
 
     fn click(count: u8, when: When, effects: &[Effect]) -> Rule {
-        Rule { gesture: Gesture::Click { count }, when, effects: effects.to_vec() }
+        Rule {
+            gesture: Gesture::Click { count },
+            when,
+            effects: effects.to_vec(),
+        }
     }
 
     #[test]
@@ -271,30 +323,61 @@ mod tests {
         let cases: Vec<Vec<Rule>> = vec![
             vec![click(0, When::Always, &[Effect::Clip])],
             vec![click(9, When::Always, &[Effect::Clip])],
-            vec![Rule { gesture: Gesture::Hold { tenths: 10 }, when: When::Always, effects: vec![Effect::Clip] }],
-            vec![Rule { gesture: Gesture::Hold { tenths: 25 }, when: When::Always, effects: vec![Effect::Clip] }],
+            vec![Rule {
+                gesture: Gesture::Hold { tenths: 10 },
+                when: When::Always,
+                effects: vec![Effect::Clip],
+            }],
+            vec![Rule {
+                gesture: Gesture::Hold { tenths: 25 },
+                when: When::Always,
+                effects: vec![Effect::Clip],
+            }],
             vec![click(1, When::Always, &[])],
             vec![click(1, When::Always, &[Effect::Start, Effect::Stop])],
-            vec![click(1, When::Always, &[Effect::PrerollOn, Effect::PrerollToggle])],
+            vec![click(
+                1,
+                When::Always,
+                &[Effect::PrerollOn, Effect::PrerollToggle],
+            )],
             vec![click(1, When::Always, &[Effect::Clip, Effect::Toggle])],
             vec![click(1, When::Always, &[Effect::Clip, Effect::Clip])],
-            vec![click(1, When::Always, &[Effect::Clip]), click(1, When::Recording, &[Effect::Stop])],
-            (1..=9).map(|n| click(n.min(8), When::Always, &[Effect::Clip])).collect(),
+            vec![
+                click(1, When::Always, &[Effect::Clip]),
+                click(1, When::Recording, &[Effect::Stop]),
+            ],
+            (1..=9)
+                .map(|n| click(n.min(8), When::Always, &[Effect::Clip]))
+                .collect(),
         ];
         for c in cases {
             assert!(validate(&c).is_err(), "{c:?}");
         }
         assert!(validate(&[]).is_ok());
-        assert!(validate(&[click(1, When::Idle, &[Effect::Clip]), click(1, When::Recording, &[Effect::Stop])]).is_ok());
-        let e = validate(&[click(2, When::Always, &[Effect::Clip]), click(2, When::Idle, &[Effect::Stop])]).unwrap_err();
+        assert!(validate(&[
+            click(1, When::Idle, &[Effect::Clip]),
+            click(1, When::Recording, &[Effect::Stop])
+        ])
+        .is_ok());
+        let e = validate(&[
+            click(2, When::Always, &[Effect::Clip]),
+            click(2, When::Idle, &[Effect::Stop]),
+        ])
+        .unwrap_err();
         assert_eq!(e.rule, 1);
-        assert_eq!(e.to_string(), "rule 2: a double click is already used by rule 1");
+        assert_eq!(
+            e.to_string(),
+            "rule 2: a double click is already used by rule 1"
+        );
     }
 
     #[test]
     fn json_shape_for_the_ui() {
         let r = click(2, When::Recording, &[Effect::Clip, Effect::Start]);
         let j = serde_json::to_string(&r).unwrap();
-        assert_eq!(j, r#"{"gesture":{"kind":"click","count":2},"when":"recording","effects":["clip","start"]}"#);
+        assert_eq!(
+            j,
+            r#"{"gesture":{"kind":"click","count":2},"when":"recording","effects":["clip","start"]}"#
+        );
     }
 }

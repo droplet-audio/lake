@@ -115,7 +115,12 @@ pub fn parse_response(buf: &[u8]) -> Result<Option<(Response, usize)>> {
     let fin = i32_at(buf, t + 4);
     let status = if fin != 0 { fin } else { i32_at(buf, 8) };
     Ok(Some((
-        Response { cmd: buf[4], seq: u16_at(buf, 6), status, payload: payload.to_vec() },
+        Response {
+            cmd: buf[4],
+            seq: u16_at(buf, 6),
+            status,
+            payload: payload.to_vec(),
+        },
         total,
     )))
 }
@@ -165,7 +170,11 @@ pub struct Client<T: Transport> {
 
 impl<T: Transport> Client<T> {
     pub fn new(t: T) -> Self {
-        Client { t, seq: 0, buf: Vec::new() }
+        Client {
+            t,
+            seq: 0,
+            buf: Vec::new(),
+        }
     }
 
     /// Sends one request and returns its response. Stale responses (an older
@@ -243,8 +252,16 @@ impl<T: Transport> Client<T> {
             charging: p[3] != 0,
             battery_mv: (vbat >= 0).then_some(vbat),
             battery_color: (v2 && p[37] != 0).then(|| p[37]),
-            preroll_s: if p.len() >= 68 { Some(u16_at(&p, 64)) } else { v2.then(|| p[32] as u16) },
-            preroll_max_s: if p.len() >= 68 { Some(u16_at(&p, 66)) } else { v2.then(|| p[34] as u16) },
+            preroll_s: if p.len() >= 68 {
+                Some(u16_at(&p, 64))
+            } else {
+                v2.then(|| p[32] as u16)
+            },
+            preroll_max_s: if p.len() >= 68 {
+                Some(u16_at(&p, 66))
+            } else {
+                v2.then(|| p[34] as u16)
+            },
             led_pct: v2.then(|| p[35]),
             free_s: v2.then(|| u32_at(&p, 40)),
         })
@@ -275,7 +292,11 @@ impl<T: Transport> Client<T> {
         match self.call(SET_GESTURES, a)?.status {
             0 => {}
             ENOTSUP => return Err(DeviceError::Unsupported),
-            EINVAL => return Err(DeviceError::Protocol("the Droplet rejected the map as invalid".into())),
+            EINVAL => {
+                return Err(DeviceError::Protocol(
+                    "the Droplet rejected the map as invalid".into(),
+                ))
+            }
             s => return Err(DeviceError::Refused(s)),
         }
         self.gestures()
@@ -300,17 +321,27 @@ impl PipeTransport {
             .map_err(|e| DeviceError::Usb(e.to_string()))?;
         let stdin = child.stdin.take().unwrap();
         let stdout = child.stdout.take().unwrap();
-        Ok(PipeTransport { child, stdin, stdout })
+        Ok(PipeTransport {
+            child,
+            stdin,
+            stdout,
+        })
     }
 }
 
 impl Transport for PipeTransport {
     fn write(&mut self, data: &[u8]) -> Result<()> {
-        self.stdin.write_all(data).and_then(|_| self.stdin.flush()).map_err(|e| DeviceError::Usb(e.to_string()))
+        self.stdin
+            .write_all(data)
+            .and_then(|_| self.stdin.flush())
+            .map_err(|e| DeviceError::Usb(e.to_string()))
     }
     fn read(&mut self) -> Result<Vec<u8>> {
         let mut b = vec![0u8; 65536];
-        let n = self.stdout.read(&mut b).map_err(|e| DeviceError::Usb(e.to_string()))?;
+        let n = self
+            .stdout
+            .read(&mut b)
+            .map_err(|e| DeviceError::Usb(e.to_string()))?;
         if n == 0 {
             return Err(DeviceError::NotConnected);
         }
@@ -388,7 +419,11 @@ mod tests {
         let mut out = b"junk".to_vec();
         out.extend(rsp(GET_GESTURES, 9, 0, &[0; 24])); // an old answer
         out.extend(rsp(GET_GESTURES, 1, 0, &payload));
-        let mut c = Client::new(Scripted { out: out.into(), chunk: 7, sent: vec![] });
+        let mut c = Client::new(Scripted {
+            out: out.into(),
+            chunk: 7,
+            sent: vec![],
+        });
         let m = c.gestures().unwrap();
         assert_eq!(m.rules.len(), 2);
         assert_eq!(m.rules[1].effects, vec![Effect::Clip, Effect::Start]);
@@ -398,14 +433,26 @@ mod tests {
     #[test]
     fn old_firmware_says_unsupported() {
         let out = rsp(GET_GESTURES, 1, ENOTSUP, &[]);
-        let mut c = Client::new(Scripted { out: out.into(), chunk: 64, sent: vec![] });
+        let mut c = Client::new(Scripted {
+            out: out.into(),
+            chunk: 64,
+            sent: vec![],
+        });
         assert!(matches!(c.gestures(), Err(DeviceError::Unsupported)));
     }
 
     #[test]
     fn invalid_map_never_sent() {
-        let mut c = Client::new(Scripted { out: VecDeque::new(), chunk: 64, sent: vec![] });
-        let bad = vec![Rule { gesture: Gesture::Click { count: 1 }, when: When::Always, effects: vec![] }];
+        let mut c = Client::new(Scripted {
+            out: VecDeque::new(),
+            chunk: 64,
+            sent: vec![],
+        });
+        let bad = vec![Rule {
+            gesture: Gesture::Click { count: 1 },
+            when: When::Always,
+            effects: vec![],
+        }];
         assert!(matches!(c.set_gestures(&bad), Err(DeviceError::Map(_))));
         assert!(c.t.sent.is_empty());
     }

@@ -22,13 +22,22 @@ pub struct DeviceState {
     error: Option<String>,
 }
 
-fn with_client<T>(slot: &DeviceSlot, f: impl FnOnce(&mut Client<UsbTransport>) -> Result<T, DeviceError>) -> Result<T, DeviceError> {
+fn with_client<T>(
+    slot: &DeviceSlot,
+    f: impl FnOnce(&mut Client<UsbTransport>) -> Result<T, DeviceError>,
+) -> Result<T, DeviceError> {
     let mut guard = slot.0.lock().unwrap();
     if guard.is_none() {
         *guard = Some(lake_device::connect()?);
     }
     let r = f(guard.as_mut().unwrap());
-    if matches!(r, Err(DeviceError::Usb(_) | DeviceError::Timeout | DeviceError::Protocol(_) | DeviceError::NotConnected)) {
+    if matches!(
+        r,
+        Err(DeviceError::Usb(_)
+            | DeviceError::Timeout
+            | DeviceError::Protocol(_)
+            | DeviceError::NotConnected)
+    ) {
         *guard = None;
     }
     r
@@ -68,11 +77,16 @@ fn read_state(slot: &DeviceSlot) -> DeviceState {
 #[tauri::command]
 pub async fn device_state(slot: State<'_, DeviceSlot>) -> Result<DeviceState, String> {
     let slot = slot.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || read_state(&slot)).await.map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || read_state(&slot))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub async fn device_set_gestures(slot: State<'_, DeviceSlot>, rules: Vec<Rule>) -> Result<GestureMap, String> {
+pub async fn device_set_gestures(
+    slot: State<'_, DeviceSlot>,
+    rules: Vec<Rule>,
+) -> Result<GestureMap, String> {
     let slot = slot.inner().clone();
     tauri::async_runtime::spawn_blocking(move || with_client(&slot, |c| c.set_gestures(&rules)))
         .await

@@ -35,14 +35,18 @@ impl UsbTransport {
             let alt = cfg
                 .interface_alt_settings()
                 .find(|a| a.class() == 0xFF)
-                .ok_or_else(|| DeviceError::Usb("the Droplet has no vendor interface (old firmware?)".into()))?;
+                .ok_or_else(|| {
+                    DeviceError::Usb("the Droplet has no vendor interface (old firmware?)".into())
+                })?;
             let bulk = |dir: Direction| {
                 alt.endpoints()
                     .find(|e| e.direction() == dir && e.transfer_type() == TransferType::Bulk)
                     .map(|e| e.address())
             };
-            let out = bulk(Direction::Out).ok_or_else(|| DeviceError::Usb("no bulk OUT endpoint".into()))?;
-            let inp = bulk(Direction::In).ok_or_else(|| DeviceError::Usb("no bulk IN endpoint".into()))?;
+            let out = bulk(Direction::Out)
+                .ok_or_else(|| DeviceError::Usb("no bulk OUT endpoint".into()))?;
+            let inp = bulk(Direction::In)
+                .ok_or_else(|| DeviceError::Usb("no bulk IN endpoint".into()))?;
             (alt.interface_number(), out, inp)
         };
         let intf = dev.detach_and_claim_interface(num).wait().map_err(usb)?;
@@ -56,7 +60,10 @@ impl UsbTransport {
 impl Transport for UsbTransport {
     fn write(&mut self, data: &[u8]) -> Result<()> {
         self.ep_out.submit(data.to_vec().into());
-        let c = self.ep_out.wait_next_complete(TIMEOUT).ok_or(DeviceError::Timeout)?;
+        let c = self
+            .ep_out
+            .wait_next_complete(TIMEOUT)
+            .ok_or(DeviceError::Timeout)?;
         c.status.map_err(usb)
     }
 
