@@ -247,6 +247,37 @@ fn get_memory(state: State<AppState>, id: String) -> CmdResult<MemoryDetail> {
     })
 }
 
+/// Hands files to the import worker and shows them as queued.
+fn queue_imports(
+    app: &AppHandle,
+    jobs: &Sender<Job>,
+    queued: &Arc<Mutex<usize>>,
+    status: &Arc<Mutex<Status>>,
+    files: Vec<PathBuf>,
+) -> Result<(), std::sync::mpsc::SendError<Job>> {
+    let n = files.len();
+    if n == 0 {
+        return Ok(());
+    }
+    *queued.lock().unwrap() += n;
+    let q = *queued.lock().unwrap();
+    set_status(
+        app,
+        status,
+        Status::Working {
+            queued: q,
+            memory_id: None,
+            stage: "queued".into(),
+            fraction: 0.0,
+            message: format!("{q} to import"),
+        },
+    );
+    for f in files {
+        jobs.send(Job::Import(f))?;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn import_paths(app: AppHandle, state: State<AppState>, paths: Vec<String>) -> CmdResult<usize> {
     let mut files = Vec::new();
@@ -267,24 +298,7 @@ fn import_paths(app: AppHandle, state: State<AppState>, paths: Vec<String>) -> C
         }
     }
     let n = files.len();
-    if n > 0 {
-        *state.queued.lock().unwrap() += n;
-        let queued = *state.queued.lock().unwrap();
-        set_status(
-            &app,
-            &state.status,
-            Status::Working {
-                queued,
-                memory_id: None,
-                stage: "queued".into(),
-                fraction: 0.0,
-                message: format!("{queued} to import"),
-            },
-        );
-        for f in files {
-            state.jobs.send(Job::Import(f)).map_err(err)?;
-        }
-    }
+    queue_imports(&app, &state.jobs, &state.queued, &state.status, files).map_err(err)?;
     Ok(n)
 }
 
@@ -798,6 +812,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .manage(state)
         .manage(device::DeviceSlot::default())
+        .manage(device::SyncState::default())
         .setup(move |app| {
             let handle = app.handle().clone();
             std::thread::spawn(move || worker(handle, lib, rx, queued, status));
@@ -827,6 +842,7 @@ pub fn run() {
             device::device_state,
             device::device_set_gestures,
             device::device_set_preroll,
+            device::device_sync,
             device::device_release
         ])
         .run(tauri::generate_context!())

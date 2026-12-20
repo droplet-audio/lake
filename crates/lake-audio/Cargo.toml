@@ -15,6 +15,7 @@ symphonia = { version = "0.5", features = ["all"] }
 ogg = "0.9"
 opus = "0.4"
 cpal = "0.18.2"
+flacenc = "0.5.1"
 
 [dev-dependencies]
 tempfile = "3"

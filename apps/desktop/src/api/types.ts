@@ -241,6 +241,24 @@ export interface DeviceStatus {
   free_s: number | null;
 }
 
+export interface DeviceClip {
+  id: number;
+  /** Unix seconds by the Droplet's clock (approximate if time_approx). */
+  start: number;
+  duration_ms: number;
+  bytes: number;
+  flags: number;
+  /** Being recorded right now; synced once it ends. */
+  open: boolean;
+  time_approx: boolean;
+  /** Lake already has a copy. */
+  synced: boolean;
+}
+
+export type SyncEvent =
+  | { state: "running"; index: number; total: number; bytes: number; clip_bytes: number }
+  | { state: "done"; imported: number; deleted: number; kept: number; errors: string[] };
+
 export interface DeviceState {
   connected: boolean;
   hello: { protocol: number; firmware: string; free_bytes: number; clips: number; time_valid: boolean } | null;
@@ -248,6 +266,7 @@ export interface DeviceState {
   gestures: GestureMap | null;
   /** Set when the firmware cannot report a gesture map (too old). */
   gestures_error: string | null;
+  clips: DeviceClip[];
   /** Why talking to the device failed, other than nothing being plugged in. */
   error: string | null;
 }
@@ -282,6 +301,10 @@ export interface LakeApi {
   setGestures(powerOffTenths: number, rules: GestureRule[]): Promise<GestureMap>;
   /** Preroll length in seconds, stored on the Droplet (preroll_min_s..preroll_max_s). */
   setPreroll(seconds: number): Promise<void>;
+  /** Copies new clips into the library and imports them; with deleteAfter,
+   * removes each from the Droplet once its copy reads back whole. Progress
+   * comes through onDeviceSync. */
+  deviceSync(deleteAfter: boolean): Promise<void>;
   /** Lets go of the USB interface (the tab closed), so other tools can use it. */
   deviceRelease(): Promise<void>;
 
@@ -290,6 +313,7 @@ export interface LakeApi {
   onProgress(cb: (progress: ProgressEvent) => void): Promise<Unlisten>;
   onRecording(cb: (status: RecordingStatus) => void): Promise<Unlisten>;
   onMemoryUpdated(cb: (id: string) => void): Promise<Unlisten>;
+  onDeviceSync(cb: (e: SyncEvent) => void): Promise<Unlisten>;
   onModelProgress(cb: (progress: ModelProgressEvent) => void): Promise<Unlisten>;
   onModelsChanged(cb: (payload: void) => void): Promise<Unlisten>;
   onDragDrop(cb: (event: DragDropEvent) => void): Promise<Unlisten>;

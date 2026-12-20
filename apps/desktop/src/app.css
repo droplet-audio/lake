@@ -1698,3 +1698,26 @@ button.gmap__row:hover {
   font-size: var(--fs-sm);
   font-variant-numeric: tabular-nums;
 }
+
+/* clips on the Droplet */
+
+.clips__row {
+  grid-template-columns: 1fr 100px 90px 90px;
+}
+
+.clips__state {
+  color: var(--accent);
+  font-size: var(--fs-sm);
+  text-align: right;
+}
+
+.clips__state--done {
+  color: var(--text-3);
+}
+
+.clips__errors {
+  margin: 0;
+  padding: 0 var(--sp-3) var(--sp-3) calc(var(--sp-3) + 16px);
+  color: var(--danger);
+  font-size: var(--fs-sm);
+}

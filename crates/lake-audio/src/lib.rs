@@ -2,6 +2,7 @@
 //! waveform, level normalisation for the recogniser.
 pub mod capture;
 pub mod decode;
+pub mod droplet;
 pub mod peaks;
 pub mod resample;
 

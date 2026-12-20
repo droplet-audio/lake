@@ -63,3 +63,32 @@ fn gesture_map_round_trip_on_the_firmware_handler() {
     assert!(c.set_gestures(40, &mine).is_err()); // a 3 s hold needs power-off past 4.6 s
     assert_eq!(c.gestures().unwrap().rules, mine);
 }
+
+#[test]
+fn clips_list_read_delete_on_the_firmware_handler() {
+    let Some(mut c) = sim() else {
+        eprintln!("DROPLET_SIM not set: skipped");
+        return;
+    };
+    let clips = c.clips().unwrap();
+    assert_eq!(clips.len(), 5);
+    assert!(
+        clips.last().unwrap().open,
+        "the newest clip is still recording"
+    );
+    let first = clips[0].clone();
+    let mut seen = 0;
+    let data = c.read_clip(&first, |n| seen = n).unwrap();
+    assert_eq!(data.len() as u32, first.bytes);
+    assert_eq!(seen, first.bytes);
+    let a = lake_device::split_records(&data);
+    assert_eq!(a.used, data.len(), "the whole clip parses");
+    assert_eq!(a.left.len(), a.right.len());
+    // 20 ms per pair
+    assert!((a.left.len() as i64 * 20 - first.duration_ms as i64).abs() <= 40);
+    assert!(a.meta.is_some());
+    c.delete_clip(&first).unwrap();
+    let after = c.clips().unwrap();
+    assert_eq!(after.len(), 4);
+    assert!(after.iter().all(|k| k.id != first.id));
+}

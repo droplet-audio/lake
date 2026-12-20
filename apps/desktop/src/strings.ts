@@ -168,6 +168,26 @@ export const strings = {
       storageValue: (freeS: number | null, clips: number) =>
         `${freeS === null ? "?" : freeS >= 3600 ? `${(freeS / 3600).toFixed(1)} h` : `${Math.round(freeS / 60)} min`} of recording · ${clips} ${clips === 1 ? "clip" : "clips"} on the device`,
     },
+    clips: {
+      title: "Clips",
+      count: (n: number) => `${n} on the Droplet`,
+      empty: "No clips on the Droplet.",
+      colRecorded: "Recorded",
+      colLength: "Length",
+      colSize: "Size",
+      colState: "",
+      noClock: "Clock not set",
+      approx: "(approx.)",
+      recordingNow: "Recording…",
+      synced: "In Lake",
+      new: "New",
+      deleteAfter: "Delete from the Droplet once copied",
+      sync: (n: number) => (n === 0 ? "Nothing to sync" : `Sync ${n} ${n === 1 ? "clip" : "clips"}`),
+      syncing: "Syncing…",
+      progress: (i: number, n: number, pct: number) => `Copying clip ${i} of ${n} · ${pct} %`,
+      done: (imported: number, deleted: number, errors: number) =>
+        `${imported} imported${deleted ? `, ${deleted} deleted from the Droplet` : ""}${errors ? ` · ${errors} failed` : ""}`,
+    },
     button: {
       title: "Button",
       count: (n: number, max: number) => `${n} of ${max} rules`,

@@ -4,7 +4,9 @@
 import type {
   Config,
   DeviceState,
+  DeviceClip,
   GestureMap,
+  SyncEvent,
   GestureRule,
   DragDropEvent,
   LakeApi,
@@ -438,7 +440,7 @@ function build(seed: SeedMemory, libraryPath: string): Stored {
 
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-function mockDroplet(params: URLSearchParams) {
+function mockDroplet(params: URLSearchParams, bus: Emitter) {
   const mode = params.get("droplet");
   let rules: GestureRule[] = [
     { gesture: { kind: "click", count: 1 }, when: "always", effects: ["toggle"] },
@@ -448,11 +450,22 @@ function mockDroplet(params: URLSearchParams) {
   ];
   let powerOff = 40;
   let prerollS = 30;
+  const now = Math.floor(Date.now() / 1000);
+  let clips: DeviceClip[] = [
+    [41, 3 * 3600 + 120, 95_000],
+    [42, 2 * 3600 + 300, 31_000],
+    [43, 47 * 60, 412_000],
+    [44, 12 * 60, 30_500],
+    [45, 4 * 60, 61_000],
+  ].map(([id, ago, ms]) => ({
+    id, start: now - ago, duration_ms: ms, bytes: ms * 10, flags: 0, open: false, time_approx: false, synced: false,
+  }));
+  let syncing = false;
   const limits = { max_rules: 7, max_clicks: 8, hold_min_tenths: 11, power_off_min_tenths: 30, power_off_max_tenths: 60, countdown_tenths: 15 };
   const map = (): GestureMap => ({ power_off_tenths: powerOff, rules: structuredClone(rules), ...limits });
   const state = async (): Promise<DeviceState> => {
     await delay(120);
-    if (mode === "none") return { connected: false, hello: null, status: null, gestures: null, gestures_error: null, error: null };
+    if (mode === "none") return { connected: false, hello: null, status: null, gestures: null, gestures_error: null, clips: [], error: null };
     return {
       connected: true,
       hello: { protocol: 1, firmware: mode === "old" ? "0.6.2" : "0.7.0", free_bytes: 400e6, clips: 23, time_valid: true },
@@ -472,6 +485,7 @@ function mockDroplet(params: URLSearchParams) {
       },
       gestures: mode === "old" ? null : map(),
       gestures_error: mode === "old" ? "this Droplet's firmware is too old for that; update it first" : null,
+      clips: structuredClone(clips),
       error: null,
     };
   };
@@ -487,7 +501,27 @@ function mockDroplet(params: URLSearchParams) {
     if (seconds < 5 || seconds > (mode === "sram" ? 30 : 820)) throw "the Droplet refused it (status -22)";
     prerollS = seconds;
   };
-  return { state, set, setPreroll };
+  const sync = async (deleteAfter: boolean) => {
+    if (syncing) throw "a sync is already running";
+    syncing = true;
+    const todo = clips.filter((c) => !c.open && !c.synced);
+    void (async () => {
+      let deleted = 0;
+      for (const [i, c] of todo.entries()) {
+        for (let b = 0; b <= c.bytes; b += Math.ceil(c.bytes / 4)) {
+          bus.emit<SyncEvent>("lake://device-sync", { state: "running", index: i + 1, total: todo.length, bytes: b, clip_bytes: c.bytes });
+          await delay(150);
+        }
+        if (deleteAfter) {
+          clips = clips.filter((x) => x.id !== c.id);
+          deleted++;
+        } else c.synced = true;
+      }
+      syncing = false;
+      bus.emit<SyncEvent>("lake://device-sync", { state: "done", imported: todo.length, deleted, kept: todo.length - deleted, errors: [] });
+    })();
+  };
+  return { state, set, setPreroll, sync };
 }
 
 export function createMockApi(): LakeApi {
@@ -498,7 +532,7 @@ export function createMockApi(): LakeApi {
   const installed = new Set(modelSpecs.map((m) => m.id));
   if (params.get("model") === "missing") installed.delete(config.models.transcriber);
 
-  const droplet = mockDroplet(params);
+  const droplet = mockDroplet(params, bus);
   const store = new Map<string, Stored>();
   // `?empty=1` starts with no memories; `?recording=1` starts mid-take.
   if (params.get("empty") !== "1") for (const s of seeds) store.set(s.id, build(s, libraryPath));
@@ -829,6 +863,7 @@ export function createMockApi(): LakeApi {
     deviceState: () => droplet.state(),
     setGestures: (off, rules) => droplet.set(off, rules),
     setPreroll: (seconds) => droplet.setPreroll(seconds),
+    deviceSync: (deleteAfter) => droplet.sync(deleteAfter),
     deviceRelease: async () => undefined,
     reveal: async (path) => {
       console.info(`[mock] reveal ${path}`);
@@ -838,6 +873,7 @@ export function createMockApi(): LakeApi {
     onProgress: async (cb) => bus.on<ProgressEvent>("lake://progress", cb),
     onRecording: async (cb) => bus.on<RecordingStatus>("lake://recording", cb),
     onMemoryUpdated: async (cb) => bus.on<string>("lake://memory-updated", cb),
+    onDeviceSync: async (cb) => bus.on<SyncEvent>("lake://device-sync", cb),
     onModelProgress: async (cb) => bus.on<ModelProgressEvent>("lake://model-progress", cb),
     onModelsChanged: async (cb) => bus.on<undefined>("lake://models-changed", () => cb()),
     onDragDrop: async (cb) => dragHandlers(cb),

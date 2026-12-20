@@ -5,6 +5,7 @@
 //! One request (24 bytes) on bulk OUT, one response on bulk IN:
 //! header `"DRS1" | u8 cmd | 0 | u16 seq | i32 status | u32 len`, `len` payload
 //! bytes, trailer `u32 crc32 | i32 final_status | u32 valid_len`.
+pub mod clips;
 pub mod gestures;
 mod usb;
 
@@ -13,6 +14,7 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 use serde::Serialize;
 
+pub use clips::{split_records, ClipAudio, ClipInfo, ClipMeta};
 pub use gestures::{Effect, Gesture, MapError, Rule, When};
 pub use usb::UsbTransport;
 
@@ -25,6 +27,9 @@ const HDR: usize = 16;
 const TRL: usize = 12;
 
 const HELLO: u8 = 1;
+const LIST: u8 = 2;
+const READ: u8 = 3;
+const DELETE: u8 = 4;
 const GET_STATUS: u8 = 6;
 const SET_PREROLL: u8 = 7;
 const GET_GESTURES: u8 = 10;
@@ -272,6 +277,38 @@ impl<T: Transport> Client<T> {
             led_pct: v2.then(|| p[35]),
             free_s: v2.then(|| u32_at(&p, 40)),
         })
+    }
+
+    /// The clips on the device, oldest first.
+    pub fn clips(&mut self) -> Result<Vec<ClipInfo>> {
+        let p = self.ok(LIST, [0; 4])?;
+        clips::parse_list(&p).ok_or_else(|| DeviceError::Protocol("short LIST".into()))
+    }
+
+    /// A whole clip's stream, read in chunks (each CRC-checked); `progress`
+    /// gets the bytes read so far. Fails rather than return a short clip.
+    pub fn read_clip(&mut self, c: &ClipInfo, mut progress: impl FnMut(u32)) -> Result<Vec<u8>> {
+        const CHUNK: u32 = 65536;
+        let mut out = Vec::with_capacity(c.bytes as usize);
+        while (out.len() as u32) < c.bytes {
+            let want = CHUNK.min(c.bytes - out.len() as u32);
+            let p = self.ok(READ, [c.id, c.start, out.len() as u32, want])?;
+            if p.is_empty() {
+                return Err(DeviceError::Protocol(format!(
+                    "clip {}: no data at byte {}",
+                    c.id,
+                    out.len()
+                )));
+            }
+            out.extend_from_slice(&p);
+            progress(out.len() as u32);
+        }
+        out.truncate(c.bytes as usize);
+        Ok(out)
+    }
+
+    pub fn delete_clip(&mut self, c: &ClipInfo) -> Result<()> {
+        self.ok(DELETE, [c.id, c.start, 0, 0]).map(|_| ())
     }
 
     /// Sets the preroll length (stored on the device); the ring keeps the

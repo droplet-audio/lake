@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { DeviceState, Gesture, GestureMap, GestureRule, GestureWhen, LakeApi } from "../api/types";
-import { errorMessage } from "../lib/format";
+import type { DeviceClip, DeviceState, Gesture, SyncEvent, GestureMap, GestureRule, GestureWhen, LakeApi } from "../api/types";
+import { errorMessage, formatDateTime, formatDuration, formatMB } from "../lib/format";
 import {
   DEFAULT_LIMITS,
   DEFAULT_POWER_OFF,
@@ -41,7 +41,7 @@ export function Droplet({ api, onConnected }: { api: LakeApi; onConnected?: (con
     try {
       setState(await api.deviceState());
     } catch (e) {
-      setState({ connected: false, hello: null, status: null, gestures: null, gestures_error: null, error: errorMessage(e) });
+      setState({ connected: false, hello: null, status: null, gestures: null, gestures_error: null, clips: [], error: errorMessage(e) });
     } finally {
       busy.current = false;
       setChecking(false);
@@ -92,6 +92,7 @@ export function Droplet({ api, onConnected }: { api: LakeApi; onConnected?: (con
       )}
 
       {connected && state && <DevicePanel api={api} state={state} onChanged={() => void check()} />}
+      {connected && state && <ClipsPanel api={api} clips={state.clips} onChanged={() => void check()} />}
       {connected && state && (
         <ButtonPanel
           api={api}
@@ -115,6 +116,115 @@ export function Droplet({ api, onConnected }: { api: LakeApi; onConnected?: (con
         </section>
       )}
     </div>
+  );
+}
+
+function ClipsPanel({ api, clips, onChanged }: { api: LakeApi; clips: DeviceClip[]; onChanged: () => void }) {
+  const c = s.clips;
+  const [deleteAfter, setDeleteAfter] = useState(true);
+  const [progress, setProgress] = useState<SyncEvent | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const running = progress?.state === "running";
+  const changed = useRef(onChanged);
+  useEffect(() => {
+    changed.current = onChanged;
+  }, [onChanged]);
+
+  useEffect(() => {
+    const sub = api.onDeviceSync((e) => {
+      setProgress(e);
+      if (e.state === "done") changed.current();
+    });
+    return () => {
+      void sub.then((unlisten) => unlisten());
+    };
+  }, [api]);
+
+  const fresh = clips.filter((k) => !k.open && !k.synced);
+  const start = async () => {
+    setError(null);
+    setProgress({ state: "running", index: 0, total: fresh.length, bytes: 0, clip_bytes: 1 });
+    try {
+      await api.deviceSync(deleteAfter);
+    } catch (e) {
+      setProgress(null);
+      setError(errorMessage(e));
+    }
+  };
+
+  const status = (k: DeviceClip) => (k.open ? c.recordingNow : k.synced ? c.synced : c.new);
+  const done = progress?.state === "done" ? progress : null;
+
+  return (
+    <section className="panel" aria-label={c.title}>
+      <div className="panel__title gmap__title">
+        <h2>{c.title}</h2>
+        <span className="gmap__count">{c.count(clips.length)}</span>
+      </div>
+      {clips.length === 0 ? (
+        <p className="panel__hint droplet__pad">{c.empty}</p>
+      ) : (
+        <div className="gmap clips" role="table" aria-label={c.title}>
+          <div className="gmap__row clips__row gmap__row--head" role="row">
+            <span role="columnheader">{c.colRecorded}</span>
+            <span role="columnheader">{c.colLength}</span>
+            <span role="columnheader">{c.colSize}</span>
+            <span role="columnheader">{c.colState}</span>
+          </div>
+          {clips.map((k) => (
+            <div key={`${k.start}-${k.id}`} className="gmap__item" role="row">
+              <div className="gmap__row clips__row">
+                <span role="cell">
+                  {k.start > 1e9 ? formatDateTime(new Date(k.start * 1000).toISOString()) : c.noClock}
+                  {k.time_approx && <span className="field__hint"> {c.approx}</span>}
+                </span>
+                <span role="cell" className="gmap__when">
+                  {formatDuration(k.duration_ms)}
+                </span>
+                <span role="cell" className="gmap__when">
+                  {formatMB(k.bytes)}
+                </span>
+                <span role="cell" className={`clips__state${k.synced ? " clips__state--done" : ""}`}>
+                  {status(k)}
+                </span>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="panel__footer droplet__footer">
+        <label className="gform__check">
+          <input type="checkbox" checked={deleteAfter} disabled={running} onChange={(e) => setDeleteAfter(e.target.checked)} />
+          {c.deleteAfter}
+        </label>
+        <span className="droplet__spacer" />
+        {running && progress.state === "running" && (
+          <span className="field__hint" role="status">
+            {c.progress(progress.index, progress.total, Math.round((100 * progress.bytes) / Math.max(1, progress.clip_bytes)))}
+          </span>
+        )}
+        {done && (
+          <span className={done.errors.length ? "droplet__error" : "settings__saved"} role="status" title={done.errors.join("\n")}>
+            {c.done(done.imported, done.deleted, done.errors.length)}
+          </span>
+        )}
+        {error && (
+          <span className="droplet__error" role="alert">
+            {error}
+          </span>
+        )}
+        <button type="button" className="btn btn--small btn--primary" disabled={running || fresh.length === 0} onClick={() => void start()}>
+          {running ? c.syncing : c.sync(fresh.length)}
+        </button>
+      </div>
+      {done && done.errors.length > 0 && (
+        <ul className="clips__errors">
+          {done.errors.map((e) => (
+            <li key={e}>{e}</li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 
