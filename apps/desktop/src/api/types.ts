@@ -103,6 +103,14 @@ export interface Config {
   export: { enabled: boolean; path: string; folder: string; template: ExportTemplate; attach_audio: boolean };
   hooks: { enabled: boolean; timeout_seconds: number };
   droplet: { auto_sync: boolean; delete_after_sync: boolean };
+  audio: {
+    clean: boolean;
+    remove_hum: boolean;
+    highpass_hz: number;
+    merge_mics: boolean;
+    denoise: boolean;
+    denoise_max_db: number;
+  };
 }
 
 export interface ModelSpec {

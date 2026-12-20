@@ -72,6 +72,26 @@ pub struct Source {
     pub flags: Vec<String>,
 }
 
+impl Source {
+    /// A clip from a Droplet: synced by Lake into `<library>/droplet/`, or
+    /// named the way the Droplet names its clips.
+    pub fn is_droplet(&self) -> bool {
+        if self.kind == "droplet" || self.device_serial.is_some() {
+            return true;
+        }
+        let in_droplet_dir = self.original_path.as_deref().is_some_and(|p| {
+            std::path::Path::new(p)
+                .components()
+                .any(|c| c.as_os_str().eq_ignore_ascii_case("droplet"))
+        });
+        let named = self
+            .original_name
+            .as_deref()
+            .is_some_and(|n| n.starts_with("Droplet "));
+        in_droplet_dir || named
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Consent {
@@ -104,6 +124,9 @@ pub struct Provenance {
     pub enricher: Option<String>,
     #[serde(default)]
     pub transcribe_seconds: Option<f32>,
+    /// What audio preparation found and did before transcription.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_prep: Option<lake_audio::PrepReport>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
