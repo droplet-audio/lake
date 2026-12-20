@@ -260,8 +260,13 @@ function Shell({ api }: { api: LakeApi }) {
     api.primeRecording().catch(() => undefined);
   }, [api]);
 
+  // A model download runs once: while one is under way every "download"
+  // control is disabled, and a repeat request is ignored (the backend also
+  // joins a second request to the running download).
+  const modelDownloading = !!modelProgress && !modelProgress.finished && !modelProgress.error;
   const pullModel = useCallback(
     async (id: string) => {
+      if (modelDownloading) return;
       setActionBusy(true);
       try {
         setModelProgress({ id, done: 0, total: 0 });
@@ -273,7 +278,7 @@ function Shell({ api }: { api: LakeApi }) {
         setActionBusy(false);
       }
     },
-    [api, fail],
+    [api, fail, modelDownloading],
   );
 
   const onStatusAction = useCallback(
@@ -471,7 +476,7 @@ function Shell({ api }: { api: LakeApi }) {
     <ModelCard
       spec={transcriberSpec}
       progress={modelProgress}
-      busy={actionBusy}
+      busy={actionBusy || modelDownloading}
       onDownload={() => {
         if (transcriberId) void pullModel(transcriberId);
       }}
@@ -535,7 +540,7 @@ function Shell({ api }: { api: LakeApi }) {
     <div className="app">
       <TopBar
         status={status}
-        actionBusy={actionBusy}
+        actionBusy={actionBusy || modelDownloading}
         onStatusAction={onStatusAction}
         recording={recording}
         recordLevels={recordLevels}

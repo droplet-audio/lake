@@ -325,10 +325,20 @@ fn push<T: Copy>(
     }
     let rms = (sq / out.len() as f32).sqrt();
     shared.level.store(rms.to_bits(), Ordering::Relaxed);
-    // rms >= 0, and non-negative f32 bit patterns order like their values,
-    // so an integer max keeps the louder one (fetch_update is deprecated on
-    // current stable Rust, and CI denies warnings).
-    shared.peak.fetch_max(rms.to_bits(), Ordering::Relaxed);
+    // A compare-exchange loop rather than `fetch_update`, which is deprecated
+    // (renamed `try_update`) on current stable but newer than our MSRV.
+    let mut old = shared.peak.load(Ordering::Relaxed);
+    while rms > f32::from_bits(old) {
+        match shared.peak.compare_exchange_weak(
+            old,
+            rms.to_bits(),
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        ) {
+            Ok(_) => break,
+            Err(now) => old = now,
+        }
+    }
     shared.frames.fetch_add(out.len() as u64, Ordering::Relaxed);
     let _ = tx.send(out);
 }
