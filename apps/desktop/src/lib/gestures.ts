@@ -1,7 +1,7 @@
 // Gesture map rules, mirrored from lake-device (gestures.rs) and the firmware
 // (gesture_map.h), so the editor can explain problems as you build a rule.
 // The host and the device check again before anything is stored.
-import type { Gesture, GestureEffect, GestureMap, GestureRule, GestureWhen } from "../api/types";
+import type { Gesture, GestureEffect, GestureMap, GestureRule, GestureWhen, LightColour, LightLength } from "../api/types";
 import { strings } from "../strings";
 
 export const EFFECTS: GestureEffect[] = [
@@ -12,17 +12,30 @@ export const EFFECTS: GestureEffect[] = [
   "preroll_on",
   "preroll_off",
   "preroll_toggle",
-  "confirm",
-  "show_battery",
 ];
 const RECORDING: GestureEffect[] = ["start", "stop", "toggle"];
 const PREROLL: GestureEffect[] = ["preroll_on", "preroll_off", "preroll_toggle"];
-const LIGHT: GestureEffect[] = ["confirm", "show_battery"];
+
+export const LIGHT_COLOURS: LightColour[] = ["battery", "red", "orange", "yellow", "green", "cyan", "blue", "purple", "pink", "white"];
+export const LIGHT_LENGTHS: LightLength[] = ["short", "medium", "long", "glow"];
+/** Swatch colours for the editor (the battery colour shows as green). */
+export const SWATCH: Record<LightColour, string> = {
+  battery: "conic-gradient(#3fb950 0 33%, #e3b341 0 66%, #f85149 0)",
+  red: "#f04438",
+  orange: "#f79009",
+  yellow: "#facc15",
+  green: "#22c55e",
+  cyan: "#22d3ee",
+  blue: "#3b82f6",
+  purple: "#a855f7",
+  pink: "#f472b6",
+  white: "#f5f5f5",
+};
 
 /** The firmware's own limits when the device does not say (it always does). */
 export type Limits = Omit<GestureMap, "rules" | "power_off_tenths">;
 export const DEFAULT_LIMITS: Limits = {
-  max_rules: 7,
+  max_rules: 5,
   max_clicks: 8,
   hold_min_tenths: 11,
   power_off_min_tenths: 30,
@@ -58,9 +71,9 @@ export const PRESETS: Preset[] = [
     id: "clipFirst",
     powerOff: DEFAULT_POWER_OFF,
     rules: () => [
-      { gesture: { kind: "click", count: 1 }, when: "idle", effects: ["clip"] },
-      { gesture: { kind: "click", count: 1 }, when: "recording", effects: ["stop"] },
-      { gesture: { kind: "click", count: 2 }, when: "idle", effects: ["clip", "start", "confirm"] },
+      { gesture: { kind: "click", count: 1 }, when: "idle", effects: ["clip"], light: { colour: "green", blinks: 1, length: "medium" } },
+      { gesture: { kind: "click", count: 1 }, when: "recording", effects: ["stop"], light: { colour: "red", blinks: 1, length: "medium" } },
+      { gesture: { kind: "click", count: 2 }, when: "idle", effects: ["clip", "start"], light: { colour: "blue", blinks: 2, length: "short" } },
       { gesture: { kind: "hold", tenths: 12 }, when: "always", effects: ["preroll_toggle"] },
     ],
   },
@@ -82,12 +95,10 @@ function overlaps(a: GestureWhen, b: GestureWhen): boolean {
 /** A rule's effects as one choice per kind: the editor shows one row each. */
 export type RecChoice = "none" | "start" | "stop" | "toggle";
 export type PrerollChoice = "none" | "preroll_on" | "preroll_off" | "preroll_toggle";
-export type LightChoice = "none" | "confirm" | "show_battery";
 export interface EffectParts {
   clip: boolean;
   rec: RecChoice;
   preroll: PrerollChoice;
-  light: LightChoice;
 }
 
 export function splitEffects(effects: GestureEffect[]): EffectParts {
@@ -96,7 +107,6 @@ export function splitEffects(effects: GestureEffect[]): EffectParts {
     clip: effects.includes("clip"),
     rec: pick<RecChoice>(RECORDING),
     preroll: pick<PrerollChoice>(PREROLL),
-    light: pick<LightChoice>(LIGHT),
   };
 }
 
@@ -105,7 +115,6 @@ export function joinEffects(p: EffectParts): GestureEffect[] {
   if (p.clip) out.push("clip");
   if (p.rec !== "none") out.push(p.rec);
   if (p.preroll !== "none") out.push(p.preroll);
-  if (p.light !== "none") out.push(p.light);
   return sortEffects(out);
 }
 
@@ -129,7 +138,7 @@ export function describeEffects(effects: GestureEffect[], prerollS: number | nul
   if (fx.includes("clip") && fx.includes("start")) parts.push(d.clipAndRecordPhrase(prerollS));
   else if (fx.includes("clip")) parts.push(d.clipPhrase(prerollS));
   for (const e of fx) if (e !== "clip" && !(e === "start" && fx.includes("clip"))) parts.push(d.effectPhrase[e]);
-  if (!parts.length) return d.effectPhrase.nothing[0].toUpperCase() + d.effectPhrase.nothing.slice(1);
+  if (!parts.length) return "";
   const text = parts.join(", ");
   return text[0].toUpperCase() + text.slice(1);
 }
@@ -139,7 +148,6 @@ export function canAdd(effects: GestureEffect[], e: GestureEffect): boolean {
   if (effects.includes(e)) return false;
   if (RECORDING.includes(e) && effects.some((x) => RECORDING.includes(x))) return false;
   if (PREROLL.includes(e) && effects.some((x) => PREROLL.includes(x))) return false;
-  if (LIGHT.includes(e) && effects.some((x) => LIGHT.includes(x))) return false;
   const withClip = e === "clip" ? effects : effects.includes("clip") ? [e] : [];
   if (withClip.some((x) => x === "stop" || x === "toggle")) return false;
   return true;
@@ -153,7 +161,7 @@ export function problems(rules: GestureRule[], powerOff: number, limits: Limits 
     if (r.gesture.kind === "click" && (r.gesture.count < 1 || r.gesture.count > limits.max_clicks)) return p.clicks(limits.max_clicks);
     if (r.gesture.kind === "hold" && (r.gesture.tenths < limits.hold_min_tenths || r.gesture.tenths > max))
       return p.hold(formatSeconds(limits.hold_min_tenths), formatSeconds(max));
-    if (r.effects.length === 0) return p.noEffect;
+    if (r.effects.length === 0 && !r.light) return p.noEffect;
     for (let k = 0; k < r.effects.length; k++) if (!canAdd(r.effects.slice(0, k), r.effects[k])) return p.clash;
     const clash = rules.some((o, j) => j !== i && sameGesture(o.gesture, r.gesture) && overlaps(o.when, r.when));
     if (clash) return p.duplicate(gestureName(r.gesture));
@@ -179,6 +187,7 @@ export function describeRule(r: GestureRule, prerollS: number | null): string {
   if (fx.includes("clip") && fx.includes("start")) parts.push(d.clipAndRecordPhrase(prerollS));
   else if (fx.includes("clip")) parts.push(d.clipPhrase(prerollS));
   for (const e of fx) if (e !== "clip" && !(e === "start" && fx.includes("clip"))) parts.push(d.effectPhrase[e]);
+  if (r.light) parts.push(d.lightPhrase(r.light));
   const body = parts.length ? parts.join(d.then) : d.effectPhrase.nothing;
   return `${gestureName(r.gesture)}${when}: ${body}.`;
 }
@@ -190,6 +199,7 @@ export function powerOffProblem(powerOff: number, limits: Limits = DEFAULT_LIMIT
 }
 
 export function sameRules(a: GestureRule[], b: GestureRule[]): boolean {
-  const norm = (rs: GestureRule[]) => JSON.stringify(rs.map((r) => ({ ...r, effects: sortEffects(r.effects) })));
+  const norm = (rs: GestureRule[]) =>
+    JSON.stringify(rs.map((r) => ({ gesture: r.gesture, when: r.when, effects: sortEffects(r.effects), light: r.light ?? null })));
   return norm(a) === norm(b);
 }

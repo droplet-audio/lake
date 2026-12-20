@@ -201,14 +201,23 @@ export type GestureEffect =
   | "toggle"
   | "preroll_on"
   | "preroll_off"
-  | "preroll_toggle"
-  | "confirm"
-  | "show_battery";
+  | "preroll_toggle";
+
+export type LightColour = "battery" | "red" | "orange" | "yellow" | "green" | "cyan" | "blue" | "purple" | "pink" | "white";
+export type LightLength = "short" | "medium" | "long" | "glow";
+/** The LED's answer that a gesture was recognised. */
+export interface GestureLight {
+  colour: LightColour;
+  /** 1 to 4. */
+  blinks: number;
+  length: LightLength;
+}
 
 export interface GestureRule {
   gesture: Gesture;
   when: GestureWhen;
   effects: GestureEffect[];
+  light?: GestureLight | null;
 }
 
 export interface GestureMap {

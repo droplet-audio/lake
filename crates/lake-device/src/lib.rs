@@ -15,7 +15,7 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use serde::Serialize;
 
 pub use clips::{split_records, ClipAudio, ClipInfo, ClipMeta};
-pub use gestures::{Effect, Gesture, MapError, Rule, When};
+pub use gestures::{Colour, Effect, Gesture, Length, Light, MapError, Rule, When};
 pub use usb::UsbTransport;
 
 pub const USB_VID: u16 = 0x1915; // Nordic (placeholder until a PID is assigned)
@@ -470,8 +470,8 @@ mod tests {
 
     #[test]
     fn stale_and_garbage_skipped() {
-        let mut payload = vec![2u8, 7, 8, 11, 30, 60, 15, 0x7F];
-        payload.extend_from_slice(&[45, 0, 0x01, 0x01, 0x02, 0x03]);
+        let mut payload = vec![3u8, 5, 8, 11, 30, 60, 15, 0x1F];
+        payload.extend_from_slice(&[45, 0x01, 0x01, 0, 0x02, 0x03, 0x17]);
         payload.resize(24, 0);
         let mut out = b"junk".to_vec();
         out.extend(rsp(GET_GESTURES, 9, 0, &[0; 24])); // an old answer
@@ -484,6 +484,7 @@ mod tests {
         let m = c.gestures().unwrap();
         assert_eq!(m.rules.len(), 2);
         assert_eq!(m.rules[1].effects, vec![Effect::Clip, Effect::Start]);
+        assert_eq!(m.rules[1].light.unwrap().blinks, 2);
         assert_eq!((m.power_off_tenths, m.countdown_tenths), (45, 15));
     }
 
@@ -509,6 +510,7 @@ mod tests {
             gesture: Gesture::Click { count: 1 },
             when: When::Always,
             effects: vec![],
+            light: None,
         }];
         assert!(matches!(c.set_gestures(40, &bad), Err(DeviceError::Map(_))));
         assert!(c.t.sent.is_empty());

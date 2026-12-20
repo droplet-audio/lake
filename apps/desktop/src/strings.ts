@@ -213,7 +213,11 @@ export const strings = {
       recChoice: { start: "Start", stop: "Stop", toggle: "Start or stop" } as Record<string, string>,
       keepRecording: "Keep recording",
       prerollChoice: { preroll_on: "On", preroll_off: "Off", preroll_toggle: "On or off" } as Record<string, string>,
-      lightChoice: { confirm: "Blink once", show_battery: "Battery colour" } as Record<string, string>,
+      lightNone: "None",
+      blinks: (n: number) => `${n}×`,
+      lightLength: { short: "Short", medium: "Medium", long: "Long", glow: "Glow" } as Record<string, string>,
+      lightOnly: "Light only",
+      nothingYet: "Nothing yet",
       clipLabel: (s: number | null) => `Save the last ${s ?? "few"} s as a clip`,
       clipNeedsStart: "A clip goes with Start or Nothing: Start keeps recording on from the clip.",
       edit: "Edit",
@@ -251,11 +255,19 @@ export const strings = {
       preroll_on: "turn the preroll on",
       preroll_off: "turn the preroll off",
       preroll_toggle: "turn the preroll on or off",
-      confirm: "blink once",
-      show_battery: "show the battery colour",
       nothing: "nothing yet",
     } as Record<string, string>,
     then: ", then ",
+    colourName: {
+      battery: "battery-colour", red: "red", orange: "orange", yellow: "yellow", green: "green",
+      cyan: "cyan", blue: "blue", purple: "purple", pink: "pink", white: "white",
+    } as Record<string, string>,
+    lightPhrase: (l: { colour: string; blinks: number; length: string }) => {
+      const c = strings.droplet.colourName[l.colour];
+      if (l.length === "glow") return l.blinks === 1 ? `glow ${c} for 1.5 s` : `glow ${c} ${l.blinks} times`;
+      const len = { short: "short", medium: "", long: "long" }[l.length] ?? "";
+      return `${l.blinks === 1 ? "one" : l.blinks}${len ? ` ${len}` : ""} ${c} ${l.blinks === 1 ? "blink" : "blinks"}`;
+    },
     clickName: (n: number) => (n === 1 ? "Single click" : n === 2 ? "Double click" : n === 3 ? "Triple click" : `${n} clicks`),
     holdName: (s: string) => `Hold ${s} s`,
     problems: {

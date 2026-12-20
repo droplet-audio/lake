@@ -461,7 +461,7 @@ function mockDroplet(params: URLSearchParams, bus: Emitter) {
     id, start: now - ago, duration_ms: ms, bytes: ms * 10, flags: 0, open: false, time_approx: false, synced: false,
   }));
   let syncing = false;
-  const limits = { max_rules: 7, max_clicks: 8, hold_min_tenths: 11, power_off_min_tenths: 30, power_off_max_tenths: 60, countdown_tenths: 15 };
+  const limits = { max_rules: 5, max_clicks: 8, hold_min_tenths: 11, power_off_min_tenths: 30, power_off_max_tenths: 60, countdown_tenths: 15 };
   const map = (): GestureMap => ({ power_off_tenths: powerOff, rules: structuredClone(rules), ...limits });
   const state = async (): Promise<DeviceState> => {
     await delay(120);

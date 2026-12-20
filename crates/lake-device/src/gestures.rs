@@ -2,25 +2,28 @@
 //! hold switches it off.
 //!
 //! Mirrors the firmware's `gesture_map.h` (droplet-device, `firmware/droplet`),
-//! format 2, sixteen bytes:
+//! format 3, sixteen bytes:
 //!
 //! ```text
 //! byte 0   power-off hold, n x 100 ms, 30..=60 (mandatory; the countdown starts 1.5 s before)
-//! byte 1   0
-//! then up to 7 rules of two bytes:
+//! then up to 5 rules of three bytes:
 //! trigger  bit 7     kind: 0 clicks, 1 hold
 //!          bits 6-5  when: 0 always, 1 only when not recording, 2 only while recording
 //!          bits 4-0  clicks 1..=8, or hold of at least n x 100 ms, 11 up to one step
 //!                    below the countdown (and at most 31)
 //! actions  bit 0 clip; bits 2-1 recording (1 start, 2 stop, 3 start/stop);
-//!          bits 4-3 preroll (1 on, 2 off, 3 on/off); bit 5 confirm blink; bit 6 show battery
+//!          bits 4-3 preroll (1 on, 2 off, 3 on/off)
+//! light    bits 3-0 colour (0 none, 1 battery, 2 red, 3 orange, 4 yellow, 5 green,
+//!          6 cyan, 7 blue, 8 purple, 9 pink, 10 white); bits 5-4 blinks - 1;
+//!          bits 7-6 length (0.1 s, 0.25 s, 0.6 s, 1.5 s glow)
 //! ```
 use serde::{Deserialize, Serialize};
 
-pub const FORMAT: u8 = 2;
+pub const FORMAT: u8 = 3;
 pub const MAP_BYTES: usize = 16;
-const HDR: usize = 2;
-pub const MAX_RULES: usize = (MAP_BYTES - HDR) / 2;
+const HDR: usize = 1;
+const RULE_BYTES: usize = 3;
+pub const MAX_RULES: usize = (MAP_BYTES - HDR) / RULE_BYTES;
 pub const MAX_CLICKS: u8 = 8;
 pub const HOLD_MIN_TENTHS: u8 = 11;
 pub const POWER_OFF_MIN_TENTHS: u8 = 30;
@@ -78,14 +81,10 @@ pub enum Effect {
     PrerollOn,
     PrerollOff,
     PrerollToggle,
-    /// One quick blink in the battery colour.
-    Confirm,
-    /// The battery colour for about a second.
-    ShowBattery,
 }
 
 impl Effect {
-    pub const ALL: [Effect; 9] = [
+    pub const ALL: [Effect; 7] = [
         Effect::Clip,
         Effect::Start,
         Effect::Stop,
@@ -93,8 +92,6 @@ impl Effect {
         Effect::PrerollOn,
         Effect::PrerollOff,
         Effect::PrerollToggle,
-        Effect::Confirm,
-        Effect::ShowBattery,
     ];
 
     /// The bits this effect sets in the actions byte.
@@ -107,8 +104,6 @@ impl Effect {
             Effect::PrerollOn => 1 << 3,
             Effect::PrerollOff => 2 << 3,
             Effect::PrerollToggle => 3 << 3,
-            Effect::Confirm => 0x20,
-            Effect::ShowBattery => 0x40,
         }
     }
 
@@ -129,12 +124,6 @@ impl Effect {
             3 => v.push(Effect::PrerollToggle),
             _ => {}
         }
-        if act & 0x20 != 0 {
-            v.push(Effect::Confirm);
-        }
-        if act & 0x40 != 0 {
-            v.push(Effect::ShowBattery);
-        }
         v
     }
 
@@ -150,12 +139,93 @@ impl Effect {
     }
 }
 
+/// The LED colour of a rule's light. `Battery` is the battery colour (green,
+/// yellow or red).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Colour {
+    Battery,
+    Red,
+    Orange,
+    Yellow,
+    Green,
+    Cyan,
+    Blue,
+    Purple,
+    Pink,
+    White,
+}
+
+impl Colour {
+    pub const ALL: [Colour; 10] = [
+        Colour::Battery,
+        Colour::Red,
+        Colour::Orange,
+        Colour::Yellow,
+        Colour::Green,
+        Colour::Cyan,
+        Colour::Blue,
+        Colour::Purple,
+        Colour::Pink,
+        Colour::White,
+    ];
+    fn code(self) -> u8 {
+        Colour::ALL.iter().position(|&c| c == self).unwrap() as u8 + 1
+    }
+}
+
+/// How long each blink lasts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Length {
+    /// 0.1 s
+    Short,
+    /// 0.25 s
+    Medium,
+    /// 0.6 s
+    Long,
+    /// 1.5 s
+    Glow,
+}
+
+impl Length {
+    const ALL: [Length; 4] = [Length::Short, Length::Medium, Length::Long, Length::Glow];
+}
+
+/// The LED's answer that a gesture was recognised: 1 to 4 blinks of a colour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Light {
+    pub colour: Colour,
+    pub blinks: u8,
+    pub length: Length,
+}
+
+impl Light {
+    fn byte(self) -> u8 {
+        self.colour.code() | (self.blinks - 1) << 4 | (self.length as u8) << 6
+    }
+    fn from_byte(b: u8) -> Option<Option<Light>> {
+        if b == 0 {
+            return Some(None);
+        }
+        let colour = *Colour::ALL.get(((b & 0x0F) as usize).checked_sub(1)?)?;
+        Some(Some(Light {
+            colour,
+            blinks: ((b >> 4) & 3) + 1,
+            length: Length::ALL[(b >> 6) as usize],
+        }))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rule {
     pub gesture: Gesture,
     #[serde(default)]
     pub when: When,
     pub effects: Vec<Effect>,
+    /// Shown when the gesture is recognised, before the effects' own signals.
+    #[serde(default)]
+    pub light: Option<Light>,
 }
 
 /// Why a map can't go to the device. `rule` is the index of the offending rule,
@@ -230,8 +300,13 @@ pub fn validate(power_off_tenths: u8, rules: &[Rule]) -> Result<(), MapError> {
             }
             _ => {}
         }
-        if r.effects.is_empty() {
-            return Err(bad(i, "add at least one effect"));
+        if r.effects.is_empty() && r.light.is_none() {
+            return Err(bad(i, "add an effect or a light"));
+        }
+        if let Some(l) = r.light {
+            if !(1..=4).contains(&l.blinks) {
+                return Err(bad(i, "a light blinks 1 to 4 times"));
+            }
         }
         for (k, e) in r.effects.iter().enumerate() {
             if r.effects[..k].contains(e) {
@@ -282,8 +357,10 @@ pub fn encode(power_off_tenths: u8, rules: &[Rule]) -> Result<[u8; MAP_BYTES], M
             Gesture::Click { count } => (0, count),
             Gesture::Hold { tenths } => (KIND_HOLD, tenths),
         };
-        out[HDR + 2 * i] = kind | when_code(r.when) << WHEN_SHIFT | n;
-        out[HDR + 2 * i + 1] = r.effects.iter().fold(0, |a, e| a | e.bits());
+        let at = HDR + RULE_BYTES * i;
+        out[at] = kind | when_code(r.when) << WHEN_SHIFT | n;
+        out[at + 1] = r.effects.iter().fold(0, |a, e| a | e.bits());
+        out[at + 2] = r.light.map_or(0, Light::byte);
     }
     Ok(out)
 }
@@ -295,9 +372,15 @@ pub fn decode(bytes: &[u8]) -> Result<(u8, Vec<Rule>), MapError> {
         return Err(bad(POWER_OFF_RULE, "short map from the device"));
     }
     let mut rules = Vec::new();
-    for (i, pair) in bytes[HDR..MAP_BYTES].chunks_exact(2).enumerate() {
-        let (trig, act) = (pair[0], pair[1]);
+    for (i, r) in bytes[HDR..HDR + RULE_BYTES * MAX_RULES]
+        .chunks_exact(RULE_BYTES)
+        .enumerate()
+    {
+        let (trig, act, light) = (r[0], r[1], r[2]);
         if trig == 0 {
+            if bytes[HDR + RULE_BYTES * i..].iter().any(|&x| x != 0) {
+                return Err(bad(i, "not a format 3 map (older firmware?)"));
+            }
             break;
         }
         let n = trig & N_MASK;
@@ -312,13 +395,16 @@ pub fn decode(bytes: &[u8]) -> Result<(u8, Vec<Rule>), MapError> {
             2 => When::Recording,
             _ => return Err(bad(i, "unknown condition from the device")),
         };
-        if act & 0x80 != 0 {
+        if act & 0xE0 != 0 {
             return Err(bad(i, "unknown effect from the device (newer firmware?)"));
         }
+        let light = Light::from_byte(light)
+            .ok_or_else(|| bad(i, "unknown light colour from the device (newer firmware?)"))?;
         rules.push(Rule {
             gesture,
             when,
             effects: Effect::from_actions(act),
+            light,
         });
     }
     validate(bytes[0], &rules)?;
@@ -332,21 +418,25 @@ pub fn default_map() -> Vec<Rule> {
             gesture: Gesture::Click { count: 1 },
             when: When::Always,
             effects: vec![Effect::Toggle],
+            light: None,
         },
         Rule {
             gesture: Gesture::Click { count: 2 },
             when: When::Idle,
             effects: vec![Effect::Clip],
+            light: None,
         },
         Rule {
             gesture: Gesture::Click { count: 2 },
             when: When::Recording,
             effects: vec![Effect::Stop],
+            light: None,
         },
         Rule {
             gesture: Gesture::Hold { tenths: 12 },
             when: When::Always,
             effects: vec![Effect::PrerollToggle],
+            light: None,
         },
     ]
 }
@@ -360,6 +450,7 @@ mod tests {
             gesture: Gesture::Click { count },
             when,
             effects: effects.to_vec(),
+            light: None,
         }
     }
 
@@ -368,7 +459,17 @@ mod tests {
             gesture: Gesture::Hold { tenths },
             when: When::Always,
             effects: effects.to_vec(),
+            light: None,
         }
+    }
+
+    fn lit(mut r: Rule, colour: Colour, blinks: u8, length: Length) -> Rule {
+        r.light = Some(Light {
+            colour,
+            blinks,
+            length,
+        });
+        r
     }
 
     #[test]
@@ -376,44 +477,48 @@ mod tests {
         // GMAP_DEFAULT in firmware/droplet/include/gesture_map.h
         let b = encode(POWER_OFF_DEFAULT_TENTHS, &default_map()).unwrap();
         assert_eq!(
-            &b[..10],
-            &[40, 0, 0x01, 0x06, 0x22, 0x01, 0x42, 0x04, 0x8C, 0x18]
+            &b[..13],
+            &[40, 0x01, 0x06, 0, 0x22, 0x01, 0, 0x42, 0x04, 0, 0x8C, 0x18, 0]
         );
-        assert!(b[10..].iter().all(|&x| x == 0));
+        assert!(b[13..].iter().all(|&x| x == 0));
         assert_eq!(decode(&b).unwrap(), (40, default_map()));
     }
 
     #[test]
     fn users_example_round_trips() {
-        // single click = just clip; double click = clip AND keep recording, with a blink;
-        // a 3 s hold shows the battery once power-off is moved to 5.5 s
+        // single click = just clip (a green blink); double click = clip AND keep
+        // recording (two blue blinks); a 3 s hold glows the battery colour once
+        // power-off is moved to 5.5 s
         let rules = vec![
-            click(1, When::Always, &[Effect::Clip]),
-            click(
-                2,
-                When::Always,
-                &[Effect::Clip, Effect::Start, Effect::Confirm],
+            lit(
+                click(1, When::Always, &[Effect::Clip]),
+                Colour::Green,
+                1,
+                Length::Medium,
             ),
-            hold(30, &[Effect::ShowBattery]),
+            lit(
+                click(2, When::Always, &[Effect::Clip, Effect::Start]),
+                Colour::Blue,
+                2,
+                Length::Short,
+            ),
+            lit(hold(30, &[]), Colour::Battery, 1, Length::Glow),
         ];
         assert!(encode(40, &rules).is_err());
         let b = encode(55, &rules).unwrap();
-        assert_eq!(&b[..8], &[55, 0, 0x01, 0x01, 0x02, 0x23, 0x80 | 30, 0x40]);
+        // same bytes as droplet_sync's test_gesture_map
+        assert_eq!(
+            &b[..10],
+            &[55, 0x01, 0x01, 0x45, 0x02, 0x03, 0x17, 0x80 | 30, 0, 0xC1]
+        );
         assert_eq!(decode(&b).unwrap(), (55, rules));
     }
 
     #[test]
     fn effects_decode_in_device_order() {
-        let rules = vec![click(
-            1,
-            When::Idle,
-            &[Effect::PrerollOff, Effect::Confirm, Effect::Start],
-        )];
+        let rules = vec![click(1, When::Idle, &[Effect::PrerollOff, Effect::Start])];
         let (_, back) = decode(&encode(40, &rules).unwrap()).unwrap();
-        assert_eq!(
-            back[0].effects,
-            vec![Effect::Start, Effect::PrerollOff, Effect::Confirm]
-        );
+        assert_eq!(back[0].effects, vec![Effect::Start, Effect::PrerollOff]);
     }
 
     #[test]
@@ -427,8 +532,8 @@ mod tests {
         assert_eq!(hold_max_tenths(40), 24);
         assert_eq!(hold_max_tenths(30), 14);
         assert_eq!(hold_max_tenths(60), 31);
-        assert!(validate(30, &[hold(14, &[Effect::Confirm])]).is_ok());
-        assert!(validate(30, &[hold(15, &[Effect::Confirm])]).is_err());
+        assert!(validate(30, &[hold(14, &[Effect::Clip])]).is_ok());
+        assert!(validate(30, &[hold(15, &[Effect::Clip])]).is_err());
     }
 
     #[test]
@@ -447,11 +552,17 @@ mod tests {
             )],
             vec![click(1, When::Always, &[Effect::Clip, Effect::Toggle])],
             vec![click(1, When::Always, &[Effect::Clip, Effect::Clip])],
+            vec![lit(
+                click(1, When::Always, &[Effect::Clip]),
+                Colour::Red,
+                5,
+                Length::Short,
+            )],
             vec![
                 click(1, When::Always, &[Effect::Clip]),
                 click(1, When::Recording, &[Effect::Stop]),
             ],
-            (1..=8)
+            (1..=6)
                 .map(|n| click(n, When::Always, &[Effect::Clip]))
                 .collect(),
         ];
@@ -460,10 +571,11 @@ mod tests {
         }
         assert!(validate(
             40,
-            &[click(
-                3,
-                When::Always,
-                &[Effect::Confirm, Effect::ShowBattery]
+            &[lit(
+                click(3, When::Always, &[]),
+                Colour::Pink,
+                4,
+                Length::Glow
             )]
         )
         .is_ok());
@@ -491,16 +603,36 @@ mod tests {
     }
 
     #[test]
+    fn rejects_format_2_and_unknown_colours() {
+        // a 0.4.0 (format 2) map
+        let v2 = [
+            40, 0, 0x01, 0x06, 0x22, 0x01, 0x42, 0x04, 0x8C, 0x18, 0, 0, 0, 0, 0, 0,
+        ];
+        assert!(decode(&v2).is_err());
+        let mut b = [0u8; MAP_BYTES];
+        b[0] = 40;
+        b[1] = 0x01;
+        b[3] = 0x0B;
+        assert!(decode(&b).is_err());
+    }
+
+    #[test]
     fn json_shape_for_the_ui() {
-        let r = click(
+        let r = lit(
+            click(2, When::Recording, &[Effect::Clip, Effect::Start]),
+            Colour::Cyan,
             2,
-            When::Recording,
-            &[Effect::Clip, Effect::Start, Effect::ShowBattery],
+            Length::Long,
         );
         let j = serde_json::to_string(&r).unwrap();
         assert_eq!(
             j,
-            r#"{"gesture":{"kind":"click","count":2},"when":"recording","effects":["clip","start","show_battery"]}"#
+            r#"{"gesture":{"kind":"click","count":2},"when":"recording","effects":["clip","start"],"light":{"colour":"cyan","blinks":2,"length":"long"}}"#
         );
+        let back: Rule = serde_json::from_str(
+            r#"{"gesture":{"kind":"hold","tenths":12},"effects":["preroll_toggle"]}"#,
+        )
+        .unwrap();
+        assert_eq!(back, hold(12, &[Effect::PrerollToggle]));
     }
 }

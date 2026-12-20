@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { DeviceClip, DeviceState, Gesture, SyncEvent, GestureMap, GestureRule, GestureWhen, LakeApi } from "../api/types";
+import type { DeviceClip, DeviceState, Gesture, GestureLight, LightColour, LightLength, SyncEvent, GestureMap, GestureRule, GestureWhen, LakeApi } from "../api/types";
 import { errorMessage, formatDateTime, formatDuration, formatMB } from "../lib/format";
 import {
   DEFAULT_LIMITS,
@@ -11,7 +11,9 @@ import {
   gestureName,
   holdMax,
   joinEffects,
-  type LightChoice,
+  LIGHT_COLOURS,
+  LIGHT_LENGTHS,
+  SWATCH,
   type Limits,
   powerOffProblem,
   type PrerollChoice,
@@ -565,6 +567,70 @@ function Stepper({
   );
 }
 
+function LightChip({ light }: { light: GestureLight }) {
+  return (
+    <span className="lightchip" title={s.lightPhrase(light)}>
+      <span className={`swatch swatch--${light.length}`} style={{ background: SWATCH[light.colour] }} aria-hidden />
+      {light.blinks > 1 && <span className="lightchip__n">{s.button.blinks(light.blinks)}</span>}
+    </span>
+  );
+}
+
+/** Colour swatches (or none), then blinks and length once a colour is picked. */
+function LightPicker({ light, onChange }: { light: GestureLight | null; onChange: (l: GestureLight | null) => void }) {
+  const b = s.button;
+  const pick = (colour: LightColour | null) =>
+    onChange(colour ? { colour, blinks: light?.blinks ?? 1, length: light?.length ?? "medium" } : null);
+  return (
+    <span className="gform__control gform__control--wrap">
+      <span className="swatches" role="radiogroup" aria-label={b.light}>
+        <button
+          type="button"
+          role="radio"
+          aria-checked={!light}
+          className={`swatchbtn swatchbtn--none${!light ? " swatchbtn--on" : ""}`}
+          title={b.lightNone}
+          onClick={() => pick(null)}
+        >
+          <span className="swatch swatch--none" aria-hidden />
+        </button>
+        {LIGHT_COLOURS.map((c) => (
+          <button
+            key={c}
+            type="button"
+            role="radio"
+            aria-checked={light?.colour === c}
+            aria-label={s.colourName[c]}
+            title={s.colourName[c]}
+            className={`swatchbtn${light?.colour === c ? " swatchbtn--on" : ""}`}
+            onClick={() => pick(c)}
+          >
+            <span className="swatch" style={{ background: SWATCH[c] }} aria-hidden />
+          </button>
+        ))}
+      </span>
+      {light && (
+        <>
+          <Stepper
+            value={b.blinks(light.blinks)}
+            fewer={b.fewer}
+            more={b.more}
+            atMin={light.blinks <= 1}
+            atMax={light.blinks >= 4}
+            onStep={(d) => onChange({ ...light, blinks: Math.min(4, Math.max(1, light.blinks + d)) })}
+          />
+          <Choice<LightLength>
+            label={b.light}
+            value={light.length}
+            options={LIGHT_LENGTHS.map((l) => ({ value: l, label: b.lightLength[l] }))}
+            onChange={(length) => onChange({ ...light, length })}
+          />
+        </>
+      )}
+    </span>
+  );
+}
+
 function Chevron({ open }: { open: boolean }) {
   return (
     <svg className={`gmap__chev${open ? " gmap__chev--open" : ""}`} viewBox="0 0 16 16" aria-hidden>
@@ -612,8 +678,9 @@ function RuleRow({ rule, open, limits, holdMax: hMax, problem, prerollS, onToggl
         <span className="gmap__when" role="cell">
           {s.when[rule.when]}
         </span>
-        <span className={`gmap__does${rule.effects.length ? "" : " gmap__does--empty"}`} role="cell">
-          {describeEffects(rule.effects, prerollS)}
+        <span className={`gmap__does${rule.effects.length || rule.light ? "" : " gmap__does--empty"}`} role="cell">
+          {describeEffects(rule.effects, prerollS) || (rule.light ? b.lightOnly : b.nothingYet)}
+          {rule.light && <LightChip light={rule.light} />}
         </span>
         <span className="gmap__edit" role="cell">
           {problem && <span className="gmap__flag" aria-label={problem} />}
@@ -693,16 +760,7 @@ function RuleRow({ rule, open, limits, holdMax: hMax, problem, prerollS, onToggl
             />
 
             <span className="gform__label">{b.light}</span>
-            <Choice<LightChoice>
-              label={b.light}
-              value={parts.light}
-              options={[
-                { value: "none", label: b.nothing },
-                { value: "confirm", label: b.lightChoice.confirm },
-                { value: "show_battery", label: b.lightChoice.show_battery },
-              ]}
-              onChange={(light) => setParts({ light })}
-            />
+            <LightPicker light={rule.light ?? null} onChange={(light) => onChange({ ...rule, light })} />
           </div>
           <div className="gmap__editor-foot">
             <p className={`gmap__say${problem ? " gmap__say--bad" : ""}`}>{problem ?? describeRule(rule, prerollS)}</p>

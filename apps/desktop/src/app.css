@@ -1721,3 +1721,65 @@ button.gmap__row:hover {
   color: var(--danger);
   font-size: var(--fs-sm);
 }
+
+/* gesture lights */
+
+.gform__control--wrap {
+  flex-wrap: wrap;
+}
+
+.swatches {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.swatchbtn {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  background: transparent;
+}
+
+.swatchbtn:hover {
+  background: var(--hover);
+}
+
+.swatchbtn--on {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.swatch {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.18);
+}
+
+.swatch--none {
+  background: linear-gradient(135deg, transparent 45%, var(--text-3) 45% 55%, transparent 55%);
+  box-shadow: inset 0 0 0 1px var(--hairline-strong);
+}
+
+.lightchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.lightchip .swatch {
+  width: 10px;
+  height: 10px;
+}
+
+.lightchip .swatch--glow {
+  box-shadow: 0 0 6px 1px currentColor;
+}

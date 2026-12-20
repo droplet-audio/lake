@@ -1,7 +1,9 @@
 //! Against the firmware's own request handler: droplet-device builds
 //! `offload_sim` with its host tests (`firmware/check.sh`). Set DROPLET_SIM to
 //! its path to run; skipped otherwise.
-use lake_device::{gestures, Client, Effect, Gesture, PipeTransport, Rule, When};
+use lake_device::{
+    gestures, Client, Colour, Effect, Gesture, Length, Light, PipeTransport, Rule, When,
+};
 
 fn sim() -> Option<Client<PipeTransport>> {
     let path = std::env::var("DROPLET_SIM").ok()?;
@@ -33,7 +35,7 @@ fn gesture_map_round_trip_on_the_firmware_handler() {
             m.power_off_max_tenths,
             m.countdown_tenths
         ),
-        (7, 8, 11, 30, 60, 15)
+        (5, 8, 11, 30, 60, 15)
     );
 
     let mine = vec![
@@ -41,21 +43,33 @@ fn gesture_map_round_trip_on_the_firmware_handler() {
             gesture: Gesture::Click { count: 1 },
             when: When::Always,
             effects: vec![Effect::Clip],
+            light: None,
         },
         Rule {
             gesture: Gesture::Click { count: 2 },
             when: When::Always,
-            effects: vec![Effect::Clip, Effect::Start, Effect::Confirm],
+            effects: vec![Effect::Clip, Effect::Start],
+            light: Some(Light {
+                colour: Colour::Blue,
+                blinks: 2,
+                length: Length::Short,
+            }),
         },
         Rule {
             gesture: Gesture::Hold { tenths: 30 },
             when: When::Always,
-            effects: vec![Effect::ShowBattery],
+            effects: vec![],
+            light: Some(Light {
+                colour: Colour::Battery,
+                blinks: 1,
+                length: Length::Glow,
+            }),
         },
         Rule {
             gesture: Gesture::Hold { tenths: 15 },
             when: When::Recording,
             effects: vec![Effect::Stop, Effect::PrerollOff],
+            light: None,
         },
     ];
     let back = c.set_gestures(55, &mine).unwrap();
