@@ -13,7 +13,10 @@ use lake_core::transcript::Transcript;
 use lake_core::Index;
 use lake_ml::{BowClassifier, HeuristicEnricher, ModelManager};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
+
+mod updates;
+use updates::Updates;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "state", rename_all = "lowercase")]
@@ -609,6 +612,61 @@ fn reveal(path: String) -> CmdResult<()> {
     open::that_detached(&dir).map_err(err)
 }
 
+/// Why Lake must not restart right now, in words for the person; `None` when
+/// it is idle. Restarting mid-way would lose a recording, an import or a
+/// model download.
+fn busy_reason(state: &AppState) -> Option<&'static str> {
+    if !matches!(*state.recording.lock().unwrap(), RecSlot::Idle) {
+        return Some("Lake will update after you stop recording.");
+    }
+    if *state.queued.lock().unwrap() > 0
+        || matches!(*state.status.lock().unwrap(), Status::Working { .. })
+    {
+        return Some("Lake will update when the import finishes.");
+    }
+    if !state.pulling.lock().unwrap().is_empty() {
+        return Some("Lake will update when the model download finishes.");
+    }
+    None
+}
+
+#[tauri::command]
+fn update_info(updates: State<Arc<Updates>>) -> updates::UpdateInfo {
+    updates.info()
+}
+
+#[tauri::command]
+async fn update_check(
+    app: AppHandle,
+    updates: State<'_, Arc<Updates>>,
+) -> CmdResult<updates::UpdateInfo> {
+    Ok(updates.check(&app, true).await)
+}
+
+#[tauri::command]
+fn update_set_prefs(
+    app: AppHandle,
+    updates: State<Arc<Updates>>,
+    auto: Option<bool>,
+    channel: Option<updates::rules::Channel>,
+) -> updates::UpdateInfo {
+    updates.set_prefs(&app, auto, channel);
+    updates.info()
+}
+
+/// Install the downloaded update and reopen Lake. Refused while Lake is busy.
+#[tauri::command]
+fn update_restart(
+    app: AppHandle,
+    state: State<AppState>,
+    updates: State<Arc<Updates>>,
+) -> CmdResult<()> {
+    if let Some(why) = busy_reason(&state) {
+        return Err(why.into());
+    }
+    updates.install_and_restart(&app)
+}
+
 /// The worker: loads the engines once, then processes jobs forever.
 fn worker(
     app: AppHandle,
@@ -854,10 +912,20 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        // the key compiled in (LAKE_UPDATER_PUBKEY) is the one every update must match
+        .plugin(
+            tauri_plugin_updater::Builder::new()
+                .pubkey(updates::PUBKEY)
+                .build(),
+        )
         .manage(state)
         .setup(move |app| {
             let handle = app.handle().clone();
             std::thread::spawn(move || worker(handle, lib, rx, queued, status, inflight));
+            let version = app.package_info().version.clone();
+            let updates = Updates::new(app.path().app_config_dir()?, version);
+            updates.spawn_scheduler(app.handle().clone());
+            app.manage(updates);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -880,8 +948,20 @@ pub fn run() {
             set_config,
             export_all,
             reindex,
-            reveal
+            reveal,
+            update_info,
+            update_check,
+            update_set_prefs,
+            update_restart
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Lake");
+        .build(tauri::generate_context!())
+        .expect("error while building Lake")
+        .run(|app, event| {
+            // a downloaded update goes in as Lake quits, so the next launch is the new version
+            if let tauri::RunEvent::Exit = event {
+                if let Some(updates) = app.try_state::<Arc<Updates>>() {
+                    updates.install_on_exit();
+                }
+            }
+        });
 }

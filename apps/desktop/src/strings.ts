@@ -184,12 +184,49 @@ export const strings = {
       size: (mb: string) => mb,
       default: "Default",
     },
+    updates: {
+      title: "Updates",
+      version: (v: string) => `Lake ${v}`,
+      auto: "Check for updates automatically",
+      autoHint: (host: string) =>
+        `Once a day Lake asks ${host} whether a new version is out. It sends only Lake's version, your system type and the channel.`,
+      channel: "Channel",
+      stable: "Stable",
+      beta: "Beta",
+      channelHint: "Beta gets new versions first, for testers. Going back to Stable keeps your version until Stable passes it.",
+      checkNow: "Check now",
+      checking: "Checking…",
+      upToDate: "Lake is up to date.",
+      downloading: (v: string) => `Downloading Lake ${v}…`,
+      ready: (v: string) => `Lake ${v} is ready. It installs when you quit Lake, or now.`,
+      readyRollback: (v: string) =>
+        `Lake ${v} replaces this version, which has a known problem. It installs when you quit Lake, or now.`,
+      restart: "Restart to update",
+      installing: (v: string) => `Installing Lake ${v}…`,
+      lastChecked: (when: string) => `Last checked ${when}.`,
+      notes: "What's new",
+    },
     maintenance: {
       title: "Maintenance",
       reindex: "Rebuild index",
       reindexHint: "Re-reads every memory from disk. Safe to run any time.",
       reindexed: (n: number) => `${n} memories indexed.`,
     },
+  },
+
+  update: {
+    chip: "Restart to update",
+    chipTitle: (v: string) => `Lake ${v} is ready. It installs when you quit Lake, or click to restart now.`,
+    installing: "Updating…",
+    theServer: "the update server",
+    busyRecording: "Lake will update after you stop recording.",
+    busyImporting: "Lake will update when the import finishes.",
+    busyModel: "Lake will update when the model download finishes.",
+    promptTitle: "Keep Lake up to date?",
+    promptBody: (host: string) =>
+      `Lake can ask ${host} for a new version once a day. It sends only Lake's version, your system type and the channel. You can change this in Settings.`,
+    promptYes: "Check automatically",
+    promptNo: "Not now",
   },
 
   notice: {
@@ -206,11 +243,16 @@ export const strings = {
     folderTitle: "Choose a folder",
   },
 
+  time: {
+    justNow: "just now",
+  },
+
   a11y: {
     sidebar: "Library navigation",
     list: "Memories",
     detail: "Memory",
     statusPill: "Status",
+    updateProgress: "Update download",
     selected: "Selected",
     categoryCount: (name: string, n: number) => `${name}, ${n}`,
   },

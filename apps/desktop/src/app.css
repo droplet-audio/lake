@@ -1341,3 +1341,97 @@ p {
   font-size: var(--fs-lg);
   font-weight: 600;
 }
+
+/* ---------- updates ---------- */
+
+.topbar__status {
+  gap: var(--sp-2);
+  align-items: center;
+}
+
+/* Shown only when a verified update is waiting; quiet, never animated. */
+.update-chip__wrap {
+  display: inline-flex;
+}
+
+.update-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color var(--dur) var(--ease);
+}
+
+.update-chip:hover:not(:disabled) {
+  background: var(--accent-soft-strong);
+}
+
+.update-chip:disabled {
+  opacity: 0.55;
+}
+
+.update-chip--installing {
+  color: var(--text-2);
+  background: transparent;
+  border-color: var(--hairline);
+}
+
+.update-chip__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex: none;
+}
+
+.notice--info {
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg));
+}
+
+.update-progress {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 220px;
+}
+
+.update-error {
+  color: var(--warn);
+}
+
+.field--stacked {
+  grid-template-columns: 1fr;
+  justify-items: start;
+  gap: var(--sp-1);
+}
+
+.update-notes__toggle {
+  margin-left: -8px;
+}
+
+.update-notes {
+  margin: 0;
+  padding: var(--sp-2) var(--sp-3);
+  max-height: 180px;
+  overflow: auto;
+  width: 100%;
+  border-radius: var(--radius-sm);
+  background: var(--bg-sunken);
+  font-size: var(--fs-sm);
+}
+
+.update-notes ul {
+  margin: 0;
+  padding-left: 1.2em;
+}
+
+.update-notes p {
+  margin: 0 0 var(--sp-1);
+}

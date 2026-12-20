@@ -12,6 +12,8 @@ import type {
   RecordingStatus,
   SearchHit,
   Status,
+  UpdateChannel,
+  UpdateInfo,
 } from "./api/types";
 import { Detail } from "./components/Detail";
 import { DropOverlay, EmptyState } from "./components/EmptyState";
@@ -21,6 +23,7 @@ import type { PlayerHandle } from "./components/Player";
 import { Settings } from "./components/Settings";
 import { Sidebar, type View } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
+import { UpdatePrompt } from "./components/UpdatePrompt";
 import { errorMessage, formatDuration } from "./lib/format";
 import { currentPlatform } from "./lib/platform";
 import { useEvent } from "./lib/useEvent";
@@ -65,6 +68,7 @@ function Shell({ api }: { api: LakeApi }) {
   const [recording, setRecording] = useState<RecordingStatus>({ state: "idle" });
   const [recordLevels, setRecordLevels] = useState<number[]>([]);
   const [recordBusy, setRecordBusy] = useState(false);
+  const [update, setUpdate] = useState<UpdateInfo | null>(null);
 
   const searchRef = useRef<HTMLInputElement>(null);
   const player = useRef<PlayerHandle | null>(null);
@@ -103,6 +107,7 @@ function Shell({ api }: { api: LakeApi }) {
     void refresh();
     loadModels();
     api.recordingState().then(setRecording).catch(fail);
+    api.updateInfo().then(setUpdate).catch(fail);
     return () => window.clearTimeout(refreshTimer.current);
   }, [api, refresh, loadModels, fail]);
 
@@ -413,6 +418,43 @@ function Shell({ api }: { api: LakeApi }) {
     loadModels();
     scheduleRefresh();
   });
+  useEvent(api.onUpdate, setUpdate);
+
+  // ---------- updates ----------
+
+  // Lake never restarts in the middle of something; the backend refuses too.
+  const updateBusyReason =
+    recording.state !== "idle" ? strings.update.busyRecording
+    : status.state === "working" ? strings.update.busyImporting
+    : modelDownloading ? strings.update.busyModel
+    : null;
+
+  const updateCheck = useCallback(async () => {
+    try {
+      setUpdate(await api.updateCheck());
+    } catch (e) {
+      fail(e);
+    }
+  }, [api, fail]);
+
+  const updatePrefs = useCallback(
+    async (prefs: { auto?: boolean; channel?: UpdateChannel }) => {
+      try {
+        setUpdate(await api.updateSetPrefs(prefs));
+      } catch (e) {
+        fail(e);
+      }
+    },
+    [api, fail],
+  );
+
+  const updateRestart = useCallback(() => {
+    api.updateRestart().catch(fail);
+  }, [api, fail]);
+
+  const askAboutUpdates =
+    update !== null && update.supported && update.consent === "ask" && update.auto === null;
+
   useEvent(api.onDragDrop, (e) => {
     if (e.type === "enter" || e.type === "over") setDropActive(true);
     else if (e.type === "leave") setDropActive(false);
@@ -511,6 +553,11 @@ function Shell({ api }: { api: LakeApi }) {
           onExportAll={exportAll}
           onPullModel={pullModel}
           onReindex={reindex}
+          update={update}
+          updateBusyReason={updateBusyReason}
+          onUpdateCheck={updateCheck}
+          onUpdatePrefs={updatePrefs}
+          onUpdateRestart={updateRestart}
         />
       ) : currentDetail ? (
         <Detail
@@ -549,6 +596,9 @@ function Shell({ api }: { api: LakeApi }) {
         onQueryChange={setQuery}
         searchRef={searchRef}
         platform={platform}
+        update={update}
+        updateBusyReason={updateBusyReason}
+        onUpdateRestart={updateRestart}
       />
       {notice ? (
         <div className="notice" role={notice.transient ? "status" : "alert"}>
@@ -557,6 +607,8 @@ function Shell({ api }: { api: LakeApi }) {
             {strings.notice.dismiss}
           </button>
         </div>
+      ) : askAboutUpdates ? (
+        <UpdatePrompt host={update.feed_host ?? strings.update.theServer} onAnswer={(auto) => void updatePrefs({ auto })} />
       ) : (
         <div />
       )}

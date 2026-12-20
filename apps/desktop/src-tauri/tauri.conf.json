@@ -1,7 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Lake",
-  "version": "0.0.1",
   "identifier": "audio.droplet.lake",
   "build": {
     "beforeDevCommand": "pnpm dev",
@@ -47,6 +46,15 @@
     "macOS": {
       "entitlements": "./Entitlements.plist",
       "hardenedRuntime": true
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "",
+      "requireSignedVersion": true,
+      "windows": {
+        "installMode": "passive"
+      }
     }
   }
 }

@@ -74,3 +74,16 @@ export function errorMessage(err: unknown): string {
 export function listJoin(items: string[]): string {
   return items.join(", ");
 }
+
+/** "just now", "5 minutes ago", "yesterday", "3 days ago", then a date. */
+export function formatRelative(iso: string, now: number = Date.now()): string {
+  const then = new Date(iso).getTime();
+  const sec = Math.round((then - now) / 1000);
+  const abs = Math.abs(sec);
+  if (abs < 45) return strings.time.justNow;
+  const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+  if (abs < 3600) return rtf.format(Math.round(sec / 60), "minute");
+  if (abs < 86_400) return rtf.format(Math.round(sec / 3600), "hour");
+  if (abs < 7 * 86_400) return rtf.format(Math.round(sec / 86_400), "day");
+  return new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+}

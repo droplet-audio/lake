@@ -1,0 +1,142 @@
+# Moves Lake's update channels. Every change to what installed copies download
+# goes through here (and scripts/release/feed.py), never by hand.
+#
+#   publish   make a draft release public and point beta at it
+#   promote   point stable at a published version (beta follows if older)
+#   pull      stop offering a version; its channels fall back to the one before
+#   rollback  pull, and also send copies on that version back (signed, expires)
+#   status    show where each channel points
+#
+# Run from a terminal:  gh workflow run feed.yml -f action=promote -f version=0.3.0
+# The feed lives as files on a release tagged "feed" in this repository.
+
+name: Update feed
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: What to do
+        type: choice
+        options: [status, publish, promote, pull, rollback]
+        default: status
+      version:
+        description: "Version, e.g. 0.3.0 (not needed for status)"
+        required: false
+      days:
+        description: "rollback only: days the rollback stays valid"
+        required: false
+        default: "14"
+
+permissions:
+  contents: write
+
+# one feed edit at a time, in order
+concurrency:
+  group: lake-feed
+  cancel-in-progress: false
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  ACTION: ${{ inputs.action }}
+  VERSION: ${{ inputs.version }}
+
+jobs:
+  feed:
+    name: ${{ inputs.action }} ${{ inputs.version }}
+    runs-on: ubuntu-24.04
+    environment: ${{ vars.LAKE_RELEASE_ENVIRONMENT }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Check the request
+        run: |
+          if [[ "$ACTION" != status && -z "$VERSION" ]]; then
+            echo "::error::$ACTION needs a version"; exit 1
+          fi
+          VERSION="${VERSION#v}"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+      - name: Fetch the feed
+        run: |
+          mkdir feed
+          if gh release view feed >/dev/null 2>&1; then
+            gh release download feed --dir feed --pattern '*.json'
+          else
+            gh release create feed --target main --prerelease --latest=false \
+              --title "Update feed (do not edit by hand)" \
+              --notes "Lake's update channels. Changed only by the Update feed workflow (docs/RELEASING.md)."
+          fi
+          ls -l feed
+
+      - name: Publish the draft
+        if: inputs.action == 'publish'
+        run: |
+          tag="v$VERSION"
+          state="$(gh release view "$tag" --json isDraft,isPrerelease --jq '[.isDraft,.isPrerelease]|@tsv')" \
+            || { echo "::error::there is no release $tag; push the tag with 'just release $VERSION' first"; exit 1; }
+          gh release download "$tag" --pattern release.json --dir "$RUNNER_TEMP" \
+            || { echo "::error::$tag has no release.json yet: wait for its Release build to finish"; exit 1; }
+          python3 scripts/release/feed.py publish --feed feed "$RUNNER_TEMP/release.json"
+          if [[ "$(cut -f1 <<<"$state")" == "true" ]]; then
+            # a prerelease never becomes GitHub's "latest"; a release does when promoted
+            gh release edit "$tag" --draft=false --latest=false
+          fi
+
+      - name: Promote
+        if: inputs.action == 'promote'
+        run: |
+          python3 scripts/release/feed.py promote --feed feed "$VERSION"
+          gh release edit "v$VERSION" --latest
+
+      - name: Pull
+        if: inputs.action == 'pull'
+        run: python3 scripts/release/feed.py pull --feed feed "$VERSION"
+
+      - uses: pnpm/action-setup@v4
+        if: inputs.action == 'rollback'
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        if: inputs.action == 'rollback'
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: apps/desktop/pnpm-lock.yaml
+      - name: Roll back (signed)
+        if: inputs.action == 'rollback'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          PUBKEY: ${{ vars.LAKE_UPDATER_PUBKEY }}
+          DAYS: ${{ inputs.days }}
+        run: |
+          pnpm install --frozen-lockfile --dir apps/desktop
+          python3 scripts/release/feed.py rollback --feed feed --days "${DAYS:-14}" "$VERSION"
+          # prove the statement verifies with the key compiled into Lake, the way Lake checks it
+          sudo apt-get install -y -qq minisign
+          echo "$PUBKEY" | base64 -d > "$RUNNER_TEMP/lake.pub"
+          python3 scripts/release/feed.py verify-rollbacks --feed feed --pubkey-file "$RUNNER_TEMP/lake.pub"
+
+      - name: Save the feed
+        if: inputs.action != 'status'
+        run: |
+          gh release upload feed feed/*.json --clobber
+          # a channel with nothing to serve has no file
+          for c in stable beta; do
+            [[ -f "feed/$c.json" ]] || gh release delete-asset feed "$c.json" -y 2>/dev/null || true
+          done
+          # what is on GitHub now must be what was just written
+          mkdir "$RUNNER_TEMP/check"
+          gh release download feed --dir "$RUNNER_TEMP/check" --pattern '*.json'
+          for f in feed/*.json; do cmp "$f" "$RUNNER_TEMP/check/$(basename "$f")"; done
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "## Lake update feed"
+            echo '```'
+            python3 scripts/release/feed.py status --feed feed
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
