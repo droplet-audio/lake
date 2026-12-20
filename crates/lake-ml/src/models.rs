@@ -58,6 +58,14 @@ impl ModelManager {
         })
     }
 
+    /// Deletes partial downloads no pull is writing any more (see
+    /// `sweep_stale_downloads`); the app calls it at start-up.
+    pub fn sweep_partials(&self) {
+        for s in &self.specs {
+            sweep_stale_downloads(&self.dir, &s.id);
+        }
+    }
+
     pub fn spec(&self, id: &str) -> Option<&ModelSpec> {
         self.specs.iter().find(|s| s.id == id)
     }
@@ -100,9 +108,32 @@ impl ModelManager {
             .clone();
         let target = self.path(id);
         std::fs::create_dir_all(&self.dir)?;
-        let tmp_dir = self.dir.join(format!(".{id}.download"));
-        let _ = std::fs::remove_dir_all(&tmp_dir);
+        // A download directory of its own per call, so two pulls of the same
+        // model (two clicks, or the app and the CLI) never write the same
+        // partial file; leftovers of interrupted pulls are swept first.
+        sweep_stale_downloads(&self.dir, id);
+        let tmp_dir = self.dir.join(format!(
+            ".{id}.download-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
         std::fs::create_dir_all(&tmp_dir)?;
+        let result = self.pull_into(id, &spec, &tmp_dir, &target, progress);
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        result
+    }
+
+    fn pull_into(
+        &self,
+        id: &str,
+        spec: &ModelSpec,
+        tmp_dir: &Path,
+        target: &Path,
+        progress: &mut dyn FnMut(u64, u64),
+    ) -> Result<PathBuf> {
         let file_name = spec
             .url
             .rsplit('/')
@@ -113,7 +144,6 @@ impl ModelManager {
         download(&spec.url, &archive, spec.size, progress)?;
         let sha = sha256_of(&archive)?;
         if !spec.sha256.is_empty() && sha != spec.sha256 {
-            let _ = std::fs::remove_dir_all(&tmp_dir);
             bail!(
                 "{id}: checksum mismatch (got {sha}, expected {}); the download is discarded",
                 spec.sha256
@@ -150,12 +180,22 @@ impl ModelManager {
                 }
             }
         }
-        let _ = std::fs::remove_dir_all(&target);
-        std::fs::rename(&src_root, &target)
-            .with_context(|| format!("move model into {}", target.display()))?;
+        // Another pull of the same model may have finished first: a verified
+        // install is kept rather than swapped out under a running engine.
+        if self.installed(id)
+            && std::fs::read_to_string(target.join(".ok")).ok() == Some(sha.clone())
+        {
+            return Ok(target.to_path_buf());
+        }
+        let _ = std::fs::remove_dir_all(target);
+        if let Err(e) = std::fs::rename(&src_root, target) {
+            if self.installed(id) {
+                return Ok(target.to_path_buf()); // lost the race to an identical install
+            }
+            return Err(e).with_context(|| format!("move model into {}", target.display()));
+        }
         std::fs::write(target.join(".ok"), sha.as_bytes())?;
-        let _ = std::fs::remove_dir_all(&tmp_dir);
-        Ok(target)
+        Ok(target.to_path_buf())
     }
 
     pub fn remove(&self, id: &str) -> Result<()> {
@@ -165,6 +205,40 @@ impl ModelManager {
         }
         Ok(())
     }
+}
+
+/// Removes `.<id>.download*` directories that no pull is writing any more:
+/// untouched for an hour (a live download writes every few milliseconds).
+fn sweep_stale_downloads(dir: &Path, id: &str) {
+    let prefix = format!(".{id}.download");
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if !name.starts_with(&prefix) {
+            continue;
+        }
+        let newest = newest_mtime(&e.path());
+        let stale = newest
+            .and_then(|t| t.elapsed().ok())
+            .is_none_or(|age| age > std::time::Duration::from_secs(3600));
+        if stale {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+}
+
+fn newest_mtime(p: &Path) -> Option<std::time::SystemTime> {
+    let mut newest = std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    if let Ok(rd) = std::fs::read_dir(p) {
+        for e in rd.flatten() {
+            if let Ok(t) = e.metadata().and_then(|m| m.modified()) {
+                newest = Some(newest.map_or(t, |n| n.max(t)));
+            }
+        }
+    }
+    newest
 }
 
 fn download(
@@ -218,4 +292,43 @@ pub fn sha256_of(path: &Path) -> Result<String> {
         h.update(&buf[..n]);
     }
     Ok(hex::encode(h.finalize()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sweep_removes_only_abandoned_partials() {
+        let tmp = tempfile::tempdir().unwrap();
+        let old = tmp.path().join(".m.download");
+        let live = tmp.path().join(".m.download-1-2");
+        let other = tmp.path().join(".n.download");
+        for d in [&old, &live, &other] {
+            std::fs::create_dir_all(d).unwrap();
+            std::fs::write(d.join("part"), b"x").unwrap();
+        }
+        let two_hours_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(7200);
+        for p in [old.join("part"), other.join("part")] {
+            std::fs::File::options()
+                .write(true)
+                .open(&p)
+                .unwrap()
+                .set_modified(two_hours_ago)
+                .unwrap();
+        }
+        for d in [&old, &other] {
+            std::fs::File::open(d)
+                .unwrap()
+                .set_modified(two_hours_ago)
+                .unwrap();
+        }
+        sweep_stale_downloads(tmp.path(), "m");
+        assert!(!old.exists(), "an abandoned partial is removed");
+        assert!(live.exists(), "a download still being written is kept");
+        assert!(
+            other.exists(),
+            "another model's partials are left to its own sweep"
+        );
+    }
 }

@@ -50,6 +50,9 @@ pub struct AppState {
     recording: Arc<Mutex<RecSlot>>,
     /// The microphone looked up ahead of time, so a click only has to open it.
     primed: Arc<Mutex<Option<lake_audio::capture::PreparedInput>>>,
+    /// Models being downloaded: a second request for one joins the running
+    /// download (its progress events) instead of starting another.
+    pulling: Arc<Mutex<std::collections::HashSet<String>>>,
 }
 
 /// Look the default input up on a thread and keep it ready. Cheap, silent
@@ -470,10 +473,21 @@ fn models_status(state: State<AppState>) -> CmdResult<Vec<lake_ml::models::Model
 
 #[tauri::command]
 fn pull_model(app: AppHandle, state: State<AppState>, id: String) -> CmdResult<()> {
+    if !state.pulling.lock().unwrap().insert(id.clone()) {
+        return Ok(()); // already downloading: the caller follows its progress events
+    }
     let models_dir = state.lib.models_dir();
     let status = state.status.clone();
     let jobs = state.jobs.clone();
+    let pulling = state.pulling.clone();
     std::thread::spawn(move || {
+        struct Done(Arc<Mutex<std::collections::HashSet<String>>>, String);
+        impl Drop for Done {
+            fn drop(&mut self) {
+                self.0.lock().unwrap().remove(&self.1);
+            }
+        }
+        let _done = Done(pulling, id.clone());
         let mm = match ModelManager::new(&models_dir) {
             Ok(m) => m,
             Err(e) => {
@@ -781,6 +795,15 @@ pub fn run() {
     let (tx, rx) = channel::<Job>();
     let queued = Arc::new(Mutex::new(0usize));
     let status = Arc::new(Mutex::new(Status::Ready));
+    // partial model downloads left by a quit or a crash (on a thread: it walks the disk)
+    {
+        let models_dir = lib.models_dir();
+        std::thread::spawn(move || {
+            if let Ok(mm) = ModelManager::new(models_dir) {
+                mm.sweep_partials();
+            }
+        });
+    }
     let state = AppState {
         lib: lib.clone(),
         index: Mutex::new(index),
@@ -789,6 +812,7 @@ pub fn run() {
         status: status.clone(),
         recording: Arc::new(Mutex::new(RecSlot::Idle)),
         primed: Arc::new(Mutex::new(None)),
+        pulling: Arc::new(Mutex::new(std::collections::HashSet::new())),
     };
     prime_input(&state.primed);
     tauri::Builder::default()
