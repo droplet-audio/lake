@@ -325,11 +325,10 @@ fn push<T: Copy>(
     }
     let rms = (sq / out.len() as f32).sqrt();
     shared.level.store(rms.to_bits(), Ordering::Relaxed);
-    let _ = shared
-        .peak
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |old| {
-            (rms > f32::from_bits(old)).then(|| rms.to_bits())
-        });
+    // rms >= 0, and non-negative f32 bit patterns order like their values,
+    // so an integer max keeps the louder one (fetch_update is deprecated on
+    // current stable Rust, and CI denies warnings).
+    shared.peak.fetch_max(rms.to_bits(), Ordering::Relaxed);
     shared.frames.fetch_add(out.len() as u64, Ordering::Relaxed);
     let _ = tx.send(out);
 }
