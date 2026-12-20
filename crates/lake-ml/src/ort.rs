@@ -125,10 +125,13 @@ impl Session {
             output: std::ffi::CString::new(output)?,
         };
         unsafe {
-            type CreateEnv =
-                unsafe extern "C" fn(i32, *const c_char, *mut *mut c_void) -> Status;
+            type CreateEnv = unsafe extern "C" fn(i32, *const c_char, *mut *mut c_void) -> Status;
             let create_env: CreateEnv = api.f(CREATE_ENV);
-            api.check(create_env(LOGGING_LEVEL_ERROR, c"lake".as_ptr(), &mut s.env))?;
+            api.check(create_env(
+                LOGGING_LEVEL_ERROR,
+                c"lake".as_ptr(),
+                &mut s.env,
+            ))?;
 
             type CreateOpts = unsafe extern "C" fn(*mut *mut c_void) -> Status;
             let mut opts = ptr::null_mut();
@@ -136,7 +139,10 @@ impl Session {
             let release_opts: unsafe extern "C" fn(*mut c_void) = api.f(RELEASE_SESSION_OPTIONS);
             let configured = (|| -> Result<()> {
                 type SetInt = unsafe extern "C" fn(*mut c_void, i32) -> Status;
-                api.check((api.f::<SetInt>(SET_INTRA_OP_THREADS))(opts, threads.max(1) as i32))?;
+                api.check((api.f::<SetInt>(SET_INTRA_OP_THREADS))(
+                    opts,
+                    threads.max(1) as i32,
+                ))?;
                 api.check((api.f::<SetInt>(SET_INTER_OP_THREADS))(opts, 1))?;
                 api.check((api.f::<SetInt>(SET_GRAPH_OPT_LEVEL))(opts, ORT_ENABLE_ALL))?;
                 type FromArray = unsafe extern "C" fn(
@@ -171,7 +177,11 @@ impl Session {
     pub fn run(&self, data: &[f32], shape: &[i64]) -> Result<(Vec<f32>, Vec<i64>)> {
         let n: i64 = shape.iter().product();
         if n as usize != data.len() {
-            bail!("input has {} values, shape {:?} needs {n}", data.len(), shape);
+            bail!(
+                "input has {} values, shape {:?} needs {n}",
+                data.len(),
+                shape
+            );
         }
         let api = self.api;
         unsafe {
@@ -225,9 +235,10 @@ impl Session {
             let result = (|| -> Result<(Vec<f32>, Vec<i64>)> {
                 type TypeShape = unsafe extern "C" fn(*const c_void, *mut *mut c_void) -> Status;
                 let mut info = ptr::null_mut();
-                api.check((api.f::<TypeShape>(GET_TENSOR_TYPE_AND_SHAPE))(output, &mut info))?;
-                let release_info: unsafe extern "C" fn(*mut c_void) =
-                    api.f(RELEASE_TYPE_AND_SHAPE);
+                api.check((api.f::<TypeShape>(GET_TENSOR_TYPE_AND_SHAPE))(
+                    output, &mut info,
+                ))?;
+                let release_info: unsafe extern "C" fn(*mut c_void) = api.f(RELEASE_TYPE_AND_SHAPE);
                 type DimCount = unsafe extern "C" fn(*const c_void, *mut usize) -> Status;
                 type Dims = unsafe extern "C" fn(*const c_void, *mut i64, usize) -> Status;
                 let mut nd = 0usize;
@@ -257,10 +268,18 @@ impl Drop for Session {
     fn drop(&mut self) {
         unsafe {
             if !self.memory.is_null() {
-                (self.api.f::<unsafe extern "C" fn(*mut c_void)>(RELEASE_MEMORY_INFO))(self.memory);
+                (self
+                    .api
+                    .f::<unsafe extern "C" fn(*mut c_void)>(RELEASE_MEMORY_INFO))(
+                    self.memory
+                );
             }
             if !self.session.is_null() {
-                (self.api.f::<unsafe extern "C" fn(*mut c_void)>(RELEASE_SESSION))(self.session);
+                (self
+                    .api
+                    .f::<unsafe extern "C" fn(*mut c_void)>(RELEASE_SESSION))(
+                    self.session
+                );
             }
             if !self.env.is_null() {
                 (self.api.f::<unsafe extern "C" fn(*mut c_void)>(RELEASE_ENV))(self.env);

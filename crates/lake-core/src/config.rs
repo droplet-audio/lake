@@ -13,6 +13,40 @@ pub struct Config {
     pub export: ExportConfig,
     pub hooks: HooksConfig,
     pub droplet: DropletConfig,
+    pub audio: AudioConfig,
+}
+
+/// Cleaning the audio before it is transcribed. The source file is never
+/// changed; this only shapes what the recogniser hears.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AudioConfig {
+    /// Master switch. Off: the plain channel average, as before.
+    pub clean: bool,
+    /// Find and notch steady tones (lamp, mains, fan whine).
+    pub remove_hum: bool,
+    /// High-pass corner in Hz (0 = off).
+    pub highpass_hz: f32,
+    /// Droplet clips: merge the two mics into one (align, weight, reject
+    /// rubbing on one port).
+    pub merge_mics: bool,
+    /// Reduce steady background noise.
+    pub denoise: bool,
+    /// Most the noise reduction may cut, in dB.
+    pub denoise_max_db: f32,
+}
+
+impl Default for AudioConfig {
+    fn default() -> Self {
+        AudioConfig {
+            clean: true,
+            remove_hum: true,
+            highpass_hz: 70.0,
+            merge_mics: true,
+            denoise: true,
+            denoise_max_db: 12.0,
+        }
+    }
 }
 
 /// The Droplet recorder on USB.
@@ -90,6 +124,7 @@ impl Default for Config {
             export: ExportConfig::default(),
             hooks: HooksConfig::default(),
             droplet: DropletConfig::default(),
+            audio: AudioConfig::default(),
         }
     }
 }

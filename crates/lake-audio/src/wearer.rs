@@ -58,9 +58,7 @@ impl Plan {
     fn new() -> Plan {
         let mut p = FftPlanner::new();
         let window = (0..FRAME)
-            .map(|i| {
-                0.5 - 0.5 * (2.0 * std::f32::consts::PI * i as f32 / FRAME as f32).cos()
-            })
+            .map(|i| 0.5 - 0.5 * (2.0 * std::f32::consts::PI * i as f32 / FRAME as f32).cos())
             .collect();
         let bin = RATE as f32 / FRAME as f32;
         Plan {
@@ -288,7 +286,11 @@ mod tests {
             .map(|i| 0.01 * (i as f32 * 345.0 * std::f32::consts::TAU / 16_000.0).sin())
             .collect();
         let top: Vec<f32> = src.iter().zip(&hum).map(|(a, b)| a + b).collect();
-        let bottom: Vec<f32> = delay(&src, 1.5).iter().zip(&hum).map(|(a, b)| a + b).collect();
+        let bottom: Vec<f32> = delay(&src, 1.5)
+            .iter()
+            .zip(&hum)
+            .map(|(a, b)| a + b)
+            .collect();
         let s = summarise(&frames(&top, &bottom), &[(0, n)]);
         assert!((s.lead_us - 93.75).abs() < 15.0, "{s:?}");
     }

@@ -94,7 +94,12 @@ pub fn wearer_cues(top: &[f32], bottom: &[f32], d: &Diarization) -> Vec<WearerCu
         .map(|v| {
             let spans: Vec<(usize, usize)> = alone(d, v)
                 .into_iter()
-                .map(|(a, b)| ((a as u64 * rate / 1000) as usize, (b as u64 * rate / 1000) as usize))
+                .map(|(a, b)| {
+                    (
+                        (a as u64 * rate / 1000) as usize,
+                        (b as u64 * rate / 1000) as usize,
+                    )
+                })
                 .collect();
             wearer::summarise(&frames, &spans)
         })
@@ -119,7 +124,11 @@ pub fn wearer_cues(top: &[f32], bottom: &[f32], d: &Diarization) -> Vec<WearerCu
                 .map(|(_, x)| x.top_over_bottom_db)
                 .collect();
             others.sort_by(|a, b| a.total_cmp(b));
-            let base = if others.is_empty() { 0.0 } else { others[others.len() / 2] };
+            let base = if others.is_empty() {
+                0.0
+            } else {
+                others[others.len() / 2]
+            };
             let level_rel = s.level_db - loudest;
             let lead = sigmoid((s.lead_us - 55.0) / 15.0);
             let near = sigmoid((s.top_over_bottom_db - base - 0.5) / 0.4);
@@ -238,12 +247,7 @@ impl VoiceBook {
         if let Some(v) = id.and_then(|id| self.voices.iter_mut().find(|v| v.id == id)) {
             // running mean, capped so a voice keeps adapting (new mic, a cold)
             let w = (v.samples.min(19)) as f32;
-            let mut m: Vec<f32> = v
-                .print
-                .iter()
-                .zip(print)
-                .map(|(a, b)| a * w + b)
-                .collect();
+            let mut m: Vec<f32> = v.print.iter().zip(print).map(|(a, b)| a * w + b).collect();
             normalize(&mut m);
             v.print = m;
             v.samples += 1;
@@ -406,7 +410,9 @@ pub fn label(
     for t in &d.turns {
         first[t.voice] = first[t.voice].min(t.start_ms);
     }
-    let mut order: Vec<usize> = (0..d.voices.len()).filter(|&v| first[v] != u32::MAX).collect();
+    let mut order: Vec<usize> = (0..d.voices.len())
+        .filter(|&v| first[v] != u32::MAX)
+        .collect();
     order.sort_by_key(|&v| first[v]);
     let mut remap = vec![usize::MAX; d.voices.len()];
     for (new, &old) in order.iter().enumerate() {
@@ -662,7 +668,11 @@ fn smooth(who: &mut [Option<usize>], words: &[Word], turns: &[Turn]) {
                     turns
                         .iter()
                         .filter(|t| t.voice == v)
-                        .map(|t| w.end_ms.min(t.end_ms).saturating_sub(w.start_ms.max(t.start_ms)))
+                        .map(|t| {
+                            w.end_ms
+                                .min(t.end_ms)
+                                .saturating_sub(w.start_ms.max(t.start_ms))
+                        })
                         .sum::<u32>()
                 })
                 .unwrap_or(0);
@@ -711,12 +721,26 @@ mod tests {
     fn diar() -> Diarization {
         Diarization {
             turns: vec![
-                Turn { start_ms: 0, end_ms: 2000, voice: 1 },
-                Turn { start_ms: 2100, end_ms: 4000, voice: 0 },
+                Turn {
+                    start_ms: 0,
+                    end_ms: 2000,
+                    voice: 1,
+                },
+                Turn {
+                    start_ms: 2100,
+                    end_ms: 4000,
+                    voice: 0,
+                },
             ],
             voices: vec![
-                Voice { print: unit(&[0.0, 1.0, 0.0]), talk_ms: 1900 },
-                Voice { print: unit(&[1.0, 0.0, 0.0]), talk_ms: 2000 },
+                Voice {
+                    print: unit(&[0.0, 1.0, 0.0]),
+                    talk_ms: 1900,
+                },
+                Voice {
+                    print: unit(&[1.0, 0.0, 0.0]),
+                    talk_ms: 2000,
+                },
             ],
         }
     }
@@ -733,8 +757,14 @@ mod tests {
     #[test]
     fn wearer_mics_name_me_and_numbering_skips_me() {
         let cues = [
-            WearerCue { score: 0.9, ..Default::default() },
-            WearerCue { score: 0.1, ..Default::default() },
+            WearerCue {
+                score: 0.9,
+                ..Default::default()
+            },
+            WearerCue {
+                score: 0.1,
+                ..Default::default()
+            },
         ];
         let sp = label(&diar(), Some(&cues), &VoiceBook::default(), "e", "m");
         // voice 0 speaks second, so it is S2
@@ -808,12 +838,26 @@ mod tests {
     fn a_stray_word_is_smoothed_into_its_neighbours() {
         let d = Diarization {
             turns: vec![
-                Turn { start_ms: 0, end_ms: 3000, voice: 0 },
-                Turn { start_ms: 1150, end_ms: 1250, voice: 1 },
+                Turn {
+                    start_ms: 0,
+                    end_ms: 3000,
+                    voice: 0,
+                },
+                Turn {
+                    start_ms: 1150,
+                    end_ms: 1250,
+                    voice: 1,
+                },
             ],
             voices: vec![
-                Voice { print: vec![1.0], talk_ms: 3000 },
-                Voice { print: vec![1.0], talk_ms: 100 },
+                Voice {
+                    print: vec![1.0],
+                    talk_ms: 3000,
+                },
+                Voice {
+                    print: vec![1.0],
+                    talk_ms: 100,
+                },
             ],
         };
         let sp = label(&d, None, &VoiceBook::default(), "e", "m");
@@ -824,7 +868,11 @@ mod tests {
             text: String::new(),
             speaker: None,
             speaker_id: None,
-            words: vec![word("one", 0, 1000), word("two", 1100, 1300), word("three", 1400, 2000)],
+            words: vec![
+                word("one", 0, 1000),
+                word("two", 1100, 1300),
+                word("three", 1400, 2000),
+            ],
         });
         apply(&mut t, &sp);
         assert_eq!(t.segments.len(), 1);
@@ -834,8 +882,15 @@ mod tests {
     #[test]
     fn words_outside_every_turn_join_the_nearest() {
         let d = Diarization {
-            turns: vec![Turn { start_ms: 1000, end_ms: 2000, voice: 0 }],
-            voices: vec![Voice { print: vec![1.0], talk_ms: 1000 }],
+            turns: vec![Turn {
+                start_ms: 1000,
+                end_ms: 2000,
+                voice: 0,
+            }],
+            voices: vec![Voice {
+                print: vec![1.0],
+                talk_ms: 1000,
+            }],
         };
         assert_eq!(word_speaker(&d.turns, 2300, 2600), Some(0));
         assert_eq!(word_speaker(&d.turns, 5000, 5200), None);

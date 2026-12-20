@@ -362,6 +362,8 @@ export const strings = {
     },
     models: {
       title: "Models",
+      cleanAudio: "Clean up audio before transcribing",
+      cleanAudioHint: "Removes hum and steady background noise, and merges a Droplet's two mics into one. Your recordings are never changed.",
       installed: "Installed",
       download: "Download",
       downloading: "Downloading…",

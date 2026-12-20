@@ -4,10 +4,12 @@ pub mod capture;
 pub mod decode;
 pub mod droplet;
 pub mod peaks;
+pub mod prep;
 pub mod resample;
 pub mod wearer;
 
 pub use decode::{decode_file, Audio};
+pub use prep::{prepare, PrepOptions, PrepReport, Prepared};
 
 /// Sample rate every engine in Lake works at.
 pub const ASR_RATE: u32 = 16_000;

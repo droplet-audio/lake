@@ -77,7 +77,11 @@ pub const MODELS: [&str; 2] = [SEGMENTATION_MODEL, EMBEDDING_MODEL];
 /// Loads the diarizer from the library's models folder; an error names the
 /// models still to download.
 pub fn load(mm: &crate::ModelManager, threads: usize) -> Result<PyannoteDiarizer> {
-    let missing: Vec<&str> = MODELS.iter().copied().filter(|id| !mm.installed(id)).collect();
+    let missing: Vec<&str> = MODELS
+        .iter()
+        .copied()
+        .filter(|id| !mm.installed(id))
+        .collect();
     if !missing.is_empty() {
         bail!("speaker models not downloaded: {}", missing.join(", "));
     }
@@ -181,9 +185,10 @@ impl PyannoteDiarizer {
                 let end = (s + WIN).min(pcm.len());
                 buf[i * WIN..i * WIN + (end - s)].copy_from_slice(&pcm[s..end]);
             }
-            let (y, dims) = self
-                .seg
-                .run(&buf[..batch.len() * WIN], &[batch.len() as i64, 1, WIN as i64])?;
+            let (y, dims) = self.seg.run(
+                &buf[..batch.len() * WIN],
+                &[batch.len() as i64, 1, WIN as i64],
+            )?;
             if dims.len() != 3 || dims[2] != POWERSET.len() as i64 {
                 bail!("segmentation model gave shape {dims:?}");
             }
@@ -252,7 +257,11 @@ impl PyannoteDiarizer {
                     .collect();
                 let any: Vec<bool> = act[c].iter().map(|a| a[k]).collect();
                 let n_alone = alone.iter().filter(|x| **x).count();
-                let mask = if n_alone * FRAME >= MIN_PRINT { &alone } else { &any };
+                let mask = if n_alone * FRAME >= MIN_PRINT {
+                    &alone
+                } else {
+                    &any
+                };
                 if mask.iter().filter(|x| **x).count() * FRAME < MIN_PRINT {
                     continue;
                 }
@@ -315,8 +324,9 @@ impl PyannoteDiarizer {
         let next = std::sync::atomic::AtomicUsize::new(0);
         let done = std::sync::atomic::AtomicUsize::new(0);
         let mut out: Vec<Option<Result<Vec<f32>>>> = (0..jobs.len()).map(|_| None).collect();
-        let slots: Vec<std::sync::Mutex<Option<Result<Vec<f32>>>>> =
-            (0..jobs.len()).map(|_| std::sync::Mutex::new(None)).collect();
+        let slots: Vec<std::sync::Mutex<Option<Result<Vec<f32>>>>> = (0..jobs.len())
+            .map(|_| std::sync::Mutex::new(None))
+            .collect();
         std::thread::scope(|s| {
             for _ in 0..workers {
                 s.spawn(|| loop {
@@ -454,7 +464,11 @@ pub fn cluster(x: &[Vec<f32>], threshold: f32, min_size: usize) -> Vec<usize> {
     }
     // fold small clusters into the nearest big one
     let roots: Vec<usize> = (0..n).filter(|&i| alive[i]).collect();
-    let mut big: Vec<usize> = roots.iter().copied().filter(|&r| size[r] >= min_size).collect();
+    let mut big: Vec<usize> = roots
+        .iter()
+        .copied()
+        .filter(|&r| size[r] >= min_size)
+        .collect();
     if big.is_empty() {
         big = vec![*roots.iter().max_by_key(|&&r| size[r]).unwrap()];
     }
@@ -565,7 +579,11 @@ fn reconstruct(
     for c in centroid.iter_mut() {
         lake_core::speakers::normalize(c);
     }
-    let total = if n > FIELD { (n - FIELD) / FRAME + 2 } else { 1 };
+    let total = if n > FIELD {
+        (n - FIELD) / FRAME + 2
+    } else {
+        1
+    };
     let mut score = vec![0f32; total * k];
     let mut cover = vec![0f32; total];
     let mut speaking = vec![0f32; total];
@@ -721,17 +739,37 @@ mod tests {
         let frames = 589;
         let mut act = vec![vec![[false; LOCAL]; frames]; 2];
         let (first, second) = act.split_at_mut(1);
-        for (a, b) in first[0][100..500].iter_mut().zip(second[0][100..500].iter_mut()) {
+        for (a, b) in first[0][100..500]
+            .iter_mut()
+            .zip(second[0][100..500].iter_mut())
+        {
             a[0] = true;
             b[1] = true;
         }
         let prints = vec![unit(vec![1.0, 0.0]), unit(vec![0.0, 1.0])];
-        let d = reconstruct(&starts, &act, frames, &[(0, 0), (1, 1)], &prints, &[0, 1], n, 0.0);
+        let d = reconstruct(
+            &starts,
+            &act,
+            frames,
+            &[(0, 0), (1, 1)],
+            &prints,
+            &[0, 1],
+            n,
+            0.0,
+        );
         assert_eq!(d.voices.len(), 2);
         assert_eq!(d.turns.len(), 2);
         assert_eq!(d.turns[0].voice, 0);
-        assert!((d.turns[0].start_ms as i32 - 1700).abs() < 50, "{:?}", d.turns[0]);
-        assert!((d.turns[1].start_ms as i32 - 11_700).abs() < 50, "{:?}", d.turns[1]);
+        assert!(
+            (d.turns[0].start_ms as i32 - 1700).abs() < 50,
+            "{:?}",
+            d.turns[0]
+        );
+        assert!(
+            (d.turns[1].start_ms as i32 - 11_700).abs() < 50,
+            "{:?}",
+            d.turns[1]
+        );
         assert!(d.voices[0].talk_ms > 6000 && d.voices[0].talk_ms < 7000);
     }
 }

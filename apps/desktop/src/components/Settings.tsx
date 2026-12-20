@@ -330,6 +330,18 @@ export function Settings({
 
       <section className="panel" aria-label={s.models.title}>
         <h2 className="panel__title">{s.models.title}</h2>
+        <label className="field">
+          <span className="field__label">
+            <span>{s.models.cleanAudio}</span>
+            <span className="field__hint">{s.models.cleanAudioHint}</span>
+          </span>
+          <input
+            type="checkbox"
+            className="switch"
+            checked={draft.audio.clean}
+            onChange={(e) => commit({ ...draft, audio: { ...draft.audio, clean: e.target.checked } })}
+          />
+        </label>
         {models.map((m) => {
           const isDefault =
             m.spec.id === config.models.transcriber ||

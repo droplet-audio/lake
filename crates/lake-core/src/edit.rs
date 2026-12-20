@@ -300,12 +300,20 @@ pub fn relabel_with_book(
     pairs.sort_by(|a, b| b.0.total_cmp(&a.0));
     for (sim, i, k) in pairs {
         let v = &book.voices[k];
-        if sp.speakers.iter().any(|s| s.voice_id.as_deref() == Some(v.id.as_str())) {
+        if sp
+            .speakers
+            .iter()
+            .any(|s| s.voice_id.as_deref() == Some(v.id.as_str()))
+        {
             continue;
         }
         let s = &mut sp.speakers[i];
         s.voice_id = Some(v.id.clone());
-        s.label = if v.id == ME { "Me".into() } else { v.name.clone() };
+        s.label = if v.id == ME {
+            "Me".into()
+        } else {
+            v.name.clone()
+        };
         s.source = "voice".into();
         s.confidence = Some(sim);
         touched = true;

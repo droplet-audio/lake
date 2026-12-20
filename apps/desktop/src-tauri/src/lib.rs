@@ -15,7 +15,7 @@ use lake_core::transcript::Transcript;
 use lake_core::Index;
 use lake_ml::{BowClassifier, HeuristicEnricher, ModelManager};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "state", rename_all = "lowercase")]
@@ -554,7 +554,12 @@ fn known_voices(state: State<AppState>) -> CmdResult<Vec<VoiceView>> {
 
 /// Renames a remembered person in every memory.
 #[tauri::command]
-fn rename_voice(app: AppHandle, state: State<AppState>, voice: String, name: String) -> CmdResult<()> {
+fn rename_voice(
+    app: AppHandle,
+    state: State<AppState>,
+    voice: String,
+    name: String,
+) -> CmdResult<()> {
     {
         let index = state.index.lock().unwrap();
         lake_core::edit::rename_voice(&state.lib, &index, &voice, &name).map_err(err)?;
@@ -1002,8 +1007,7 @@ fn speakers_backlog(lib: &Library) -> Vec<PathBuf> {
                 .get("speakers")
                 .map(|s| s.state != "done" && s.state != "failed")
                 .unwrap_or(true);
-            (m.stage_done("transcribe") && waiting)
-                .then(|| (m.created_at.clone(), d))
+            (m.stage_done("transcribe") && waiting).then(|| (m.created_at.clone(), d))
         })
         .collect();
     v.sort_by(|a, b| b.0.cmp(&a.0));
@@ -1031,6 +1035,34 @@ fn startup_jobs(lib: &Library, index: &Index) -> Vec<Job> {
             .map(Job::Import),
     );
     jobs
+}
+
+/// Droplet clips synced before their FLACs carried a seek table: add one, so
+/// the player lands where the transcript says (see droplet::add_seek_table).
+fn seek_tables(lib: &Library) {
+    let Ok(index) = Index::open(lib) else {
+        return;
+    };
+    for m in index.list(100_000).unwrap_or_default() {
+        if !m
+            .source_name
+            .as_deref()
+            .is_some_and(|n| n.starts_with("Droplet "))
+        {
+            continue;
+        }
+        let Some(dir) = lib.find_dir(&m.id) else {
+            continue;
+        };
+        let Ok(mem) = Library::read_memory(&dir) else {
+            continue;
+        };
+        if let Some(src) = Library::source_file(&dir, &mem) {
+            if let Err(e) = lake_audio::droplet::add_seek_table(&src) {
+                tracing::warn!("seek table for {}: {e:#}", src.display());
+            }
+        }
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -1073,6 +1105,8 @@ pub fn run() {
             let handle = app.handle().clone();
             std::thread::spawn(move || worker(handle, lib, rx, queued, status));
             device::watch(app.handle().clone());
+            let lib2 = app.state::<AppState>().lib.clone();
+            std::thread::spawn(move || seek_tables(&lib2));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

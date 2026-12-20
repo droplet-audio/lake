@@ -59,12 +59,26 @@ impl Diarizer for FakeDiarizer {
         progress(1.0);
         Ok(Diarization {
             turns: vec![
-                Turn { start_ms: 0, end_ms: 700, voice: 1 },
-                Turn { start_ms: 700, end_ms: 1500, voice: 0 },
+                Turn {
+                    start_ms: 0,
+                    end_ms: 700,
+                    voice: 1,
+                },
+                Turn {
+                    start_ms: 700,
+                    end_ms: 1500,
+                    voice: 0,
+                },
             ],
             voices: vec![
-                Voice { print: vec![0.0, 1.0], talk_ms: 800 },
-                Voice { print: vec![1.0, 0.0], talk_ms: 700 },
+                Voice {
+                    print: vec![0.0, 1.0],
+                    talk_ms: 800,
+                },
+                Voice {
+                    print: vec![1.0, 0.0],
+                    talk_ms: 700,
+                },
             ],
         })
     }
@@ -295,7 +309,7 @@ fn speakers_are_labelled_named_and_remembered() -> Result<()> {
     let lib = Library::open_or_create(tmp.path().join("Lake"))?;
     let index = Index::open(&lib)?;
     let mut classifier = FixedClassifier(Vec::new());
-    let mut import = |name: &str, classifier: &mut FixedClassifier| -> Result<std::path::PathBuf> {
+    let import = |name: &str, classifier: &mut FixedClassifier| -> Result<std::path::PathBuf> {
         let wav = tmp.path().join(name);
         write_wav(&wav);
         let mut engines = Engines {
@@ -339,7 +353,13 @@ fn speakers_are_labelled_named_and_remembered() -> Result<()> {
 
     // renaming the person reaches every memory with that voice
     let book = lake_core::speakers::VoiceBook::load(&lib.root)?;
-    let anna = book.voices.iter().find(|v| v.name == "Anna").unwrap().id.clone();
+    let anna = book
+        .voices
+        .iter()
+        .find(|v| v.name == "Anna")
+        .unwrap()
+        .id
+        .clone();
     let changed = lake_core::edit::rename_voice(&lib, &index, &anna, "Anna Kovacs")?;
     assert_eq!(changed, 2);
     let sp2 = lake_core::speakers::Speakers::read(&second)?.unwrap();
@@ -349,9 +369,17 @@ fn speakers_are_labelled_named_and_remembered() -> Result<()> {
     // naming a speaker someone new makes a new person, the old one stays
     lake_core::edit::name_speaker(&lib, &index, &second, "S1", "Bea")?;
     let book = lake_core::speakers::VoiceBook::load(&lib.root)?;
-    assert_eq!(book.voices.len(), 3, "{:?}", book.voices.iter().map(|v| &v.name).collect::<Vec<_>>());
     assert_eq!(
-        lake_core::speakers::Speakers::read(&first)?.unwrap().speakers[0].label,
+        book.voices.len(),
+        3,
+        "{:?}",
+        book.voices.iter().map(|v| &v.name).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        lake_core::speakers::Speakers::read(&first)?
+            .unwrap()
+            .speakers[0]
+            .label,
         "Anna Kovacs"
     );
 
@@ -359,7 +387,10 @@ fn speakers_are_labelled_named_and_remembered() -> Result<()> {
     // (and fall to the next voice that matches)
     lake_core::edit::forget_voice(&lib, &index, &anna)?;
     assert_eq!(
-        lake_core::speakers::Speakers::read(&first)?.unwrap().speakers[0].label,
+        lake_core::speakers::Speakers::read(&first)?
+            .unwrap()
+            .speakers[0]
+            .label,
         "Anna Kovacs"
     );
     Ok(())

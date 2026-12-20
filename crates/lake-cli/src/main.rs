@@ -94,6 +94,25 @@ enum Cmd {
         #[arg(long, num_args = 2, value_names = ["ID", "NAME"])]
         rename: Option<Vec<String>>,
     },
+    /// The cleaned 16 kHz track Lake transcribes (hum, noise, two mics into
+    /// one): write it for audio files, or with --compare transcribe memories
+    /// with and without cleaning and print both (nothing in the library changes)
+    Prep {
+        /// Audio files; with --compare, memory ids
+        inputs: Vec<String>,
+        /// Folder for the WAVs and transcripts (default: next to each file)
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Treat a stereo file as a Droplet's two mics (default: by its name)
+        #[arg(long)]
+        two_mic: Option<bool>,
+        /// Transcribe memories both ways and compare
+        #[arg(long)]
+        compare: bool,
+        /// With --compare: every Droplet clip in the library
+        #[arg(long, conflicts_with = "inputs")]
+        droplet: bool,
+    },
     /// List memories, newest first
     List {
         #[arg(long, default_value_t = 50)]
@@ -536,7 +555,9 @@ fn main() -> Result<()> {
             threads,
         } => {
             let (lib, index) = open(&cli)?;
-            speakers_cmd(&lib, &index, target, *rttm, *every, *threshold, *threads, cli.json)?;
+            speakers_cmd(
+                &lib, &index, target, *rttm, *every, *threshold, *threads, cli.json,
+            )?;
         }
         Cmd::Name { id, speaker, name } => {
             let (lib, index) = open(&cli)?;
@@ -564,6 +585,149 @@ fn main() -> Result<()> {
                     println!("{:<26} {:<20} {} recordings", v.id, v.name, v.samples);
                 }
             }
+        }
+        Cmd::Prep {
+            inputs,
+            out,
+            two_mic,
+            compare,
+            droplet,
+        } => {
+            if let Some(o) = out {
+                std::fs::create_dir_all(o)?;
+            }
+            if !*compare {
+                if inputs.is_empty() {
+                    bail!("name one or more audio files");
+                }
+                // the library's [audio] settings if there is a library; never create one
+                let root = cli.library.clone().unwrap_or_else(Library::default_root);
+                let cfg = if root.join("lake.toml").exists() {
+                    Library::open_or_create(&root)?.config()?
+                } else {
+                    lake_core::Config::default()
+                };
+                for f in inputs {
+                    let path = PathBuf::from(f);
+                    let a = lake_audio::decode_file(&path)?;
+                    let mut m = lake_core::Memory::new(
+                        String::new(),
+                        lake_core::memory::Source {
+                            kind: "file".into(),
+                            original_name: path.file_name().map(|n| n.to_string_lossy().into()),
+                            original_path: Some(path.to_string_lossy().into()),
+                            ..Default::default()
+                        },
+                    );
+                    if let Some(t) = two_mic {
+                        m.source.kind = if *t { "droplet".into() } else { "file".into() };
+                        if !*t {
+                            m.source.original_path = None;
+                            m.source.original_name = None;
+                        }
+                    }
+                    let p = lake_core::pipeline::asr_input(&a, &m, &cfg);
+                    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+                    let dest = match out {
+                        Some(o) => o.join(format!("{stem}.clean.wav")),
+                        None => path.with_file_name(format!("{stem}.clean.wav")),
+                    };
+                    lake_audio::prep::write_wav(&dest, &p.pcm_16k)?;
+                    if cli.json {
+                        println!("{}", serde_json::to_string(&p.report)?);
+                    } else {
+                        println!("{} -> {}", path.display(), dest.display());
+                        println!("  {}", prep_summary(&p.report));
+                    }
+                }
+                return Ok(());
+            }
+            let (lib, index) = open(&cli)?;
+            let cfg = lib.config()?;
+            let mut dirs = Vec::new();
+            if *droplet {
+                for r in index.list(usize::MAX >> 1)? {
+                    let dir = locate(&lib, &index, &r.id)?;
+                    if Library::read_memory(&dir)?.source.is_droplet() {
+                        dirs.push(dir);
+                    }
+                }
+            } else {
+                for id in inputs {
+                    dirs.push(locate(&lib, &index, id)?);
+                }
+            }
+            if dirs.is_empty() {
+                bail!("no memories to compare: name ids, or pass --droplet");
+            }
+            let transcriber = load_transcriber(&lib, None)?;
+            let lang = if cfg.models.language == "auto" {
+                None
+            } else {
+                Some(cfg.models.language.as_str())
+            };
+            let mut off_cfg = cfg.clone();
+            off_cfg.audio.clean = false;
+            let (mut tot_before, mut tot_after) = (0usize, 0usize);
+            println!(
+                "{:<34} {:>7} {:>7} {:>7}  what cleaning did",
+                "memory", "length", "before", "after"
+            );
+            for dir in &dirs {
+                let m = Library::read_memory(dir)?;
+                let Some(src) = Library::source_file(dir, &m) else {
+                    continue;
+                };
+                let a = lake_audio::decode_file(&src)?;
+                let before = lake_core::pipeline::asr_input(&a, &m, &off_cfg);
+                let after = lake_core::pipeline::asr_input(&a, &m, &cfg);
+                let mut quiet = |_f: f32| {};
+                let tb = transcriber.transcribe(&before.pcm_16k, lang, &mut quiet)?;
+                let ta = transcriber.transcribe(&after.pcm_16k, lang, &mut quiet)?;
+                let (wb, wa) = (tb.word_count(), ta.word_count());
+                tot_before += wb;
+                tot_after += wa;
+                let name = m
+                    .source
+                    .original_name
+                    .clone()
+                    .unwrap_or_else(|| m.id.clone());
+                println!(
+                    "{:<34} {:>7} {:>7} {:>7}  {}",
+                    name.chars().take(34).collect::<String>(),
+                    duration_text(m.duration_ms),
+                    wb,
+                    wa,
+                    prep_summary(&after.report)
+                );
+                if let Some(o) = out {
+                    let stem: String = name
+                        .trim_end_matches(".flac")
+                        .chars()
+                        .map(|c| {
+                            if c.is_alphanumeric() || c == '-' {
+                                c
+                            } else {
+                                '_'
+                            }
+                        })
+                        .collect();
+                    lake_audio::prep::write_wav(
+                        &o.join(format!("{stem}.before.wav")),
+                        &before.pcm_16k,
+                    )?;
+                    lake_audio::prep::write_wav(
+                        &o.join(format!("{stem}.after.wav")),
+                        &after.pcm_16k,
+                    )?;
+                    std::fs::write(o.join(format!("{stem}.before.txt")), tb.text() + "\n")?;
+                    std::fs::write(o.join(format!("{stem}.after.txt")), ta.text() + "\n")?;
+                }
+            }
+            println!(
+                "{:<34} {:>7} {:>7} {:>7}",
+                "total", "", tot_before, tot_after
+            );
         }
         Cmd::List { limit } => {
             let (_lib, index) = open(&cli)?;
@@ -751,7 +915,10 @@ fn _unused(_: &Path) {}
 
 #[cfg(feature = "sherpa")]
 fn lake_ml_speaker_models() -> Vec<String> {
-    lake_ml::diarize::MODELS.iter().map(|s| s.to_string()).collect()
+    lake_ml::diarize::MODELS
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
 }
 
 #[cfg(not(feature = "sherpa"))]
@@ -808,25 +975,35 @@ fn speakers_cmd(
         if path.exists() {
             // any audio file: diarize and print, nothing is stored
             let a = lake_audio::decode_file(path)?;
-            let pcm = lake_core::pipeline::speech_pcm(&a);
+            let m = lake_core::Memory::new(
+                String::new(),
+                lake_core::memory::Source {
+                    kind: "file".into(),
+                    original_name: path.file_name().map(|n| n.to_string_lossy().into()),
+                    original_path: Some(path.to_string_lossy().into()),
+                    ..Default::default()
+                },
+            );
+            // the same cleaned track the recogniser would hear
+            let pcm = lake_core::pipeline::asr_input(&a, &m, &lib.config()?).pcm_16k;
             let started = std::time::Instant::now();
             let (dz, times) = d.run(&pcm, &mut |_| {})?;
             let secs = started.elapsed().as_secs_f32();
-            let cues = if a.channels.len() == 2 && path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .map(|n| n.starts_with("Droplet "))
-                .unwrap_or(false)
-            {
+            let cues = if a.channels.len() == 2 && m.source.is_droplet() {
                 let top = lake_audio::resample::resample(&a.channels[0], a.sample_rate, 16_000);
-                let bottom =
-                    lake_audio::resample::resample(&a.channels[1], a.sample_rate, 16_000);
+                let bottom = lake_audio::resample::resample(&a.channels[1], a.sample_rate, 16_000);
                 Some(lake_core::speakers::wearer_cues(&top, &bottom, &dz))
             } else {
                 None
             };
             let book = lake_core::speakers::VoiceBook::load(&lib.root)?;
-            let sp = lake_core::speakers::label(&dz, cues.as_deref(), &book, "lake-pyannote", "");
+            let sp = lake_core::speakers::label(
+                &dz,
+                cues.as_deref(),
+                &book,
+                "lake-pyannote",
+                lake_core::speakers::Diarizer::model(&d),
+            );
             let audio_s = pcm.len() as f32 / 16_000.0;
             if rttm {
                 let uri = path
@@ -930,4 +1107,28 @@ fn print_speakers(sp: &lake_core::speakers::Speakers) {
         }
         println!();
     }
+}
+
+/// One line on what audio preparation did.
+fn prep_summary(r: &lake_audio::PrepReport) -> String {
+    let mut parts = Vec::new();
+    if r.hum.is_empty() {
+        parts.push("no hum".to_string());
+    } else {
+        let hz: Vec<String> = r.hum.iter().map(|l| format!("{:.0}", l.hz)).collect();
+        parts.push(format!("hum removed at {} Hz", hz.join(", ")));
+    }
+    if r.two_mic {
+        parts.push(format!(
+            "two mics merged (delay {:.1} samples, mic 2 {:+.1} dB, one-mic cells {:.1} %)",
+            r.mic_delay_samples.unwrap_or(0.0),
+            r.mic_gain_db.unwrap_or(0.0),
+            100.0 * r.one_mic_share.unwrap_or(0.0)
+        ));
+    }
+    if r.denoised {
+        parts.push("noise reduced".into());
+    }
+    parts.push(format!("{} ms", r.millis));
+    parts.join(", ")
 }

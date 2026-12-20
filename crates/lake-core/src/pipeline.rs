@@ -5,8 +5,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use lake_audio::{decode_file, normalize_rms, Audio};
+use lake_audio::{decode_file, normalize_rms, Audio, PrepOptions, Prepared};
 
+use crate::config::Config;
 use crate::engines::{ClassifyInput, Engines};
 use crate::export::export_memory;
 use crate::hooks;
@@ -124,6 +125,33 @@ fn decode_stage(index: &Index, dir: &Path, m: &mut Memory, on: OnProgress) -> Re
     Ok(a)
 }
 
+/// The 16 kHz mono track every listener gets (recogniser, VAD, speaker
+/// labels): the source cleaned by `lake_audio::prep` as `[audio]` in
+/// lake.toml says, then brought to `ASR_TARGET_DBFS`. Same length and
+/// timing as the source, so word times point into `source.*` unchanged.
+pub fn asr_input(a: &Audio, m: &Memory, cfg: &Config) -> Prepared {
+    let mut p = lake_audio::prepare(a, &prep_options(m, cfg));
+    normalize_rms(&mut p.pcm_16k, ASR_TARGET_DBFS);
+    p
+}
+
+/// `[audio]` settings for this memory. The two-mic merge is only for a
+/// Droplet clip, whose channels are two matched mics 38 mm apart; any other
+/// stereo file (a podcast, a phone's stereo memo) is averaged as before.
+pub fn prep_options(m: &Memory, cfg: &Config) -> PrepOptions {
+    let c = &cfg.audio;
+    if !c.clean {
+        return PrepOptions::off();
+    }
+    PrepOptions {
+        dehum: c.remove_hum,
+        highpass_hz: c.highpass_hz.max(0.0),
+        two_mic: c.merge_mics && m.source.is_droplet(),
+        denoise: c.denoise,
+        denoise_floor_db: -c.denoise_max_db.abs(),
+    }
+}
+
 /// Run the stages a memory still needs. Safe to call again after a crash.
 pub fn process(
     lib: &Library,
@@ -136,6 +164,9 @@ pub fn process(
     let mut m = Library::read_memory(dir)?;
     let id = m.id.clone();
     let mut audio: Option<Audio> = None;
+    // the prepared 16 kHz track, kept so the speaker stage hears exactly
+    // what the recogniser heard
+    let mut speech: Option<Vec<f32>> = None;
     let src = Library::source_file(dir, &m)
         .ok_or_else(|| anyhow::anyhow!("memory {} has no source audio", id))?;
 
@@ -160,7 +191,9 @@ pub fn process(
             fraction: 0.0,
             message: "Transcribing".into(),
         });
-        let pcm = speech_pcm(&a);
+        let prepared = asr_input(&a, &m, &cfg);
+        m.provenance.audio_prep = Some(prepared.report.clone());
+        let pcm = prepared.pcm_16k;
         audio = Some(a);
         let lang = if cfg.models.language == "auto" {
             None
@@ -191,6 +224,7 @@ pub fn process(
         m.language = t.language.clone();
         Library::write_transcript(dir, &t)?;
         transcript = Some(t);
+        speech = Some(pcm);
         m.mark("transcribe", "done", None);
         // a new transcript has no speakers yet
         m.stages.remove("speakers");
@@ -221,7 +255,11 @@ pub fn process(
                 Some(a) => a,
                 None => decode_file(&src)?,
             };
-            match speakers_stage(lib, dir, &m, &a, &mut t, diarizer, on) {
+            let pcm = match speech.take() {
+                Some(p) => p,
+                None => asr_input(&a, &m, &cfg).pcm_16k,
+            };
+            match speakers_stage(lib, dir, &m, &a, &pcm, &mut t, diarizer, on) {
                 Ok(sp) => {
                     m.provenance.diarizer = Some(diarizer.model().to_string());
                     m.provenance.diarize_seconds = Some(sp.seconds);
@@ -369,40 +407,22 @@ pub fn process(
     Ok(m)
 }
 
-/// The 16 kHz mono the recogniser and the diarizer hear.
-pub fn speech_pcm(a: &Audio) -> Vec<f32> {
-    let mut pcm = a.mono_16k();
-    normalize_rms(&mut pcm, ASR_TARGET_DBFS);
-    pcm
-}
-
-/// A clip from a Droplet: two microphones, MIC1 (top) left, MIC2 right.
-pub fn is_droplet(m: &Memory, a: &Audio) -> bool {
-    a.channels.len() == 2
-        && (m.source.kind == "droplet"
-            || m.source.device_serial.is_some()
-            || m.source
-                .original_name
-                .as_deref()
-                .map(|n| n.starts_with("Droplet "))
-                .unwrap_or(false))
-}
-
 /// Least clean speech (seconds) a "Me" found by the microphones must have
 /// before it teaches the wearer's voice print.
 const ENROL_MIN_S: f32 = 4.0;
 
+#[allow(clippy::too_many_arguments)]
 fn speakers_stage(
     lib: &Library,
     dir: &Path,
     m: &Memory,
     a: &Audio,
+    pcm: &[f32],
     t: &mut Transcript,
     diarizer: &dyn speakers::Diarizer,
     on: OnProgress,
 ) -> Result<Speakers> {
     let started = Instant::now();
-    let pcm = speech_pcm(a);
     let id = m.id.clone();
     let mut report = |f: f32| {
         on(Progress {
@@ -412,8 +432,10 @@ fn speakers_stage(
             message: "Finding who spoke".into(),
         })
     };
-    let d = diarizer.diarize(&pcm, &mut report)?;
-    let cues = if is_droplet(m, a) {
+    let d = diarizer.diarize(pcm, &mut report)?;
+    // MIC1 (top) is left, MIC2 right; the raw channels, before any cleaning,
+    // so the delay and level between them are the room's, not the merge's
+    let cues = if m.source.is_droplet() && a.channels.len() == 2 {
         let top = lake_audio::resample::resample(&a.channels[0], a.sample_rate, 16_000);
         let bottom = lake_audio::resample::resample(&a.channels[1], a.sample_rate, 16_000);
         Some(speakers::wearer_cues(&top, &bottom, &d))
@@ -469,4 +491,66 @@ pub fn write_note(dir: &Path, m: &Memory, t: Option<&Transcript>) -> Result<()> 
     let audio = m.source.file.as_deref();
     let text = render(m, t, audio, Flavor::Markdown);
     write_atomic(&dir.join(MEMORY_MD), text.as_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mem(kind: &str, name: Option<&str>, path: Option<&str>) -> Memory {
+        Memory::new(
+            "x".into(),
+            Source {
+                kind: kind.into(),
+                original_name: name.map(String::from),
+                original_path: path.map(String::from),
+                ..Default::default()
+            },
+        )
+    }
+
+    #[test]
+    fn only_droplet_clips_get_the_two_mic_merge() {
+        let cfg = Config::default();
+        let synced = mem(
+            "file",
+            Some("Droplet 2026-12-20 11.44.34.flac"),
+            Some("/Users/a/Lake/droplet/2CE413F1A9BF090D/Droplet 2026-12-20 11.44.34.flac"),
+        );
+        assert!(prep_options(&synced, &cfg).two_mic);
+        assert!(prep_options(&mem("droplet", None, None), &cfg).two_mic);
+        let podcast = mem(
+            "file",
+            Some("episode.mp3"),
+            Some("/Users/a/Downloads/episode.mp3"),
+        );
+        let o = prep_options(&podcast, &cfg);
+        assert!(!o.two_mic && o.dehum && o.denoise);
+    }
+
+    #[test]
+    fn clean_off_is_the_old_path() {
+        let mut cfg = Config::default();
+        cfg.audio.clean = false;
+        let a = Audio {
+            sample_rate: 16_000,
+            channels: vec![
+                (0..32_000u64)
+                    .map(|i| ((i * 7919) % 200) as f32 / 1e4 - 0.01)
+                    .collect(),
+                (0..32_000u64)
+                    .map(|i| ((i * 104_729) % 200) as f32 / 1e4 - 0.01)
+                    .collect(),
+            ],
+        };
+        let m = mem("droplet", None, None);
+        let mut old = a.mono_16k();
+        normalize_rms(&mut old, ASR_TARGET_DBFS);
+        assert_eq!(asr_input(&a, &m, &cfg).pcm_16k, old);
+        // and the cleaned track keeps the length, so word times still line up
+        assert_eq!(
+            asr_input(&a, &m, &Config::default()).pcm_16k.len(),
+            old.len()
+        );
+    }
 }

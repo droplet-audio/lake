@@ -17,6 +17,7 @@ opus = "0.4"
 cpal = "0.18.2"
 flacenc = "0.5.1"
 rustfft = "6"
+realfft = "3"
 
 [dev-dependencies]
 tempfile = "3"
