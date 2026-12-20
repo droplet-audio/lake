@@ -12,3 +12,4 @@ dist/
 .lake-dev/
 apps/desktop/src-tauri/gen/
 apps/desktop/src-tauri/target/
+__pycache__/
