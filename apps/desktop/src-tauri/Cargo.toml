@@ -22,6 +22,7 @@ sherpa = ["lake-ml/sherpa"]
 lake-core = { path = "../../../crates/lake-core" }
 lake-audio = { path = "../../../crates/lake-audio" }
 lake-ml = { path = "../../../crates/lake-ml", default-features = false }
+lake-device = { path = "../../../crates/lake-device" }
 tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"

@@ -1,11 +1,12 @@
 //! The pipeline: copy, decode, transcribe, enrich, write, export, hooks.
 //! Each stage is recorded in memory.json so a crash resumes at the boundary.
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use lake_audio::{decode_file, normalize_rms, Audio};
+use lake_audio::{decode_file, normalize_rms, Audio, PrepOptions, Prepared};
 
+use crate::config::Config;
 use crate::engines::{ClassifyInput, Engines};
 use crate::export::export_memory;
 use crate::hooks;
@@ -47,6 +48,14 @@ pub fn import_file(
     path: &Path,
     on: OnProgress,
 ) -> Result<Memory> {
+    let dir = ingest(lib, index, path, on)?;
+    process(lib, index, engines, &dir, on)
+}
+
+/// The stages that need no models: create the memory, copy the source in and
+/// read it (length, waveform). The memory is in the library and the timeline
+/// from here on; `process` runs the rest when the engines are ready.
+pub fn ingest(lib: &Library, index: &Index, path: &Path, on: OnProgress) -> Result<PathBuf> {
     let id = ulid::Ulid::generate().to_string();
     let dir = lib.new_memory_dir(&id)?;
     let ext = path
@@ -85,7 +94,59 @@ pub fn import_file(
     m.mark("copy", "done", None);
     Library::write_memory(&dir, &m)?;
     index.upsert(&dir, &m, None)?;
-    process(lib, index, engines, &dir, on)
+    decode_stage(index, &dir, &mut m, on)?;
+    Ok(dir)
+}
+
+/// Reads the source: duration and waveform peaks. Returns the audio.
+fn decode_stage(index: &Index, dir: &Path, m: &mut Memory, on: OnProgress) -> Result<Audio> {
+    let src = Library::source_file(dir, m)
+        .ok_or_else(|| anyhow::anyhow!("memory {} has no source audio", m.id))?;
+    on(Progress {
+        memory_id: m.id.clone(),
+        stage: "decode",
+        fraction: 0.0,
+        message: "Reading audio".into(),
+    });
+    let a = decode_file(&src)?;
+    m.duration_ms = a.duration_ms();
+    let mono = a.mono();
+    let peaks = lake_audio::peaks::peaks(&mono, a.sample_rate, PEAK_BUCKETS);
+    write_atomic(
+        &dir.join(PEAKS_JSON),
+        serde_json::to_string(&peaks)?.as_bytes(),
+    )?;
+    m.mark("decode", "done", None);
+    Library::write_memory(dir, m)?;
+    index.upsert(dir, m, None)?;
+    Ok(a)
+}
+
+/// The 16 kHz mono track every listener gets (recogniser, VAD, speaker
+/// labels): the source cleaned by `lake_audio::prep` as `[audio]` in
+/// lake.toml says, then brought to `ASR_TARGET_DBFS`. Same length and
+/// timing as the source, so word times point into `source.*` unchanged.
+pub fn asr_input(a: &Audio, m: &Memory, cfg: &Config) -> Prepared {
+    let mut p = lake_audio::prepare(a, &prep_options(m, cfg));
+    normalize_rms(&mut p.pcm_16k, ASR_TARGET_DBFS);
+    p
+}
+
+/// `[audio]` settings for this memory. The two-mic merge is only for a
+/// Droplet clip, whose channels are two matched mics 38 mm apart; any other
+/// stereo file (a podcast, a phone's stereo memo) is averaged as before.
+pub fn prep_options(m: &Memory, cfg: &Config) -> PrepOptions {
+    let c = &cfg.audio;
+    if !c.clean {
+        return PrepOptions::off();
+    }
+    PrepOptions {
+        dehum: c.remove_hum,
+        highpass_hz: c.highpass_hz.max(0.0),
+        two_mic: c.merge_mics && m.source.is_droplet(),
+        denoise: c.denoise,
+        denoise_floor_db: -c.denoise_max_db.abs(),
+    }
 }
 
 /// Run the stages a memory still needs. Safe to call again after a crash.
@@ -105,24 +166,7 @@ pub fn process(
 
     // decode
     if !m.stage_done("decode") {
-        on(Progress {
-            memory_id: id.clone(),
-            stage: "decode",
-            fraction: 0.0,
-            message: "Reading audio".into(),
-        });
-        let a = decode_file(&src)?;
-        m.duration_ms = a.duration_ms();
-        let mono = a.mono();
-        let peaks = lake_audio::peaks::peaks(&mono, a.sample_rate, PEAK_BUCKETS);
-        write_atomic(
-            &dir.join(PEAKS_JSON),
-            serde_json::to_string(&peaks)?.as_bytes(),
-        )?;
-        audio = Some(a);
-        m.mark("decode", "done", None);
-        Library::write_memory(dir, &m)?;
-        index.upsert(dir, &m, None)?;
+        audio = Some(decode_stage(index, dir, &mut m, on)?);
     }
 
     // transcribe
@@ -141,8 +185,9 @@ pub fn process(
             fraction: 0.0,
             message: "Transcribing".into(),
         });
-        let mut pcm = a.mono_16k();
-        normalize_rms(&mut pcm, ASR_TARGET_DBFS);
+        let prepared = asr_input(&a, &m, &cfg);
+        m.provenance.audio_prep = Some(prepared.report.clone());
+        let pcm = prepared.pcm_16k;
         let lang = if cfg.models.language == "auto" {
             None
         } else {
@@ -318,4 +363,66 @@ pub fn write_note(dir: &Path, m: &Memory, t: Option<&Transcript>) -> Result<()> 
     let audio = m.source.file.as_deref();
     let text = render(m, t, audio, Flavor::Markdown);
     write_atomic(&dir.join(MEMORY_MD), text.as_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mem(kind: &str, name: Option<&str>, path: Option<&str>) -> Memory {
+        Memory::new(
+            "x".into(),
+            Source {
+                kind: kind.into(),
+                original_name: name.map(String::from),
+                original_path: path.map(String::from),
+                ..Default::default()
+            },
+        )
+    }
+
+    #[test]
+    fn only_droplet_clips_get_the_two_mic_merge() {
+        let cfg = Config::default();
+        let synced = mem(
+            "file",
+            Some("Droplet 2026-12-20 11.44.34.flac"),
+            Some("/Users/a/Lake/droplet/2CE413F1A9BF090D/Droplet 2026-12-20 11.44.34.flac"),
+        );
+        assert!(prep_options(&synced, &cfg).two_mic);
+        assert!(prep_options(&mem("droplet", None, None), &cfg).two_mic);
+        let podcast = mem(
+            "file",
+            Some("episode.mp3"),
+            Some("/Users/a/Downloads/episode.mp3"),
+        );
+        let o = prep_options(&podcast, &cfg);
+        assert!(!o.two_mic && o.dehum && o.denoise);
+    }
+
+    #[test]
+    fn clean_off_is_the_old_path() {
+        let mut cfg = Config::default();
+        cfg.audio.clean = false;
+        let a = Audio {
+            sample_rate: 16_000,
+            channels: vec![
+                (0..32_000u64)
+                    .map(|i| ((i * 7919) % 200) as f32 / 1e4 - 0.01)
+                    .collect(),
+                (0..32_000u64)
+                    .map(|i| ((i * 104_729) % 200) as f32 / 1e4 - 0.01)
+                    .collect(),
+            ],
+        };
+        let m = mem("droplet", None, None);
+        let mut old = a.mono_16k();
+        normalize_rms(&mut old, ASR_TARGET_DBFS);
+        assert_eq!(asr_input(&a, &m, &cfg).pcm_16k, old);
+        // and the cleaned track keeps the length, so word times still line up
+        assert_eq!(
+            asr_input(&a, &m, &Config::default()).pcm_16k.len(),
+            old.len()
+        );
+    }
 }

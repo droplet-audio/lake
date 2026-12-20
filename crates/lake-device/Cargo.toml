@@ -1,0 +1,17 @@
+[package]
+name = "lake-device"
+description = "Talks to a Droplet over USB: status, settings and the button gesture map"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+crc32fast = "1"
+nusb = "0.2"
+
+[dev-dependencies]
+serde_json = "1"

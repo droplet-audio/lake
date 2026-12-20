@@ -6,6 +6,10 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { strings } from "../strings";
 import type {
   Config,
+  DeviceState,
+  GestureMap,
+  SyncEvent,
+  GestureRule,
   DragDropEvent,
   LakeApi,
   LibraryInfo,
@@ -51,11 +55,18 @@ export const tauriApi: LakeApi = {
   updateCheck: () => invoke<UpdateInfo>("update_check"),
   updateSetPrefs: ({ auto, channel }) => invoke<UpdateInfo>("update_set_prefs", { auto, channel }),
   updateRestart: () => invoke<void>("update_restart"),
+  deviceState: () => invoke<DeviceState>("device_state"),
+  setGestures: (powerOffTenths: number, rules: GestureRule[]) =>
+    invoke<GestureMap>("device_set_gestures", { powerOffTenths, rules }),
+  setPreroll: (seconds: number) => invoke<void>("device_set_preroll", { seconds }),
+  deviceSync: (deleteAfter: boolean) => invoke<void>("device_sync", { delete: deleteAfter }),
+  deviceRelease: () => invoke<void>("device_release"),
 
   onStatus: (cb) => listen<Status>("lake://status", (e) => cb(e.payload)),
   onProgress: (cb) => listen<ProgressEvent>("lake://progress", (e) => cb(e.payload)),
   onRecording: (cb) => listen<RecordingStatus>("lake://recording", (e) => cb(e.payload)),
   onMemoryUpdated: (cb) => listen<string>("lake://memory-updated", (e) => cb(e.payload ?? "")),
+  onDeviceSync: (cb) => listen<SyncEvent>("lake://device-sync", (e) => cb(e.payload)),
   onModelProgress: (cb) => listen<ModelProgressEvent>("lake://model-progress", (e) => cb(e.payload)),
   onModelsChanged: (cb) => listen<unknown>("lake://models-changed", () => cb()),
   onUpdate: (cb) => listen<UpdateInfo>("lake://update", (e) => cb(e.payload)),
