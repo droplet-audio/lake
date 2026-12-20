@@ -69,7 +69,7 @@ type Inflight = Arc<Mutex<std::collections::HashSet<PathBuf>>>;
 fn job_key(job: &Job) -> Option<&PathBuf> {
     match job {
         Job::Import(p) | Job::ImportOwned(p) | Job::Resume(p) => Some(p),
-        Job::Retry => None,
+        Job::Retry | Job::Backfill => None,
     }
 }
 
@@ -785,7 +785,16 @@ fn worker(
             },
         };
         if matches!(job, Job::Backfill) {
+            // after the speaker models arrive no import may follow: load here
+            if diarizer.is_none() {
+                if let Ok(cfg) = lib.config() {
+                    if cfg.models.speakers {
+                        diarizer = load_diarizer(&lib, &cfg).ok();
+                    }
+                }
+            }
             if diarizer.is_some() {
+                backfilled = true;
                 let dirs = speakers_backlog(&lib);
                 if !dirs.is_empty() {
                     tracing::info!("labelling speakers in {} earlier memories", dirs.len());
@@ -800,6 +809,10 @@ fn worker(
             diarizer = None;
             backlog.extend(pending.drain(..));
             *queued.lock().unwrap() = backlog.len();
+            // not counted: it only queues the memories it finds
+            if !backfilled {
+                backlog.push_back(Job::Backfill);
+            }
             continue;
         }
         let cfg = match lib.config() {
