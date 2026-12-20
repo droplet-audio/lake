@@ -229,16 +229,18 @@ fn sweep_stale_downloads(dir: &Path, id: &str) {
     }
 }
 
+/// Newest modification time of the files in a download directory (the
+/// directory's own time when it is empty).
 fn newest_mtime(p: &Path) -> Option<std::time::SystemTime> {
-    let mut newest = std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    let mut newest = None;
     if let Ok(rd) = std::fs::read_dir(p) {
         for e in rd.flatten() {
             if let Ok(t) = e.metadata().and_then(|m| m.modified()) {
-                newest = Some(newest.map_or(t, |n| n.max(t)));
+                newest = Some(newest.map_or(t, |n: std::time::SystemTime| n.max(t)));
             }
         }
     }
-    newest
+    newest.or_else(|| std::fs::metadata(p).and_then(|m| m.modified()).ok())
 }
 
 fn download(
@@ -313,12 +315,6 @@ mod tests {
             std::fs::File::options()
                 .write(true)
                 .open(&p)
-                .unwrap()
-                .set_modified(two_hours_ago)
-                .unwrap();
-        }
-        for d in [&old, &other] {
-            std::fs::File::open(d)
                 .unwrap()
                 .set_modified(two_hours_ago)
                 .unwrap();
