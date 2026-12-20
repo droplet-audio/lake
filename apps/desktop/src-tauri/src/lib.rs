@@ -50,6 +50,22 @@ pub struct AppState {
     recording: Arc<Mutex<RecSlot>>,
     /// The microphone looked up ahead of time, so a click only has to open it.
     primed: Arc<Mutex<Option<lake_audio::capture::PreparedInput>>>,
+    /// Models being downloaded: a second request for one joins the running
+    /// download (its progress events) instead of starting another.
+    pulling: Arc<Mutex<std::collections::HashSet<String>>>,
+    /// Files queued for import and memories queued for a resume: asking again
+    /// while one is waiting or running does nothing (a double drop, a double
+    /// click on Retry).
+    inflight: Inflight,
+}
+
+type Inflight = Arc<Mutex<std::collections::HashSet<PathBuf>>>;
+
+fn job_key(job: &Job) -> Option<&PathBuf> {
+    match job {
+        Job::Import(p) | Job::ImportOwned(p) | Job::Resume(p) => Some(p),
+        Job::Retry => None,
+    }
 }
 
 /// Look the default input up on a thread and keep it ready. Cheap, silent
@@ -264,6 +280,11 @@ fn import_paths(app: AppHandle, state: State<AppState>, paths: Vec<String>) -> C
             files.push(p);
         }
     }
+    {
+        // the same file twice in one drop, or again while it is still queued
+        let mut inflight = state.inflight.lock().unwrap();
+        files.retain(|f| inflight.insert(std::fs::canonicalize(f).unwrap_or_else(|_| f.clone())));
+    }
     let n = files.len();
     if n > 0 {
         *state.queued.lock().unwrap() += n;
@@ -280,6 +301,7 @@ fn import_paths(app: AppHandle, state: State<AppState>, paths: Vec<String>) -> C
             },
         );
         for f in files {
+            let f = std::fs::canonicalize(&f).unwrap_or(f);
             state.jobs.send(Job::Import(f)).map_err(err)?;
         }
     }
@@ -408,6 +430,9 @@ fn recording_state(state: State<AppState>) -> CmdResult<RecordingStatus> {
 #[tauri::command]
 fn resume_memory(state: State<AppState>, id: String) -> CmdResult<()> {
     let dir = locate(&state, &id)?;
+    if !state.inflight.lock().unwrap().insert(dir.clone()) {
+        return Ok(()); // already queued or running
+    }
     *state.queued.lock().unwrap() += 1;
     state.jobs.send(Job::Resume(dir)).map_err(err)
 }
@@ -470,10 +495,21 @@ fn models_status(state: State<AppState>) -> CmdResult<Vec<lake_ml::models::Model
 
 #[tauri::command]
 fn pull_model(app: AppHandle, state: State<AppState>, id: String) -> CmdResult<()> {
+    if !state.pulling.lock().unwrap().insert(id.clone()) {
+        return Ok(()); // already downloading: the caller follows its progress events
+    }
     let models_dir = state.lib.models_dir();
     let status = state.status.clone();
     let jobs = state.jobs.clone();
+    let pulling = state.pulling.clone();
     std::thread::spawn(move || {
+        struct Done(Arc<Mutex<std::collections::HashSet<String>>>, String);
+        impl Drop for Done {
+            fn drop(&mut self) {
+                self.0.lock().unwrap().remove(&self.1);
+            }
+        }
+        let _done = Done(pulling, id.clone());
         let mm = match ModelManager::new(&models_dir) {
             Ok(m) => m,
             Err(e) => {
@@ -580,7 +616,13 @@ fn worker(
     jobs: std::sync::mpsc::Receiver<Job>,
     queued: Arc<Mutex<usize>>,
     status: Arc<Mutex<Status>>,
+    inflight: Inflight,
 ) {
+    let done = |job: &Job| {
+        if let Some(k) = job_key(job) {
+            inflight.lock().unwrap().remove(k);
+        }
+    };
     let index = match Index::open(&lib) {
         Ok(i) => i,
         Err(e) => {
@@ -625,6 +667,7 @@ fn worker(
                         action: None,
                     },
                 );
+                done(&job);
                 continue;
             }
         };
@@ -658,6 +701,7 @@ fn worker(
                         action: None,
                     },
                 );
+                done(&job);
                 continue;
             }
         };
@@ -683,6 +727,7 @@ fn worker(
             let _ = app2.emit("lake://progress", serde_json::json!({ "memory_id": p.memory_id, "stage": p.stage, "fraction": p.fraction, "message": p.message }));
         };
         let mut owned: Option<PathBuf> = None;
+        let key = job_key(&job).cloned();
         let result = match job {
             Job::Import(path) => {
                 lake_core::pipeline::import_file(&lib, &index, &mut engines, &path, &mut on)
@@ -699,6 +744,9 @@ fn worker(
         {
             let mut q = queued.lock().unwrap();
             *q = q.saturating_sub(1);
+        }
+        if let Some(k) = key {
+            inflight.lock().unwrap().remove(&k);
         }
         match result {
             Ok(m) => {
@@ -781,6 +829,15 @@ pub fn run() {
     let (tx, rx) = channel::<Job>();
     let queued = Arc::new(Mutex::new(0usize));
     let status = Arc::new(Mutex::new(Status::Ready));
+    // partial model downloads left by a quit or a crash (on a thread: it walks the disk)
+    {
+        let models_dir = lib.models_dir();
+        std::thread::spawn(move || {
+            if let Ok(mm) = ModelManager::new(models_dir) {
+                mm.sweep_partials();
+            }
+        });
+    }
     let state = AppState {
         lib: lib.clone(),
         index: Mutex::new(index),
@@ -789,7 +846,10 @@ pub fn run() {
         status: status.clone(),
         recording: Arc::new(Mutex::new(RecSlot::Idle)),
         primed: Arc::new(Mutex::new(None)),
+        pulling: Arc::new(Mutex::new(std::collections::HashSet::new())),
+        inflight: Inflight::default(),
     };
+    let inflight = state.inflight.clone();
     prime_input(&state.primed);
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -797,7 +857,7 @@ pub fn run() {
         .manage(state)
         .setup(move |app| {
             let handle = app.handle().clone();
-            std::thread::spawn(move || worker(handle, lib, rx, queued, status));
+            std::thread::spawn(move || worker(handle, lib, rx, queued, status, inflight));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
