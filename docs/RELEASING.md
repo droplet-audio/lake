@@ -126,3 +126,10 @@ The next release build signs with the Hardened Runtime, keeps the microphone ent
 The repository is public, so its release files and the `feed` release are what every installed
 Lake downloads, with no account. Moving the feed to another host (a dropletaudio.com route, R2)
 later takes one `LAKE_UPDATE_URL` change and one release that carries the new URL.
+
+## Sizes
+
+Every build of `main` measures what a person downloads and what lands on disk,
+per OS, with `scripts/release/sizes.py`: the table is in the run's summary and
+each number is a check annotation, so it reads back through the GitHub API.
+Windows is measured by installing the NSIS build silently on the runner.

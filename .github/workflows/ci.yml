@@ -159,6 +159,21 @@ jobs:
       - name: Bundle (unsigned)
         run: pnpm tauri build
         working-directory: apps/desktop
+      - name: Install silently to measure (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          Start-Process -Wait -FilePath $exe.FullName -ArgumentList '/S', '/D=C:\lake-size'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Sizes (download, installed, models)
+        shell: bash
+        run: |
+          extra=()
+          if [ "$RUNNER_OS" = Windows ]; then extra=(--installed-dir 'C:\lake-size'); fi
+          python scripts/release/sizes.py target/release/bundle "${extra[@]}" --summary "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: lake-desktop-${{ matrix.os }}
