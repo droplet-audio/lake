@@ -14,6 +14,7 @@ import type {
   Status,
 } from "./api/types";
 import { Detail } from "./components/Detail";
+import { Droplet } from "./components/Droplet";
 import { DropOverlay, EmptyState } from "./components/EmptyState";
 import { MemoryList, type RowItem } from "./components/MemoryList";
 import { ModelCard } from "./components/ModelCard";
@@ -65,6 +66,7 @@ function Shell({ api }: { api: LakeApi }) {
   const [recording, setRecording] = useState<RecordingStatus>({ state: "idle" });
   const [recordLevels, setRecordLevels] = useState<number[]>([]);
   const [recordBusy, setRecordBusy] = useState(false);
+  const [dropletConnected, setDropletConnected] = useState<boolean | null>(null);
 
   const searchRef = useRef<HTMLInputElement>(null);
   const player = useRef<PlayerHandle | null>(null);
@@ -171,7 +173,7 @@ function Shell({ api }: { api: LakeApi }) {
 
   const select = useCallback((id: string) => {
     setSelectedId(id);
-    setView((v) => (v.kind === "settings" ? { kind: "timeline" } : v));
+    setView((v) => (v.kind === "settings" || v.kind === "droplet" ? { kind: "timeline" } : v));
   }, []);
 
   // ---------- search ----------
@@ -241,7 +243,7 @@ function Shell({ api }: { api: LakeApi }) {
         // show the take at once; the host confirms when audio is flowing
         setRecording({ state: "starting" });
         setRecordLevels([]);
-        setView((v) => (v.kind === "settings" ? { kind: "timeline" } : v));
+        setView((v) => (v.kind === "settings" || v.kind === "droplet" ? { kind: "timeline" } : v));
         const s = await api.startRecording();
         setRecording((cur) => (cur.state === "starting" ? s : cur));
       }
@@ -480,6 +482,7 @@ function Shell({ api }: { api: LakeApi }) {
 
   const libraryEmpty = loaded && memories.length === 0;
   const showSettings = view.kind === "settings";
+  const showDroplet = view.kind === "droplet" && !searching;
   const selectedSummary = activeId ? byId.get(activeId) : undefined;
 
   // The first-run card stays up while the sorting model follows the speech model.
@@ -583,12 +586,17 @@ function Shell({ api }: { api: LakeApi }) {
           total={info?.count ?? memories.length}
           labels={info?.labels ?? []}
           libraryPath={info?.path ?? ""}
+          dropletConnected={dropletConnected}
           onSelect={(v) => {
             setView(v);
             if (v.kind !== "settings") setQuery("");
           }}
         />
-        {libraryEmpty && !showSettings && !searching ? (
+        {showDroplet ? (
+          <section className="device-pane">
+            <Droplet api={api} onConnected={setDropletConnected} />
+          </section>
+        ) : libraryEmpty && !showSettings && !searching ? (
           <section className="empty-pane">
             {modelCard}
             <EmptyState onRecord={() => void toggleRecord()} onPrimeRecord={primeRecord} onImport={() => void onImport()} />

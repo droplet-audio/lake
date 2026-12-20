@@ -14,4 +14,4 @@ apps/desktop/src-tauri/gen/
 apps/desktop/src-tauri/target/
 
 !/models/router/
-/models/router/__pycache__/
+__pycache__/

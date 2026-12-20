@@ -461,3 +461,37 @@ fn older_libraries_open_and_route() -> Result<()> {
     assert_eq!(index.list(5)?[0].labels, ["reminder"]);
     Ok(())
 }
+
+/// No speech model yet: the file is in the library (and the timeline) as
+/// waiting to transcribe, and `process` finishes it once a model is there.
+#[test]
+fn ingest_lists_the_memory_before_any_model() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let lib = Library::open_or_create(tmp.path().join("Lake"))?;
+    let index = Index::open(&lib)?;
+    let wav = tmp.path().join("Droplet 2026-12-20 12.00.00.wav");
+    write_wav(&wav);
+
+    let mut on = |_: lake_core::pipeline::Progress| {};
+    let dir = lake_core::pipeline::ingest(&lib, &index, &wav, &mut on)?;
+    let listed = index.list(10)?;
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].status, "transcribing");
+    assert_eq!(listed[0].duration_ms, 1500);
+    assert_eq!(
+        listed[0].source_name.as_deref(),
+        Some("Droplet 2026-12-20 12.00.00.wav")
+    );
+
+    let router = FixedRouter::new(&["reminder"]);
+    let mut engines = Engines {
+        transcriber: &FakeTranscriber,
+        router: Some(&router),
+        enricher: &FixedEnricher,
+    };
+    let m = lake_core::pipeline::process(&lib, &index, &mut engines, &dir, &mut on)?;
+    assert_eq!(m.status(), "done");
+    assert_eq!(m.labels, ["reminder"]);
+    assert_eq!(index.list(10)?[0].status, "done");
+    Ok(())
+}

@@ -28,6 +28,11 @@ without Tauri) the UI runs against a mock that implements the same contract.
 | `export_all` | – | notes written |
 | `reindex` | – | memories indexed |
 | `reveal` | `{ path }` | opens the folder in the file manager |
+| `device_state` | - | the Droplet on USB (lake-device crate): `{ connected, serial, hello, status, gestures, gestures_error, error }` (`serial` = the Droplet's unique USB serial, its nRF5340 DEVICEID); never fails for "not plugged in". Only polled while the Droplet tab is open |
+| `device_set_gestures` | `{ powerOffTenths, rules }` | validates and stores the button gesture map (format 3: power-off hold 3-6 s plus up to 5 rules, each with an optional light {colour, blinks 1-4, length}) on the Droplet (firmware offload command 11), returns the map read back |
+| `device_set_preroll` | `{ seconds }` | stores the preroll length on the Droplet (offload command 7 SET_PREROLL, preroll on/off kept); the device refuses lengths outside `preroll_min_s..preroll_max_s` from the status |
+| `device_sync` | `{ delete }` | copies every finished clip not yet in the library to `<library>/droplet/<serial>/` (stereo FLAC, raw stream in `raw/`), queues its import, records it in `synced.txt`, and with `delete` removes it from the Droplet once the FLAC reads back whole; returns at once, progress and a summary arrive as `lake://device-sync` events. `device_state` now also lists `clips` (with `synced`). The same sync runs by itself when a Droplet appears on USB if `[droplet] auto_sync` is on (default; `delete_after_sync` picks the delete). Imports enter the timeline before any model runs (waiting to transcribe); copies not yet imported are picked up at start (`imported.txt`) |
+| `device_release` | - | lets go of the USB interface (Droplet tab closed) so `droplet_sync.py` can claim it |
 
 ## Events (`listen`)
 

@@ -80,7 +80,11 @@ const MemoryRow = memo(function MemoryRow({ memory, snippet, selected, tabbable,
         ) : pending ? (
           <span className="row__status">
             <DotIcon />
-            {memory.status === "transcribing" ? strings.list.transcribing : strings.list.labelling}
+            {memory.status === "labelling"
+              ? strings.list.labelling
+              : progress
+                ? strings.list.transcribing
+                : strings.list.waiting}
           </span>
         ) : (
           memory.labels.map((id) => (

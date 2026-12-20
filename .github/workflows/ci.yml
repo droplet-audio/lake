@@ -20,12 +20,17 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-        with:
-          # sherpa-onnx-sys unpacks its prebuilt library here, outside what the
-          # cache keeps by default; a restored build-script result without it
-          # fails to link ("could not find native static library sherpa-onnx-c-api")
-          key: sherpa-prebuilt
-          cache-directories: target/sherpa-onnx-prebuilt
+      - name: Drop a partial sherpa-onnx prebuilt cache
+        # sherpa-onnx-sys reuses target/sherpa-onnx-prebuilt/<archive>/lib if the
+        # folder exists; a restored cache can hold the folder without the
+        # libraries, and the link then fails ("could not find native static
+        # library sherpa-onnx-c-api"). Removing it makes the build download again.
+        shell: bash
+        run: |
+          for d in target/sherpa-onnx-prebuilt/*/; do
+            [ -d "$d" ] || continue
+            ls "$d"lib/*sherpa-onnx-c-api* >/dev/null 2>&1 || { echo "removing $d"; rm -rf "$d"; }
+          done
       - name: Linux prerequisites (Tauri)
         if: runner.os == 'Linux'
         run: |
@@ -85,6 +90,17 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - name: Drop a partial sherpa-onnx prebuilt cache
+        # sherpa-onnx-sys reuses target/sherpa-onnx-prebuilt/<archive>/lib if the
+        # folder exists; a restored cache can hold the folder without the
+        # libraries, and the link then fails ("could not find native static
+        # library sherpa-onnx-c-api"). Removing it makes the build download again.
+        shell: bash
+        run: |
+          for d in target/sherpa-onnx-prebuilt/*/; do
+            [ -d "$d" ] || continue
+            ls "$d"lib/*sherpa-onnx-c-api* >/dev/null 2>&1 || { echo "removing $d"; rm -rf "$d"; }
+          done
       - uses: pnpm/action-setup@v4
         with:
           version: 10

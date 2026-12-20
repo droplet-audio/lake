@@ -2,13 +2,15 @@ import type { LabelInfo } from "../api/types";
 import { strings } from "../strings";
 import { GearIcon } from "./Icons";
 
-export type View = { kind: "timeline" } | { kind: "label"; id: string } | { kind: "settings" };
+export type View = { kind: "timeline" } | { kind: "label"; id: string } | { kind: "settings" } | { kind: "droplet" };
 
 interface Props {
   view: View;
   total: number;
   labels: LabelInfo[];
   libraryPath: string;
+  /** null while unknown */
+  dropletConnected: boolean | null;
   onSelect: (view: View) => void;
 }
 
@@ -21,12 +23,15 @@ interface NavItemProps {
   label: string;
   count?: number;
   active: boolean;
-  dot?: string;
+  /** A label's colour dot before the name. */
+  labelDot?: string;
+  /** A status dot after the count (the Droplet's connection). */
+  dot?: { on: boolean; title: string };
   title?: string;
   onClick: () => void;
 }
 
-function NavItem({ label, count, active, dot, title, onClick }: NavItemProps) {
+function NavItem({ label, count, active, labelDot, dot, title, onClick }: NavItemProps) {
   return (
     <li>
       <button
@@ -36,15 +41,16 @@ function NavItem({ label, count, active, dot, title, onClick }: NavItemProps) {
         title={title}
         onClick={onClick}
       >
-        {dot && <span className={`label-dot label-dot--${dot}`} aria-hidden="true" />}
+        {labelDot && <span className={`label-dot label-dot--${labelDot}`} aria-hidden="true" />}
         <span className="nav__label">{label}</span>
         {count !== undefined && <span className="nav__count">{count}</span>}
+        {dot && <span className={`nav__dot${dot.on ? " nav__dot--on" : ""}`} title={dot.title} aria-label={dot.title} />}
       </button>
     </li>
   );
 }
 
-export function Sidebar({ view, total, labels, libraryPath, onSelect }: Props) {
+export function Sidebar({ view, total, labels, libraryPath, dropletConnected, onSelect }: Props) {
   // Only labels that hold something are worth a row; what each means is in Settings.
   const shown = labels.filter((l) => l.count > 0);
   return (
@@ -57,6 +63,16 @@ export function Sidebar({ view, total, labels, libraryPath, onSelect }: Props) {
             active={isActive(view, { kind: "timeline" })}
             onClick={() => onSelect({ kind: "timeline" })}
           />
+          <NavItem
+            label={strings.droplet.nav}
+            active={isActive(view, { kind: "droplet" })}
+            onClick={() => onSelect({ kind: "droplet" })}
+            dot={
+              dropletConnected === null
+                ? undefined
+                : { on: dropletConnected, title: dropletConnected ? strings.droplet.connected : strings.droplet.notConnected }
+            }
+          />
         </ul>
         {shown.length > 0 && (
           <>
@@ -67,7 +83,7 @@ export function Sidebar({ view, total, labels, libraryPath, onSelect }: Props) {
                   key={l.id}
                   label={strings.labelPlural[l.id] ?? l.name}
                   count={l.count}
-                  dot={l.id}
+                  labelDot={l.id}
                   title={l.description}
                   active={isActive(view, { kind: "label", id: l.id })}
                   onClick={() => onSelect({ kind: "label", id: l.id })}
