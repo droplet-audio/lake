@@ -396,7 +396,8 @@ impl Encoder {
         let cfg: XlmConfig =
             serde_json::from_str(&cfg_text).context("parse the embedder's config.json")?;
         // SAFETY: the file is Lake's own verified download and is not written
-        // while the app runs; mmap keeps the 1.1 GB out of the heap.
+        // while the app runs. The weights are stored as 16-bit floats (exact:
+        // see models/manifest.toml) and widened to 32 bits here.
         let vb = unsafe {
             VarBuilder::from_mmaped_safetensors(
                 &[dir.join("model.safetensors")],

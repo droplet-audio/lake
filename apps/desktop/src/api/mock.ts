@@ -108,7 +108,7 @@ const modelSpecs = [
     name: "multilingual-e5-base (Microsoft)",
     url: "https://example.invalid/me5b",
     sha256: "3".repeat(64),
-    size: 1129284642,
+    size: 573193982,
     license: "MIT",
     languages: [],
     notes: "Sorts memories by what they are: conversation, reminder, idea, research, list, media.",

@@ -81,7 +81,8 @@ and "remove X from my list", which MASSIVE does not count as adding to a list.
 
 Speed: 43 ms median, 99 ms p95 per clip with onnxruntime on 4 cores; the shipped candle build
 takes about 100 to 130 ms per clip on the same 4-core Linux container, plus 1.5 to 2 s to load
-the model once. The model is a 1.13 GB download, verified by SHA-256.
+the model once. The model is a 573 MB download (its weights in 16 bits, which loses nothing:
+every value of the original 32-bit file is an exact 16-bit number), verified by SHA-256.
 
 Measured and rejected: five smaller embedders (multilingual-e5-small 0.855 dev F1,
 bge-small 0.847, granite-107m 0.791, MiniLM 0.775, multilingual MiniLM 0.758, against 0.92 for
