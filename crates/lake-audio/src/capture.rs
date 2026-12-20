@@ -325,11 +325,20 @@ fn push<T: Copy>(
     }
     let rms = (sq / out.len() as f32).sqrt();
     shared.level.store(rms.to_bits(), Ordering::Relaxed);
-    let _ = shared
-        .peak
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |old| {
-            (rms > f32::from_bits(old)).then(|| rms.to_bits())
-        });
+    // A compare-exchange loop rather than `fetch_update`, which is deprecated
+    // (renamed `try_update`) on current stable but newer than our MSRV.
+    let mut old = shared.peak.load(Ordering::Relaxed);
+    while rms > f32::from_bits(old) {
+        match shared.peak.compare_exchange_weak(
+            old,
+            rms.to_bits(),
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        ) {
+            Ok(_) => break,
+            Err(now) => old = now,
+        }
+    }
     shared.frames.fetch_add(out.len() as u64, Ordering::Relaxed);
     let _ = tx.send(out);
 }
