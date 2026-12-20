@@ -63,4 +63,7 @@ pub struct Engines<'a> {
     pub transcriber: &'a dyn Transcriber,
     pub classifier: &'a mut dyn Classifier,
     pub enricher: &'a dyn Enricher,
+    /// Speaker labels; without one the "speakers" stage waits (pending) and
+    /// runs once the models are there.
+    pub diarizer: Option<&'a dyn crate::speakers::Diarizer>,
 }

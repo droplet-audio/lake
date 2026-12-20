@@ -104,6 +104,11 @@ pub struct Provenance {
     pub enricher: Option<String>,
     #[serde(default)]
     pub transcribe_seconds: Option<f32>,
+    /// Speaker models, e.g. "pyannote-segmentation-3.0+wespeaker-resnet34-lm".
+    #[serde(default)]
+    pub diarizer: Option<String>,
+    #[serde(default)]
+    pub diarize_seconds: Option<f32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -173,8 +178,8 @@ impl Memory {
     /// "labelling", "done" or "failed".
     pub fn status(&self) -> &'static str {
         for (stage, st) in &self.stages {
-            if st.state == "failed" {
-                let _ = stage;
+            // speaker labels are extra: a memory without them is still whole
+            if st.state == "failed" && stage != "speakers" {
                 return "failed";
             }
         }

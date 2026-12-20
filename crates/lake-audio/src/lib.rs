@@ -5,6 +5,7 @@ pub mod decode;
 pub mod droplet;
 pub mod peaks;
 pub mod resample;
+pub mod wearer;
 
 pub use decode::{decode_file, Audio};
 

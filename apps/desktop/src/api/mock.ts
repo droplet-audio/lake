@@ -3,6 +3,8 @@
 // `?empty=1` with an empty library, `?recording=1` mid-recording.
 import type {
   Config,
+  KnownVoice,
+  SpeakerInfo,
   DeviceState,
   DeviceClip,
   GestureMap,
@@ -67,7 +69,7 @@ function rng(seed: number): () => number {
 
 const defaultConfig = (): Config => ({
   library: { format: 1 },
-  models: { transcriber: "parakeet-tdt-0.6b-v3-int8", vad: "silero-vad", language: "auto", threads: 0 },
+  models: { transcriber: "parakeet-tdt-0.6b-v3-int8", vad: "silero-vad", language: "auto", threads: 0, speakers: true },
   categories: [
     { name: "Meeting", description: "A planned discussion with two or more people about work: agenda, decisions, status, next steps, project names, deadlines." },
     { name: "Conversation", description: "An informal talk with one or more people: catching up, stories, opinions, everyday plans, small talk." },
@@ -116,6 +118,28 @@ const modelSpecs = [
     license: "MIT",
     languages: [],
     notes: "Voice activity detection: splits audio into speech regions before recognition.",
+  },
+  {
+    id: "pyannote-segmentation-3.0",
+    kind: "diarize-segmentation",
+    name: "pyannote segmentation 3.0",
+    url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2",
+    sha256: "",
+    size: 6958444,
+    license: "MIT",
+    languages: [],
+    notes: "Speaker labels, step 1: marks who of up to three voices speaks in every 17 ms of a 10 s window, overlaps included. 6 MB.",
+  },
+  {
+    id: "wespeaker-resnet34-lm",
+    kind: "diarize-embedding",
+    name: "WeSpeaker ResNet34-LM (VoxCeleb)",
+    url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx",
+    sha256: "",
+    size: 26530589,
+    license: "CC-BY-4.0",
+    languages: [],
+    notes: "Speaker labels, step 2: a voice print for each voice, so Lake can tell voices apart and recognise people you have named. 27 MB.",
   },
 ];
 
@@ -361,10 +385,48 @@ function makeWavUrl(peaks: Peaks): string {
   return URL.createObjectURL(new Blob([buf], { type: "audio/wav" }));
 }
 
+/** The voices the mock "knows"; the seeds' other people start unnamed. */
+const mockVoices: KnownVoice[] = [
+  { id: "me", name: "Me", me: true, samples: 14 },
+  { id: "v-anna", name: "Anna", me: false, samples: 5 },
+  { id: "v-priya", name: "Priya", me: false, samples: 2 },
+];
+
+/** Speaker labels for a seeded transcript; `truth` is who the seed says spoke. */
+function labelSpeakers(t: Transcript | null, truthOf: Map<string, string>): SpeakerInfo[] {
+  if (!t) return [];
+  const order: string[] = [];
+  const talk = new Map<string, number>();
+  for (const seg of t.segments) {
+    const who = seg.speaker ?? "Speaker";
+    if (!order.includes(who)) order.push(who);
+    talk.set(who, (talk.get(who) ?? 0) + seg.end_ms - seg.start_ms);
+  }
+  let n = 0;
+  const speakers = order.map<SpeakerInfo>((who, i) => {
+    const id = `S${i + 1}`;
+    truthOf.set(id, who);
+    const base = { id, talk_ms: talk.get(who) ?? 0, confidence: null as number | null };
+    if (who === "You") return { ...base, label: "Me", me: true, voice_id: "me", source: "wearer-mics" };
+    const known = mockVoices.find((v) => !v.me && v.name === who);
+    if (known) return { ...base, label: known.name, me: false, voice_id: known.id, source: "voice", confidence: 0.81 };
+    return { ...base, label: `Speaker ${++n}`, me: false, voice_id: null, source: "" };
+  });
+  for (const seg of t.segments) {
+    const i = order.indexOf(seg.speaker ?? "Speaker");
+    seg.speaker_id = speakers[i].id;
+    seg.speaker = speakers[i].label;
+  }
+  return speakers;
+}
+
 interface Stored {
   memory: Memory;
   summary: MemorySummary;
   transcript: Transcript | null;
+  speakers: SpeakerInfo[];
+  /** Speaker id -> who the seed says it is (so naming "Tom" once finds Tom elsewhere). */
+  truth: Map<string, string>;
   peaks: Peaks | null;
   dir: string;
   failure?: string;
@@ -431,7 +493,10 @@ function build(seed: SeedMemory, libraryPath: string): Stored {
     source_name: seed.sourceName,
     status: seed.status,
   };
-  return { memory, summary, transcript, peaks, dir, failure: seed.failure };
+  const truth = new Map<string, string>();
+  const speakers = labelSpeakers(transcript, truth);
+  if (transcript) stages.speakers = { state: "done", at: stageAt };
+  return { memory, summary, transcript, peaks, speakers, truth, dir, failure: seed.failure };
 }
 
 // ---------- the mock ----------
@@ -585,6 +650,8 @@ export function createMockApi(): LakeApi {
     const seed = seeds.find((x) => x.id === "m07")!;
     const rand = rng(nextId * 7919);
     s.transcript = makeTranscript({ ...seed, durationMs: s.memory.duration_ms }, rand);
+    s.truth = new Map();
+    s.speakers = labelSpeakers(s.transcript, s.truth);
     s.peaks = makePeaks({ ...seed, durationMs: s.memory.duration_ms }, s.transcript, rand);
     updateSummary(s, { status: "labelling", language: "en" });
     s.memory.language = "en";
@@ -742,26 +809,28 @@ export function createMockApi(): LakeApi {
     return { path: libraryPath, count: store.size, categories, config: structuredClone(config), status, version: "0.0.1 (browser mock)" };
   };
 
+  const detailOf = (s: Stored): MemoryDetail => {
+    let audio_path: string | null = null;
+    if (s.peaks) {
+      audio_path = `${s.dir}/${s.summary.source_name ?? "audio.opus"}`;
+      if (!audioUrls.has(audio_path)) audioUrls.set(audio_path, makeWavUrl(s.peaks));
+    }
+    const detail: MemoryDetail = {
+      memory: structuredClone(s.memory),
+      transcript: s.transcript ? structuredClone(s.transcript) : null,
+      speakers: structuredClone(s.speakers),
+      peaks: s.peaks ? structuredClone(s.peaks) : null,
+      audio_path,
+      note: `# ${s.memory.title}\n\n${s.memory.summary ?? ""}`,
+      dir: s.dir,
+    };
+    return detail;
+  };
+
   return {
     libraryInfo: async () => info(),
     listMemories: async (limit) => sorted().slice(0, limit ?? 500),
-    getMemory: async (id) => {
-      const s = get(id);
-      let audio_path: string | null = null;
-      if (s.peaks) {
-        audio_path = `${s.dir}/${s.summary.source_name ?? "audio.opus"}`;
-        if (!audioUrls.has(audio_path)) audioUrls.set(audio_path, makeWavUrl(s.peaks));
-      }
-      const detail: MemoryDetail = {
-        memory: structuredClone(s.memory),
-        transcript: s.transcript ? structuredClone(s.transcript) : null,
-        peaks: s.peaks ? structuredClone(s.peaks) : null,
-        audio_path,
-        note: `# ${s.memory.title}\n\n${s.memory.summary ?? ""}`,
-        dir: s.dir,
-      };
-      return detail;
-    },
+    getMemory: async (id) => detailOf(get(id)),
     importPaths: async (paths) => {
       if (!installed.has(config.models.transcriber)) throw "The speech model is not installed yet.";
       for (const p of paths) {
@@ -813,6 +882,66 @@ export function createMockApi(): LakeApi {
       updateSummary(s, { category });
       touched(id);
       return structuredClone(s.memory);
+    },
+    nameSpeaker: async (id, speaker, name) => {
+      await delay(120);
+      const s = get(id);
+      const sp = s.speakers.find((x) => x.id === speaker);
+      if (!sp) throw `No speaker ${speaker} in this memory`;
+      const who = s.truth.get(speaker) ?? "";
+      const n = name.trim();
+      let voice: KnownVoice | null = null;
+      if (n.toLowerCase() === "me") voice = mockVoices.find((v) => v.me) ?? null;
+      else if (n) {
+        voice = mockVoices.find((v) => !v.me && v.name.toLowerCase() === n.toLowerCase()) ?? null;
+        if (!voice) {
+          voice = { id: `v-${Date.now()}`, name: n, me: false, samples: 0 };
+          mockVoices.push(voice);
+        }
+      }
+      if (voice) voice.samples += 1;
+      // this memory, then every memory where the same (seeded) person speaks unnamed
+      for (const other of store.values()) {
+        let touchedHere = false;
+        for (const x of other.speakers) {
+          const same = other === s ? x.id === speaker : other.truth.get(x.id) === who && x.source !== "user" && !x.voice_id;
+          if (!same) continue;
+          if (voice?.me) for (const y of other.speakers) if (y.me && y !== x) Object.assign(y, { me: false, voice_id: null, source: "" });
+          Object.assign(x, voice
+            ? { label: voice.me ? "Me" : voice.name, me: voice.me, voice_id: voice.id, source: other === s ? "user" : "voice", confidence: other === s ? null : 0.77 }
+            : { me: false, voice_id: null, source: "", confidence: null });
+          touchedHere = true;
+        }
+        if (!touchedHere) continue;
+        let k = 0;
+        for (const x of other.speakers) if (!x.voice_id) x.label = `Speaker ${++k}`;
+        for (const seg of other.transcript?.segments ?? []) {
+          const x = other.speakers.find((y) => y.id === seg.speaker_id);
+          if (x) seg.speaker = x.label;
+        }
+        touched(other.memory.id);
+      }
+      return detailOf(s);
+    },
+    knownVoices: async () => structuredClone(mockVoices.filter((v) => v.samples > 0)),
+    renameVoice: async (voice, name) => {
+      const v = mockVoices.find((x) => x.id === voice);
+      if (!v) throw `No remembered voice ${voice}`;
+      v.name = name.trim();
+      for (const other of store.values()) {
+        let hit = false;
+        for (const x of other.speakers) if (x.voice_id === voice) { x.label = v.name; hit = true; }
+        for (const seg of other.transcript?.segments ?? []) {
+          const x = other.speakers.find((y) => y.id === seg.speaker_id);
+          if (x) seg.speaker = x.label;
+        }
+        if (hit) touched(other.memory.id);
+      }
+    },
+    forgetVoice: async (voice) => {
+      const i = mockVoices.findIndex((x) => x.id === voice);
+      if (i >= 0) mockVoices.splice(i, 1);
+      touched("");
     },
     setTitle: async (id, title) => {
       const s = get(id);

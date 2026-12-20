@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiReady } from "./api";
 import type {
   Config,
+  KnownVoice,
   LakeApi,
   LibraryInfo,
   MemoryDetail,
@@ -298,6 +299,46 @@ function Shell({ api }: { api: LakeApi }) {
     [api, scheduleRefresh, fail],
   );
 
+  const [voices, setVoices] = useState<KnownVoice[]>([]);
+  const refreshVoices = useCallback(() => {
+    api.knownVoices().then(setVoices).catch(() => undefined);
+  }, [api]);
+  useEffect(refreshVoices, [refreshVoices]);
+
+  // Errors surface in the naming popover, so these rethrow.
+  const nameSpeaker = useCallback(
+    async (id: string, speaker: string, name: string) => {
+      const d = await api.nameSpeaker(id, speaker, name);
+      setDetail((cur) => (cur && cur.memory.id === id ? d : cur));
+      scheduleRefresh();
+      refreshVoices();
+    },
+    [api, scheduleRefresh, refreshVoices],
+  );
+
+  const renameVoice = useCallback(
+    async (voice: string, name: string) => {
+      await api.renameVoice(voice, name);
+      setDetailTick((t) => t + 1);
+      scheduleRefresh();
+      refreshVoices();
+    },
+    [api, scheduleRefresh, refreshVoices],
+  );
+
+  const forgetVoice = useCallback(
+    async (voice: string) => {
+      try {
+        await api.forgetVoice(voice);
+        refreshVoices();
+        scheduleRefresh();
+      } catch (e) {
+        fail(e);
+      }
+    },
+    [api, refreshVoices, scheduleRefresh, fail],
+  );
+
   const setCategory = useCallback(
     async (id: string, category: string) => {
       try {
@@ -397,7 +438,11 @@ function Shell({ api }: { api: LakeApi }) {
   });
   useEvent(api.onMemoryUpdated, (id) => {
     scheduleRefresh();
-    if (!id || id === selectedRef.current) setDetailTick((t) => t + 1);
+    if (!id || id === selectedRef.current) {
+      setDetailTick((t) => t + 1);
+      // a finished memory may have taught Lake the wearer's voice
+      refreshVoices();
+    }
   });
   useEvent(api.onModelProgress, (p) => {
     setModelProgress(p);
@@ -509,6 +554,8 @@ function Shell({ api }: { api: LakeApi }) {
           onExportAll={exportAll}
           onPullModel={pullModel}
           onReindex={reindex}
+          voices={voices}
+          onForgetVoice={forgetVoice}
         />
       ) : currentDetail ? (
         <Detail
@@ -521,6 +568,9 @@ function Shell({ api }: { api: LakeApi }) {
           player={player}
           onSetTitle={setTitle}
           onSetCategory={setCategory}
+          voices={voices}
+          onNameSpeaker={nameSpeaker}
+          onRenameVoice={renameVoice}
           onDelete={deleteMemory}
           onResume={resume}
           onReveal={reveal}

@@ -1,4 +1,5 @@
-//! The pipeline: copy, decode, transcribe, enrich, write, export, hooks.
+//! The pipeline: copy, decode, transcribe, speakers, enrich, write, export,
+//! hooks.
 //! Each stage is recorded in memory.json so a crash resumes at the boundary.
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -13,12 +14,14 @@ use crate::index::Index;
 use crate::library::{write_atomic, Library, MEMORY_MD, PEAKS_JSON};
 use crate::markdown::{render, Flavor};
 use crate::memory::{Memory, Source};
+use crate::speakers::{self, Speakers, VoiceBook};
 use crate::transcript::Transcript;
 
 pub const STAGES: &[&str] = &[
     "copy",
     "decode",
     "transcribe",
+    "speakers",
     "enrich",
     "write",
     "export",
@@ -157,8 +160,8 @@ pub fn process(
             fraction: 0.0,
             message: "Transcribing".into(),
         });
-        let mut pcm = a.mono_16k();
-        normalize_rms(&mut pcm, ASR_TARGET_DBFS);
+        let pcm = speech_pcm(&a);
+        audio = Some(a);
         let lang = if cfg.models.language == "auto" {
             None
         } else {
@@ -189,6 +192,8 @@ pub fn process(
         Library::write_transcript(dir, &t)?;
         transcript = Some(t);
         m.mark("transcribe", "done", None);
+        // a new transcript has no speakers yet
+        m.stages.remove("speakers");
         Library::write_memory(dir, &m)?;
         index.upsert(dir, &m, transcript.as_ref())?;
         if cfg.hooks.enabled {
@@ -201,7 +206,41 @@ pub fn process(
             );
         }
     }
-    let t: Transcript = transcript.unwrap_or_default();
+    let mut t: Transcript = transcript.unwrap_or_default();
+
+    // speakers: who said what (waits, pending, until the models are there)
+    if !m.stage_done("speakers") {
+        if let Some(diarizer) = engines.diarizer {
+            on(Progress {
+                memory_id: id.clone(),
+                stage: "speakers",
+                fraction: 0.0,
+                message: "Finding who spoke".into(),
+            });
+            let a = match audio.take() {
+                Some(a) => a,
+                None => decode_file(&src)?,
+            };
+            match speakers_stage(lib, dir, &m, &a, &mut t, diarizer, on) {
+                Ok(sp) => {
+                    m.provenance.diarizer = Some(diarizer.model().to_string());
+                    m.provenance.diarize_seconds = Some(sp.seconds);
+                    m.mark("speakers", "done", None);
+                    // the note and any export show the speakers now
+                    m.stages.remove("write");
+                    if m.stage_done("export") && cfg.export.enabled {
+                        m.stages.remove("export");
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!("speakers: {e:#}");
+                    m.mark("speakers", "failed", Some(format!("{e:#}")));
+                }
+            }
+            Library::write_memory(dir, &m)?;
+            index.upsert(dir, &m, Some(&t))?;
+        }
+    }
 
     // enrich: category, title, summary, actions
     if !m.stage_done("enrich") {
@@ -328,6 +367,102 @@ pub fn process(
         message: "Done".into(),
     });
     Ok(m)
+}
+
+/// The 16 kHz mono the recogniser and the diarizer hear.
+pub fn speech_pcm(a: &Audio) -> Vec<f32> {
+    let mut pcm = a.mono_16k();
+    normalize_rms(&mut pcm, ASR_TARGET_DBFS);
+    pcm
+}
+
+/// A clip from a Droplet: two microphones, MIC1 (top) left, MIC2 right.
+pub fn is_droplet(m: &Memory, a: &Audio) -> bool {
+    a.channels.len() == 2
+        && (m.source.kind == "droplet"
+            || m.source.device_serial.is_some()
+            || m.source
+                .original_name
+                .as_deref()
+                .map(|n| n.starts_with("Droplet "))
+                .unwrap_or(false))
+}
+
+/// Least clean speech (seconds) a "Me" found by the microphones must have
+/// before it teaches the wearer's voice print.
+const ENROL_MIN_S: f32 = 4.0;
+
+fn speakers_stage(
+    lib: &Library,
+    dir: &Path,
+    m: &Memory,
+    a: &Audio,
+    t: &mut Transcript,
+    diarizer: &dyn speakers::Diarizer,
+    on: OnProgress,
+) -> Result<Speakers> {
+    let started = Instant::now();
+    let pcm = speech_pcm(a);
+    let id = m.id.clone();
+    let mut report = |f: f32| {
+        on(Progress {
+            memory_id: id.clone(),
+            stage: "speakers",
+            fraction: f * 0.95,
+            message: "Finding who spoke".into(),
+        })
+    };
+    let d = diarizer.diarize(&pcm, &mut report)?;
+    let cues = if is_droplet(m, a) {
+        let top = lake_audio::resample::resample(&a.channels[0], a.sample_rate, 16_000);
+        let bottom = lake_audio::resample::resample(&a.channels[1], a.sample_rate, 16_000);
+        Some(speakers::wearer_cues(&top, &bottom, &d))
+    } else {
+        None
+    };
+    let mut book = VoiceBook::load(&lib.root)?;
+    // names the user gave before stay
+    let previous = Speakers::read(dir).ok().flatten();
+    let mut sp = speakers::label(&d, cues.as_deref(), &book, diarizer.id(), diarizer.model());
+    if let Some(prev) = &previous {
+        keep_user_names(&mut sp, prev);
+    }
+    // The microphones are sure who the wearer is: that teaches the wearer's
+    // voice print, so phone recordings and imports find "Me" too.
+    let mut learned = false;
+    for s in &sp.speakers {
+        if s.source == "wearer-mics" && s.talk_ms as f32 / 1000.0 >= ENROL_MIN_S {
+            book.learn(Some(speakers::ME), "Me", &s.print);
+            learned = true;
+        }
+    }
+    if learned {
+        book.save(&lib.root)?;
+    }
+    sp.seconds = started.elapsed().as_secs_f32();
+    speakers::apply(t, &sp);
+    sp.write(dir)?;
+    Library::write_transcript(dir, t)?;
+    Ok(sp)
+}
+
+/// After a re-run, a speaker the user had named keeps its name when the new
+/// voice is the same one (same voice print).
+fn keep_user_names(sp: &mut Speakers, prev: &Speakers) {
+    for old in prev.speakers.iter().filter(|s| s.source == "user") {
+        let best = sp
+            .speakers
+            .iter_mut()
+            .filter(|s| s.source != "user")
+            .map(|s| (speakers::cosine(&s.print, &old.print), s))
+            .filter(|(c, _)| *c >= 0.8)
+            .max_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((_, s)) = best {
+            s.label = old.label.clone();
+            s.voice_id = old.voice_id.clone();
+            s.source = "user".into();
+        }
+    }
 }
 
 pub fn write_note(dir: &Path, m: &Memory, t: Option<&Transcript>) -> Result<()> {

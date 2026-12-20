@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { Config, ExportTemplate, ModelProgressEvent, ModelStatus } from "../api/types";
+import type { Config, ExportTemplate, KnownVoice, ModelProgressEvent, ModelStatus } from "../api/types";
 import { formatMB, formatPercent } from "../lib/format";
 import { applyTheme, loadTheme, type Theme } from "../lib/theme";
 import { strings } from "../strings";
@@ -17,6 +17,8 @@ interface Props {
   onExportAll: () => Promise<number>;
   onPullModel: (id: string) => Promise<void>;
   onReindex: () => Promise<number>;
+  voices: KnownVoice[];
+  onForgetVoice: (voice: string) => Promise<void>;
 }
 
 export function Settings({
@@ -32,7 +34,10 @@ export function Settings({
   onExportAll,
   onPullModel,
   onReindex,
+  voices,
+  onForgetVoice,
 }: Props) {
+  const [forgetting, setForgetting] = useState<string | null>(null);
   const [draft, setDraft] = useState<Config>(config);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -272,10 +277,64 @@ export function Settings({
         </div>
       </section>
 
+      <section className="panel" aria-label={s.speakers.title}>
+        <h2 className="panel__title">{s.speakers.title}</h2>
+        <label className="field">
+          <div className="field__label">
+            <span>{s.speakers.enabled}</span>
+            <span className="field__hint">{s.speakers.enabledHint}</span>
+          </div>
+          <input
+            type="checkbox"
+            className="switch"
+            checked={draft.models.speakers}
+            onChange={(e) => commit({ ...draft, models: { ...draft.models, speakers: e.target.checked } })}
+          />
+        </label>
+        <div className="field field--stack">
+          <div className="field__label">
+            <span>{s.speakers.known}</span>
+            <span className="field__hint">{voices.length ? s.speakers.knownHint : s.speakers.none}</span>
+          </div>
+          {voices.length > 0 && (
+            <ul className="voices">
+              {voices.map((v) => (
+                <li key={v.id} className="voices__row">
+                  <span className={v.me ? "voices__name voices__name--me" : "voices__name"}>{v.me ? s.speakers.me : v.name}</span>
+                  <span className="faint">{s.speakers.recordings(v.samples)}</span>
+                  {forgetting === v.id ? (
+                    <span className="confirm" role="alertdialog" aria-label={s.speakers.forgetConfirm(v.me ? s.speakers.me : v.name)}>
+                      <button
+                        type="button"
+                        className="btn btn--small btn--danger"
+                        disabled={busy === `forget:${v.id}`}
+                        onClick={() => void run(`forget:${v.id}`, async () => { await onForgetVoice(v.id); setForgetting(null); })}
+                      >
+                        {s.speakers.forget}
+                      </button>
+                      <button type="button" className="btn btn--quiet btn--small" autoFocus onClick={() => setForgetting(null)}>
+                        {s.speakers.keep}
+                      </button>
+                    </span>
+                  ) : (
+                    <button type="button" className="btn btn--quiet btn--small" onClick={() => setForgetting(v.id)}>
+                      {s.speakers.forget}
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </section>
+
       <section className="panel" aria-label={s.models.title}>
         <h2 className="panel__title">{s.models.title}</h2>
         {models.map((m) => {
-          const isDefault = m.spec.id === config.models.transcriber || m.spec.id === config.models.vad;
+          const isDefault =
+            m.spec.id === config.models.transcriber ||
+            m.spec.id === config.models.vad ||
+            (config.models.speakers && m.spec.kind.startsWith("diarize"));
           const downloading = downloadingId === m.spec.id;
           return (
             <div className="field" key={m.spec.id}>

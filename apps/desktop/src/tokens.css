@@ -115,3 +115,33 @@
   --fs: 14px;
   --fs-sm: 12.5px;
 }
+
+/* Speaker colours: distinct in hue, close in lightness so no voice shouts. */
+:root {
+  --spk-1: #b4529a;
+  --spk-2: #2f9e7a;
+  --spk-3: #c26a1d;
+  --spk-4: #6a5acd;
+  --spk-5: #2b8fb0;
+  --spk-6: #9a8a1a;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --spk-1: #e07cc4;
+    --spk-2: #5fd0a8;
+    --spk-3: #f0a15a;
+    --spk-4: #a59bf5;
+    --spk-5: #64c3e6;
+    --spk-6: #d6c55a;
+  }
+}
+
+:root[data-theme="dark"] {
+  --spk-1: #e07cc4;
+  --spk-2: #5fd0a8;
+  --spk-3: #f0a15a;
+  --spk-4: #a59bf5;
+  --spk-5: #64c3e6;
+  --spk-6: #d6c55a;
+}
