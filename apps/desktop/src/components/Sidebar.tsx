@@ -1,31 +1,42 @@
-import type { CategoryCount } from "../api/types";
+import type { LabelInfo } from "../api/types";
 import { strings } from "../strings";
 import { GearIcon } from "./Icons";
 
-export type View = { kind: "timeline" } | { kind: "category"; name: string } | { kind: "settings" };
+export type View = { kind: "timeline" } | { kind: "label"; id: string } | { kind: "settings" };
 
 interface Props {
   view: View;
   total: number;
-  categories: CategoryCount[];
+  labels: LabelInfo[];
   libraryPath: string;
   onSelect: (view: View) => void;
 }
 
 function isActive(view: View, other: View): boolean {
   if (view.kind !== other.kind) return false;
-  return view.kind === "category" && other.kind === "category" ? view.name === other.name : true;
+  return view.kind === "label" && other.kind === "label" ? view.id === other.id : true;
 }
 
-function NavItem({ label, count, active, onClick }: { label: string; count?: number; active: boolean; onClick: () => void }) {
+interface NavItemProps {
+  label: string;
+  count?: number;
+  active: boolean;
+  dot?: string;
+  title?: string;
+  onClick: () => void;
+}
+
+function NavItem({ label, count, active, dot, title, onClick }: NavItemProps) {
   return (
     <li>
       <button
         type="button"
         className={`nav__item${active ? " nav__item--active" : ""}`}
         aria-current={active ? "page" : undefined}
+        title={title}
         onClick={onClick}
       >
+        {dot && <span className={`label-dot label-dot--${dot}`} aria-hidden="true" />}
         <span className="nav__label">{label}</span>
         {count !== undefined && <span className="nav__count">{count}</span>}
       </button>
@@ -33,9 +44,9 @@ function NavItem({ label, count, active, onClick }: { label: string; count?: num
   );
 }
 
-export function Sidebar({ view, total, categories, libraryPath, onSelect }: Props) {
-  // Only categories that hold something are worth a row; the full list lives in Settings.
-  const shown = categories.filter((c) => c.count > 0);
+export function Sidebar({ view, total, labels, libraryPath, onSelect }: Props) {
+  // Only labels that hold something are worth a row; what each means is in Settings.
+  const shown = labels.filter((l) => l.count > 0);
   return (
     <nav className="sidebar" aria-label={strings.a11y.sidebar}>
       <div className="sidebar__scroll">
@@ -49,15 +60,17 @@ export function Sidebar({ view, total, categories, libraryPath, onSelect }: Prop
         </ul>
         {shown.length > 0 && (
           <>
-            <div className="sidebar__heading">{strings.sidebar.categories}</div>
+            <div className="sidebar__heading">{strings.sidebar.labels}</div>
             <ul className="nav">
-              {shown.map((c) => (
+              {shown.map((l) => (
                 <NavItem
-                  key={c.name}
-                  label={c.name}
-                  count={c.count}
-                  active={isActive(view, { kind: "category", name: c.name })}
-                  onClick={() => onSelect({ kind: "category", name: c.name })}
+                  key={l.id}
+                  label={strings.labelPlural[l.id] ?? l.name}
+                  count={l.count}
+                  dot={l.id}
+                  title={l.description}
+                  active={isActive(view, { kind: "label", id: l.id })}
+                  onClick={() => onSelect({ kind: "label", id: l.id })}
                 />
               ))}
             </ul>

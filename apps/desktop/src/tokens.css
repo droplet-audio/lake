@@ -49,6 +49,14 @@
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
   --wave-alpha: 0.28;
 
+  /* Labels (crates/lake-core/src/labels.rs): one hue each, used for dots and tints */
+  --label-conversation: #3478f6;
+  --label-reminder: #e8820c;
+  --label-idea: #d6a400;
+  --label-research: #8e5cd9;
+  --label-list: #2f9e5f;
+  --label-media: #8a8a8e;
+
   /* Motion */
   --dur: 120ms;
   --ease: cubic-bezier(0.2, 0.6, 0.2, 1);
@@ -75,6 +83,12 @@
     --success: #5bc98a;
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
     --wave-alpha: 0.34;
+    --label-conversation: #4a9eff;
+    --label-reminder: #ff9f2e;
+    --label-idea: #ffd426;
+    --label-research: #b18cff;
+    --label-list: #5bc98a;
+    --label-media: #a1a1a6;
   }
 }
 
@@ -91,6 +105,12 @@
   --success: #5bc98a;
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
   --wave-alpha: 0.34;
+  --label-conversation: #4a9eff;
+  --label-reminder: #ff9f2e;
+  --label-idea: #ffd426;
+  --label-research: #b18cff;
+  --label-list: #5bc98a;
+  --label-media: #a1a1a6;
 }
 
 :root[data-theme="light"] {

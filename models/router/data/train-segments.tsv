@@ -1,0 +1,409 @@
+# Router training data: short spans as Lake sees them in a transcript.
+# Format: labels<TAB>text. Labels: conversation, reminder, idea, research, list, media; "-" = none.
+# Written for Lake (Apache-2.0) by the Lake authors. Not used for evaluation: the held-out
+# set in eval-clips.jsonl was written separately and is never trained on.
+reminder	Remind me to call the dentist tomorrow morning.
+reminder	Note to self, renew the car insurance before the end of the month.
+reminder	Don't forget to send Anna the invoice tonight.
+reminder	I need to pick up the dry cleaning on Thursday.
+reminder	Okay, remember to move the laundry to the dryer in forty minutes.
+reminder	Tomorrow first thing, email the landlord about the heating.
+reminder	I have to book the flights before prices go up on Friday.
+reminder	Reminder, the passport expires in March, apply for a new one.
+reminder	so uh i need to call mum back after the meeting
+reminder	remind me at six to take the chicken out of the freezer
+reminder	Make sure I water the plants before we leave on Saturday.
+reminder	Got to cancel that gym membership before the twenty-eighth.
+reminder	Monday, ask Peter about the contract renewal.
+reminder	Before I forget, the parcel needs to go back by next Wednesday.
+reminder	Note, pay the electricity bill, it's due on the fifteenth.
+reminder	Right, I should text Gabor to confirm dinner on Sunday.
+reminder	Set a reminder for the vet appointment, Tuesday at four.
+reminder	I must remember to bring the charger to the office tomorrow.
+reminder	Take the bins out tonight, collection is early.
+reminder	um tomorrow i gotta call the bank about the card
+reminder	Need to follow up with the recruiter by end of week.
+reminder	Okay, after lunch, review the pull request from Marta.
+reminder	Don't let me forget the birthday card for Dad.
+reminder	Call the plumber first thing on Monday.
+reminder	I'll need to back up the laptop before the update tonight.
+reminder	Next week, schedule the annual check-up.
+reminder	Put the deposit in the bank before Friday.
+reminder	Remind me in an hour to check the oven.
+reminder	Tonight I need to print the boarding passes.
+reminder	Oh, and I have to return the library books tomorrow.
+reminder	i should really sign that form and send it back today
+reminder	Note to self: charge the Droplet before the trip.
+reminder	Remember, parent-teacher meeting on Thursday at five thirty.
+reminder	I have to renew the domain before it lapses next month.
+reminder	ok so dont forget to submit the expense report by friday
+reminder	Later today, reply to Sarah's email about the venue.
+reminder	Have to get the car serviced before the long drive.
+reminder	Remind me to thank Laura for the recommendation.
+reminder	When I get home, defrost the freezer.
+reminder	Call grandma on her birthday, it's the ninth.
+reminder	i need to remember to lock the bike at the station
+reminder	First thing tomorrow, push the firmware fix and tag the release.
+reminder	Make a note to ask the doctor about the blood test results.
+reminder	I've got to transfer the rent on the first.
+reminder	Don't forget the keys are under the mat for the cleaner on Wednesday.
+reminder	Ping Daniel about the board review before Thursday.
+reminder	I need to drop the kids at football at nine on Saturday.
+reminder	Remind me to cancel the free trial before it starts charging.
+reminder	note to self check the tyre pressure this weekend
+reminder	Tomorrow I must order the replacement microphone boards.
+list	Add eggs to the shopping list.
+list	We're out of olive oil, put it on the grocery list.
+list	Shopping list: milk, bread, two lemons and some coffee.
+list	Add Dune Messiah to my reading list.
+list	Movie to watch: Past Lives, Anna recommended it.
+list	put batteries and tape on the hardware store list
+list	For the trip we need sunscreen, adapters, and the hiking boots.
+list	Gift ideas for Mum: a scarf, the new cookbook, theatre tickets.
+list	Add oat milk and bananas to the list.
+list	Groceries, we need tomatoes, onions, garlic, and rice.
+list	Books to read, Thinking Fast and Slow, and that one about octopuses.
+list	Podcast to check out, the one Peter mentioned about sleep.
+list	add toothpaste to the list
+list	Packing list, passport, charger, swimsuit, the blue jacket.
+list	We're running low on dishwasher tablets, add them to the list.
+list	Restaurants to try, the Thai place on Rose Street and that ramen bar.
+list	Things to buy for the flat: a lamp, a doormat and curtain hooks.
+list	shopping list cat food coffee filters and paper towels
+list	Add Severance season two to the watch list.
+list	Need to get flour, sugar and baking powder for the cake.
+list	Put a new phone case on my wishlist.
+list	Add rice, soy sauce and frozen peas.
+list	Album to listen to, the new Bonobo record.
+list	Places to visit next summer: Lisbon, Porto, maybe the Azores.
+list	For the party, napkins, ice, cups and candles.
+list	Add a birthday present for Tomi to the list, maybe a Lego set.
+list	write down coffee beans and honey for the shop
+list	Hardware list, M3 screws, solder wick, flux pen.
+list	add the film Perfect Days to the movies list
+list	Christmas list, slippers for Dad and a puzzle for Lili.
+list	We need more bin bags and washing-up liquid.
+list	Board games to try: Cascadia and Wingspan.
+list	Put strawberries on the list too.
+list	Songs for the wedding playlist, September and Dancing Queen.
+list	Add the Vermeer exhibition to the things to see list.
+list	um add yoghurt and granola to the shopping list
+list	New items for the parts order, two more USB-C connectors and the LDO.
+list	Add Jen's recommendation, The Overstory, to my books list.
+list	For the camping trip, tent pegs, a headlamp and matches.
+list	Need light bulbs, the E27 ones, and a new kettle.
+research	Look up how long you can keep cooked rice in the fridge.
+research	I wonder why the sky looks green before a storm. Find out.
+research	Find out who designed the Sydney Opera House.
+research	What's the difference between a crocodile and an alligator? Look it up later.
+research	Research the best way to clean cast iron.
+research	Check whether the museum is open on Mondays.
+research	how many calories are actually in an avocado
+research	I want to know how noise-cancelling headphones work.
+research	Look into whether we can deduct the home office.
+research	Find the name of the actor who played the dad in that film.
+research	Search for cheap flights to Budapest in April.
+research	What's the population of Iceland? I always forget.
+research	Look up the opening hours of the post office.
+research	i wonder if octopuses actually dream need to look that up
+research	Check the side effects of that medication.
+research	Who invented the telephone, Bell or Meucci? Look it up.
+research	Find a good paper on beamforming with two microphones.
+research	Look up how to get red wine out of a carpet.
+research	What does sonder mean? Find out.
+research	Research which battery chemistry lasts longest in the cold.
+research	Is it true that goldfish have a three-second memory? Check.
+research	Look into kindergarten options near the new flat.
+research	Find out what time the match starts on Sunday.
+research	how do you convert ounces to grams
+research	Look up reviews for that coffee grinder.
+research	What year did the Berlin Wall fall? I should know this.
+research	I want to read up on the history of the Silk Road.
+research	Check if the train strike affects Friday's trains.
+research	Look up whether you can bring a power bank on a plane.
+research	What is the boiling point of water at altitude? Look it up.
+research	Find out how other wearables handle wind noise.
+research	Look up that Hungarian word for the feeling after a long trip.
+research	why do onions make you cry look into it
+research	Search for the lyrics of that song from the café.
+research	Find out if the visa for Canada needs biometrics.
+research	Look up the patent rules for a pending application.
+research	What's the best time of year to see the northern lights?
+research	Check how much a hearing test costs.
+research	Look up how to propagate a monstera from a cutting.
+research	Who wrote the music for Interstellar? Find out.
+idea	What if the necklace vibrated when someone says your name?
+idea	Idea: a weekly digest of everything I promised other people.
+idea	Okay, thought. We could sell the case as a kit and let people print their own.
+idea	I just realised the reason nobody uses the feature is that it's three taps deep.
+idea	It would be cool if the app drew a map of who I talk to the most.
+idea	Maybe the blog post should start with the story about Grandpa's notebook.
+idea	New idea for the garden: raised beds along the south fence.
+idea	What if we flipped the onboarding and asked for one memory first?
+idea	Thinking about it, the real problem is that I never review my notes.
+idea	so here's a thought what if the button had a long press for private mode
+idea	A startup idea, a service that repairs headphones by mail.
+idea	The talk could open with a silent minute, then one sentence.
+idea	Concept for the logo: a droplet that's also a speech bubble.
+idea	I think the reason the team is slow is too many meetings, not the code.
+idea	Maybe instead of a subscription we do a one-off price and paid add-ons.
+idea	We could use the light pipe as a status ring instead of one LED.
+idea	A story idea: a lighthouse keeper who records every ship's horn.
+idea	Note on the design, the cards should feel like paper, not glass.
+idea	what if the reminders showed up on the watch instead of the phone
+idea	Interesting thought, people remember places better than dates.
+idea	For the kitchen, open shelving on the left would make it feel bigger.
+idea	The app could learn which clips I never open and stop transcribing them.
+idea	Recipe idea, miso butter on roasted carrots with sesame.
+idea	I wonder if the battery could last a week if we only wake on speech. Worth sketching.
+idea	Maybe the pitch should be about memory, not about AI at all.
+idea	An idea for Lili's birthday, a treasure hunt around the park.
+idea	A song idea, chorus about leaving the lights on.
+idea	The newsletter should be shorter and come out on Sundays.
+idea	so the insight is we don't need the cloud for any of this
+idea	What if we let people name their Droplet like a pet?
+idea	Thought, I could run the morning routine before checking the phone.
+idea	The essay's argument should be that forgetting is a feature.
+idea	We could hold the clips in RAM and only write them when the button is pressed.
+idea	Product idea: a necklace mode that just counts how much I talked today.
+idea	I'm thinking the second chapter should be told from the sister's side.
+-	Testing, testing, one, two, three.
+-	Hello? Is this thing on?
+-	Okay.
+-	Hmm, right, where was I.
+-	It's cold today.
+-	Nice, the sun's out.
+-	Ah, the bus is late again.
+-	Wow, that was a long walk.
+-	I'm tired.
+-	Okay, okay, okay.
+-	Let me just sit down for a second.
+-	um yeah
+-	The coffee here is good.
+-	Wait, where are my keys? Oh, here.
+-	So that's done.
+-	Hmm.
+-	Oops, wrong button.
+-	All right, let's see if this records.
+-	It's quiet in the office today.
+-	Long day.
+media	Welcome back to the channel. If you're new here, hit subscribe and the bell.
+media	And that's the end of the first half, the score is two nil to the visitors.
+media	Breaking news this hour, the prime minister has announced a cabinet reshuffle.
+media	You're listening to the morning show with Kate and Ben, it's seven forty.
+media	Stay tuned, after the break we'll be talking to the author of the bestselling novel.
+media	Brought to you by our sponsor. Use the code DAILY for twenty percent off.
+media	The temperature will drop to minus three overnight with fog in the north.
+media	Previously on the show. You lied to me. I had no choice.
+media	In the deep ocean, where sunlight never reaches, strange creatures thrive.
+media	Ladies and gentlemen, the captain has turned on the seatbelt sign.
+media	He shoots, he scores! What a goal from the edge of the box!
+media	This episode is sponsored by a meal kit company that delivers to your door.
+media	Next stop, Central Station. Change here for the airport line.
+media	Thanks for watching, see you in the next video.
+media	Stocks closed higher today, led by technology shares.
+media	Get your hands off her, Raymond! I'm warning you, Michael.
+media	The lion stalks its prey through the tall grass, waiting.
+media	Coming up at ten, the latest from the summit in Geneva.
+media	Order now and get a second one free, just pay shipping.
+media	Today's recipe is a classic lasagne. First, we brown the mince.
+media	Welcome to episode forty-two of the podcast, where we talk about design.
+media	Please mind the gap between the train and the platform.
+media	In 1889, the tower was the tallest structure in the world.
+media	Don't touch me. I know what you did, Aslan. Everyone knows.
+media	Call now, operators are standing by.
+media	The defendant has pleaded not guilty to all charges, our correspondent reports.
+media	And now the weather, with Sam.
+media	Smash that like button and leave a comment below.
+media	The volcano erupted for the third time this week, sending ash across the region.
+media	And with that, the home side takes the lead in the final minute.
+reminder,list	Remind me to buy milk and bread on the way home.
+reminder,list	Tomorrow, pick up eggs, butter and the birthday candles.
+reminder,list	Don't forget to get dog food, we're out.
+reminder,list	On Saturday I need to buy a drill bit set and wall plugs.
+reminder,research	Tomorrow look up the visa rules before I book anything.
+reminder,research	Remind me to check whether the warranty covers water damage.
+reminder,research	Before Friday, find out what the deadline for the grant is.
+idea,research	What if we used bone conduction for playback? Need to look up how good it sounds.
+idea,research	Maybe a cork case, I should research whether cork survives sweat.
+idea,reminder	Idea for the meetup, a demo table. Remind me to pitch it to Zsofi on Monday.
+idea,list	Ideas for the trip: a cooking class, the thermal baths and the night market.
+list,research	Books to read, and look up which translation of the Iliad is best.
+reminder	Bins tonight, it's Tuesday.
+reminder	Passport photos, before the appointment on Monday.
+reminder	I need to sort out the car tax this week.
+reminder	need to get the tyres changed before winter
+reminder	The parking permit runs out Friday, renew it.
+reminder	Okay. Tomorrow. Gym bag, then the post office.
+reminder	Must ring Kriszta back, she called twice.
+reminder	I've got to finish the slides before Thursday's demo.
+reminder	Tell Bálint the delivery moved to Monday.
+reminder	Have to let the landlord know about the leak.
+reminder	Tomorrow at nine, the call with the supplier, prepare the numbers.
+reminder	Get the kids' school forms signed tonight.
+reminder	this weekend clean the gutters before the rain
+reminder	Call the insurance about the bike, today if possible.
+reminder	By Friday, decide on the venue and tell everyone.
+reminder	Water the tomatoes in the morning, it's going to be hot.
+reminder	Thursday, take the recycling to the depot.
+reminder	Pick up Lili from swimming at five fifteen, not five thirty.
+reminder	I really need to answer the accountant's email today.
+reminder	Before the flight, check in online and download the boarding pass.
+reminder	Ask Dora if she still needs the drill back.
+reminder	Next Monday, start the antibiotics course again if the cough is back.
+reminder	so tomorrow i have to call the school about the trip form
+reminder	the dentist moved my appointment to the third put that somewhere
+reminder	Fix the bike light before it gets dark early.
+reminder	Order the birthday cake by Wednesday for Saturday.
+reminder	I owe Marci twenty euros, pay him back.
+reminder	Return the rental car with a full tank by noon.
+reminder	I need to update the firmware on board two before the test.
+reminder	Note for later, invoice the client for November.
+list	Eggs, flour, butter, and vanilla.
+list	For the weekend we need charcoal and some corn.
+list	Oh, we need more coffee filters.
+list	Things for the new flat: a shower curtain and a bath mat.
+list	Movies people recommended: Anatomy of a Fall, Aftersun.
+list	Add the new Murakami to the books.
+list	Ingredients for the curry: coconut milk, lemongrass, chicken thighs.
+list	Stuff for school, a pencil case, glue sticks and a ruler.
+list	For Christmas dinner, a goose, red cabbage and chestnuts.
+list	Spare parts to order: fuses, a new battery, the charging cable.
+list	add bin bags kitchen roll and sponges
+list	put cheese and crackers down for the party
+list	A gift for Tomi, maybe the space Lego.
+list	Watch later, the documentary about the octopus.
+list	Add to the list, washing powder.
+list	We're out of toilet paper.
+list	Need to buy light bulbs.
+list	Shopping, apples, pears and a pineapple.
+list	Add the jazz record Zoli mentioned to my music list.
+list	Add the hiking trail by the lake to the weekend ideas list.
+research	I wonder how long it takes light from the sun to reach us.
+research	Does honey ever really go off? Check.
+research	Find out what the opening hours are over the holidays.
+research	Who sang that song in the shop? Look it up.
+research	What's a good age to start piano lessons? Want to read up on it.
+research	Look into the rules for flying with a drone in the park.
+research	Is a hedgehog actually immune to snake venom? Find out.
+research	How do bees decide where to build a hive? I'd like to know.
+research	check what the speed limit is on swiss motorways
+research	Find a good tutorial for soldering QFN parts.
+research	look up why my sourdough doesnt rise
+research	What's the best way to store coffee beans? Look into that.
+research	Find out how other people price a hardware product at launch.
+research	I want to know whether the bridge is open to cyclists.
+research	Look up the history of the old mill by the river.
+research	Is there a law about recording conversations in Hungary? Find out.
+research	Look up what the colours on the recycling bins mean here.
+research	Find out if we can get the museum tickets cheaper online.
+idea	Maybe the reason I don't exercise is that it's always in the evening. Mornings might work.
+idea	It'd be fun to do a family podcast, one episode a month.
+idea	What if every memory had a little colour, based on the mood?
+idea	Honestly, the app should just do nothing until I ask. Less is more.
+idea	Thought for the talk: start with a memory everyone has, like their first bike.
+idea	The kitchen would work better with the fridge on the other wall.
+idea	A cheaper version of the necklace with no battery, just a clip-on for the phone.
+idea	We could give testers a private Discord and see what they talk about.
+idea	The book could be letters between two people who never meet.
+idea	Realised I'm happiest on days I talk to at least one friend. Should plan for that.
+idea	Instead of a newsletter, a voice memo to subscribers every month.
+idea	What if the lights on the necklace told you the battery level when you tap it?
+idea	maybe we should just rent out the spare room
+idea	idea for the game a level where gravity flips every ten seconds
+idea	It would be nicer if the timeline started with today's highlights.
+idea	The real reason the meeting went badly is nobody knew who decided.
+-	Oh, look at that dog.
+-	Hmm, it's later than I thought.
+-	Where's the remote.
+-	That's annoying.
+-	The light's green, go.
+-	Okay, this is the place.
+-	ugh my back
+-	It smells like rain.
+-	So many people here today.
+-	Right then.
+media	Tonight at nine, the final episode. You won't want to miss it.
+media	Attention please, flight two four seven to Rome is now boarding at gate twelve.
+media	And here's a classic from nineteen eighty-four.
+media	The suspect was arrested at his home on Tuesday, police said.
+media	Once upon a time, in a kingdom by the sea, there lived a lonely princess.
+media	Hey kids, can you find the hidden star? Look closely!
+media	In this tutorial we'll set up the development environment step by step.
+media	For the first question, in which year did the Titanic sink?
+media	Our next caller is from Debrecen. Hello, you're on the air.
+media	The orchestra will now perform the second movement.
+media	Interest rates are expected to stay on hold, analysts say.
+media	New on streaming this week, the thriller everyone's talking about.
+media	The government has announced new measures to tackle inflation.
+media	Mobile phones must be switched off during the performance.
+media	You're watching the evening news. Here are tonight's headlines.
+media	Let us pray. Lord, we gather here today.
+media	This is the last call for passengers to Vienna.
+media	The next stop is Deák Ferenc tér. Doors closing.
+media	That's all for today's episode. Don't forget to rate and review.
+media	He's down! The referee is counting. Three, four, five.
+conversation	How was your day? Fine, long. Yours? Same. Dinner? Yes please.
+conversation	Do you want tea? Yes, thanks. Milk? Just a bit.
+conversation	Are you coming? One sec. We're late! I know, I know.
+conversation	What time does the film start? Eight, I think. We should leave now then.
+conversation	Did you call your sister? Not yet. You should, she's worried.
+conversation	so how did it go with the landlord oh fine he said hed fix it next week good
+conversation	Is this your bag? Oh, yes, thank you so much. No problem.
+conversation	You okay? Yeah, just tired. Want to sit? No, I'm fine.
+conversation	Where did you park? Round the back. Okay, meet you there.
+conversation	Can I help you? Just looking, thanks. Let me know if you need anything.
+conversation	Have you met Peter? No, hi, nice to meet you. Likewise.
+conversation	Which one do you like? The blue. Really? I like the green. Fine, green.
+conversation	Is it still raining? A bit. Take the umbrella. Thanks.
+conversation	Do you have this in a forty-two? Let me check the back. Thanks.
+conversation	How much is it? Twelve fifty. Can I pay by card? Of course.
+conversation	What did you think of the film? Loved it. Me too, the ending though. I know!
+conversation	Did you finish the report? Almost. Can you send it tonight? I'll try.
+conversation	Hi, table for two? Do you have a booking? No. That's fine, follow me.
+conversation	You have to try this. What is it? Just try it. Oh, that's good.
+conversation	I have to go, my bus is here. Okay, see you tomorrow. Bye!
+conversation	Can you hear me now? Yes, much better. Great, so about Thursday.
+conversation	Who's that? My cousin, from Szeged. Oh, nice.
+conversation	Shall we go for a walk? Sure, let me get my shoes.
+conversation	Is the meeting still on? It moved to four. Okay, thanks.
+conversation,research	How old is the universe again? No idea, let's look it up when we get home.
+conversation,reminder	Don't let me forget your book. I'll put it by the door. Remind me when I leave.
+conversation,list	What do we need? Milk and bread. Put them on the list.
+research	Who was the first person to climb Everest without oxygen? I think Messner, but check.
+research	How far is it to the moon, actually? Must look that up.
+research	I wonder what the oldest tree in Europe is. Would love to know.
+research	Is it true you shouldn't wake a sleepwalker? Check that.
+research	How do they get the stripes into toothpaste? Find out.
+research	When did people start using surnames? I'd like to know that.
+research	how much does a blue whale weigh i want to know
+research	Do octopuses have nine brains? Someone said that. Verify.
+research	What's the rule for capital letters in German nouns? Look it up.
+research	Find out whether the new law changes the tax on side income.
+research	I wonder whether cats can see in total darkness. Check.
+research	How many languages are there in the world? I always wondered.
+research	Need to read up on how carbon dating works.
+research	which is healthier brown rice or white rice look into it
+conversation	Have you tried restarting it? Yes, twice. Then try the other cable. Okay.
+conversation	Do you know where the scissors are? Top drawer. Thanks.
+conversation	What time is it? Half past six. Already? We should go.
+conversation	How old is your daughter now? Seven next month. Wow, time flies.
+conversation	Why is the shop closed? It's a holiday. Oh, I forgot.
+conversation	Where are you from? Budapest. Oh, I love Budapest. You've been? Twice.
+conversation	Did you see that? See what? The fox! Where? Gone now.
+conversation	Is there any more coffee? I'll make some. You're the best.
+conversation	Which way to the beach? Straight down this road. Thank you!
+conversation	What do you think, should we take the earlier train? Yes, let's.
+conversation	how long have you lived here about ten years nice do you like it yeah its quiet
+conversation	Did you remember the tickets? They're on my phone. Phew.
+conversation	What's for dinner? Pasta. Again? You love pasta. True.
+conversation	Can you check if the oven is off? It's off. Thanks.
+conversation	Who's coming tonight? Just Anna and Gabor. Okay, I'll cook for four.
+-	Phew. That was a lot.
+-	Okay. Right. Let's go.
+-	Hmm, hm, hm.
+-	La la la.
+-	Oh well.
+-	What a day.
+-	Where did I put it? Ah, here.
+-	Nope. Okay. Fine.

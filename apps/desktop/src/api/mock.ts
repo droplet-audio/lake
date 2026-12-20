@@ -1,5 +1,5 @@
 // Browser mock of the contract, used when the UI runs outside Tauri (`pnpm dev`).
-// URL switches: `?model=missing` starts in the "download the speech model" state,
+// URL switches: `?model=missing` starts with neither the speech nor the sorting model,
 // `?empty=1` with an empty library, `?recording=1` mid-recording.
 import type {
   Config,
@@ -17,6 +17,7 @@ import type {
   RecordingResult,
   RecordingStatus,
   SearchHit,
+  LabelScore,
   Segment,
   Status,
   Transcript,
@@ -62,17 +63,7 @@ function rng(seed: number): () => number {
 
 const defaultConfig = (): Config => ({
   library: { format: 1 },
-  models: { transcriber: "parakeet-tdt-0.6b-v3-int8", vad: "silero-vad", language: "auto", threads: 0 },
-  categories: [
-    { name: "Meeting", description: "A planned discussion with two or more people about work: agenda, decisions, status, next steps, project names, deadlines." },
-    { name: "Conversation", description: "An informal talk with one or more people: catching up, stories, opinions, everyday plans, small talk." },
-    { name: "Note to self", description: "The wearer speaking alone to remember something: a reminder, a thought, a list, a short memo." },
-    { name: "Idea", description: "A new idea being worked out aloud: what if, we could, a concept, a design, a plan that does not exist yet." },
-    { name: "Call", description: "A phone or video call: one side clearly audible, greetings, 'can you hear me', hanging up." },
-    { name: "Talk or lecture", description: "One person speaking at length to an audience: a presentation, a class, a talk, a sermon, a tour." },
-    { name: "Task", description: "Things to do: errands, shopping, chores, appointments, instructions to follow, deadlines to meet." },
-    { name: "Other", description: "Anything else: media playing, ambient sound, music, unclear audio." },
-  ],
+  models: { transcriber: "parakeet-tdt-0.6b-v3-int8", vad: "silero-vad", router: "multilingual-e5-base", language: "auto", threads: 0 },
   export: { enabled: false, path: "", folder: "Lake", template: "obsidian", attach_audio: true },
   hooks: { enabled: true, timeout_seconds: 60 },
 });
@@ -111,7 +102,39 @@ const modelSpecs = [
     languages: [],
     notes: "Voice activity detection: splits audio into speech regions before recognition.",
   },
+  {
+    id: "multilingual-e5-base",
+    kind: "text-embedder",
+    name: "multilingual-e5-base (Microsoft)",
+    url: "https://example.invalid/me5b",
+    sha256: "3".repeat(64),
+    size: 1129284642,
+    license: "MIT",
+    languages: [],
+    notes: "Sorts memories by what they are: conversation, reminder, idea, research, list, media.",
+  },
 ];
+
+// ---------- labels (mirror crates/lake-core/src/labels.rs and models/router/heads.json) ----------
+
+const LABELS = [
+  { id: "conversation", name: "Conversation", description: "You and other people talking, in person or on a call." },
+  { id: "reminder", name: "Reminder", description: "Something you told yourself to do: a to-do, an appointment, a deadline." },
+  { id: "idea", name: "Idea", description: "A thought, plan or idea you worked out aloud." },
+  { id: "research", name: "Research", description: "Something you want looked up or found out later." },
+  { id: "list", name: "List", description: "Things to add to a list: shopping, books, films, gifts, packing." },
+  { id: "media", name: "Media", description: "TV, radio, a podcast or an announcement, not the people around you." },
+] as const;
+type LabelId = (typeof LABELS)[number]["id"];
+const THRESHOLDS: Record<LabelId, number> = { conversation: 0.67, reminder: 0.66, idea: 0.7, research: 0.65, list: 0.63, media: 0.55 };
+
+/** Lake's labels with the person's overrides on top, in LABELS order (memory.rs settle_labels). */
+function settle(routing: LabelScore[], overrides: Record<string, boolean>, hook: string[]): string[] {
+  return LABELS.map((l) => l.id).filter((id) => {
+    if (id in overrides) return overrides[id];
+    return hook.includes(id) || routing.some((r) => r.label === id && r.on);
+  });
+}
 
 // ---------- fake library ----------
 
@@ -127,9 +150,10 @@ interface SeedMemory {
   minute: number;
   durationMs: number;
   title: string;
-  category: string | null;
-  categorySource: Memory["category_source"];
-  confidence: number | null;
+  /** Router scores per label; labels left out score 0.05. `evidence` names the line behind a label. */
+  scores?: Partial<Record<LabelId, number>>;
+  evidence?: Partial<Record<LabelId, number>>;
+  overrides?: Partial<Record<LabelId, boolean>>;
   people: string[];
   tags: string[];
   summary: string | null;
@@ -146,14 +170,17 @@ const seeds: SeedMemory[] = [
   {
     id: "m10",
     daysAgo: 0, hour: 14, minute: 30, durationMs: 3 * 60_000 + 41_000,
-    title: "voice-memo-0412", category: null, categorySource: null, confidence: null,
+    title: "voice-memo-0412",
     people: [], tags: [], summary: null, language: null,
     sourceKind: "file", sourceName: "voice-memo-0412.m4a", status: "transcribing", actions: [], lines: [],
   },
   {
     id: "m09",
     daysAgo: 0, hour: 9, minute: 12, durationMs: 14 * 60_000 + 2_000,
-    title: "Standup with Anna and Tom", category: "Meeting", categorySource: "lake", confidence: 0.91,
+    title: "Standup with Anna and Tom",
+    scores: { conversation: 0.55, reminder: 0.91, idea: 0.66, research: 0.13, list: 0.5, media: 0.35 },
+    evidence: { reminder: 5 },
+    overrides: { conversation: true },
     people: ["Anna", "Tom"], tags: ["rev-a3", "jlcpcb", "soak-test"],
     summary: "Rev A3 boards are back from JLCPCB. Anna checks the mic rotation on the first unit, Tom sets up the soak-test rig before Thursday.",
     language: "en", sourceKind: "droplet", sourceName: "droplet-0007.opus", status: "done",
@@ -173,7 +200,9 @@ const seeds: SeedMemory[] = [
   {
     id: "m08",
     daysAgo: 0, hour: 11, minute: 40, durationMs: 2 * 60_000 + 17_000,
-    title: "Idea: enclosure gasket", category: "Idea", categorySource: "lake", confidence: 0.72,
+    title: "Idea: enclosure gasket",
+    scores: { conversation: 0.53, reminder: 0.17, idea: 0.93, research: 0.62, list: 0.71, media: 0.16 },
+    evidence: { idea: 1, list: 3 },
     people: [], tags: ["enclosure", "gasket"],
     summary: "A moulded silicone gasket between the two shell halves could replace the adhesive ring and make the mic ports easier to seal.",
     language: "en", sourceKind: "droplet", sourceName: "droplet-0008.opus", status: "done",
@@ -188,7 +217,9 @@ const seeds: SeedMemory[] = [
   {
     id: "m07",
     daysAgo: 0, hour: 13, minute: 5, durationMs: 48_000,
-    title: "Dentist and groceries", category: "Task", categorySource: "lake", confidence: 0.58,
+    title: "Dentist and groceries",
+    scores: { conversation: 0.1, reminder: 0.99, idea: 0.08, research: 0.02, list: 0.85, media: 0.11 },
+    evidence: { reminder: 0, list: 1 },
     people: [], tags: ["errands"],
     summary: "Book the dentist for next week and pick up coffee, oat milk and batteries on the way home.",
     language: "en", sourceKind: "droplet", sourceName: "droplet-0009.opus", status: "done",
@@ -201,7 +232,10 @@ const seeds: SeedMemory[] = [
   {
     id: "m06",
     daysAgo: 1, hour: 16, minute: 5, durationMs: 41 * 60_000 + 12_000,
-    title: "Walk with Tom about hiring", category: "Conversation", categorySource: "user", confidence: null,
+    title: "Walk with Tom about hiring",
+    scores: { conversation: 0.46, reminder: 0.61, idea: 0.69, research: 0.34, list: 0.16, media: 0.38 },
+    evidence: {  },
+    overrides: { conversation: true },
     people: ["Tom"], tags: ["hiring"],
     summary: "Tom thinks the next hire should be a firmware engineer rather than a second designer. Agreed to write the role this week and ask Priya for referrals.",
     language: "en", sourceKind: "droplet", sourceName: "droplet-0006.opus", status: "done",
@@ -218,7 +252,7 @@ const seeds: SeedMemory[] = [
   {
     id: "m05",
     daysAgo: 1, hour: 10, minute: 20, durationMs: 6 * 60_000 + 33_000,
-    title: "pcb-supplier-call", category: null, categorySource: null, confidence: null,
+    title: "pcb-supplier-call",
     people: [], tags: [], summary: null, language: null,
     sourceKind: "file", sourceName: "pcb-supplier-call.ogg", status: "failed", actions: [], lines: [],
     failure: "The audio could not be decoded. The file may be damaged or in an unsupported format.",
@@ -226,7 +260,9 @@ const seeds: SeedMemory[] = [
   {
     id: "m04",
     daysAgo: 3, hour: 18, minute: 40, durationMs: 28 * 60_000 + 50_000,
-    title: "Dinner plans with Maya", category: "Conversation", categorySource: "lake", confidence: 0.66,
+    title: "Dinner plans with Maya",
+    scores: { conversation: 0.86, reminder: 0.3, idea: 0.43, research: 0.1, list: 0.14, media: 0.28 },
+    evidence: {  },
     people: ["Maya"], tags: ["weekend"],
     summary: "Maya suggests the new Georgian place on Saturday; you will book for four at eight and invite Sam.",
     language: "en", sourceKind: "droplet", sourceName: "droplet-0005.opus", status: "done",
@@ -241,7 +277,9 @@ const seeds: SeedMemory[] = [
   {
     id: "m03",
     daysAgo: 3, hour: 9, minute: 0, durationMs: 52 * 60_000 + 10_000,
-    title: "Lecture: room acoustics and small microphones", category: "Talk or lecture", categorySource: "lake", confidence: 0.88,
+    title: "Lecture: room acoustics and small microphones",
+    scores: { conversation: 0.49, reminder: 0.11, idea: 0.64, research: 0.5, list: 0.18, media: 0.66 },
+    evidence: {  },
     people: [], tags: ["acoustics", "mems"],
     summary: "A lecture on how room reflections and port geometry shape what a MEMS microphone captures, with a section on wind noise and mesh.",
     language: "en", sourceKind: "file", sourceName: "acoustics-lecture.mp3", status: "done",
@@ -257,7 +295,9 @@ const seeds: SeedMemory[] = [
   {
     id: "m02",
     daysAgo: 6, hour: 8, minute: 15, durationMs: 90_000,
-    title: "Note: CPL rotations for rev A3", category: "Note to self", categorySource: "lake", confidence: 0.81,
+    title: "Note: CPL rotations for rev A3",
+    scores: { conversation: 0.13, reminder: 0.63, idea: 0.34, research: 0.42, list: 0.1, media: 0.26 },
+    evidence: {  },
     people: [], tags: ["rev-a3", "cpl"],
     summary: "Remember that the pick-and-place rotations are relative to the fab's footprint, not KiCad's; run the checker before sending the files.",
     language: "en", sourceKind: "droplet", sourceName: "droplet-0003.opus", status: "done",
@@ -270,7 +310,9 @@ const seeds: SeedMemory[] = [
   {
     id: "m01",
     daysAgo: 8, hour: 15, minute: 30, durationMs: 12 * 60_000 + 5_000,
-    title: "Pricing conversation with Priya", category: "Meeting", categorySource: "user", confidence: null,
+    title: "Pricing conversation with Priya",
+    scores: { conversation: 0.85, reminder: 0.33, idea: 0.96, research: 0.36, list: 0.37, media: 0.17 },
+    evidence: { idea: 0 },
     people: ["Priya"], tags: ["pricing"],
     summary: "Priya argues for one price with no subscription; you agree to model a one-off price with optional cloud sync later.",
     language: "en", sourceKind: "file", sourceName: "pricing-call.m4a", status: "done",
@@ -312,6 +354,18 @@ function makeTranscript(seed: SeedMemory, rand: () => number): Transcript | null
     return { start_ms: start, end_ms: end, text: line.text, speaker: line.speaker, words: wordTimes };
   });
   return { schema: 1, engine: "sherpa-onnx", model: "parakeet-tdt-0.6b-v3-int8", language: seed.language, segments };
+}
+
+function routeSeed(seed: SeedMemory, transcript: Transcript): LabelScore[] {
+  return LABELS.map(({ id }) => {
+    const score = seed.scores?.[id] ?? 0.05;
+    const on = score >= THRESHOLDS[id];
+    const line = seed.evidence?.[id];
+    const seg = line !== undefined ? transcript.segments[line] : undefined;
+    const r: LabelScore = { label: id, score, on };
+    if (on && seg) r.evidence = { text: seg.text, start_ms: seg.start_ms };
+    return r;
+  });
 }
 
 function makePeaks(seed: SeedMemory, transcript: Transcript | null, rand: () => number): Peaks {
@@ -372,10 +426,12 @@ function build(seed: SeedMemory, libraryPath: string): Stored {
   const dir = `${libraryPath}/${day}/${iso.slice(11, 16).replace(":", "")}-${seed.id}`;
   const transcript = seed.status === "done" ? makeTranscript(seed, rand) : null;
   const peaks = seed.status === "failed" ? null : makePeaks(seed, transcript, rand);
+  const routing = transcript ? routeSeed(seed, transcript) : [];
   const stageAt = new Date(when.getTime() + seed.durationMs + 60_000).toISOString();
   const stages: Memory["stages"] = { copy: { state: "done", at: stageAt }, decode: { state: "done", at: stageAt } };
   if (seed.status === "done") {
     stages.transcribe = { state: "done", at: stageAt };
+    stages.route = { state: "done", at: stageAt };
     stages.enrich = { state: "done", at: stageAt };
     stages.write = { state: "done", at: stageAt };
   } else if (seed.status === "failed") {
@@ -389,7 +445,7 @@ function build(seed: SeedMemory, libraryPath: string): Stored {
     started_at: iso,
     duration_ms: seed.durationMs,
     title: seed.title,
-    category: seed.category,
+    labels: settle(routing, { ...seed.overrides } as Record<string, boolean>, []),
     tags: seed.tags,
     people: seed.people,
     summary: seed.summary,
@@ -402,8 +458,9 @@ function build(seed: SeedMemory, libraryPath: string): Stored {
       ? { kind: "file", original_name: seed.sourceName, original_path: `/Users/you/Downloads/${seed.sourceName}`, file: seed.sourceName }
       : { kind: "droplet", original_name: seed.sourceName, file: seed.sourceName },
     start_estimated: seed.sourceKind === "file",
-    category_confidence: seed.confidence,
-    category_source: seed.categorySource,
+    routing,
+    label_overrides: { ...seed.overrides } as Record<string, boolean>,
+    hook_labels: [],
     actions: seed.actions,
     consent: seed.sourceKind === "droplet" ? "announced" : "unknown",
     stages,
@@ -411,7 +468,8 @@ function build(seed: SeedMemory, libraryPath: string): Stored {
       lake_version: "0.0.1",
       transcriber: seed.status === "done" ? "sherpa-onnx" : undefined,
       transcriber_model: seed.status === "done" ? "parakeet-tdt-0.6b-v3-int8" : undefined,
-      classifier: seed.status === "done" ? "bow-v1" : undefined,
+      router: routing.length ? "e5-router-v1" : undefined,
+      route_ms: routing.length ? 60 + Math.round(seed.durationMs / 4000) : undefined,
       transcribe_seconds: seed.status === "done" ? Math.round(seed.durationMs / 1000 / 11) : undefined,
     },
     exports: [],
@@ -436,7 +494,10 @@ export function createMockApi(): LakeApi {
   let config = defaultConfig();
   const params = new URLSearchParams(window.location.search);
   const installed = new Set(modelSpecs.map((m) => m.id));
-  if (params.get("model") === "missing") installed.delete(config.models.transcriber);
+  if (params.get("model") === "missing") {
+    installed.delete(config.models.transcriber);
+    installed.delete(config.models.router);
+  }
 
   const store = new Map<string, Stored>();
   // `?empty=1` starts with no memories; `?recording=1` starts mid-take.
@@ -492,28 +553,32 @@ export function createMockApi(): LakeApi {
     updateSummary(s, { status: "labelling", language: "en" });
     s.memory.language = "en";
     touched(id);
+    progress("route", 0, "Sorting");
+    await sleep(120);
+    const routing = routeSeed(seed, s.transcript!);
+    const labels = settle(routing, s.memory.label_overrides, []);
     progress("enrich", 0, "Labelling");
-    await sleep(900);
+    await sleep(700);
     const title = `Reminder about the dentist`;
     Object.assign(s.memory, {
       title,
-      category: "Task",
-      category_source: "lake",
-      category_confidence: 0.64,
+      labels,
+      routing,
       summary: seed.summary,
       actions: seed.actions,
       people: [],
       tags: ["errands"],
-      provenance: { ...s.memory.provenance, transcriber: "sherpa-onnx", transcriber_model: config.models.transcriber, classifier: "bow-v1", transcribe_seconds: 3 },
+      provenance: { ...s.memory.provenance, transcriber: "sherpa-onnx", transcriber_model: config.models.transcriber, router: "e5-router-v1", route_ms: 64, transcribe_seconds: 3 },
     } satisfies Partial<Memory>);
     s.memory.stages = {
       copy: { state: "done", at: new Date().toISOString() },
       decode: { state: "done", at: new Date().toISOString() },
       transcribe: { state: "done", at: new Date().toISOString() },
+      route: { state: "done", at: new Date().toISOString() },
       enrich: { state: "done", at: new Date().toISOString() },
       write: { state: "done", at: new Date().toISOString() },
     };
-    updateSummary(s, { status: "done", title, category: "Task", summary: seed.summary, tags: ["errands"] });
+    updateSummary(s, { status: "done", title, labels, summary: seed.summary, tags: ["errands"] });
     progress("hooks", 1, "Done");
     touched(id);
   }
@@ -615,7 +680,7 @@ export function createMockApi(): LakeApi {
     const id = `m${String(nextId++).padStart(2, "0")}`;
     const seed: SeedMemory = {
       id, daysAgo: 0, hour: now.getHours(), minute: now.getMinutes(), durationMs: duration_ms,
-      title: name.replace(/\.wav$/, ""), category: null, categorySource: null, confidence: null, people: [], tags: [],
+      title: name.replace(/\.wav$/, ""), people: [], tags: [],
       summary: null, language: null, sourceKind: "file", sourceName: name, status: "transcribing", actions: [], lines: [],
     };
     const stored = build(seed, libraryPath);
@@ -635,14 +700,11 @@ export function createMockApi(): LakeApi {
   }
 
   const info = (): LibraryInfo => {
-    const counts = new Map<string, number>();
-    for (const s of store.values()) {
-      const c = s.summary.category;
-      if (c) counts.set(c, (counts.get(c) ?? 0) + 1);
-    }
-    const categories = config.categories.map((c) => ({ name: c.name, count: counts.get(c.name) ?? 0 }));
-    for (const [name, count] of counts) if (!categories.some((c) => c.name === name)) categories.push({ name, count });
-    return { path: libraryPath, count: store.size, categories, config: structuredClone(config), status, version: "0.0.1 (browser mock)" };
+    const labels = LABELS.map((l) => ({
+      ...l,
+      count: [...store.values()].filter((s) => s.summary.labels.includes(l.id)).length,
+    }));
+    return { path: libraryPath, count: store.size, labels, config: structuredClone(config), status, version: "0.0.1 (browser mock)" };
   };
 
   return {
@@ -674,7 +736,7 @@ export function createMockApi(): LakeApi {
         const seed: SeedMemory = {
           id, daysAgo: 0, hour: new Date().getHours(), minute: new Date().getMinutes(),
           durationMs: 48_000 + Math.round(Math.random() * 90_000),
-          title: stem, category: null, categorySource: null, confidence: null, people: [], tags: [],
+          title: stem, people: [], tags: [],
           summary: null, language: null, sourceKind: "file", sourceName: name, status: "transcribing", actions: [], lines: [],
         };
         const stored = build(seed, libraryPath);
@@ -708,12 +770,14 @@ export function createMockApi(): LakeApi {
       }
       return hits.sort((a, b) => a.rank - b.rank);
     },
-    setCategory: async (id, category) => {
+    setLabel: async (id, label, on) => {
       const s = get(id);
-      s.memory.category = category;
-      s.memory.category_source = "user";
-      s.memory.category_confidence = null;
-      updateSummary(s, { category });
+      const overrides = { ...s.memory.label_overrides };
+      if (on === null) delete overrides[label];
+      else overrides[label] = on;
+      s.memory.label_overrides = overrides;
+      s.memory.labels = settle(s.memory.routing, overrides, s.memory.hook_labels);
+      updateSummary(s, { labels: s.memory.labels });
       touched(id);
       return structuredClone(s.memory);
     },

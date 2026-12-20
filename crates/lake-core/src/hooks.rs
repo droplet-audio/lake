@@ -36,6 +36,11 @@ pub struct HookFiles {
 pub struct HookOutput {
     #[serde(default)]
     pub tags: Vec<String>,
+    /// Label ids to add (see `labels::LABELS`). A label the user turned off
+    /// stays off.
+    #[serde(default)]
+    pub labels: Vec<String>,
+    /// Older hooks: one category. Taken as a label when it names one.
     #[serde(default)]
     pub category: Option<String>,
     #[serde(default)]
@@ -239,12 +244,23 @@ pub fn apply(m: &mut Memory, results: &[HookResult]) -> bool {
                     changed = true;
                 }
             }
+            let mut add: Vec<String> = o.labels.clone();
             if let Some(c) = &o.category {
-                if m.category_source.as_deref() != Some("user") {
-                    m.category = Some(c.clone());
-                    m.category_source = Some("hook".into());
+                if let Some(d) = crate::labels::LABELS
+                    .iter()
+                    .find(|d| d.id.eq_ignore_ascii_case(c) || d.name.eq_ignore_ascii_case(c))
+                {
+                    add.push(d.id.to_string());
+                }
+            }
+            for l in crate::labels::normalize(&add) {
+                if !m.hook_labels.contains(&l) {
+                    m.hook_labels.push(l);
                     changed = true;
                 }
+            }
+            if changed {
+                m.settle_labels();
             }
             for (k, v) in &o.properties {
                 m.extra.insert(k.clone(), v.clone());

@@ -23,7 +23,8 @@ pub struct MemorySummary {
     pub when: String,
     pub duration_ms: u64,
     pub title: String,
-    pub category: Option<String>,
+    /// Label ids, in `labels::LABELS` order.
+    pub labels: Vec<String>,
     pub tags: Vec<String>,
     pub people: Vec<String>,
     pub summary: Option<String>,
@@ -50,6 +51,7 @@ CREATE TABLE IF NOT EXISTS memories (
     duration_ms INTEGER NOT NULL DEFAULT 0,
     title TEXT NOT NULL DEFAULT '',
     category TEXT,
+    labels TEXT NOT NULL DEFAULT '[]',
     tags TEXT NOT NULL DEFAULT '[]',
     people TEXT NOT NULL DEFAULT '[]',
     summary TEXT,
@@ -80,17 +82,28 @@ impl Index {
         conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;")?;
         conn.execute_batch(SCHEMA_SQL)
             .context("create index schema")?;
+        // Indexes made before labels lack the column. The index is a cache, so
+        // adding it empty is enough: routing fills it memory by memory.
+        let has_labels: bool = conn
+            .prepare("SELECT 1 FROM pragma_table_info('memories') WHERE name = 'labels'")?
+            .exists([])?;
+        if !has_labels {
+            conn.execute_batch(
+                "ALTER TABLE memories ADD COLUMN labels TEXT NOT NULL DEFAULT '[]'",
+            )?;
+        }
         Ok(Index { conn })
     }
 
     pub fn upsert(&self, dir: &Path, m: &Memory, t: Option<&Transcript>) -> Result<()> {
         let tags = serde_json::to_string(&m.tags)?;
+        let labels = serde_json::to_string(&m.labels)?;
         let people = serde_json::to_string(&m.people)?;
         self.conn.execute(
-            "INSERT INTO memories (id, dir, created_at, started_at, whenat, duration_ms, title, category, tags, people, summary, language, source_kind, source_name, status)
+            "INSERT INTO memories (id, dir, created_at, started_at, whenat, duration_ms, title, labels, tags, people, summary, language, source_kind, source_name, status)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
              ON CONFLICT(id) DO UPDATE SET dir=excluded.dir, created_at=excluded.created_at, started_at=excluded.started_at, whenat=excluded.whenat,
-             duration_ms=excluded.duration_ms, title=excluded.title, category=excluded.category, tags=excluded.tags, people=excluded.people,
+             duration_ms=excluded.duration_ms, title=excluded.title, labels=excluded.labels, tags=excluded.tags, people=excluded.people,
              summary=excluded.summary, language=excluded.language, source_kind=excluded.source_kind, source_name=excluded.source_name, status=excluded.status",
             params![
                 m.id,
@@ -100,7 +113,7 @@ impl Index {
                 m.when(),
                 m.duration_ms as i64,
                 m.title,
-                m.category,
+                labels,
                 tags,
                 people,
                 m.summary,
@@ -139,7 +152,7 @@ impl Index {
             when: row.get(4)?,
             duration_ms: row.get::<_, i64>(5)? as u64,
             title: row.get(6)?,
-            category: row.get(7)?,
+            labels: serde_json::from_str(&row.get::<_, String>(7)?).unwrap_or_default(),
             tags: serde_json::from_str(&tags).unwrap_or_default(),
             people: serde_json::from_str(&people).unwrap_or_default(),
             summary: row.get(10)?,
@@ -150,7 +163,7 @@ impl Index {
         })
     }
 
-    const COLS: &'static str = "id, dir, created_at, started_at, whenat, duration_ms, title, category, tags, people, summary, language, source_kind, source_name, status";
+    const COLS: &'static str = "id, dir, created_at, started_at, whenat, duration_ms, title, labels, tags, people, summary, language, source_kind, source_name, status";
 
     /// Newest first.
     pub fn list(&self, limit: usize) -> Result<Vec<MemorySummary>> {
@@ -226,13 +239,24 @@ impl Index {
             as usize)
     }
 
-    /// Category counts for the sidebar.
-    pub fn category_counts(&self) -> Result<Vec<(String, usize)>> {
-        let mut st = self.conn.prepare("SELECT COALESCE(category, ''), COUNT(*) FROM memories GROUP BY category ORDER BY 2 DESC")?;
-        let rows = st.query_map([], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as usize))
-        })?;
-        Ok(rows.filter_map(|r| r.ok()).collect())
+    /// How many memories carry each label, for the sidebar (every known
+    /// label, zero included, in `LABELS` order).
+    pub fn label_counts(&self) -> Result<Vec<(String, usize)>> {
+        let mut counts: Vec<(String, usize)> = crate::labels::LABELS
+            .iter()
+            .map(|l| (l.id.to_string(), 0))
+            .collect();
+        let mut st = self.conn.prepare("SELECT labels FROM memories")?;
+        let rows = st.query_map([], |r| r.get::<_, String>(0))?;
+        for row in rows.flatten() {
+            let labels: Vec<String> = serde_json::from_str(&row).unwrap_or_default();
+            for l in labels {
+                if let Some(c) = counts.iter_mut().find(|(id, _)| *id == l) {
+                    c.1 += 1;
+                }
+            }
+        }
+        Ok(counts)
     }
 
     /// Drop everything and rebuild from the files in the library.

@@ -2,7 +2,7 @@
 """Lake hook example (on-memory): Stage 0 measuring log.
 
 Appends one row per new memory to <library>/stage0/log.csv: when it was
-recorded, how long it is, its category, and where the button press falls
+recorded, how long it is, its labels (joined with +), and where the button press falls
 (Droplet clips only). scripts/droplet-stage0.py appends a "sync" row to the
 same file at every sync, so the file answers "how often do testers sync, how
 many memories, how long, what kind".
@@ -19,7 +19,7 @@ import subprocess
 import sys
 
 FIELDS = ["logged_at", "kind", "memory_id", "recorded_at", "time_estimated", "length_s",
-          "category", "press_s", "clips", "file"]
+          "labels", "press_s", "clips", "file"]
 
 
 def droplet_info(m, source):
@@ -65,7 +65,7 @@ def main():
             "recorded_at": recorded,
             "time_estimated": estimated,
             "length_s": f"{(m.get('duration_ms') or 0) / 1000:.1f}",
-            "category": m.get("category") or "",
+            "labels": "+".join(m.get("labels") or []),
             "press_s": press,
             "clips": "",
             "file": (m.get("source") or {}).get("original_name") or "",

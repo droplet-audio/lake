@@ -1,0 +1,28 @@
+# Independent clips: transcripts written for the desktop app's demo library
+# (apps/desktop/src/api/mock.ts) before the router existed, by someone not tuning it.
+# Speaker names are dropped, as Lake's transcripts have none. "label?" means either
+# answer is right, so that label is not scored for the clip. Never train on this file.
+
+## m09 | conversation,reminder? | en | standup, three people
+So the plan for the rev A3 boards is to get the first one powered today and look at the mics before we do anything else. Did the boards actually arrive? The tracking said Monday. They came yesterday afternoon, five boards, all assembled. The placement looked right in the preview but I want you to confirm the mic rotation under the scope. Sure, I can do that this morning. If pin one is where the silk dot is we are fine. I will set up the soak-test rig this week. The cable pull script from the firmware repo should port over, I need the second USB hub though. Order whatever you need. Let us aim for Thursday so we have numbers before the review. Thursday works. I will also grab a few extra USB-C cables, the old ones are flaky. One more thing, the reverse-battery FET footprint. I want to double check it against the checker output before we trust the batch. Good, do that first. That is everything from me.
+
+## m08 | idea,reminder? | en | idea while walking
+Okay, idea while walking back. What if the two shell halves close on a moulded silicone gasket instead of the adhesive ring? It would make the mic ports easier to seal because the gasket could have the acoustic mesh moulded right into it. Cost is probably similar at a thousand units. I should ask the moulder for a quote on a zero point eight millimetre part. The downside is one more part number and we would need a tool. Still, worth a quote.
+
+## m07 | reminder,list | en | errands
+Reminder, call the dentist and book something for next week, Tuesday or Wednesday morning. And on the way home, coffee, oat milk, and the double A batteries for the scale.
+
+## m06 | conversation,reminder? | en | walk and talk about hiring
+Honestly I think the next person should be firmware. We keep blocking on the encoder and the USB stack and neither of us is fast there. I was leaning towards a second designer, but you are right that firmware is the long pole right now. A designer helps in six months. A firmware person helps next week. Okay. I will write the role this week. Short, honest, what the device does and what the first ninety days look like. Ask Priya too, she knows people from her last company who did low-power audio. Will do. Let us turn back, it is getting cold.
+
+## m04 | conversation,reminder? | en | dinner plans
+Have you tried the new Georgian place by the station? Everyone keeps talking about the khachapuri. Not yet. Saturday? I could book for four if Sam and Lena are around. Eight would be good, they are always packed earlier. Eight it is. I will text Sam tonight.
+
+## m03 | conversation?,media? | en | live lecture
+Good morning. Today we look at what actually arrives at a very small microphone in a real room, and why the port in front of it matters as much as the sensor. A MEMS capsule behind a one millimetre port behaves like a Helmholtz resonator. Push the resonance above the band you care about and you can equalise the rest. Wind is a different problem. It is not sound, it is pressure, and the only real defences are distance, mesh and foam. Reflections in a small room arrive within a few milliseconds. Your ear fuses them, a speech recogniser mostly does too, until the room is reverberant. Let us take a break and then look at measurements from a wearable prototype.
+
+## m02 | reminder | en | note to self
+Note to self. The rotations in the pick and place file are relative to the fab's own footprint, not to KiCad's. Both mics were one eighty degrees off last time, and the module was ninety. Run the checker before uploading anything.
+
+## m01 | conversation,idea?,reminder? | en | pricing discussion
+If the whole point is that nothing leaves the computer, charging a subscription for it feels wrong. Agreed in principle. The question is whether one price covers support for years. Model it. One-off price, and if you ever add sync, that is the thing people pay monthly for. Okay, I will send you the cost sheet and a first version of that model.

@@ -2,6 +2,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::engines::LabelScore;
+
 /// One memory (`memory.json`): the record of an imported clip after Lake has
 /// worked on it. Files are the truth; the SQLite index is derived from them.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -21,12 +23,27 @@ pub struct Memory {
     pub duration_ms: u64,
     #[serde(default)]
     pub title: String,
+    /// What the memory is: label ids from `labels::LABELS`, in that order.
+    /// The router's verdict with the user's overrides applied.
     #[serde(default)]
+    pub labels: Vec<String>,
+    /// The router's last verdict on every label, with the evidence.
+    #[serde(default)]
+    pub routing: Vec<LabelScore>,
+    /// Labels the user turned on (true) or off (false) by hand. Lake never
+    /// overrides these, also when it routes the memory again.
+    #[serde(default)]
+    pub label_overrides: BTreeMap<String, bool>,
+    /// Labels a hook script added.
+    #[serde(default)]
+    pub hook_labels: Vec<String>,
+    /// Before labels: the one category the old classifier picked. Read from
+    /// older memory.json files, never set any more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub category: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub category_confidence: Option<f32>,
-    /// Who set the category: "lake", "user", "hook".
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub category_source: Option<String>,
     #[serde(default)]
     pub tags: Vec<String>,
@@ -100,6 +117,11 @@ pub struct Provenance {
     pub transcriber_model: Option<String>,
     #[serde(default)]
     pub classifier: Option<String>,
+    /// The router that set `routing`, e.g. "e5-router-v1".
+    #[serde(default)]
+    pub router: Option<String>,
+    #[serde(default)]
+    pub route_ms: Option<f32>,
     #[serde(default)]
     pub enricher: Option<String>,
     #[serde(default)]
@@ -126,6 +148,10 @@ impl Memory {
             start_estimated: false,
             duration_ms: 0,
             title: String::new(),
+            labels: Vec::new(),
+            routing: Vec::new(),
+            label_overrides: BTreeMap::new(),
+            hook_labels: Vec::new(),
             category: None,
             category_confidence: None,
             category_source: None,
@@ -163,6 +189,38 @@ impl Memory {
         );
     }
 
+    /// Recompute `labels` from the router's verdict, hook labels and the
+    /// user's overrides (which always win).
+    pub fn settle_labels(&mut self) {
+        let mut on: Vec<String> = self
+            .routing
+            .iter()
+            .filter(|s| s.on)
+            .map(|s| s.label.clone())
+            .collect();
+        on.extend(self.hook_labels.iter().cloned());
+        for (label, &set) in &self.label_overrides {
+            if set {
+                on.push(label.clone());
+            } else {
+                on.retain(|l| l != label);
+            }
+        }
+        self.labels = crate::labels::normalize(&on);
+    }
+
+    /// Who decided the labels, for the UI: "user" once they changed any,
+    /// else "lake" once routed, else None.
+    pub fn labels_by(&self) -> Option<&'static str> {
+        if !self.label_overrides.is_empty() {
+            Some("user")
+        } else if !self.routing.is_empty() {
+            Some("lake")
+        } else {
+            None
+        }
+    }
+
     /// The best time to show for the memory: the recording start if known,
     /// else the import time.
     pub fn when(&self) -> &str {
@@ -181,6 +239,8 @@ impl Memory {
         if !self.stage_done("transcribe") {
             return "transcribing";
         }
+        // "route" is left out on purpose: a memory waiting for the router's
+        // model is readable and complete; its labels arrive later.
         if !self.stage_done("write") {
             return "labelling";
         }

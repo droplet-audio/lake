@@ -48,10 +48,7 @@ pub fn render(m: &Memory, t: Option<&Transcript>, audio: Option<&str>, flavor: F
         out.push_str("date_estimated: true\n");
     }
     out.push_str(&format!("duration: {}\n", duration_text(m.duration_ms)));
-    out.push_str(&format!(
-        "category: {}\n",
-        yaml_str(m.category.as_deref().unwrap_or(""))
-    ));
+    out.push_str(&format!("labels: {}\n", yaml_list(&m.labels)));
     let mut tags = vec!["lake".to_string()];
     for t in &m.tags {
         if !tags.contains(t) {

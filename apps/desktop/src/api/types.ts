@@ -10,7 +10,7 @@ export type Status =
       fraction: number;
       message: string;
     }
-  | { state: "attention"; message: string; action: string | null }; // action: "download-model" | "retry-model" | null
+  | { state: "attention"; message: string; action: string | null }; // action: "download-model" | "retry-model" | "download-router" | null
 
 export type MemoryStatus = "transcribing" | "labelling" | "done" | "failed";
 
@@ -22,7 +22,8 @@ export interface MemorySummary {
   when: string; // RFC 3339 UTC
   duration_ms: number;
   title: string;
-  category: string | null;
+  /** Label ids (see `LabelInfo`), in the order Lake lists them. */
+  labels: string[];
   tags: string[];
   people: string[];
   summary: string | null;
@@ -42,8 +43,12 @@ export interface Memory extends Omit<MemorySummary, "dir" | "when" | "status" | 
   schema: number;
   source: { kind: string; original_name?: string; original_path?: string; file?: string };
   start_estimated: boolean;
-  category_confidence: number | null;
-  category_source: "lake" | "user" | "hook" | null;
+  /** Every label's score from the router, with the passage behind each label that is on. */
+  routing: LabelScore[];
+  /** Labels the person set by hand; they always win. */
+  label_overrides: Record<string, boolean>;
+  /** Labels added by hook scripts. */
+  hook_labels: string[];
   actions: string[];
   consent: "unknown" | "announced" | "oneparty";
   stages: Record<string, StageRecord>;
@@ -51,7 +56,8 @@ export interface Memory extends Omit<MemorySummary, "dir" | "when" | "status" | 
     lake_version: string;
     transcriber?: string;
     transcriber_model?: string;
-    classifier?: string;
+    router?: string;
+    route_ms?: number;
     enricher?: string;
     transcribe_seconds?: number;
   };
@@ -89,17 +95,25 @@ export interface Peaks {
   values: [number, number][];
 }
 
-export interface Category {
-  name: string;
-  description: string;
+export interface Evidence {
+  text: string;
+  /** Where the passage starts in the audio, when the transcript has word times. */
+  start_ms: number | null;
+}
+
+export interface LabelScore {
+  label: string;
+  score: number;
+  on: boolean;
+  /** The passage that carried the label (labels that are on only). */
+  evidence?: Evidence;
 }
 
 export type ExportTemplate = "obsidian" | "markdown";
 
 export interface Config {
   library: { format: number };
-  models: { transcriber: string; vad: string; language: string; threads: number };
-  categories: Category[];
+  models: { transcriber: string; vad: string; router: string; language: string; threads: number };
   export: { enabled: boolean; path: string; folder: string; template: ExportTemplate; attach_audio: boolean };
   hooks: { enabled: boolean; timeout_seconds: number };
 }
@@ -122,15 +136,18 @@ export interface ModelStatus {
   path: string;
 }
 
-export interface CategoryCount {
+/** One of Lake's fixed labels and how many memories carry it. */
+export interface LabelInfo {
+  id: string;
   name: string;
+  description: string;
   count: number;
 }
 
 export interface LibraryInfo {
   path: string;
   count: number;
-  categories: CategoryCount[];
+  labels: LabelInfo[];
   config: Config;
   status: Status;
   version: string;
@@ -202,7 +219,8 @@ export interface LakeApi {
   recordingState(): Promise<RecordingStatus>;
   resumeMemory(id: string): Promise<void>;
   search(query: string): Promise<SearchHit[]>;
-  setCategory(id: string, category: string): Promise<Memory>;
+  /** Turn a label on or off by hand, or hand it back to Lake with `null`. */
+  setLabel(id: string, label: string, on: boolean | null): Promise<Memory>;
   setTitle(id: string, title: string): Promise<Memory>;
   deleteMemory(id: string): Promise<void>;
   modelsStatus(): Promise<ModelStatus[]>;

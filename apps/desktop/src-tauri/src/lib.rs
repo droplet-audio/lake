@@ -5,13 +5,14 @@ use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
 
 use lake_core::config::Config;
+use lake_core::engines::Router;
 use lake_core::engines::{Engines, Transcriber};
 use lake_core::index::{MemorySummary, SearchHit};
 use lake_core::library::{Library, MEMORY_MD, PEAKS_JSON};
 use lake_core::memory::Memory;
 use lake_core::transcript::Transcript;
 use lake_core::Index;
-use lake_ml::{BowClassifier, HeuristicEnricher, ModelManager};
+use lake_ml::{E5Router, HeuristicEnricher, ModelManager};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
@@ -37,8 +38,72 @@ enum Job {
     /// A file Lake made itself (a recording); removed after a good import.
     ImportOwned(PathBuf),
     Resume(PathBuf),
+    /// Sort an older memory that was transcribed before the router's model
+    /// was installed. Needs no speech model.
+    Route(PathBuf),
     /// Try again to load the engines and run the jobs kept back.
     Retry,
+}
+
+/// The router, loaded once its model is installed, shared by the worker (to
+/// sort memories) and the label command (to learn from corrections).
+type RouterSlot = Arc<Mutex<Option<Arc<E5Router>>>>;
+
+/// The router if its model is installed, loading it the first time.
+fn router_of(lib: &Library, slot: &RouterSlot) -> Option<Arc<E5Router>> {
+    let mut s = slot.lock().unwrap();
+    if s.is_none() {
+        let cfg = lib.config().ok()?;
+        let mm = ModelManager::new(lib.models_dir()).ok()?;
+        if !mm.installed(&cfg.models.router) {
+            return None;
+        }
+        let started = std::time::Instant::now();
+        match E5Router::open(&mm.path(&cfg.models.router), &lib.learned_dir()) {
+            Ok(r) => {
+                tracing::info!("router loaded in {:.1} s", started.elapsed().as_secs_f32());
+                *s = Some(Arc::new(r));
+            }
+            Err(e) => {
+                tracing::warn!("router: {e:#}");
+                return None;
+            }
+        }
+    }
+    s.clone()
+}
+
+/// Memories transcribed but not yet sorted (made before the router's model
+/// was there, or by an older Lake).
+fn unsorted(lib: &Library) -> Vec<PathBuf> {
+    lib.memory_dirs()
+        .into_iter()
+        .filter(|d| {
+            Library::read_memory(d)
+                .map(|m| m.stage_done("transcribe") && !m.stage_done("route"))
+                .unwrap_or(false)
+        })
+        .collect()
+}
+
+/// Stands in for the speech model on jobs that only sort: those memories are
+/// transcribed already, so it is never called.
+struct NoTranscriber;
+impl Transcriber for NoTranscriber {
+    fn id(&self) -> &str {
+        "none"
+    }
+    fn model(&self) -> &str {
+        "none"
+    }
+    fn transcribe(
+        &self,
+        _pcm: &[f32],
+        _language: Option<&str>,
+        _progress: &mut dyn FnMut(f32),
+    ) -> anyhow::Result<Transcript> {
+        anyhow::bail!("no speech model loaded")
+    }
 }
 
 pub struct AppState {
@@ -57,13 +122,14 @@ pub struct AppState {
     /// while one is waiting or running does nothing (a double drop, a double
     /// click on Retry).
     inflight: Inflight,
+    router: RouterSlot,
 }
 
 type Inflight = Arc<Mutex<std::collections::HashSet<PathBuf>>>;
 
 fn job_key(job: &Job) -> Option<&PathBuf> {
     match job {
-        Job::Import(p) | Job::ImportOwned(p) | Job::Resume(p) => Some(p),
+        Job::Import(p) | Job::ImportOwned(p) | Job::Resume(p) | Job::Route(p) => Some(p),
         Job::Retry => None,
     }
 }
@@ -147,15 +213,18 @@ pub fn recording_path(lib: &Library) -> PathBuf {
 pub struct LibraryInfo {
     path: String,
     count: usize,
-    categories: Vec<CategoryCount>,
+    /// Every label with its count, in display order.
+    labels: Vec<LabelCount>,
     config: Config,
     status: Status,
     version: String,
 }
 
 #[derive(Serialize)]
-pub struct CategoryCount {
+pub struct LabelCount {
+    id: String,
     name: String,
+    description: String,
     count: usize,
 }
 
@@ -184,31 +253,24 @@ fn set_status(app: &AppHandle, st: &Arc<Mutex<Status>>, s: Status) {
 fn library_info(state: State<AppState>) -> CmdResult<LibraryInfo> {
     let index = state.index.lock().unwrap();
     let cfg = state.lib.config().map_err(err)?;
-    let counts = index.category_counts().map_err(err)?;
-    let mut categories: Vec<CategoryCount> = cfg
-        .categories
+    let counts = index.label_counts().map_err(err)?;
+    let labels: Vec<LabelCount> = lake_core::labels::LABELS
         .iter()
-        .map(|c| CategoryCount {
-            name: c.name.clone(),
+        .map(|l| LabelCount {
+            id: l.id.into(),
+            name: l.name.into(),
+            description: l.description.into(),
             count: counts
                 .iter()
-                .find(|(n, _)| n == &c.name)
-                .map(|(_, k)| *k)
+                .find(|(id, _)| id == l.id)
+                .map(|(_, n)| *n)
                 .unwrap_or(0),
         })
         .collect();
-    for (n, k) in &counts {
-        if !n.is_empty() && !categories.iter().any(|c| &c.name == n) {
-            categories.push(CategoryCount {
-                name: n.clone(),
-                count: *k,
-            });
-        }
-    }
     Ok(LibraryInfo {
         path: state.lib.root.to_string_lossy().into_owned(),
         count: index.count().map_err(err)?,
-        categories,
+        labels,
         config: cfg,
         status: state.status.lock().unwrap().clone(),
         version: lake_core::LAKE_VERSION.into(),
@@ -442,20 +504,28 @@ fn search(state: State<AppState>, query: String) -> CmdResult<Vec<SearchHit>> {
     state.index.lock().unwrap().search(&query, 50).map_err(err)
 }
 
+/// Turn a label on (`true`) or off (`false`) by hand, or hand it back to Lake
+/// (`null`). Lake learns from it when the router is loaded.
 #[tauri::command]
-fn set_category(
+fn set_label(
     app: AppHandle,
     state: State<AppState>,
     id: String,
-    category: String,
+    label: String,
+    on: Option<bool>,
 ) -> CmdResult<Memory> {
-    let cfg = state.lib.config().map_err(err)?;
-    let mut classifier =
-        BowClassifier::open(&state.lib.learned_dir(), &cfg.categories).map_err(err)?;
+    let router = router_of(&state.lib, &state.router);
     let m = {
         let index = state.index.lock().unwrap();
-        lake_core::edit::set_category(&state.lib, &index, &mut classifier, &id, &category)
-            .map_err(err)?
+        lake_core::edit::set_label(
+            &state.lib,
+            &index,
+            router.as_deref().map(|r| r as &dyn Router),
+            &id,
+            &label,
+            on,
+        )
+        .map_err(err)?
     };
     let _ = app.emit("lake://memory-updated", &id);
     Ok(m)
@@ -617,6 +687,7 @@ fn worker(
     queued: Arc<Mutex<usize>>,
     status: Arc<Mutex<Status>>,
     inflight: Inflight,
+    router_slot: RouterSlot,
 ) {
     let done = |job: &Job| {
         if let Some(k) = job_key(job) {
@@ -642,6 +713,25 @@ fn worker(
     // jobs that could not run because the speech model was missing
     let mut pending: Vec<Job> = Vec::new();
     let mut backlog: std::collections::VecDeque<Job> = std::collections::VecDeque::new();
+    // Memories from before the router (or before its model was downloaded)
+    // are sorted in the background, after anything the user asked for.
+    let catch_up = |backlog: &mut std::collections::VecDeque<Job>| {
+        if router_of(&lib, &router_slot).is_none() {
+            return;
+        }
+        let mut n = 0;
+        for dir in unsorted(&lib) {
+            if inflight.lock().unwrap().insert(dir.clone()) {
+                backlog.push_back(Job::Route(dir));
+                n += 1;
+            }
+        }
+        if n > 0 {
+            tracing::info!("sorting {n} older memories");
+            *queued.lock().unwrap() += n;
+        }
+    };
+    catch_up(&mut backlog);
     loop {
         let job = match backlog.pop_front() {
             Some(j) => j,
@@ -654,6 +744,7 @@ fn worker(
             transcriber = None;
             backlog.extend(pending.drain(..));
             *queued.lock().unwrap() = backlog.len();
+            catch_up(&mut backlog);
             continue;
         }
         let cfg = match lib.config() {
@@ -671,7 +762,8 @@ fn worker(
                 continue;
             }
         };
-        if transcriber.is_none() {
+        let routing_only = matches!(job, Job::Route(_));
+        if transcriber.is_none() && !routing_only {
             match load_transcriber(&lib, &cfg) {
                 Ok(t) => transcriber = Some(t),
                 Err(e) => {
@@ -690,24 +782,14 @@ fn worker(
                 }
             }
         }
-        let mut classifier = match BowClassifier::open(&lib.learned_dir(), &cfg.categories) {
-            Ok(c) => c,
-            Err(e) => {
-                set_status(
-                    &app,
-                    &status,
-                    Status::Attention {
-                        message: format!("{e:#}"),
-                        action: None,
-                    },
-                );
-                done(&job);
-                continue;
-            }
-        };
+        let router = router_of(&lib, &router_slot);
+        let none = NoTranscriber;
         let mut engines = Engines {
-            transcriber: transcriber.as_ref().unwrap().as_ref(),
-            classifier: &mut classifier,
+            transcriber: match &transcriber {
+                Some(t) => t.as_ref(),
+                None => &none,
+            },
+            router: router.as_deref().map(|r| r as &dyn Router),
             enricher: &enricher,
         };
         let app2 = app.clone();
@@ -736,7 +818,7 @@ fn worker(
                 owned = Some(path.clone());
                 lake_core::pipeline::import_file(&lib, &index, &mut engines, &path, &mut on)
             }
-            Job::Resume(dir) => {
+            Job::Resume(dir) | Job::Route(dir) => {
                 lake_core::pipeline::process(&lib, &index, &mut engines, &dir, &mut on)
             }
             Job::Retry => unreachable!(),
@@ -770,7 +852,23 @@ fn worker(
             }
         }
         if *queued.lock().unwrap() == 0 {
-            set_status(&app, &status, Status::Ready);
+            if router.is_none() && transcriber.is_some() {
+                // transcribed, but nothing can be sorted until the model is here
+                let mb = ModelManager::new(lib.models_dir())
+                    .ok()
+                    .and_then(|mm| mm.spec(&cfg.models.router).map(|s| s.size / 1_000_000))
+                    .unwrap_or(0);
+                set_status(
+                    &app,
+                    &status,
+                    Status::Attention {
+                        message: format!("Download the sorting model ({mb} MB) to sort memories by what they are"),
+                        action: Some("download-router".into()),
+                    },
+                );
+            } else {
+                set_status(&app, &status, Status::Ready);
+            }
         }
     }
 }
@@ -848,8 +946,10 @@ pub fn run() {
         primed: Arc::new(Mutex::new(None)),
         pulling: Arc::new(Mutex::new(std::collections::HashSet::new())),
         inflight: Inflight::default(),
+        router: RouterSlot::default(),
     };
     let inflight = state.inflight.clone();
+    let router = state.router.clone();
     prime_input(&state.primed);
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -857,7 +957,7 @@ pub fn run() {
         .manage(state)
         .setup(move |app| {
             let handle = app.handle().clone();
-            std::thread::spawn(move || worker(handle, lib, rx, queued, status, inflight));
+            std::thread::spawn(move || worker(handle, lib, rx, queued, status, inflight, router));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -871,7 +971,7 @@ pub fn run() {
             recording_state,
             resume_memory,
             search,
-            set_category,
+            set_label,
             set_title,
             delete_memory,
             models_status,

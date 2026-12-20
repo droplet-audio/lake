@@ -34,6 +34,7 @@ export function StatusPill({ status, busy, onAction }: Props) {
     const label =
       status.action === "download-model" ? strings.status.downloadModel
       : status.action === "retry-model" ? strings.status.retryModel
+      : status.action === "download-router" ? strings.status.downloadRouter
       : null;
     return (
       <div className="pill pill--attention" role="status" aria-label={strings.a11y.statusPill}>
