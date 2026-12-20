@@ -1,23 +1,29 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { DeviceState, GestureEffect, GestureMap, GestureRule, GestureWhen, LakeApi } from "../api/types";
+import type { DeviceState, Gesture, GestureMap, GestureRule, GestureWhen, LakeApi } from "../api/types";
 import { errorMessage } from "../lib/format";
 import {
-  canAdd,
   DEFAULT_LIMITS,
   DEFAULT_POWER_OFF,
+  describeEffects,
   describeRule,
-  EFFECTS,
+  type EffectParts,
   formatSeconds,
+  gestureName,
   holdMax,
+  joinEffects,
+  type LightChoice,
   type Limits,
   powerOffProblem,
+  type PrerollChoice,
   PRESETS,
   problems,
+  type RecChoice,
   sameRules,
   sortEffects,
+  sortRules,
+  splitEffects,
 } from "../lib/gestures";
 import { strings } from "../strings";
-import { CloseIcon } from "./Icons";
 
 const POLL_MS = 3000;
 const s = strings.droplet;
@@ -85,7 +91,7 @@ export function Droplet({ api, onConnected }: { api: LakeApi; onConnected?: (con
         </section>
       )}
 
-      {connected && state && <DevicePanel state={state} />}
+      {connected && state && <DevicePanel api={api} state={state} onChanged={() => void check()} />}
       {connected && state && (
         <ButtonPanel
           api={api}
@@ -112,10 +118,36 @@ export function Droplet({ api, onConnected }: { api: LakeApi; onConnected?: (con
   );
 }
 
-function DevicePanel({ state }: { state: DeviceState }) {
+const PREROLL_CHOICES = [10, 15, 20, 30, 45, 60, 120, 180, 300, 600];
+
+function DevicePanel({ api, state, onChanged }: { api: LakeApi; state: DeviceState; onChanged: () => void }) {
   const st = state.status;
   const d = s.device;
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   if (!st || !state.hello) return null;
+
+  const min = st.preroll_min_s ?? 5;
+  const max = st.preroll_max_s;
+  const current = st.preroll_s;
+  const choices =
+    max === null || current === null
+      ? []
+      : [...new Set([...PREROLL_CHOICES.filter((c) => c >= min && c <= max), max, current])].sort((a, b) => a - b);
+
+  const setLength = async (seconds: number) => {
+    setSaving(true);
+    setError(null);
+    try {
+      await api.setPreroll(seconds);
+      onChanged();
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
     <section className="panel" aria-label={d.title}>
       <h2 className="panel__title">{d.title}</h2>
@@ -131,6 +163,30 @@ function DevicePanel({ state }: { state: DeviceState }) {
         <span>{d.preroll}</span>
         <span className="field__value">{d.prerollValue(st.preroll_on, st.preroll_s)}</span>
       </div>
+      {choices.length > 0 && current !== null && max !== null && (
+        <div className="field">
+          <div className="field__label">
+            <span>{d.prerollLength}</span>
+            <span className="field__hint">{error ?? d.prerollLengthHint(max)}</span>
+          </div>
+          <div className="field__control">
+            {saving && <span className="field__hint">{d.prerollSaving}</span>}
+            <select
+              className="select"
+              aria-label={d.prerollLength}
+              value={current}
+              disabled={saving}
+              onChange={(e) => void setLength(Number(e.target.value))}
+            >
+              {choices.map((c) => (
+                <option key={c} value={c}>
+                  {d.prerollOption(c)}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      )}
       <div className="field">
         <span>{d.storage}</span>
         <span className="field__value">{d.storageValue(st.free_s, state.hello.clips)}</span>
@@ -147,23 +203,27 @@ interface ButtonPanelProps {
   onSaved: (m: GestureMap) => void;
 }
 
+/** Which row has its editor open: a rule by index, the switch-off rule, or none. */
+type Open = number | "off" | null;
+
 function ButtonPanel({ api, map, unsupported, prerollS, onSaved }: ButtonPanelProps) {
   const b = s.button;
   const deviceRules = map?.rules ?? null;
   const deviceOff = map?.power_off_tenths ?? DEFAULT_POWER_OFF;
   const limits: Limits = map ?? DEFAULT_LIMITS;
-  const [draft, setDraft] = useState<GestureRule[] | null>(deviceRules);
+  const [draft, setDraft] = useState<GestureRule[] | null>(deviceRules && sortRules(deviceRules));
   const [seen, setSeen] = useState<GestureRule[] | null>(deviceRules);
   const [off, setOff] = useState(deviceOff);
   const [seenOff, setSeenOff] = useState(deviceOff);
+  const [open, setOpen] = useState<Open>(null);
   const [saving, setSaving] = useState(false);
   const [savedAt, setSavedAt] = useState(0);
   const [saveError, setSaveError] = useState<string | null>(null);
 
   // A changed map on the device replaces the draft only while nothing is edited.
   if (deviceRules && (!seen || !sameRules(deviceRules, seen) || deviceOff !== seenOff)) {
-    if (!draft || !seen || (sameRules(draft, seen) && off === seenOff)) {
-      setDraft(deviceRules);
+    if (!draft || !seen || (sameRules(draft, sortRules(seen)) && off === seenOff)) {
+      setDraft(sortRules(deviceRules));
       setOff(deviceOff);
     }
     setSeen(deviceRules);
@@ -188,8 +248,9 @@ function ButtonPanel({ api, map, unsupported, prerollS, onSaved }: ButtonPanelPr
   const issues = problems(draft, off, limits);
   const offIssue = powerOffProblem(off, limits);
   const valid = issues.every((p) => p === null) && !offIssue;
-  const dirty = !sameRules(draft, map.rules) || off !== map.power_off_tenths;
-  const preset = PRESETS.find((p) => sameRules(p.rules(), draft) && p.powerOff === off)?.id ?? "custom";
+  const dirty = !sameRules(sortRules(draft), sortRules(map.rules)) || off !== map.power_off_tenths;
+  const preset = PRESETS.find((p) => sameRules(sortRules(p.rules()), sortRules(draft)) && p.powerOff === off)?.id ?? "custom";
+  const full = draft.length >= limits.max_rules;
 
   const edit = (next: GestureRule[], nextOff = off) => {
     setDraft(next);
@@ -197,6 +258,12 @@ function ButtonPanel({ api, map, unsupported, prerollS, onSaved }: ButtonPanelPr
     setSaveError(null);
   };
   const update = (i: number, r: GestureRule) => edit(draft.map((x, j) => (j === i ? r : x)));
+  // Rows keep their place while one is open (so controls don't jump under the
+  // pointer) and fall into gesture order when it closes.
+  const toggleOpen = (next: Open) => {
+    setOpen(open === next ? null : next);
+    setDraft(sortRules(draft));
+  };
 
   const save = async () => {
     setSaving(true);
@@ -206,10 +273,11 @@ function ButtonPanel({ api, map, unsupported, prerollS, onSaved }: ButtonPanelPr
         off,
         draft.map((r) => ({ ...r, effects: sortEffects(r.effects) })),
       );
-      setDraft(m.rules);
+      setDraft(sortRules(m.rules));
       setSeen(m.rules);
       setOff(m.power_off_tenths);
       setSeenOff(m.power_off_tenths);
+      setOpen(null);
       onSaved(m);
       setSavedAt(Date.now());
     } catch (e) {
@@ -220,72 +288,63 @@ function ButtonPanel({ api, map, unsupported, prerollS, onSaved }: ButtonPanelPr
   };
 
   const addRule = () => {
-    const used = new Set(draft.filter((r) => r.gesture.kind === "click").map((r) => (r.gesture.kind === "click" ? r.gesture.count : 0)));
+    const used = new Set(draft.map((r) => (r.gesture.kind === "click" ? r.gesture.count : 0)));
     let n = 1;
     while (used.has(n) && n < limits.max_clicks) n++;
-    edit([...draft, { gesture: { kind: "click", count: n }, when: "always", effects: [] }]);
+    const sorted = sortRules(draft);
+    edit([...sorted, { gesture: { kind: "click", count: n }, when: "always", effects: [] }]);
+    setOpen(sorted.length);
   };
 
   return (
     <section className="panel" aria-label={b.title}>
-      <h2 className="panel__title">{b.title}</h2>
+      <div className="panel__title gmap__title">
+        <h2>{b.title}</h2>
+        <span className={`gmap__count${full ? " gmap__count--full" : ""}`} title={b.full(limits.max_rules)}>
+          {b.count(draft.length, limits.max_rules)}
+        </span>
+      </div>
       <p className="panel__hint">{b.hint}</p>
-      <ol className="rules">
+
+      <div className="gmap" role="table" aria-label={b.title}>
+        <div className="gmap__row gmap__row--head" role="row">
+          <span role="columnheader">{b.colGesture}</span>
+          <span role="columnheader">{b.colWhen}</span>
+          <span role="columnheader">{b.colDoes}</span>
+          <span aria-hidden />
+        </div>
+        {draft.length === 0 && <p className="gmap__empty">{b.empty}</p>}
         {draft.map((r, i) => (
           <RuleRow
             key={i}
-            index={i}
             rule={r}
+            open={open === i}
             limits={limits}
             holdMax={holdMax(off, limits)}
             problem={issues[i]}
             prerollS={prerollS}
+            onToggle={() => toggleOpen(i)}
             onChange={(next) => update(i, next)}
-            onRemove={() => edit(draft.filter((_, j) => j !== i))}
+            onRemove={() => {
+              edit(sortRules(draft.filter((_, j) => j !== i)));
+              setOpen(null);
+            }}
           />
         ))}
-        {draft.length === 0 && <li className="rules__empty">{b.empty}</li>}
-        <li className={`rule rule--fixed${offIssue ? " rule--bad" : ""}`} aria-label={b.offEffect}>
-          <div className="rule__blocks">
-            <span className="block block--when">
-              <span className="block__label">{b.when}</span>
-              <span className="block__static">{b.hold}</span>
-              <span className="stepper">
-                <button
-                  type="button"
-                  className="stepper__btn"
-                  aria-label={b.shorter}
-                  disabled={off <= limits.power_off_min_tenths}
-                  onClick={() => edit(draft, Math.max(limits.power_off_min_tenths, off - 5))}
-                >
-                  −
-                </button>
-                <span className="stepper__value">{b.seconds(formatSeconds(off))}</span>
-                <button
-                  type="button"
-                  className="stepper__btn"
-                  aria-label={b.longer}
-                  disabled={off >= limits.power_off_max_tenths}
-                  onClick={() => edit(draft, Math.min(limits.power_off_max_tenths, off + 5))}
-                >
-                  +
-                </button>
-              </span>
-            </span>
-            <span className="block block--do">
-              <span className="block__label">{b.do}</span>
-              <span className="effect">
-                <span className="effect__name effect__name--fixed">{b.offEffect}</span>
-              </span>
-            </span>
-          </div>
-          <span className="rule__lock">{b.offLock}</span>
-          <p className={`rule__say${offIssue ? " rule__say--bad" : ""}`}>
-            {offIssue ?? b.offSay(formatSeconds(off), formatSeconds(off - limits.countdown_tenths))}
-          </p>
-        </li>
-      </ol>
+        <OffRow
+          off={off}
+          limits={limits}
+          problem={offIssue}
+          open={open === "off"}
+          onToggle={() => toggleOpen("off")}
+          onChange={(next) => edit(draft, next)}
+        />
+      </div>
+
       <div className="panel__footer droplet__footer">
+        <button type="button" className="btn btn--small" disabled={full} title={full ? b.full(limits.max_rules) : undefined} onClick={addRule}>
+          {b.addRule}
+        </button>
         <label className="droplet__preset">
           <span className="field__hint">{b.preset}</span>
           <select
@@ -293,7 +352,10 @@ function ButtonPanel({ api, map, unsupported, prerollS, onSaved }: ButtonPanelPr
             value={preset}
             onChange={(e) => {
               const p = PRESETS.find((x) => x.id === e.target.value);
-              if (p) edit(p.rules(), p.powerOff);
+              if (p) {
+                edit(sortRules(p.rules()), p.powerOff);
+                setOpen(null);
+              }
             }}
           >
             {PRESETS.map((p) => (
@@ -304,15 +366,6 @@ function ButtonPanel({ api, map, unsupported, prerollS, onSaved }: ButtonPanelPr
             {preset === "custom" && <option value="custom">{b.presets.custom}</option>}
           </select>
         </label>
-        <button
-          type="button"
-          className="btn btn--small"
-          disabled={draft.length >= limits.max_rules}
-          title={draft.length >= limits.max_rules ? b.full(limits.max_rules) : undefined}
-          onClick={addRule}
-        >
-          {b.addRule}
-        </button>
         <span className="droplet__spacer" />
         {savedAt > 0 && !dirty && (
           <span className="settings__saved" role="status">
@@ -324,7 +377,15 @@ function ButtonPanel({ api, map, unsupported, prerollS, onSaved }: ButtonPanelPr
             {saveError}
           </span>
         )}
-        <button type="button" className="btn btn--small btn--quiet" disabled={!dirty || saving} onClick={() => edit(map.rules, map.power_off_tenths)}>
+        <button
+          type="button"
+          className="btn btn--small btn--quiet"
+          disabled={!dirty || saving}
+          onClick={() => {
+            edit(sortRules(map.rules), map.power_off_tenths);
+            setOpen(null);
+          }}
+        >
           {b.reset}
         </button>
         <button type="button" className="btn btn--small btn--primary" disabled={!dirty || !valid || saving} onClick={() => void save()}>
@@ -335,124 +396,275 @@ function ButtonPanel({ api, map, unsupported, prerollS, onSaved }: ButtonPanelPr
   );
 }
 
+/** A labelled row of exclusive choices. */
+function Choice<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  options: { value: T; label: string; disabled?: boolean }[];
+  onChange: (v: T) => void;
+}) {
+  return (
+    <span className="segctl" role="radiogroup" aria-label={label}>
+      {options.map((o) => (
+        <button
+          key={o.value}
+          type="button"
+          role="radio"
+          aria-checked={value === o.value}
+          disabled={o.disabled}
+          className={`segctl__btn${value === o.value ? " segctl__btn--on" : ""}`}
+          onClick={() => onChange(o.value)}
+        >
+          {o.label}
+        </button>
+      ))}
+    </span>
+  );
+}
+
+function Stepper({
+  value,
+  fewer,
+  more,
+  atMin,
+  atMax,
+  onStep,
+}: {
+  value: string;
+  fewer: string;
+  more: string;
+  atMin: boolean;
+  atMax: boolean;
+  onStep: (delta: number) => void;
+}) {
+  return (
+    <span className="stepper">
+      <button type="button" className="stepper__btn" aria-label={fewer} disabled={atMin} onClick={() => onStep(-1)}>
+        −
+      </button>
+      <span className="stepper__value">{value}</span>
+      <button type="button" className="stepper__btn" aria-label={more} disabled={atMax} onClick={() => onStep(1)}>
+        +
+      </button>
+    </span>
+  );
+}
+
+function Chevron({ open }: { open: boolean }) {
+  return (
+    <svg className={`gmap__chev${open ? " gmap__chev--open" : ""}`} viewBox="0 0 16 16" aria-hidden>
+      <path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 interface RuleRowProps {
-  index: number;
   rule: GestureRule;
+  open: boolean;
   limits: Limits;
   holdMax: number;
   problem: string | null;
   prerollS: number | null;
+  onToggle: () => void;
   onChange: (r: GestureRule) => void;
   onRemove: () => void;
 }
 
-function RuleRow({ index, rule, limits, holdMax: hMax, problem, prerollS, onChange, onRemove }: RuleRowProps) {
+function RuleRow({ rule, open, limits, holdMax: hMax, problem, prerollS, onToggle, onChange, onRemove }: RuleRowProps) {
   const b = s.button;
   const g = rule.gesture;
+  const parts = splitEffects(rule.effects);
+  const setParts = (p: Partial<EffectParts>) => onChange({ ...rule, effects: joinEffects({ ...parts, ...p }) });
   const step = (delta: number) => {
-    if (g.kind === "click") {
-      onChange({ ...rule, gesture: { kind: "click", count: Math.min(limits.max_clicks, Math.max(1, g.count + delta)) } });
-    } else {
-      const t = Math.min(hMax, Math.max(limits.hold_min_tenths, g.tenths + delta));
-      onChange({ ...rule, gesture: { kind: "hold", tenths: t } });
-    }
+    const next: Gesture =
+      g.kind === "click"
+        ? { kind: "click", count: Math.min(limits.max_clicks, Math.max(1, g.count + delta)) }
+        : { kind: "hold", tenths: Math.min(hMax, Math.max(limits.hold_min_tenths, g.tenths + delta)) };
+    onChange({ ...rule, gesture: next });
   };
   const setKind = (kind: "click" | "hold") => {
-    if (kind === g.kind) return;
-    onChange({ ...rule, gesture: kind === "click" ? { kind, count: 1 } : { kind, tenths: 12 } });
+    if (kind !== g.kind) onChange({ ...rule, gesture: kind === "click" ? { kind, count: 1 } : { kind, tenths: 12 } });
   };
-  const addable = EFFECTS.filter((e) => canAdd(rule.effects, e));
-  const effects = sortEffects(rule.effects);
-  const label = (e: GestureEffect) => (e === "start" && rule.effects.includes("clip") ? s.effectWithClip.start : s.effect[e]);
-  const atMin = g.kind === "click" ? g.count <= 1 : g.tenths <= limits.hold_min_tenths;
-  const atMax = g.kind === "click" ? g.count >= limits.max_clicks : g.tenths >= hMax;
+  // a clip either stands alone or starts a recording that keeps going
+  const clipBlocked = parts.rec === "stop" || parts.rec === "toggle";
 
   return (
-    <li className={`rule${problem ? " rule--bad" : ""}`} aria-label={`Rule ${index + 1}`}>
-      <div className="rule__blocks">
-        <span className="block block--when">
-          <span className="block__label">{b.when}</span>
-          <span className="seg" role="group" aria-label={b.when}>
-            {(["click", "hold"] as const).map((k) => (
-              <button
-                key={k}
-                type="button"
-                className={`seg__btn${g.kind === k ? " seg__btn--on" : ""}`}
-                aria-pressed={g.kind === k}
-                onClick={() => setKind(k)}
-              >
-                {b[k]}
-              </button>
-            ))}
-          </span>
-          <span className="stepper">
-            <button type="button" className="stepper__btn" aria-label={g.kind === "click" ? b.fewer : b.shorter} disabled={atMin} onClick={() => step(-1)}>
-              −
-            </button>
-            <span className="stepper__value">{g.kind === "click" ? b.times(g.count) : b.seconds(formatSeconds(g.tenths))}</span>
-            <button type="button" className="stepper__btn" aria-label={g.kind === "click" ? b.more : b.longer} disabled={atMax} onClick={() => step(1)}>
-              +
-            </button>
-          </span>
+    <div className={`gmap__item${open ? " gmap__item--open" : ""}${problem ? " gmap__item--bad" : ""}`} role="rowgroup">
+      <button type="button" className="gmap__row" role="row" aria-expanded={open} onClick={onToggle}>
+        <span className="gmap__gesture" role="cell">
+          {gestureName(g)}
         </span>
-
-        <span className="block block--only">
-          <span className="block__label">{b.only}</span>
-          <select
-            className="block__select"
-            aria-label={b.only}
-            value={rule.when}
-            onChange={(e) => onChange({ ...rule, when: e.target.value as GestureWhen })}
-          >
-            {(["always", "idle", "recording"] as const).map((w) => (
-              <option key={w} value={w}>
-                {s.when[w]}
-              </option>
-            ))}
-          </select>
+        <span className="gmap__when" role="cell">
+          {s.when[rule.when]}
         </span>
-
-        <span className="block block--do">
-          <span className="block__label">{b.do}</span>
-          {effects.map((e, k) => (
-            <span key={e} className="effect">
-              {k > 0 && <span className="effect__plus">+</span>}
-              <span className="effect__name">{label(e)}</span>
-              <button
-                type="button"
-                className="effect__x"
-                aria-label={b.removeEffect(label(e))}
-                onClick={() => onChange({ ...rule, effects: rule.effects.filter((x) => x !== e) })}
-              >
-                <CloseIcon className="icon" />
-              </button>
-            </span>
-          ))}
-          {addable.length > 0 && (
-            <select
-              className={`block__select block__select--add${rule.effects.length ? " block__select--more" : ""}`}
-              aria-label={b.addEffectHint}
-              title={b.addEffectHint}
-              value=""
-              onChange={(e) => {
-                const v = e.target.value as GestureEffect;
-                if (v) onChange({ ...rule, effects: sortEffects([...rule.effects, v]) });
-              }}
-            >
-              <option value="">{rule.effects.length ? "+" : `+ ${b.addEffect}`}</option>
-              {addable.map((e) => (
-                <option key={e} value={e}>
-                  {e === "start" && rule.effects.includes("clip") ? s.effectWithClip.start : s.effect[e]}
-                </option>
-              ))}
-            </select>
-          )}
+        <span className={`gmap__does${rule.effects.length ? "" : " gmap__does--empty"}`} role="cell">
+          {describeEffects(rule.effects, prerollS)}
         </span>
-      </div>
-      <button type="button" className="iconbtn iconbtn--quiet rule__remove" aria-label={b.removeRule} title={b.removeRule} onClick={onRemove}>
-        <CloseIcon className="icon" />
+        <span className="gmap__edit" role="cell">
+          {problem && <span className="gmap__flag" aria-label={problem} />}
+          <Chevron open={open} />
+        </span>
       </button>
-      <p className={`rule__say${problem ? " rule__say--bad" : ""}`}>{problem ?? describeRule(rule, prerollS)}</p>
-    </li>
+      {!open && problem && <p className="gmap__problem">{problem}</p>}
+      {open && (
+        <div className="gmap__editor">
+          <div className="gform">
+            <span className="gform__label">{b.gesture}</span>
+            <span className="gform__control">
+              <Choice
+                label={b.gesture}
+                value={g.kind}
+                options={[
+                  { value: "click", label: b.click },
+                  { value: "hold", label: b.hold },
+                ]}
+                onChange={setKind}
+              />
+              <Stepper
+                value={g.kind === "click" ? b.times(g.count) : b.seconds(formatSeconds(g.tenths))}
+                fewer={g.kind === "click" ? b.fewer : b.shorter}
+                more={g.kind === "click" ? b.more : b.longer}
+                atMin={g.kind === "click" ? g.count <= 1 : g.tenths <= limits.hold_min_tenths}
+                atMax={g.kind === "click" ? g.count >= limits.max_clicks : g.tenths >= hMax}
+                onStep={step}
+              />
+            </span>
+
+            <span className="gform__label">{b.when}</span>
+            <Choice<GestureWhen>
+              label={b.when}
+              value={rule.when}
+              options={(["always", "idle", "recording"] as const).map((w) => ({ value: w, label: s.when[w] }))}
+              onChange={(w) => onChange({ ...rule, when: w })}
+            />
+
+            <span className="gform__sep" aria-hidden />
+
+            <span className="gform__label">{b.clip}</span>
+            <label className={`gform__check${clipBlocked ? " gform__check--off" : ""}`} title={clipBlocked ? b.clipNeedsStart : undefined}>
+              <input
+                type="checkbox"
+                checked={parts.clip}
+                disabled={clipBlocked}
+                onChange={(e) => setParts({ clip: e.target.checked })}
+              />
+              {b.clipLabel(prerollS)}
+            </label>
+
+            <span className="gform__label">{b.recording}</span>
+            <Choice<RecChoice>
+              label={b.recording}
+              value={parts.rec}
+              options={[
+                { value: "none", label: b.nothing },
+                { value: "start", label: parts.clip ? b.keepRecording : b.recChoice.start },
+                { value: "stop", label: b.recChoice.stop, disabled: parts.clip },
+                { value: "toggle", label: b.recChoice.toggle, disabled: parts.clip },
+              ]}
+              onChange={(rec) => setParts({ rec })}
+            />
+
+            <span className="gform__label">{b.preroll}</span>
+            <Choice<PrerollChoice>
+              label={b.preroll}
+              value={parts.preroll}
+              options={[
+                { value: "none", label: b.nothing },
+                { value: "preroll_on", label: b.prerollChoice.preroll_on },
+                { value: "preroll_off", label: b.prerollChoice.preroll_off },
+                { value: "preroll_toggle", label: b.prerollChoice.preroll_toggle },
+              ]}
+              onChange={(preroll) => setParts({ preroll })}
+            />
+
+            <span className="gform__label">{b.light}</span>
+            <Choice<LightChoice>
+              label={b.light}
+              value={parts.light}
+              options={[
+                { value: "none", label: b.nothing },
+                { value: "confirm", label: b.lightChoice.confirm },
+                { value: "show_battery", label: b.lightChoice.show_battery },
+              ]}
+              onChange={(light) => setParts({ light })}
+            />
+          </div>
+          <div className="gmap__editor-foot">
+            <p className={`gmap__say${problem ? " gmap__say--bad" : ""}`}>{problem ?? describeRule(rule, prerollS)}</p>
+            <button type="button" className="btn btn--small btn--quiet btn--danger" onClick={onRemove}>
+              {b.removeRule}
+            </button>
+            <button type="button" className="btn btn--small" onClick={onToggle}>
+              {b.done}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function OffRow({
+  off,
+  limits,
+  problem,
+  open,
+  onToggle,
+  onChange,
+}: {
+  off: number;
+  limits: Limits;
+  problem: string | null;
+  open: boolean;
+  onToggle: () => void;
+  onChange: (tenths: number) => void;
+}) {
+  const b = s.button;
+  return (
+    <div className={`gmap__item gmap__item--fixed${open ? " gmap__item--open" : ""}${problem ? " gmap__item--bad" : ""}`} role="rowgroup">
+      <button type="button" className="gmap__row" role="row" aria-expanded={open} onClick={onToggle}>
+        <span className="gmap__gesture" role="cell">
+          {s.holdName(formatSeconds(off))}
+        </span>
+        <span className="gmap__when" role="cell">
+          {s.when.always}
+        </span>
+        <span className="gmap__does" role="cell">
+          {b.offEffect}
+          <span className="gmap__tag">{b.offLock}</span>
+        </span>
+        <span className="gmap__edit" role="cell">
+          <Chevron open={open} />
+        </span>
+      </button>
+      {open && (
+        <div className="gmap__editor">
+          <div className="gform">
+            <span className="gform__label">{b.hold}</span>
+            <Stepper
+              value={b.seconds(formatSeconds(off))}
+              fewer={b.shorter}
+              more={b.longer}
+              atMin={off <= limits.power_off_min_tenths}
+              atMax={off >= limits.power_off_max_tenths}
+              onStep={(d) => onChange(Math.min(limits.power_off_max_tenths, Math.max(limits.power_off_min_tenths, off + 5 * d)))}
+            />
+          </div>
+          <div className="gmap__editor-foot">
+            <p className={`gmap__say${problem ? " gmap__say--bad" : ""}`}>
+              {problem ?? b.offSay(formatSeconds(off), formatSeconds(off - limits.countdown_tenths))}
+            </p>
+            <button type="button" className="btn btn--small" onClick={onToggle}>
+              {b.done}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }

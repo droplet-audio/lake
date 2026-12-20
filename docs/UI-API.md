@@ -29,6 +29,7 @@ without Tauri) the UI runs against a mock that implements the same contract.
 | `reveal` | `{ path }` | opens the folder in the file manager |
 | `device_state` | - | the Droplet on USB (lake-device crate): `{ connected, hello, status, gestures, gestures_error, error }`; never fails for "not plugged in". Only polled while the Droplet tab is open |
 | `device_set_gestures` | `{ powerOffTenths, rules }` | validates and stores the button gesture map (power-off hold 3-6 s plus up to 7 rules) on the Droplet (firmware offload command 11), returns the map read back |
+| `device_set_preroll` | `{ seconds }` | stores the preroll length on the Droplet (offload command 7 SET_PREROLL, preroll on/off kept); the device refuses lengths outside `preroll_min_s..preroll_max_s` from the status |
 | `device_release` | - | lets go of the USB interface (Droplet tab closed) so `droplet_sync.py` can claim it |
 
 ## Events (`listen`)

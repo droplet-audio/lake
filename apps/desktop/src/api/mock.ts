@@ -447,6 +447,7 @@ function mockDroplet(params: URLSearchParams) {
     { gesture: { kind: "hold", tenths: 12 }, when: "always", effects: ["preroll_toggle"] },
   ];
   let powerOff = 40;
+  let prerollS = 30;
   const limits = { max_rules: 7, max_clicks: 8, hold_min_tenths: 11, power_off_min_tenths: 30, power_off_max_tenths: 60, countdown_tenths: 15 };
   const map = (): GestureMap => ({ power_off_tenths: powerOff, rules: structuredClone(rules), ...limits });
   const state = async (): Promise<DeviceState> => {
@@ -463,8 +464,9 @@ function mockDroplet(params: URLSearchParams) {
         charging: true,
         battery_mv: 3964,
         battery_color: 3,
-        preroll_s: 30,
-        preroll_max_s: 30,
+        preroll_s: prerollS,
+        preroll_min_s: 5,
+        preroll_max_s: mode === "sram" ? 30 : 820,
         led_pct: 40,
         free_s: 6 * 3600 + 1200,
       },
@@ -480,7 +482,12 @@ function mockDroplet(params: URLSearchParams) {
     rules = structuredClone(next);
     return map();
   };
-  return { state, set };
+  const setPreroll = async (seconds: number) => {
+    await delay(200);
+    if (seconds < 5 || seconds > (mode === "sram" ? 30 : 820)) throw "the Droplet refused it (status -22)";
+    prerollS = seconds;
+  };
+  return { state, set, setPreroll };
 }
 
 export function createMockApi(): LakeApi {
@@ -821,6 +828,7 @@ export function createMockApi(): LakeApi {
     },
     deviceState: () => droplet.state(),
     setGestures: (off, rules) => droplet.set(off, rules),
+    setPreroll: (seconds) => droplet.setPreroll(seconds),
     deviceRelease: async () => undefined,
     reveal: async (path) => {
       console.info(`[mock] reveal ${path}`);

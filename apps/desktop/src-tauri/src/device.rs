@@ -97,6 +97,17 @@ pub async fn device_set_gestures(
     .map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+pub async fn device_set_preroll(slot: State<'_, DeviceSlot>, seconds: u16) -> Result<(), String> {
+    let slot = slot.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        with_client(&slot, |c| c.set_preroll_seconds(seconds))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+
 /// Drops the connection so other programs can claim the interface.
 #[tauri::command]
 pub fn device_release(slot: State<'_, DeviceSlot>) {

@@ -52,6 +52,7 @@ export const tauriApi: LakeApi = {
   deviceState: () => invoke<DeviceState>("device_state"),
   setGestures: (powerOffTenths: number, rules: GestureRule[]) =>
     invoke<GestureMap>("device_set_gestures", { powerOffTenths, rules }),
+  setPreroll: (seconds: number) => invoke<void>("device_set_preroll", { seconds }),
   deviceRelease: () => invoke<void>("device_release"),
 
   onStatus: (cb) => listen<Status>("lake://status", (e) => cb(e.payload)),

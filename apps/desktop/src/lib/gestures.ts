@@ -79,6 +79,61 @@ function overlaps(a: GestureWhen, b: GestureWhen): boolean {
   return a === "always" || b === "always" || a === b;
 }
 
+/** A rule's effects as one choice per kind: the editor shows one row each. */
+export type RecChoice = "none" | "start" | "stop" | "toggle";
+export type PrerollChoice = "none" | "preroll_on" | "preroll_off" | "preroll_toggle";
+export type LightChoice = "none" | "confirm" | "show_battery";
+export interface EffectParts {
+  clip: boolean;
+  rec: RecChoice;
+  preroll: PrerollChoice;
+  light: LightChoice;
+}
+
+export function splitEffects(effects: GestureEffect[]): EffectParts {
+  const pick = <T extends string>(group: GestureEffect[]) => (effects.find((e) => group.includes(e)) ?? "none") as T;
+  return {
+    clip: effects.includes("clip"),
+    rec: pick<RecChoice>(RECORDING),
+    preroll: pick<PrerollChoice>(PREROLL),
+    light: pick<LightChoice>(LIGHT),
+  };
+}
+
+export function joinEffects(p: EffectParts): GestureEffect[] {
+  const out: GestureEffect[] = [];
+  if (p.clip) out.push("clip");
+  if (p.rec !== "none") out.push(p.rec);
+  if (p.preroll !== "none") out.push(p.preroll);
+  if (p.light !== "none") out.push(p.light);
+  return sortEffects(out);
+}
+
+const WHEN_ORDER: GestureWhen[] = ["always", "idle", "recording"];
+
+/** Clicks by count, then holds by length, then any time / not recording / recording. */
+export function compareRules(a: GestureRule, b: GestureRule): number {
+  const key = (g: Gesture) => (g.kind === "click" ? g.count : 100 + g.tenths);
+  return key(a.gesture) - key(b.gesture) || WHEN_ORDER.indexOf(a.when) - WHEN_ORDER.indexOf(b.when);
+}
+
+export function sortRules(rules: GestureRule[]): GestureRule[] {
+  return [...rules].sort(compareRules);
+}
+
+/** "Save the last 30 s, keep recording, blink once": the Does column. */
+export function describeEffects(effects: GestureEffect[], prerollS: number | null): string {
+  const d = strings.droplet;
+  const fx = sortEffects(effects);
+  const parts: string[] = [];
+  if (fx.includes("clip") && fx.includes("start")) parts.push(d.clipAndRecordPhrase(prerollS));
+  else if (fx.includes("clip")) parts.push(d.clipPhrase(prerollS));
+  for (const e of fx) if (e !== "clip" && !(e === "start" && fx.includes("clip"))) parts.push(d.effectPhrase[e]);
+  if (!parts.length) return d.effectPhrase.nothing[0].toUpperCase() + d.effectPhrase.nothing.slice(1);
+  const text = parts.join(", ");
+  return text[0].toUpperCase() + text.slice(1);
+}
+
 /** Whether `e` can join a rule that already does `effects`. */
 export function canAdd(effects: GestureEffect[], e: GestureEffect): boolean {
   if (effects.includes(e)) return false;
@@ -100,8 +155,8 @@ export function problems(rules: GestureRule[], powerOff: number, limits: Limits 
       return p.hold(formatSeconds(limits.hold_min_tenths), formatSeconds(max));
     if (r.effects.length === 0) return p.noEffect;
     for (let k = 0; k < r.effects.length; k++) if (!canAdd(r.effects.slice(0, k), r.effects[k])) return p.clash;
-    const j = rules.slice(0, i).findIndex((o) => sameGesture(o.gesture, r.gesture) && overlaps(o.when, r.when));
-    if (j >= 0) return p.duplicate(gestureName(r.gesture), j + 1);
+    const clash = rules.some((o, j) => j !== i && sameGesture(o.gesture, r.gesture) && overlaps(o.when, r.when));
+    if (clash) return p.duplicate(gestureName(r.gesture));
     return null;
   });
 }

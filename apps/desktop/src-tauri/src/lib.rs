@@ -826,6 +826,7 @@ pub fn run() {
             reveal,
             device::device_state,
             device::device_set_gestures,
+            device::device_set_preroll,
             device::device_release
         ])
         .run(tauri::generate_context!())

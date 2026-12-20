@@ -26,6 +26,7 @@ const TRL: usize = 12;
 
 const HELLO: u8 = 1;
 const GET_STATUS: u8 = 6;
+const SET_PREROLL: u8 = 7;
 const GET_GESTURES: u8 = 10;
 const SET_GESTURES: u8 = 11;
 
@@ -145,6 +146,7 @@ pub struct DeviceStatus {
     /// 1 red, 2 yellow, 3 green, None unknown.
     pub battery_color: Option<u8>,
     pub preroll_s: Option<u16>,
+    pub preroll_min_s: Option<u16>,
     pub preroll_max_s: Option<u16>,
     pub led_pct: Option<u8>,
     /// Recording time left in the store, seconds.
@@ -261,6 +263,7 @@ impl<T: Transport> Client<T> {
             } else {
                 v2.then(|| p[32] as u16)
             },
+            preroll_min_s: v2.then(|| p[33] as u16),
             preroll_max_s: if p.len() >= 68 {
                 Some(u16_at(&p, 66))
             } else {
@@ -269,6 +272,16 @@ impl<T: Transport> Client<T> {
             led_pct: v2.then(|| p[35]),
             free_s: v2.then(|| u32_at(&p, 40)),
         })
+    }
+
+    /// Sets the preroll length (stored on the device); the ring keeps the
+    /// newest audio when it shrinks. Refused (-EINVAL) outside min..max.
+    pub fn set_preroll_seconds(&mut self, seconds: u16) -> Result<()> {
+        if seconds == 0 {
+            return Err(DeviceError::Refused(EINVAL));
+        }
+        // a1 = 2: keep preroll on / off as it is
+        self.ok(SET_PREROLL, [seconds as u32, 2, 0, 0]).map(|_| ())
     }
 
     pub fn gestures(&mut self) -> Result<GestureMap> {

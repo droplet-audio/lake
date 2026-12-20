@@ -234,6 +234,7 @@ export interface DeviceStatus {
   /** 1 red, 2 yellow, 3 green. */
   battery_color: number | null;
   preroll_s: number | null;
+  preroll_min_s: number | null;
   preroll_max_s: number | null;
   led_pct: number | null;
   /** Recording time left on the device, seconds. */
@@ -279,6 +280,8 @@ export interface LakeApi {
   deviceState(): Promise<DeviceState>;
   /** Stores the map on the Droplet and returns what it now holds. */
   setGestures(powerOffTenths: number, rules: GestureRule[]): Promise<GestureMap>;
+  /** Preroll length in seconds, stored on the Droplet (preroll_min_s..preroll_max_s). */
+  setPreroll(seconds: number): Promise<void>;
   /** Lets go of the USB interface (the tab closed), so other tools can use it. */
   deviceRelease(): Promise<void>;
 
