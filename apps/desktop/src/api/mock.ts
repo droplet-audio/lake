@@ -81,6 +81,7 @@ const defaultConfig = (): Config => ({
   export: { enabled: false, path: "", folder: "Lake", template: "obsidian", attach_audio: true },
   hooks: { enabled: true, timeout_seconds: 60 },
   droplet: { auto_sync: true, delete_after_sync: true },
+  audio: { clean: true, remove_hum: true, highpass_hz: 70, merge_mics: true, denoise: true, denoise_max_db: 12 },
 });
 
 const modelSpecs = [
