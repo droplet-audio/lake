@@ -51,6 +51,15 @@ enum Cmd {
     },
     /// Re-run the stages a memory still needs (after a crash or a failure)
     Resume { id: String },
+    /// Transcribe memories again with the current model and audio settings
+    /// (title, category and summary are redone; a category you set is kept)
+    Retranscribe {
+        /// Memory ids (see `lake list`)
+        ids: Vec<String>,
+        /// Every memory in the library
+        #[arg(long, conflicts_with = "ids")]
+        all: bool,
+    },
     /// List memories, newest first
     List {
         #[arg(long, default_value_t = 50)]
@@ -440,6 +449,42 @@ fn main() -> Result<()> {
                 |p: lake_core::pipeline::Progress| eprintln!("  {} {}", p.stage, p.message);
             let m = lake_core::pipeline::process(&lib, &index, &mut engines, &dir, &mut on)?;
             println!("{} · {} · {}", m.id, m.title, m.status());
+        }
+        Cmd::Retranscribe { ids, all } => {
+            let (lib, index) = open(&cli)?;
+            let cfg = lib.config()?;
+            let ids: Vec<String> = if *all {
+                index
+                    .list(usize::MAX >> 1)?
+                    .into_iter()
+                    .map(|r| r.id)
+                    .collect()
+            } else {
+                ids.clone()
+            };
+            if ids.is_empty() {
+                bail!("name one or more memory ids, or pass --all");
+            }
+            let transcriber = load_transcriber(&lib, None)?;
+            let mut classifier = BowClassifier::open(&lib.learned_dir(), &cfg.categories)?;
+            let enricher = HeuristicEnricher::new();
+            let mut engines = Engines {
+                transcriber: transcriber.as_ref(),
+                classifier: &mut classifier,
+                enricher: &enricher,
+            };
+            for id in &ids {
+                let dir = locate(&lib, &index, id)?;
+                let mut m = Library::read_memory(&dir)?;
+                for stage in ["transcribe", "enrich", "write"] {
+                    m.stages.remove(stage);
+                }
+                Library::write_memory(&dir, &m)?;
+                let mut on =
+                    |p: lake_core::pipeline::Progress| eprintln!("  {} {}", p.stage, p.message);
+                let m = lake_core::pipeline::process(&lib, &index, &mut engines, &dir, &mut on)?;
+                println!("{} · {} · {}", m.id, m.title, m.status());
+            }
         }
         Cmd::List { limit } => {
             let (_lib, index) = open(&cli)?;
