@@ -84,7 +84,9 @@ takes about 100 to 130 ms per clip on the same 4-core Linux container, plus 1.5 
 the model once. The model is a 573 MB download (its weights in 16 bits, which loses nothing:
 every value of the original 32-bit file is an exact 16-bit number), verified by SHA-256.
 
-Measured and rejected: five smaller embedders (multilingual-e5-small 0.855 dev F1,
+Measured and rejected: a trimmed vocabulary (the word list for 100 languages is 70% of the
+model; keeping the 60,000 or 30,000 most common of 250,000 tokens gave English micro F1 0.835
+and 0.799), multilingual-e5-small with the final recipe (235 MB, 0.823), five smaller embedders (multilingual-e5-small 0.855 dev F1,
 bge-small 0.847, granite-107m 0.791, MiniLM 0.775, multilingual MiniLM 0.758, against 0.92 for
 e5-base) and a local LLM (Qwen3-1.7B, 4-bit, zero-shot): micro F1 0.44 at about 4 s per clip.
 
