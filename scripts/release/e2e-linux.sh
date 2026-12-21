@@ -137,6 +137,11 @@ if [[ -n "${E2E_UNPACK:-}" ]] || [[ ! -c /dev/fuse ]] || ! command -v fusermount
   HOW=(APPIMAGE_EXTRACT_AND_RUN=1 NO_CLEANUP=1)
   echo "no FUSE here: each launch unpacks the AppImage first"
 fi
+# No desktop session bus for Lake. A headless machine such as a GitHub runner
+# has a bus with no desktop behind it: GTK asks it for the desktop's settings
+# at startup and waits 25 s for an answer that never comes, on every launch.
+# With no bus to ask, Lake starts at once (it asks for nothing it needs).
+NO_BUS="unix:path=$WORK/no-session-bus"
 install_app() { mkdir -p "$(dirname "$APP")"; cp "$1" "$APP"; chmod +x "$APP"; }
 
 # run Lake until the log matches $1, then close its window and wait for it to quit
@@ -147,7 +152,7 @@ run_until() {
   : > "$WORK/run.log"
   env "${HOW[@]}" \
   HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/home/.config" XDG_DATA_HOME="$WORK/home/.local/share" \
-  LAKE_LIBRARY="$WORK/library" \
+  LAKE_LIBRARY="$WORK/library" DBUS_SESSION_BUS_ADDRESS="$NO_BUS" \
   WEBKIT_DISABLE_COMPOSITING_MODE=1 RUST_LOG="${E2E_RUST_LOG:-info}" \
     "$APP" >"$WORK/run.log" 2>&1 &
   local pid=$!
@@ -302,7 +307,7 @@ echo '{"auto": true, "channel": "stable"}' > "$CONFIG/updates.json"
 : > "$WORK/run.log"
 env "${HOW[@]}" \
 HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/home/.config" XDG_DATA_HOME="$WORK/home/.local/share" \
-LAKE_LIBRARY="$WORK/library" \
+LAKE_LIBRARY="$WORK/library" DBUS_SESSION_BUS_ADDRESS="$NO_BUS" \
 WEBKIT_DISABLE_COMPOSITING_MODE=1 RUST_LOG="${E2E_RUST_LOG:-info}" \
   "$APP" >"$WORK/run.log" 2>&1 &
 t=0
