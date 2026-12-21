@@ -7,6 +7,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+## 0.1.0 (2026-12-20)
+
 - Settings has an "Open Lake at login" switch.
 - On a Mac, one line in Terminal installs Lake or replaces the copy you have, and can turn on automatic updates, opening at login and the Dock icon: see "Install" in the README.
 - The program is called Lake everywhere on a Mac and on Windows, also in Activity Monitor and Task Manager (it was "lake-desktop").
