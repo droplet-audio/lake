@@ -298,16 +298,27 @@ impl PyannoteDiarizer {
             min_cluster_size(every, prints.len()),
         );
         let keys: Vec<(usize, usize)> = jobs.iter().map(|(c, k, _)| (*c, *k)).collect();
-        let d = reconstruct(
-            &starts,
-            &act,
-            frames,
-            &keys,
-            &prints,
-            &labels,
-            n,
-            self.options.min_gap_s,
-        );
+        let mut labels = labels;
+        let d = loop {
+            let d = reconstruct(
+                &starts,
+                &act,
+                frames,
+                &keys,
+                &prints,
+                &labels,
+                n,
+                self.options.min_gap_s,
+            );
+            // A "voice" that ends up with less than a second of speech in
+            // the whole clip is not a person worth a name (on real Droplet
+            // clips these were slivers of someone else's turn): its prints
+            // go to the voice they are most like, and the clip is rebuilt.
+            match fold_briefest(&mut labels, &d.voices) {
+                true => continue,
+                false => break d,
+            }
+        };
         let t_rest = t0.elapsed().as_secs_f32() - t_seg - t_emb;
         progress(1.0);
         Ok((d, [t_seg, t_emb, t_rest]))
@@ -388,6 +399,49 @@ fn min_cluster_size(print_every: usize, prints: usize) -> usize {
     let by_windows = (12 / print_every.max(1)).max(2);
     let by_share = ((prints as f32 * 0.1).round() as usize).max(1);
     by_windows.min(by_share)
+}
+
+/// Least speech a voice must have in a clip to stand as a speaker, ms.
+const MIN_VOICE_MS: u64 = 1_000;
+
+/// If a voice spoke for less than `MIN_VOICE_MS` and there is another one,
+/// relabels the briefest such voice's prints as the voice it is most like
+/// (cosine of the mean prints) and closes the gap in the numbering. True if
+/// it did.
+fn fold_briefest(labels: &mut [usize], voices: &[Voice]) -> bool {
+    if voices.len() < 2 {
+        return false;
+    }
+    let Some((gone, _)) = voices
+        .iter()
+        .enumerate()
+        .filter(|(_, v)| v.talk_ms < MIN_VOICE_MS)
+        .min_by_key(|(_, v)| v.talk_ms)
+    else {
+        return false;
+    };
+    let into = voices
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != gone)
+        .map(|(i, v)| {
+            (
+                i,
+                lake_core::speakers::cosine(&v.print, &voices[gone].print),
+            )
+        })
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(i, _)| i)
+        .unwrap_or(0);
+    for l in labels.iter_mut() {
+        if *l == gone {
+            *l = into;
+        }
+        if *l > gone {
+            *l -= 1;
+        }
+    }
+    true
 }
 
 fn dist2(a: &[f32], b: &[f32]) -> f32 {
@@ -712,6 +766,31 @@ mod tests {
         assert_eq!(s.first(), Some(&0));
         assert_eq!(*s.last().unwrap() + WIN, 200_000);
         assert!(s.windows(2).all(|w| w[1] - w[0] <= HOP));
+    }
+
+    #[test]
+    fn a_sliver_of_a_voice_is_folded_into_the_one_it_is_most_like() {
+        let voice = |print: Vec<f32>, talk_ms: u64| Voice {
+            print: unit(print),
+            talk_ms,
+        };
+        let voices = [
+            voice(vec![1.0, 0.0], 8_000),
+            voice(vec![0.1, 1.0], 300),
+            voice(vec![0.0, 1.0], 5_000),
+            voice(vec![1.0, 0.2], 700),
+        ];
+        // prints of voices 0, 1, 2, 3, 2
+        let mut labels = vec![0, 1, 2, 3, 2];
+        // the briefest (voice 1) joins voice 2, and the numbering closes up
+        assert!(fold_briefest(&mut labels, &voices));
+        assert_eq!(labels, [0, 1, 1, 2, 1]);
+        // nothing brief left, or only one voice: nothing to do
+        assert!(!fold_briefest(&mut labels, &voices[..1]));
+        let long = [voice(vec![1.0, 0.0], 8_000), voice(vec![0.0, 1.0], 1_000)];
+        assert!(!fold_briefest(&mut [0, 1], &long));
+        // a clip with one short voice keeps it
+        assert!(!fold_briefest(&mut [0], &[voice(vec![1.0], 400)]));
     }
 
     #[test]

@@ -32,8 +32,10 @@ sherpa-onnx already links (no Python, no PyTorch):
    one print from the frames where they talk alone (all their frames if
    never alone), at least 0.4 s, on every second window.
 3. **Clustering**: centroid-linkage agglomerative clustering, threshold 0.80
-   on unit vectors; clusters with fewer prints than `max(2, 12 / every)` are
-   folded into the nearest large one.
+   on unit vectors; clusters with fewer prints than `max(2, 12 / every)`, or
+   than a tenth of all the prints if that is less, are folded into the
+   nearest large one. The second rule (pyannote's too) is what lets a short
+   clip hold two people: a 12 s clip has about five prints in all.
 4. **Reconstruction**: each window's local speakers are matched one-to-one to
    the clusters, windows are stacked, and each frame keeps as many speakers as
    the segmentation counted.
@@ -90,6 +92,7 @@ over loud, coherent frames where that voice talks alone. Score:
 
 ```
 0.60 · σ((lead_us − 55) / 15)               MIC1 leads, as from above
+     · σ((150 − lead_us) / 10)              ... but no further than 37.7 mm allows
 + 0.25 · σ((level_rel_to_loudest + 4) / 2)   the loudest voice
 + 0.15 · σ((MIC1/MIC2 dB − others − 0.5)/0.4) nearer the top mic than others
 × min(frames / 60, 1)                        less than ~1 s: trust it less
@@ -105,7 +108,15 @@ it wrong, naming that speaker anything else unlearns the wearer print.
 
 ## Recognising people
 
-`voices.json` keeps one running-mean print per named person. A speaker is
+`voices.json` keeps, per named person, the print each speaker of each memory
+taught it (`taught`, at most the latest 20, keyed `<memory id>/<speaker id>`);
+the person's print is their mean. So teaching is counted once however often a
+memory's speaker stage runs (the stage first takes back what that memory
+taught, and does not recognise a voice by its own earlier print), and a
+correction takes a print back exactly: rename a speaker and the old name
+loses that print, clear the name and the voice is forgotten if this was its
+only recording. Memories that had merely recognised a voice are checked again
+after every correction. A speaker is
 recognised when the cosine to a known print is at least 0.55 and at least
 0.05 better than the next person; matches are one-to-one per memory. Between
 0.40 and 0.55 the name is only offered as a suggestion in **Who is this?**.
