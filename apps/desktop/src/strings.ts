@@ -1,21 +1,17 @@
 // Every user-facing string, in one place. Components never contain literals.
 
 const labelName: Record<string, string> = {
+  memory: "Memory",
   conversation: "Conversation",
   reminder: "Reminder",
-  idea: "Idea",
   research: "Research",
-  list: "List",
-  media: "Media",
 };
 
 const labelPlural: Record<string, string> = {
+  memory: "Memories",
   conversation: "Conversations",
   reminder: "Reminders",
-  idea: "Ideas",
   research: "Research",
-  list: "Lists",
-  media: "Media",
 };
 
 export const strings = {
@@ -91,8 +87,8 @@ export const strings = {
     title: "Download the speech model",
     routerTitle: "Downloading the sorting model",
     routerBody: (size: string) =>
-      `Lake can transcribe already. This model (${size}) sorts memories into conversations, reminders, ideas, research, lists and media, on this computer.`,
-    thenRouter: (size: string) => `The sorting model (${size}) follows, so Lake can tell reminders, ideas and lists apart.`,
+      `Lake can transcribe already. This model (${size}) tells conversations, reminders and research apart from your other memories, on this computer.`,
+    thenRouter: (size: string) => `The sorting model (${size}) follows, so Lake can tell conversations, reminders and research apart.`,
     body: (name: string, size: string) =>
       `Lake needs ${name} (${size}) to transcribe on this computer. It downloads once and stays on this computer.`,
     bodyUnknown: "Lake needs a speech model to transcribe on this computer. It downloads once and stays on this computer.",
@@ -379,7 +375,7 @@ export const strings = {
     },
     labels: {
       title: "Labels",
-      hint: "Lake gives each memory every label that fits, on this computer. Click a label on a memory to correct it: Lake learns from that and sorts similar memories your way.",
+      hint: "Every memory gets a label, on this computer: Conversation, Reminder or Research where they fit (more than one if so), and Memory for everything else. Click a label on a memory to correct it: Lake learns from that and sorts similar memories your way.",
     },
     speakers: {
       title: "Speakers",

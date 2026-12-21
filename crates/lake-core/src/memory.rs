@@ -35,7 +35,7 @@ pub struct Memory {
     #[serde(default)]
     pub routing: Vec<LabelScore>,
     /// The parts of the recording the router heard as a film, the radio or
-    /// another programme. Set with `routing`; empty unless media is on.
+    /// another programme, shown dimmed. Set with `routing`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub media_parts: Vec<TimeRange>,
     /// Labels the user turned on (true) or off (false) by hand. Lake never
@@ -270,12 +270,15 @@ impl Memory {
     }
 
     /// Recompute `labels` from the router's verdict, hook labels and the
-    /// user's overrides (which always win).
+    /// user's overrides (which always win). A memory the router has looked at
+    /// always ends with a label: when nothing else is left on, it is a
+    /// "memory", unless the user turned that off by hand too.
     pub fn settle_labels(&mut self) {
+        use crate::labels::MEMORY;
         let mut on: Vec<String> = self
             .routing
             .iter()
-            .filter(|s| s.on)
+            .filter(|s| s.on && s.label != MEMORY)
             .map(|s| s.label.clone())
             .collect();
         on.extend(self.hook_labels.iter().cloned());
@@ -286,7 +289,12 @@ impl Memory {
                 on.retain(|l| l != label);
             }
         }
-        self.labels = crate::labels::normalize(&on);
+        let mut labels = crate::labels::normalize(&on);
+        let sorted = !self.routing.is_empty() || !self.label_overrides.is_empty();
+        if labels.is_empty() && sorted && self.label_overrides.get(MEMORY) != Some(&false) {
+            labels.push(MEMORY.to_string());
+        }
+        self.labels = labels;
     }
 
     /// Who decided the labels, for the UI: "user" once they changed any,
@@ -301,19 +309,9 @@ impl Memory {
         }
     }
 
-    /// The parts whose words are not the user's, as things stand: none unless
-    /// the memory is media; the router's parts when it found them; the whole
-    /// clip when the user said "media" about a clip the router heard as theirs.
+    /// The parts whose words are not the user's (TV, radio, a film), as the
+    /// router found them. No title, action item or name is read from them.
     pub fn quiet_parts(&self) -> Vec<TimeRange> {
-        if !self.labels.iter().any(|l| l == "media") {
-            return Vec::new();
-        }
-        if self.media_parts.is_empty() {
-            return vec![TimeRange {
-                start_ms: 0,
-                end_ms: u32::MAX,
-            }];
-        }
         self.media_parts.clone()
     }
 
@@ -384,22 +382,61 @@ mod tests {
     }
 
     #[test]
-    fn quiet_parts_follow_the_media_label() {
+    fn every_sorted_memory_has_a_label() {
+        use crate::engines::LabelScore;
+        let score = |label: &str, on: bool| LabelScore {
+            label: label.into(),
+            score: if on { 0.9 } else { 0.1 },
+            on,
+            evidence: None,
+        };
         let mut m = Memory::new("x".into(), Source::default());
+        m.settle_labels();
+        assert!(m.labels.is_empty(), "not looked at yet: no label");
+        // nothing specific: a memory
+        m.routing = vec![
+            score("memory", true),
+            score("conversation", false),
+            score("reminder", false),
+        ];
+        m.settle_labels();
+        assert_eq!(m.labels, ["memory"]);
+        // the user says it was a conversation: no longer "just a memory"
+        m.label_overrides.insert("conversation".into(), true);
+        m.settle_labels();
+        assert_eq!(m.labels, ["conversation"]);
+        // the router said conversation and the user turns it off: a memory again
+        m.label_overrides.clear();
+        m.routing = vec![score("memory", false), score("conversation", true)];
+        m.settle_labels();
+        assert_eq!(m.labels, ["conversation"]);
+        m.label_overrides.insert("conversation".into(), false);
+        m.settle_labels();
+        assert_eq!(m.labels, ["memory"]);
+        // memory can be pinned on beside another label, or turned off for good
+        m.label_overrides.clear();
+        m.label_overrides.insert("memory".into(), true);
+        m.settle_labels();
+        assert_eq!(m.labels, ["memory", "conversation"]);
+        m.label_overrides.insert("memory".into(), false);
+        m.label_overrides.insert("conversation".into(), false);
+        m.settle_labels();
+        assert!(m.labels.is_empty(), "the user's word is final");
+        // labels of an older router that no longer exist are dropped
+        m.label_overrides.clear();
+        m.routing = vec![score("idea", true), score("media", true)];
+        m.settle_labels();
+        assert_eq!(m.labels, ["memory"]);
+    }
+
+    #[test]
+    fn quiet_parts_are_the_routers_media_parts() {
+        let mut m = Memory::new("x".into(), Source::default());
+        assert!(m.quiet_parts().is_empty());
         m.media_parts = vec![TimeRange {
             start_ms: 5000,
             end_ms: 9000,
         }];
-        assert!(
-            m.quiet_parts().is_empty(),
-            "not media: nothing is set aside"
-        );
-        m.labels = vec!["media".into()];
         assert_eq!(m.quiet_parts(), m.media_parts);
-        m.media_parts.clear();
-        assert!(
-            m.quiet_parts()[0].holds(123_456),
-            "media by hand: all of it"
-        );
     }
 }

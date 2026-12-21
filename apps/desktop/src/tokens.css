@@ -54,10 +54,8 @@
   /* Labels (crates/lake-core/src/labels.rs): one hue each, used for dots and tints */
   --label-conversation: #3478f6;
   --label-reminder: #e8820c;
-  --label-idea: #d6a400;
+  --label-memory: #1f9d8b;
   --label-research: #8e5cd9;
-  --label-list: #2f9e5f;
-  --label-media: #8a8a8e;
 
   /* Motion */
   --dur: 120ms;
@@ -87,11 +85,9 @@
     --wave-alpha: 0.34;
     --label-conversation: #4a9eff;
     --label-reminder: #ff9f2e;
-    --label-idea: #ffd426;
+    --label-memory: #4fd1bd;
     --label-research: #b18cff;
-    --label-list: #5bc98a;
-    --label-media: #a1a1a6;
-  }
+      }
 }
 
 :root[data-theme="dark"] {
@@ -109,10 +105,8 @@
   --wave-alpha: 0.34;
   --label-conversation: #4a9eff;
   --label-reminder: #ff9f2e;
-  --label-idea: #ffd426;
+  --label-memory: #4fd1bd;
   --label-research: #b18cff;
-  --label-list: #5bc98a;
-  --label-media: #a1a1a6;
 }
 
 :root[data-theme="light"] {

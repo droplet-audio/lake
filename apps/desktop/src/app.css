@@ -1590,10 +1590,8 @@ button.seg__speaker:hover {
 
 .label-dot--conversation, .chip--conversation, .label-toggle--conversation { --label: var(--label-conversation); }
 .label-dot--reminder, .chip--reminder, .label-toggle--reminder { --label: var(--label-reminder); }
-.label-dot--idea, .chip--idea, .label-toggle--idea { --label: var(--label-idea); }
+.label-dot--memory, .chip--memory, .label-toggle--memory { --label: var(--label-memory); }
 .label-dot--research, .chip--research, .label-toggle--research { --label: var(--label-research); }
-.label-dot--list, .chip--list, .label-toggle--list { --label: var(--label-list); }
-.label-dot--media, .chip--media, .label-toggle--media { --label: var(--label-media); }
 
 .chip--label {
   gap: 5px;

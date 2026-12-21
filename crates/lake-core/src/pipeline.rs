@@ -351,7 +351,7 @@ pub fn process(
         }
     }
 
-    // route: what the memory is (conversation, reminder, idea, ...)
+    // route: what the memory is (memory, conversation, reminder, research)
     let mut rerouted = false;
     if let Some(router) = engines.router {
         if m.stage_done("route") && !sorted_by(&m, router.id()) {
@@ -371,8 +371,8 @@ pub fn process(
                 });
                 let started = Instant::now();
                 let routed = if t.word_count() == 0 {
-                    // Nothing was said: no label fits, and none is guessed.
-                    Ok(Routed::default())
+                    // Nothing was said: it is a memory, and nothing more.
+                    Ok(Routed::nothing_said())
                 } else {
                     router.route(&RouteInput {
                         transcript: &t,
@@ -460,7 +460,6 @@ pub fn process(
                 }
                 m.people = e.people;
                 m.provenance.enricher = Some(engines.enricher.id().to_string());
-                quiet_media(&mut m);
             }
             Err(e) => tracing::warn!("enricher: {e}"),
         }
@@ -542,25 +541,6 @@ pub fn sorted_by(m: &Memory, id: &str) -> bool {
 
 /// Title of a Droplet clip in which nothing was said.
 pub const NO_SPEECH_TITLE: &str = "No speech";
-
-/// Media the router did not mark part by part: the user said "media" by hand
-/// (or an older router sorted the clip). All of it is then someone else's
-/// words, so its names go, unless the user also said it was a conversation,
-/// and its action items go unless it is a conversation too. Where the router
-/// marked the media parts, the enricher has already left them out.
-pub fn quiet_media(m: &mut Memory) {
-    let media = m.labels.iter().any(|l| l == "media");
-    if !media || !m.media_parts.is_empty() {
-        return;
-    }
-    let talk = m.labels.iter().any(|l| l == "conversation");
-    if m.label_overrides.get("conversation") != Some(&true) {
-        m.people.clear();
-    }
-    if !talk {
-        m.actions.clear();
-    }
-}
 
 /// After a memory changed outside the pipeline's own stages (an edit, a late
 /// route): rewrite the note, re-export it if it was exported, update the index.

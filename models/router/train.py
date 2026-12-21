@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Train and evaluate Lake's memory router (models/router/heads.json).
 
-The router turns a transcript into labels (conversation, reminder, idea, research,
-list, media), more than one at a time. It embeds short spans of the transcript with a
-small sentence-embedding model and scores each span with one logistic head per label.
+The router gives every memory at least one of four labels: conversation, reminder and
+research where they fit (more than one at a time), and memory for everything else. It
+embeds short spans of the transcript with a small sentence-embedding model and scores them
+with one logistic head each for conversation, reminder and research, and one for media
+(TV, radio: never shown as a label, its parts are set aside before the others are read).
 This script trains those heads and measures them; the Rust side (crates/lake-ml/src/
 router.rs) runs the same spans, the same embedder and the same heads.
 
@@ -12,6 +14,10 @@ router.rs) runs the same spans, the same embedder and the same heads.
 <dir> holds model.onnx + tokenizer.json of the embedder (see models/manifest.toml).
 --massive points at an unpacked MASSIVE 1.1 (CC BY 4.0) for the extra training rows and
 the multilingual check. Results go to stdout and, with --report, to a JSON file.
+
+--features bow trains the same heads on a bag of words (TF-IDF over words and word pairs)
+instead of the embedder: the baseline the embedder has to beat. --dataset FILE scores a
+file written by `lake dataset` (your own clips and the labels you set).
 
 Thresholds are chosen on out-of-fold predictions over the TRAINING data only. The
 held-out file data/eval-clips.txt is scored once, at the end, and never tuned on.
@@ -34,11 +40,27 @@ import warnings
 warnings.filterwarnings("ignore", category=FutureWarning)
 
 HERE = Path(__file__).resolve().parent
-LABELS = ["conversation", "reminder", "idea", "research", "list", "media"]
-# Labels a single sentence can carry (scored per span, a clip takes its best span).
-SPAN_LABELS = ["reminder", "idea", "research", "list"]
-# Labels that describe the whole passage (scored per chunk, a clip takes the mean).
+# What a memory can be called. "memory" has no head: it is what a clip is when it is none
+# of the others (a thought, a note, a mic test, a film in the room).
+LABELS = ["memory", "conversation", "reminder", "research"]
+SPECIFIC = ["conversation", "reminder", "research"]
+# What is trained. "media" is not a label: its passages are set aside and shown dimmed.
+HEADS = ["conversation", "reminder", "research", "media"]
+# Heads a single sentence can set off (scored per span, a clip takes its best span).
+SPAN_LABELS = ["reminder", "research"]
+# Heads that describe the whole passage (scored per chunk, a clip takes the mean).
 PASSAGE_LABELS = ["conversation", "media"]
+# The data files were written for six labels. "idea" and "list" are now plain memories,
+# except that nobody has said whether "add milk to the shopping list" is a reminder: on a
+# row marked list and not reminder, the reminder head is neither trained nor scored.
+
+
+def span_targets(labels) -> dict[str, int]:
+    """What a row with these labels teaches each span head."""
+    y = {l: int(l in labels) for l in SPAN_LABELS}
+    if "list" in labels and "reminder" not in labels:
+        del y["reminder"]
+    return y
 
 # ---------------------------------------------------------------- spans (mirrors router.rs)
 
@@ -249,6 +271,28 @@ class Embedder:
         return np.stack([self.cache[t] for t in texts]) if texts else np.zeros((0, 1), np.float32)
 
 
+class BagOfWords:
+    """The baseline (--features bow): TF-IDF over words and word pairs, in place of the
+    embedder. The vocabulary is taken from the training rows only."""
+
+    def __init__(self, texts: list[str], dims: int = 8192):
+        from sklearn.feature_extraction.text import TfidfVectorizer
+
+        self.v = TfidfVectorizer(lowercase=True, ngram_range=(1, 2), min_df=2, max_features=dims,
+                                 sublinear_tf=True, token_pattern=r"(?u)\b\w[\w']*\b")
+        self.v.fit(texts)
+        self.cache: dict[str, np.ndarray] = {}
+        self.disk = None
+
+    def save_cache(self) -> None:
+        pass
+
+    def embed(self, texts: list[str], batch: int = 0) -> np.ndarray:
+        if not texts:
+            return np.zeros((0, 1), np.float32)
+        return self.v.transform(texts).toarray().astype(np.float32)
+
+
 # ---------------------------------------------------------------- data
 
 
@@ -398,7 +442,7 @@ def build_training(segments, dialogues, massive, external=()):
         span_rows.append((s_, {l: 0 for l in SPAN_LABELS}, g))
     for text, labels in segments:
         for t in variants(text):
-            span_rows.append((t, {l: int(l in labels) for l in SPAN_LABELS}, text))
+            span_rows.append((t, span_targets(labels), text))
             # a single remark is neither a conversation nor (unless marked) media
             passage_rows.append((t, {l: int(l in labels) for l in PASSAGE_LABELS}, text))
     for b in dialogues:
@@ -408,7 +452,7 @@ def build_training(segments, dialogues, massive, external=()):
             for s in spans(variant):
                 # A block's span labels are known only where the block has none of them;
                 # a block marked "reminder" has one reminder sentence among many.
-                y = {l: 0 for l in SPAN_LABELS if l not in b["labels"]}
+                y = {l: 0 for l in span_targets(b["labels"]) if l not in b["labels"]}
                 if y:
                     span_rows.append((s, y, b["id"]))
     # Monologues: two to four remarks by one speaker in a row. Neither a conversation nor
@@ -422,7 +466,7 @@ def build_training(segments, dialogues, massive, external=()):
         text = " ".join(t for t, _ in picked)
         passage_rows.append((text, {"conversation": 0, "media": 0}, f"solo{i}"))
     for text, labels, _ in massive:
-        span_rows.append((text, {l: int(l in labels) for l in SPAN_LABELS}, text))
+        span_rows.append((text, span_targets(labels), text))
     return span_rows, passage_rows
 
 
@@ -504,7 +548,7 @@ def train_heads(emb: Embedder, span_rows, passage_rows, C: float, folds: int = 5
     A group's rows share a fold: a film is never scored by a head that saw its other scenes."""
     heads = {}
     oof = {}
-    for label in LABELS:
+    for label in HEADS:
         rows = span_rows if label in SPAN_LABELS else passage_rows
         rows = [(t, y[label], g) for t, y, g in rows if label in y]
         X = featurize(emb, [t for t, _, _ in rows], label in PASSAGE_LABELS)
@@ -608,8 +652,33 @@ def score_clip(emb: Embedder, heads, text: str, thresholds=None):
         i = int(p.argmax())
         out[label] = float(p[i])
         evidence[label] = sp[i][0] if mine[i] else ""
+    # memory is what is left: high when nothing else is
+    out["memory"] = 1.0 - max(out[l] for l in SPECIFIC)
     out["_media_words"] = quiet
     return out, evidence
+
+
+def labels_of(scores, thresholds) -> set[str]:
+    """The labels a clip gets: every specific one over its threshold, else memory."""
+    return {l for l in SPECIFIC if scores[l] >= thresholds[l]} or {"memory"}
+
+
+def wanted(c) -> tuple[set[str], set[str], bool]:
+    """A clip's labels in today's four, the labels not scored for it, and whether it holds
+    media. The files say idea, list and media: see the note at LABELS."""
+    old = set(c["labels"])
+    want = old & set(SPECIFIC)
+    maybe = set(c.get("maybe", set())) & set(SPECIFIC)
+    if "list" in old and "reminder" not in old:
+        maybe.add("reminder")
+    only = c.get("only")
+    if only:
+        maybe |= {l for l in SPECIFIC if l not in only}
+    if not want:
+        want = {"memory"}
+        if maybe:
+            maybe.add("memory")  # it is a memory unless the unscored label applies
+    return want, maybe, "media" in old
 
 
 def prf(tp, fp, fn):
@@ -620,7 +689,9 @@ def prf(tp, fp, fn):
 
 
 def evaluate(emb, heads, thresholds, clips, title, show_errors=False):
-    stats = {l: [0, 0, 0] for l in LABELS}
+    """The four labels, and apart from them "media": whether a clip that holds TV or film
+    had any of it set aside (not a label, so not in the F1 or in "exactly right")."""
+    stats = {l: [0, 0, 0] for l in LABELS + ["media"]}
     exact = 0
     errors = []
     times = []
@@ -630,36 +701,41 @@ def evaluate(emb, heads, thresholds, clips, title, show_errors=False):
             emb.cache.clear()  # so the time is what a clip costs, not a cache hit
         scores, ev = score_clip(emb, heads, c["text"], thresholds)
         times.append(time.perf_counter() - t0)
-        only = c.get("only")
-        maybe = c.get("maybe", set()) | ({l for l in LABELS if l not in only} if only else set())
-        got = {l for l in LABELS if scores[l] >= thresholds[l]} - maybe
-        want = c["labels"]
-        for l in LABELS:
-            if l in got and l in want:
+        want, maybe, media = wanted(c)
+        got = labels_of(scores, thresholds) - maybe
+        if not got and "memory" not in maybe:
+            got = {"memory"}  # only unscored labels fired: for the scored ones it is a memory
+        marks = [(l, l in got, l in want) for l in LABELS if l not in maybe]
+        if c.get("only") is None or "media" in c["only"]:
+            marks.append(("media", scores["media"] >= thresholds["media"], media))
+        for l, g, w in marks:
+            if g and w:
                 stats[l][0] += 1
-            elif l in got:
+            elif g:
                 stats[l][1] += 1
-            elif l in want:
+            elif w:
                 stats[l][2] += 1
-        if got == want:
+        if got == want - maybe:
             exact += 1
         else:
-            errors.append((c["id"], sorted(want), sorted(got), {k: round(scores[k], 2) for k in LABELS}, c["note"]))
+            errors.append((c["id"], sorted(want), sorted(got), {k: round(scores[k], 2) for k in HEADS}, c["note"]))
     res = {"title": title, "n": len(clips), "exact": exact / max(len(clips), 1), "labels": {}}
     tps = fps = fns = 0
     for l, (tp, fp, fn) in stats.items():
         p, r, f = prf(tp, fp, fn)
-        res["labels"][l] = {"precision": p, "recall": r, "f1": f, "support": tp + fn}
-        tps, fps, fns = tps + tp, fps + fp, fns + fn
+        res["labels"][l] = {"precision": p, "recall": r, "f1": f, "support": tp + fn, "fp": fp}
+        if l in LABELS:
+            tps, fps, fns = tps + tp, fps + fp, fns + fn
     res["micro_f1"] = prf(tps, fps, fns)[2]
-    res["macro_f1"] = statistics.mean(v["f1"] for v in res["labels"].values() if v["support"] > 0)
+    res["macro_f1"] = statistics.mean([v["f1"] for l, v in res["labels"].items() if v["support"] > 0 and l in LABELS] or [0.0])
     res["ms_median"] = 1000 * statistics.median(times)
     res["ms_p95"] = 1000 * sorted(times)[int(0.95 * (len(times) - 1))]
     print(f"\n== {title}: {len(clips)} clips, exact {res['exact']:.1%}, micro F1 {res['micro_f1']:.3f}, macro F1 {res['macro_f1']:.3f}, "
           f"{res['ms_median']:.1f} ms median, {res['ms_p95']:.1f} ms p95")
     for l, v in res["labels"].items():
         if v["support"] or stats[l][1]:
-            print(f"   {l:13s} P {v['precision']:.2f}  R {v['recall']:.2f}  F1 {v['f1']:.2f}  (n={v['support']}, fp={stats[l][1]})")
+            name = l if l in LABELS else "(media parts)"
+            print(f"   {name:13s} P {v['precision']:.2f}  R {v['recall']:.2f}  F1 {v['f1']:.2f}  (n={v['support']}, fp={stats[l][1]})")
     if show_errors:
         for e in errors:
             print("   x", e)
@@ -672,8 +748,9 @@ def evaluate_spans(heads, thresholds, emb, rows, title):
     stats = {l: [0, 0, 0] for l in SPAN_LABELS}
     X = emb.embed([t for t, _, _ in rows])
     for label in SPAN_LABELS:
-        p = heads[label](X) >= thresholds[label]
-        y = np.array([label in labels for _, labels, _ in rows])
+        keep = np.array([label in span_targets(labels) for _, labels, _ in rows])
+        p = (heads[label](X) >= thresholds[label]) & keep
+        y = np.array([label in labels for _, labels, _ in rows]) & keep
         stats[label] = [int((p & y).sum()), int((p & ~y).sum()), int((~p & y).sum())]
     print(f"\n== {title}: {len(rows)} utterances")
     out = {}
@@ -704,15 +781,14 @@ def main():
     ap.add_argument("--cache", type=Path, help="keep the embedder's vectors in this file between runs (timings then mean nothing)")
     ap.add_argument("--external", type=Path, help="corpora fetched by external.py: evaluate on them")
     ap.add_argument("--external-train", type=int, default=0, help="and train on up to N windows of each corpus's training half")
+    ap.add_argument("--features", choices=["embedder", "bow"], default="embedder", help="bow: the bag-of-words baseline (nothing is written)")
+    ap.add_argument("--dataset", type=Path, help="a file from `lake dataset`: score your own clips against the labels in it")
     a = ap.parse_args()
     global USE_SHAPE, HIDDEN, PASSAGE_FROM_SPANS
     PASSAGE_FROM_SPANS = not a.chunk_vectors
     HIDDEN = a.hidden
     USE_SHAPE = not a.no_shape
 
-    emb = Embedder(a.embedder, a.prefix, a.pooling)
-    if a.cache:
-        emb.load_cache(a.cache)
     segments = load_segments(HERE / "data" / "train-segments.tsv")
     dialogues = load_blocks(HERE / "data" / "train-dialogues.txt")
     massive_train = massive_rows(a.massive, "en-US", "train") if a.massive else []
@@ -727,20 +803,37 @@ def main():
 
     ext_train = external.training(a.external, a.external_train) if a.external and a.external_train else []
     span_rows, passage_rows = build_training(segments, dialogues, massive_train, ext_train)
+    if a.features == "bow":
+        if a.out or a.fixtures:
+            sys.exit("--features bow is a comparison: it writes no heads and no fixtures")
+        emb = BagOfWords([t for t, _, _ in span_rows + passage_rows])
+    else:
+        emb = Embedder(a.embedder, a.prefix, a.pooling)
+        if a.cache:
+            emb.load_cache(a.cache)
     print(f"training rows: {len(span_rows)} span, {len(passage_rows)} passage ({len(massive_train)} from MASSIVE)")
 
     t0 = time.time()
     heads, oof = train_heads(emb, span_rows, passage_rows, a.C)
     thresholds = {}
     print("\nout-of-fold (training data, used to pick thresholds):")
-    for l in LABELS:
+    for l in HEADS:
         t, f1 = best_threshold(*oof[l], BETA.get(l, 1.0))
         thresholds[l] = round(t, 2)
         print(f"   {l:13s} threshold {t:.2f}  OOF F{BETA.get(l, 1.0):g} {f1:.3f}")
     print(f"trained in {time.time() - t0:.1f} s")
 
     clips = load_blocks(HERE / "data" / "eval-clips.txt")
-    report = {"embedder": a.embedder_id, "C": a.C, "thresholds": thresholds}
+    report = {"embedder": a.embedder_id, "features": a.features, "C": a.C, "thresholds": thresholds}
+    if a.dataset:
+        own = []
+        for line in a.dataset.read_text().splitlines():
+            if line.strip():
+                r = json.loads(line)
+                if r.get("text", "").strip():
+                    own.append({"id": r["id"], "labels": set(r.get("labels", [])), "maybe": set(r.get("maybe", [])),
+                                "note": r.get("title", ""), "text": r["text"]})
+        report["eval_dataset"] = evaluate(emb, heads, thresholds, own, f"your own clips ({a.dataset.name})", a.errors)
     en = [c for c in clips if c["lang"] == "en"]
     other = [c for c in clips if c["lang"] != "en"]
     # Odd ids are the dev half (model choices were compared on it), even ids the test
@@ -755,6 +848,7 @@ def main():
             # Conversations: nobody labelled their sentences, so only the two passage labels
             # are scored. Films: every label is scored, since nothing in a film is the wearer's.
             only = None if name == "films" else {"conversation", "media"}
+            # a film is a memory: nothing in it is the wearer's conversation, reminder or research
             clips_x = [{"id": f"{name}{i}", "labels": set(l), "only": only, "note": "", "text": t} for i, (t, l) in enumerate(rows)]
             report[f"eval_{name}"] = evaluate(emb, heads, thresholds, clips_x, f"{name}: real speech", False)
     if a.dev_only:
@@ -794,13 +888,13 @@ def main():
         sc = []
         for c in clips:
             s_, _ = score_clip(emb, heads, c["text"], thresholds)
-            sc.append({"id": c["id"], "text": c["text"], "scores": {k: round(v, 6) for k, v in s_.items() if k in LABELS},
+            sc.append({"id": c["id"], "text": c["text"], "scores": {k: round(v, 6) for k, v in s_.items() if k in LABELS + HEADS},
                        "media_words": s_["_media_words"]})
         (fx / "scores.json").write_text(json.dumps(sc, ensure_ascii=False) + "\n")
         print(f"wrote {fx}/text.json ({len(rows)} texts) and scores.json ({len(sc)} clips)")
     if a.out:
         data = {
-            "version": 2,
+            "version": 3,
             "embedder": a.embedder_id,
             "prefix": a.prefix,
             "pooling": a.pooling,
@@ -817,7 +911,7 @@ def main():
                     "bias": round(heads[l].b, 6),
                     "weights": [round(float(x), 6) for x in heads[l].w],
                 }
-                for l in LABELS
+                for l in HEADS
             ],
         }
         a.out.write_text(json.dumps(data, separators=(",", ":")) + "\n")

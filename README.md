@@ -5,8 +5,8 @@ wearable recorder. It turns audio into **memories**: transcribed, sorted by what
 searchable, and written into your own notes. Everything runs on your computer. Nothing leaves it.
 
 **State: pre-alpha, first vertical slice.** Press Record, or drop audio files in (wav, flac,
-mp3, m4a, ogg, opus), and get memories: local transcription (NVIDIA Parakeet via sherpa-onnx), labels
-(conversation, reminder, idea, research, list, media) from a local multilingual model that
+mp3, m4a, ogg, opus), and get memories: local transcription (NVIDIA Parakeet via sherpa-onnx), a label on every memory
+(memory, conversation, reminder, research) from a local multilingual model that
 learns from your corrections ([docs/ROUTER.md](docs/ROUTER.md)), a searchable library of plain files, Markdown notes for Obsidian
 or any folder, hook scripts, and a CLI that does everything the app does. Direct sync from
 the Droplet and firmware update follow once the hardware exists. Builds are unsigned for now;

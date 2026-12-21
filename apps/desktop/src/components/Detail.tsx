@@ -90,7 +90,7 @@ function TitleEditor({ title, onSave }: { title: string; onSave: (t: string) => 
 }
 
 /**
- * The six labels as toggles: filled when on. A click sets it by hand (Lake learns
+ * The labels as toggles: filled when on. A click sets it by hand (Lake learns
  * from that); "Let Lake decide" hands every hand-set label back.
  */
 function LabelBar({
@@ -402,7 +402,7 @@ export function Detail({ detail, summary, labels, models, audioUrl, player, onSe
             speakers={speakers}
             colors={colors}
             onSpeaker={openSpeaker}
-            media={memory.labels.includes("media") ? memory.media_parts : undefined}
+            media={memory.media_parts}
           />
         </section>
       )}
