@@ -137,7 +137,7 @@ run_until() {
   : > "$WORK/run.log"
   HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/home/.config" XDG_DATA_HOME="$WORK/home/.local/share" \
   LAKE_LIBRARY="$WORK/library" APPIMAGE_EXTRACT_AND_RUN=1 NO_CLEANUP=1 \
-  WEBKIT_DISABLE_COMPOSITING_MODE=1 RUST_LOG=info \
+  WEBKIT_DISABLE_COMPOSITING_MODE=1 RUST_LOG="${E2E_RUST_LOG:-info}" \
     "$APP" >"$WORK/run.log" 2>&1 &
   local pid=$!
   local t=0 began=$SECONDS
@@ -156,6 +156,10 @@ run_until() {
   # where a run's time went, and its log kept for a failed job's artifact
   runs=$((runs + 1)); cp "$WORK/run.log" "$WORK/run-$runs.log"
   echo "  (run $runs: $((logged - began)) s to the log line, $((SECONDS - logged)) s to quit)"
+  if [[ -n "${E2E_TRACE:-}" ]]; then   # Lake's own log lines, with their times
+    echo "    launched $(date -u -d "@$(( $(date +%s) - SECONDS + began ))" +%T)"
+    sed 's/\x1b\[[0-9;]*m//g' "$WORK/run.log" | grep -E '^20[0-9]{2}-' | cut -c12-220 | head -80 | sed 's/^/    /'
+  fi
 }
 installed_is() { [[ "$(sha "$APP")" == "$1" ]]; }
 
@@ -278,7 +282,7 @@ echo '{"auto": true, "channel": "stable"}' > "$CONFIG/updates.json"
 : > "$WORK/run.log"
 HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/home/.config" XDG_DATA_HOME="$WORK/home/.local/share" \
 LAKE_LIBRARY="$WORK/library" APPIMAGE_EXTRACT_AND_RUN=1 NO_CLEANUP=1 \
-WEBKIT_DISABLE_COMPOSITING_MODE=1 RUST_LOG=info \
+WEBKIT_DISABLE_COMPOSITING_MODE=1 RUST_LOG="${E2E_RUST_LOG:-info}" \
   "$APP" >"$WORK/run.log" 2>&1 &
 t=0
 until grep -q "update $NEW downloaded and verified" "$WORK/run.log"; do
