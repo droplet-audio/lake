@@ -40,6 +40,11 @@ pub fn set_label(
     }
     let dir = locate(lib, index, id)?;
     let mut m = Library::read_memory(&dir)?;
+    // Asking for what is already so (a double click) changes nothing: no
+    // second correction in the log, no second example for the router.
+    if m.label_overrides.get(label).copied() == on {
+        return Ok(m);
+    }
     let was = m.labels.iter().any(|l| l == label);
     match on {
         Some(v) => {
@@ -83,8 +88,12 @@ pub fn set_label(
 pub fn set_title(lib: &Library, index: &Index, id: &str, title: &str) -> Result<Memory> {
     let dir = locate(lib, index, id)?;
     let mut m = Library::read_memory(&dir)?;
+    let title = title.trim();
+    if m.title == title {
+        return Ok(m); // saved twice, or left as it was: not a correction
+    }
     index.record_correction(id, "title", Some(&m.title), Some(title))?;
-    m.title = title.trim().to_string();
+    m.title = title.to_string();
     after_edit(lib, index, &dir, &mut m)?;
     Ok(m)
 }
@@ -99,8 +108,13 @@ pub fn set_tags(lib: &Library, index: &Index, id: &str, tags: Vec<String>) -> Re
 }
 
 /// Remove a memory from the library (its directory goes to `trash/`).
+/// Deleting one that is already gone succeeds: the outcome asked for holds.
 pub fn delete(lib: &Library, index: &Index, id: &str) -> Result<()> {
-    let dir = locate(lib, index, id)?;
+    let Ok(dir) = locate(lib, index, id) else {
+        // gone from disk (a second click, or removed by hand): drop the index row too
+        index.remove(id)?;
+        return Ok(());
+    };
     let trash = lib.root.join("trash");
     std::fs::create_dir_all(&trash)?;
     let name = dir

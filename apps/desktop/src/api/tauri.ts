@@ -67,6 +67,7 @@ export const tauriApi: LakeApi = {
   onProgress: (cb) => listen<ProgressEvent>("lake://progress", (e) => cb(e.payload)),
   onRecording: (cb) => listen<RecordingStatus>("lake://recording", (e) => cb(e.payload)),
   onMemoryUpdated: (cb) => listen<string>("lake://memory-updated", (e) => cb(e.payload ?? "")),
+  onImportDuplicate: (cb) => listen<{ id: string; name: string }>("lake://import-duplicate", (e) => cb(e.payload)),
   onDeviceSync: (cb) => listen<SyncEvent>("lake://device-sync", (e) => cb(e.payload)),
   onModelProgress: (cb) => listen<ModelProgressEvent>("lake://model-progress", (e) => cb(e.payload)),
   onModelsChanged: (cb) => listen<unknown>("lake://models-changed", () => cb()),

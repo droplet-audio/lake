@@ -1,7 +1,8 @@
 # Models Lake can download. No weights live in git. Every entry names its
 # licence; the defaults are permissive (Apache-2.0, MIT, CC-BY-4.0). SHA-256 is
-# verified after download; an empty sha256 means "not pinned yet" and Lake
-# prints the hash it saw so it can be pinned.
+# verified after download, and a model without one is refused: nothing
+# unverified is installed. For a model made of several files (`parts`), each
+# part carries its own SHA-256 and the model's `sha256` stays empty.
 
 [[model]]
 id = "parakeet-tdt-0.6b-v3-int8"

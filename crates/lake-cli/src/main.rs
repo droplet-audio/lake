@@ -399,6 +399,8 @@ fn main() -> Result<()> {
             if files.is_empty() {
                 bail!("nothing to import");
             }
+            // so a file imported by an older Lake is recognised, not added twice
+            lake_core::pipeline::backfill_source_hashes(&index)?;
             let mut failures = 0;
             for f in &files {
                 let started = std::time::Instant::now();

@@ -1021,6 +1021,7 @@ export function createMockApi(): LakeApi {
     onProgress: async (cb) => bus.on<ProgressEvent>("lake://progress", cb),
     onRecording: async (cb) => bus.on<RecordingStatus>("lake://recording", cb),
     onMemoryUpdated: async (cb) => bus.on<string>("lake://memory-updated", cb),
+    onImportDuplicate: async (cb) => bus.on<{ id: string; name: string }>("lake://import-duplicate", cb),
     onDeviceSync: async (cb) => bus.on<SyncEvent>("lake://device-sync", cb),
     onModelProgress: async (cb) => bus.on<ModelProgressEvent>("lake://model-progress", cb),
     onModelsChanged: async (cb) => bus.on<undefined>("lake://models-changed", () => cb()),

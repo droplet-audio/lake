@@ -373,7 +373,7 @@ fn media_is_quiet_and_overrides_stick() -> Result<()> {
     // Lake hears both (TV drama reads like talk): the actions stay, the names go
     let both = FixedRouter::new(&["conversation", "media"]);
     let wav2 = tmp.path().join("drama.wav");
-    write_wav(&wav2);
+    write_wav_hz(&wav2, 660.0); // other audio: the same bytes would be the same memory
     let d = import(&lib, &index, Some(&both), &wav2)?;
     assert_eq!(d.labels, ["conversation", "media"]);
     assert!(d.people.is_empty(), "{:?}", d.people);
@@ -473,7 +473,7 @@ fn ingest_lists_the_memory_before_any_model() -> Result<()> {
     write_wav(&wav);
 
     let mut on = |_: lake_core::pipeline::Progress| {};
-    let dir = lake_core::pipeline::ingest(&lib, &index, &wav, &mut on)?;
+    let dir = lake_core::pipeline::ingest(&lib, &index, &wav, &mut on)?.dir;
     let listed = index.list(10)?;
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].status, "transcribing");
@@ -493,5 +493,177 @@ fn ingest_lists_the_memory_before_any_model() -> Result<()> {
     assert_eq!(m.status(), "done");
     assert_eq!(m.labels, ["reminder"]);
     assert_eq!(index.list(10)?[0].status, "done");
+    Ok(())
+}
+
+/// A WAV like `write_wav`'s with another pitch, so its bytes differ.
+fn write_wav_hz(path: &Path, hz: f32) {
+    write_wav(path);
+    let mut bytes = std::fs::read(path).unwrap();
+    let rate = 16_000f32;
+    for (i, s) in bytes[44..].chunks_exact_mut(2).enumerate() {
+        let v = (2.0 * std::f32::consts::PI * hz * i as f32 / rate).sin() * 0.3;
+        s.copy_from_slice(&((v * 32767.0) as i16).to_le_bytes());
+    }
+    std::fs::write(path, bytes).unwrap();
+}
+
+/// Importing is idempotent: the same audio twice (under any name) is one
+/// memory; other audio is another; a deleted memory can come back.
+#[test]
+fn importing_the_same_audio_again_gives_the_same_memory() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let lib = Library::open_or_create(tmp.path().join("Lake"))?;
+    let index = Index::open(&lib)?;
+    let a = tmp.path().join("standup.wav");
+    let a_copy = tmp.path().join("standup (1).wav");
+    let b = tmp.path().join("other.wav");
+    write_wav(&a);
+    std::fs::copy(&a, &a_copy)?;
+    write_wav_hz(&b, 660.0);
+    let mut on = |_: lake_core::pipeline::Progress| {};
+
+    let first = lake_core::pipeline::ingest(&lib, &index, &a, &mut on)?;
+    assert!(!first.duplicate);
+    let again = lake_core::pipeline::ingest(&lib, &index, &a, &mut on)?;
+    assert!(again.duplicate, "the same file is recognised");
+    assert_eq!(again.dir, first.dir);
+    let renamed = lake_core::pipeline::ingest(&lib, &index, &a_copy, &mut on)?;
+    assert!(renamed.duplicate, "the bytes count, not the name");
+    assert_eq!(renamed.dir, first.dir);
+    assert_eq!(index.count()?, 1);
+    assert_eq!(lib.memory_dirs().len(), 1, "no second folder on disk");
+
+    let other = lake_core::pipeline::ingest(&lib, &index, &b, &mut on)?;
+    assert!(!other.duplicate, "different audio is a different memory");
+    assert_eq!(index.count()?, 2);
+
+    // the whole import, twice: still one memory, processed once
+    let router = FixedRouter::new(&["reminder"]);
+    let mut engines = Engines {
+        transcriber: &FakeTranscriber,
+        router: Some(&router),
+        enricher: &FixedEnricher,
+    };
+    let m1 = lake_core::pipeline::import_file(&lib, &index, &mut engines, &a, &mut on)?;
+    let m2 = lake_core::pipeline::import_file(&lib, &index, &mut engines, &a, &mut on)?;
+    assert_eq!(m1.id, m2.id);
+    assert_eq!(index.count()?, 2);
+
+    // deleted on purpose: importing it again brings it back as a new memory
+    lake_core::edit::delete(&lib, &index, &m1.id)?;
+    let back = lake_core::pipeline::ingest(&lib, &index, &a, &mut on)?;
+    assert!(!back.duplicate);
+    assert_ne!(back.dir, first.dir);
+    assert_eq!(index.count()?, 2);
+
+    // the index is a cache: rebuilt from the files, it still knows the audio
+    index.rebuild(&lib)?;
+    assert!(lake_core::pipeline::ingest(&lib, &index, &a, &mut on)?.duplicate);
+    Ok(())
+}
+
+/// Memories made before Lake kept a hash of the source are recognised too,
+/// once `backfill_source_hashes` has read them.
+#[test]
+fn older_memories_are_recognised_after_the_backfill() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let lib = Library::open_or_create(tmp.path().join("Lake"))?;
+    let index = Index::open(&lib)?;
+    let wav = tmp.path().join("old.wav");
+    write_wav(&wav);
+    let mut on = |_: lake_core::pipeline::Progress| {};
+    let first = lake_core::pipeline::ingest(&lib, &index, &wav, &mut on)?;
+
+    // make it look like a memory from an older Lake: no hash on disk or in the index
+    let mut m = Library::read_memory(&first.dir)?;
+    assert!(m.source.sha256.is_some());
+    m.source.sha256 = None;
+    Library::write_memory(&first.dir, &m)?;
+    index.rebuild(&lib)?;
+    assert!(
+        !std::fs::read_to_string(first.dir.join("memory.json"))?.contains("sha256"),
+        "an absent hash is not written as null"
+    );
+
+    assert_eq!(lake_core::pipeline::backfill_source_hashes(&index)?, 1);
+    assert_eq!(
+        lake_core::pipeline::backfill_source_hashes(&index)?,
+        0,
+        "nothing left to do the second time"
+    );
+    assert!(Library::read_memory(&first.dir)?.source.sha256.is_some());
+    let again = lake_core::pipeline::ingest(&lib, &index, &wav, &mut on)?;
+    assert!(again.duplicate);
+    assert_eq!(index.count()?, 1);
+    Ok(())
+}
+
+/// A file that cannot be read leaves nothing behind in the library.
+#[test]
+fn a_failed_import_leaves_no_folder_behind() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let lib = Library::open_or_create(tmp.path().join("Lake"))?;
+    let index = Index::open(&lib)?;
+    let mut on = |_: lake_core::pipeline::Progress| {};
+    let missing = tmp.path().join("gone.wav");
+    assert!(lake_core::pipeline::ingest(&lib, &index, &missing, &mut on).is_err());
+    assert_eq!(index.count()?, 0);
+    let leftovers = walkdir::WalkDir::new(lib.root.join("memories"))
+        .min_depth(1)
+        .into_iter()
+        .count();
+    assert_eq!(leftovers, 0, "no empty memory folder");
+    Ok(())
+}
+
+/// Edits asked for twice (a double click, a second Save) happen once.
+#[test]
+fn repeated_edits_change_nothing_the_second_time() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let lib = Library::open_or_create(tmp.path().join("Lake"))?;
+    let index = Index::open(&lib)?;
+    let wav = tmp.path().join("a.wav");
+    write_wav(&wav);
+    let router = FixedRouter::new(&["reminder"]);
+    let mut engines = Engines {
+        transcriber: &FakeTranscriber,
+        router: Some(&router),
+        enricher: &FixedEnricher,
+    };
+    let mut on = |_: lake_core::pipeline::Progress| {};
+    let m = lake_core::pipeline::import_file(&lib, &index, &mut engines, &wav, &mut on)?;
+    let corrections = |index: &Index| index.corrections_for(&m.id).map(|c| c.len());
+
+    lake_core::edit::set_title(&lib, &index, &m.id, "  Standup ")?;
+    assert_eq!(corrections(&index)?, 1);
+    let same = lake_core::edit::set_title(&lib, &index, &m.id, "Standup")?;
+    assert_eq!(same.title, "Standup");
+    assert_eq!(
+        corrections(&index)?,
+        1,
+        "the same title again is not a correction"
+    );
+
+    lake_core::edit::set_label(&lib, &index, None, &m.id, "idea", Some(true))?;
+    lake_core::edit::set_label(&lib, &index, None, &m.id, "idea", Some(true))?;
+    assert_eq!(
+        corrections(&index)?,
+        2,
+        "the same label click again is not a correction"
+    );
+    let back = lake_core::edit::set_label(&lib, &index, None, &m.id, "idea", None)?;
+    assert!(!back.labels.contains(&"idea".to_string()));
+    lake_core::edit::set_label(&lib, &index, None, &m.id, "idea", None)?;
+    assert_eq!(corrections(&index)?, 3);
+
+    lake_core::edit::delete(&lib, &index, &m.id)?;
+    lake_core::edit::delete(&lib, &index, &m.id)?;
+    assert_eq!(index.count()?, 0);
+    assert_eq!(
+        std::fs::read_dir(lib.root.join("trash"))?.count(),
+        1,
+        "deleted once, kept once in the trash"
+    );
     Ok(())
 }
