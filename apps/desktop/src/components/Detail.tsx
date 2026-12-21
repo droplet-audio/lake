@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import type { LabelInfo, Memory, MemoryDetail, MemoryStatus, MemorySummary, ModelStatus } from "../api/types";
+import type { KnownVoice, LabelInfo, Memory, MemoryDetail, MemoryStatus, MemorySummary, ModelStatus, SpeakerInfo } from "../api/types";
 import { formatDateTime, formatDuration } from "../lib/format";
+import { speakerColors } from "../lib/speakers";
 import { strings } from "../strings";
 import { WarningIcon } from "./Icons";
 import { Player, type PlayerHandle } from "./Player";
+import { SpeakerChips, SpeakerPopover } from "./Speakers";
 import { Transcript } from "./Transcript";
 
 interface Props {
@@ -15,6 +17,9 @@ interface Props {
   player: RefObject<PlayerHandle | null>;
   onSetTitle: (id: string, title: string) => Promise<void>;
   onSetLabel: (id: string, label: string, on: boolean | null) => Promise<void>;
+  voices: KnownVoice[];
+  onNameSpeaker: (id: string, speaker: string, name: string) => Promise<void>;
+  onRenameVoice: (voice: string, name: string) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
   onResume: (id: string) => Promise<void>;
   onReveal: (path: string) => void;
@@ -193,7 +198,7 @@ function Why({ memory, labels, onSeek }: { memory: Memory; labels: LabelInfo[]; 
 /** Everything Lake knows about how a memory was made, for the curious. */
 function Details({ memory, transcript, dir }: { memory: Memory; transcript: MemoryDetail["transcript"]; dir: string }) {
   const d = strings.detail.details;
-  const stageOrder = ["copy", "decode", "transcribe", "route", "enrich", "write", "export", "hooks"];
+  const stageOrder = ["copy", "decode", "transcribe", "speakers", "route", "enrich", "write", "export", "hooks"];
   const stages = stageOrder.filter((k) => memory.stages[k]).map((k) => [k, memory.stages[k]] as const);
   const processedAt = stages.map(([, v]) => v.at).sort().at(-1);
   const secs = memory.provenance.transcribe_seconds;
@@ -205,6 +210,16 @@ function Details({ memory, transcript, dir }: { memory: Memory; transcript: Memo
       d.transcribeTime,
       secs != null
         ? `${d.transcribeSeconds(secs)}${secs > 0 ? ` · ${d.speed(memory.duration_ms / 1000 / secs)}` : ""}`
+        : null,
+    ],
+    [
+      d.speakers,
+      memory.provenance.diarizer
+        ? `${memory.provenance.diarizer}${
+            memory.provenance.diarize_seconds != null
+              ? ` · ${d.transcribeSeconds(memory.provenance.diarize_seconds)}`
+              : ""
+          }`
         : null,
     ],
     [d.language, memory.language ? strings.detail.language(memory.language) : null],
@@ -258,8 +273,16 @@ function Details({ memory, transcript, dir }: { memory: Memory; transcript: Memo
   );
 }
 
-export function Detail({ detail, summary, labels, models, audioUrl, player, onSetTitle, onSetLabel, onDelete, onResume, onReveal }: Props) {
+export function Detail({ detail, summary, labels, models, audioUrl, player, onSetTitle, onSetLabel, voices, onNameSpeaker, onRenameVoice, onDelete, onResume, onReveal }: Props) {
   const { memory, transcript, peaks, audio_path, dir } = detail;
+  const speakers = detail.speakers ?? [];
+  const colors = speakerColors(speakers);
+  const [naming, setNaming] = useState<{ speaker: SpeakerInfo; anchor: HTMLElement } | null>(null);
+  const openSpeaker = useCallback((speaker: SpeakerInfo, anchor: HTMLElement) => {
+    setNaming((cur) => (cur && cur.speaker.id === speaker.id && cur.anchor === anchor ? null : { speaker, anchor }));
+  }, []);
+  // (Detail is keyed by memory id, so another memory starts with it closed.)
+  const closeNaming = useCallback(() => setNaming(null), []);
   const [currentMs, setCurrentMs] = useState(0);
   const [confirming, setConfirming] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
@@ -314,6 +337,7 @@ export function Detail({ detail, summary, labels, models, audioUrl, player, onSe
         {transcript && (
           <LabelBar memory={memory} labels={labels} busy={busy} onSet={(l, on) => void run(() => onSetLabel(memory.id, l, on))} />
         )}
+        <SpeakerChips speakers={speakers} colors={colors} active={naming?.speaker.id ?? null} onOpen={openSpeaker} />
       </header>
 
       <Player ref={player} src={src} peaks={peaks} durationMs={durationMs} onTime={onTime} />
@@ -371,8 +395,28 @@ export function Detail({ detail, summary, labels, models, audioUrl, player, onSe
       {transcript && transcript.segments.length > 0 && (
         <section className="section">
           <h2 className="section__heading">{strings.detail.transcript}</h2>
-          <Transcript transcript={transcript} currentMs={currentMs} onSeek={seek} />
+          <Transcript
+            transcript={transcript}
+            currentMs={currentMs}
+            onSeek={seek}
+            speakers={speakers}
+            colors={colors}
+            onSpeaker={openSpeaker}
+          />
         </section>
+      )}
+
+      {naming && (
+        <SpeakerPopover
+          key={naming.speaker.id}
+          speaker={speakers.find((x) => x.id === naming.speaker.id) ?? naming.speaker}
+          anchor={naming.anchor}
+          all={speakers}
+          voices={voices}
+          onName={(name) => onNameSpeaker(memory.id, naming.speaker.id, name)}
+          onRename={onRenameVoice}
+          onClose={closeNaming}
+        />
       )}
 
       {showDetails && <Details memory={memory} transcript={transcript} dir={dir} />}

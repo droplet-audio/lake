@@ -85,6 +85,8 @@ pub struct ModelsConfig {
     pub language: String,
     /// Threads for the recogniser; 0 = physical cores minus two.
     pub threads: usize,
+    /// Label who is speaking (downloads two small models, 33 MB).
+    pub speakers: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -134,6 +136,7 @@ impl Default for ModelsConfig {
             router: "multilingual-e5-base".into(),
             language: "auto".into(),
             threads: 0,
+            speakers: true,
         }
     }
 }

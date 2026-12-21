@@ -261,6 +261,7 @@ mod tests {
             end_ms: 1000,
             text: text.into(),
             speaker: None,
+            speaker_id: None,
             words: Vec::new(),
         };
         let t = Transcript {
