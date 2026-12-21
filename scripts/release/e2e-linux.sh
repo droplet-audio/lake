@@ -23,7 +23,8 @@
 #
 #   scripts/release/e2e-linux.sh            (needs: pnpm install in apps/desktop,
 #                                            Tauri's apt packages, xvfb, xdotool,
-#                                            python-xlib, minisign)
+#                                            python-xlib, minisign; libfuse2
+#                                            makes each launch quicker)
 # Takes about 12 minutes the first time (two release builds), 3 after.
 set -euo pipefail
 
@@ -127,6 +128,15 @@ manifests
 # ---------- running Lake ----------
 APP="$WORK/home/Applications/Lake.AppImage"
 CONFIG="$WORK/home/.config/audio.droplet.lake"
+# An AppImage mounts itself where FUSE is there (libfuse2, /dev/fuse), as on a
+# person's computer. Without FUSE it unpacks all of itself to /tmp first, on
+# every launch: about 25 s each on a GitHub runner. E2E_UNPACK=1 forces that.
+HOW=(--)
+if [[ -n "${E2E_UNPACK:-}" ]] || [[ ! -c /dev/fuse ]] || ! command -v fusermount >/dev/null \
+  || ! ldconfig -p | grep -q 'libfuse\.so\.2'; then
+  HOW=(APPIMAGE_EXTRACT_AND_RUN=1 NO_CLEANUP=1)
+  echo "no FUSE here: each launch unpacks the AppImage first"
+fi
 install_app() { mkdir -p "$(dirname "$APP")"; cp "$1" "$APP"; chmod +x "$APP"; }
 
 # run Lake until the log matches $1, then close its window and wait for it to quit
@@ -135,8 +145,9 @@ run_until() {
   mkdir -p "$CONFIG"
   echo '{"auto": true, "channel": "stable"}' > "$CONFIG/updates.json"   # a check is due at once
   : > "$WORK/run.log"
+  env "${HOW[@]}" \
   HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/home/.config" XDG_DATA_HOME="$WORK/home/.local/share" \
-  LAKE_LIBRARY="$WORK/library" APPIMAGE_EXTRACT_AND_RUN=1 NO_CLEANUP=1 \
+  LAKE_LIBRARY="$WORK/library" \
   WEBKIT_DISABLE_COMPOSITING_MODE=1 RUST_LOG="${E2E_RUST_LOG:-info}" \
     "$APP" >"$WORK/run.log" 2>&1 &
   local pid=$!
@@ -280,8 +291,9 @@ fresh_feed; serve_feed
 install_app "$WORK/dist-$OLD/Lake_${OLD}_amd64.AppImage"
 echo '{"auto": true, "channel": "stable"}' > "$CONFIG/updates.json"
 : > "$WORK/run.log"
+env "${HOW[@]}" \
 HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/home/.config" XDG_DATA_HOME="$WORK/home/.local/share" \
-LAKE_LIBRARY="$WORK/library" APPIMAGE_EXTRACT_AND_RUN=1 NO_CLEANUP=1 \
+LAKE_LIBRARY="$WORK/library" \
 WEBKIT_DISABLE_COMPOSITING_MODE=1 RUST_LOG="${E2E_RUST_LOG:-info}" \
   "$APP" >"$WORK/run.log" 2>&1 &
 t=0
