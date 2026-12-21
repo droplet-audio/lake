@@ -30,6 +30,7 @@ const HELLO: u8 = 1;
 const LIST: u8 = 2;
 const READ: u8 = 3;
 const DELETE: u8 = 4;
+const SET_TIME: u8 = 5;
 const GET_STATUS: u8 = 6;
 const SET_PREROLL: u8 = 7;
 const GET_GESTURES: u8 = 10;
@@ -161,6 +162,14 @@ pub struct DeviceStatus {
     pub led_pct: Option<u8>,
     /// Recording time left in the store, seconds.
     pub free_s: Option<u32>,
+    /// The device clock is an estimate (not set by a host since its cold boot).
+    pub time_approx: bool,
+    /// The device clock now, Unix seconds.
+    pub unix_now: u32,
+    /// Cold boots counted by the device, and ms since this one (status v3):
+    /// with a clip's stamp, when the clip started on the host's clock.
+    pub boot_id: Option<u32>,
+    pub boot_ms: Option<u64>,
 }
 
 /// The device's gesture map and the limits it reported.
@@ -286,6 +295,10 @@ impl<T: Transport> Client<T> {
             },
             led_pct: v2.then(|| p[35]),
             free_s: v2.then(|| u32_at(&p, 40)),
+            time_approx: v2 && p[36] & 0x01 != 0,
+            unix_now: u32_at(&p, 28),
+            boot_id: (p.len() >= 64).then(|| u32_at(&p, 48)),
+            boot_ms: (p.len() >= 64).then(|| u32_at(&p, 52) as u64 | (u32_at(&p, 56) as u64) << 32),
         })
     }
 
@@ -317,8 +330,29 @@ impl<T: Transport> Client<T> {
         Ok(out)
     }
 
+    /// The clip stamp at the head of a clip (boot id and boot clock: what
+    /// tells two clips apart for good, since the device counts clip ids from
+    /// what is stored and so uses them again after a sync). None for a clip
+    /// without one (firmware before the stamp, or an empty clip).
+    pub fn clip_stamp(&mut self, c: &ClipInfo) -> Result<Option<ClipMeta>> {
+        let want = (clips::META_MAX as u32).min(c.bytes);
+        if want == 0 {
+            return Ok(None);
+        }
+        let p = self.ok(READ, [c.id, c.start, 0, want])?;
+        Ok(clips::parse_meta(&p))
+    }
+
+    /// The device answers the address `(id, start)` with the low 31 bits of
+    /// the start it stored; `start` in the list is that value.
     pub fn delete_clip(&mut self, c: &ClipInfo) -> Result<()> {
         self.ok(DELETE, [c.id, c.start, 0, 0]).map(|_| ())
+    }
+
+    /// Sets the device clock (Unix seconds). Clips recorded from now on carry
+    /// exact start times; the device keeps the clock across power-off.
+    pub fn set_time(&mut self, unix_s: u32) -> Result<()> {
+        self.ok(SET_TIME, [unix_s, 0, 0, 0]).map(|_| ())
     }
 
     /// Sets the preroll length (stored on the device); the ring keeps the

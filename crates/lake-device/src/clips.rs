@@ -16,6 +16,8 @@ pub const FLAG_TIME_APPROX: u8 = 0x08;
 const META_MAGIC: u32 = 0x314D_4344; // "DCM1"
 const META_NO_PRESS: u32 = 0xFFFF_FFFF;
 const MAX_PACKET: usize = 1275;
+/// Enough of a clip's head to hold its stamp record.
+pub const META_MAX: usize = 36;
 
 /// One LIST entry.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -61,7 +63,10 @@ pub fn parse_list(p: &[u8]) -> Option<Vec<ClipInfo>> {
 /// The clip stamp record at the start of a clip.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClipMeta {
+    /// Cold boots the device had counted when the clip began.
     pub boot_id: u32,
+    /// ms since that cold boot at the clip's first sample. With `boot_id`,
+    /// unique to the clip: the boot clock only runs forward.
     pub boot_ms: u64,
     pub flags: u32,
     pub prev_id: u32,
@@ -70,7 +75,7 @@ pub struct ClipMeta {
     size: usize,
 }
 
-fn parse_meta(s: &[u8]) -> Option<ClipMeta> {
+pub fn parse_meta(s: &[u8]) -> Option<ClipMeta> {
     if s.len() < 32 || s[0] != 0 || s[1] != 0 {
         return None;
     }

@@ -76,6 +76,10 @@ pub fn ingest(lib: &Library, index: &Index, path: &Path, on: OnProgress) -> Resu
         ..Default::default()
     };
     let mut m = Memory::new(id.clone(), source);
+    // a clip Lake copied from a Droplet: its device and when it was recorded
+    if let Some(note) = crate::clip_note::ClipNote::read(path) {
+        note.apply(&mut m);
+    }
     m.title = path
         .file_stem()
         .and_then(|n| n.to_str())
