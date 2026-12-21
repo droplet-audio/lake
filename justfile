@@ -35,6 +35,6 @@ app:
     cd apps/desktop && pnpm tauri build --debug --bundles app
     LAKE_LIBRARY="$PWD/.lake-dev" target/debug/bundle/macos/Lake.app/Contents/MacOS/Lake > .lake-dev/app.log 2>&1 &
 
-# cut a release: bump the version, move the changelog notes, tag and push (docs/RELEASING.md)
-release VERSION:
-    scripts/release/release.sh {{VERSION}}
+# start the Cut release workflow: `just release patch`, `just release 0.3.0-beta.1 beta` (docs/RELEASING.md)
+release WHAT CHANNEL="stable":
+    scripts/release/release.sh {{WHAT}} {{CHANNEL}}

@@ -18,6 +18,19 @@
 name: Update feed
 
 on:
+  # cut-release.yml publishes and promotes a release it has just built
+  workflow_call:
+    inputs:
+      action:
+        type: string
+        required: true
+      version:
+        type: string
+        required: true
+      days:
+        type: string
+        required: false
+        default: "14"
   workflow_dispatch:
     inputs:
       action:
@@ -76,7 +89,7 @@ jobs:
         run: |
           tag="v$VERSION"
           gh release view "$tag" --json tagName >/dev/null \
-            || { echo "::error::there is no release $tag; push the tag with 'just release $VERSION' first"; exit 1; }
+            || { echo "::error::there is no release $tag; cut it first (the Cut release workflow)"; exit 1; }
           draft="$RUNNER_TEMP/draft"
           mkdir "$draft"
           gh release download "$tag" --dir "$draft" --pattern 'Lake_*' --pattern release.json --pattern SHA256SUMS.txt

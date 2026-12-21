@@ -107,7 +107,7 @@ a bare dev binary inherits the permission of the terminal that launched it.
 
 CI (`.github/workflows/ci.yml`) builds and tests on Linux, macOS and Windows and builds the
 installers for all three the way a release does (`scripts/release/build.sh`), as workflow
-artifacts; those copies never check for updates. Releases (`just release X`),
+artifacts; those copies never check for updates. Releases (the Cut release workflow, or `just release patch`),
 signing, the update feed and rollbacks are in [RELEASING.md](RELEASING.md).
 
 CI runs only the jobs a change can affect. `scripts/ci/changes.py` decides: a change to words

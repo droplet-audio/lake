@@ -1,73 +1,29 @@
 #!/usr/bin/env bash
-# Cut a Lake release: `just release 0.3.0` (or 0.3.0-beta.1).
+# Cut a Lake release from a terminal: the same as Actions > Cut release > Run workflow.
 #
-# Sets the version in Cargo.toml, moves the Unreleased notes in CHANGELOG.md
-# under it, commits, tags v<version> and pushes. The tag starts
-# .github/workflows/release.yml, which builds, signs and uploads a draft
-# GitHub release. Nobody gets it until you publish it (docs/RELEASING.md).
+#   just release patch            0.1.2 -> 0.1.3, to Stable
+#   just release minor            0.1.2 -> 0.2.0
+#   just release 0.3.0-beta.1 beta    an exact version, to Beta only
+#
+# Everything happens on GitHub (.github/workflows/cut-release.yml): the version
+# and changelog commit, the tag, the builds, signing (it waits for your
+# approval), publishing and the channel. Nothing in this clone changes.
 set -euo pipefail
 
-cd "$(git rev-parse --show-toplevel)"
-v="${1:-}"
-if [[ -z "$v" ]]; then
-  echo "usage: just release <version>   e.g. just release 0.3.0 or 0.3.0-beta.1" >&2
+what="${1:-}"
+channel="${2:-stable}"
+if [[ -z "$what" || ! "$channel" =~ ^(stable|beta)$ ]]; then
+  echo "usage: just release patch|minor|major|<version> [stable|beta]" >&2
   exit 2
 fi
-v="${v#v}"
+command -v gh >/dev/null || { echo "error: GitHub's command line tool is missing: brew install gh" >&2; exit 1; }
 
-branch="$(git rev-parse --abbrev-ref HEAD)"
-if [[ "$branch" != "main" ]]; then
-  echo "error: releases are cut from main (you are on $branch)" >&2
-  exit 1
-fi
-if [[ -n "$(git status --porcelain)" ]]; then
-  echo "error: commit or stash your changes first" >&2
-  git status --short >&2
-  exit 1
-fi
-git fetch -q origin main --tags
-if [[ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]]; then
-  echo "error: main is not the same as origin/main; pull (or push) first" >&2
-  exit 1
-fi
-if git rev-parse -q --verify "refs/tags/v$v" >/dev/null; then
-  echo "error: the tag v$v exists already" >&2
-  exit 1
-fi
-
-# From here until the push lands, a failure puts the clone back exactly as it
-# was (it was clean and equal to origin/main), so the same command can be run again.
-start="$(git rev-parse HEAD)"
-undo() {
-  code=$?
-  trap - EXIT
-  if (( code )); then
-    git tag -d "v$v" >/dev/null 2>&1 || true
-    git reset -q --hard "$start"
-    echo "error: nothing was released; your clone is back where it was. Fix the problem above and run this again." >&2
-  fi
-  exit "$code"
-}
-trap undo EXIT
-
-python3 scripts/release/version.py bump "$v"
-# Cargo.lock carries the workspace crates' versions too
-cargo metadata --format-version 1 >/dev/null
-python3 scripts/release/version.py check "v$v" >/dev/null
-
-echo
-echo "Release notes for $v:"
-python3 scripts/release/version.py notes "$v" | sed 's/^/  /'
-echo
-
-git add Cargo.toml Cargo.lock CHANGELOG.md
-git commit -q -m "Release $v"
-git tag -a "v$v" -m "Lake $v"
-# both or neither: a tag without its commit on main (or the reverse) is not a release
-git push -q --atomic origin main "v$v"
-trap - EXIT
-
-repo="$(git remote get-url origin | sed -E 's#(git@github.com:|https://github.com/)##; s#\.git$##')"
-echo "Pushed v$v. The release build runs at https://github.com/$repo/actions/workflows/release.yml"
-echo "When it is done, test the draft, then publish it to beta:"
-echo "  gh workflow run feed.yml -R $repo -f action=publish -f version=$v"
+cd "$(git rev-parse --show-toplevel)"
+repo="${LAKE_REPO:-$(git remote get-url origin | sed -E 's#(git@github.com:|https://github.com/)##; s#\.git$##')}"
+case "$what" in
+  patch|minor|major) fields=(-f "bump=$what") ;;
+  *) fields=(-f "version=${what#v}") ;;
+esac
+gh workflow run cut-release.yml -R "$repo" --ref main "${fields[@]}" -f "channel=$channel"
+echo "Started. Approve the signing job when GitHub asks:"
+echo "  https://github.com/$repo/actions/workflows/cut-release.yml"
