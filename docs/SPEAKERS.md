@@ -32,8 +32,10 @@ sherpa-onnx already links (no Python, no PyTorch):
    one print from the frames where they talk alone (all their frames if
    never alone), at least 0.4 s, on every second window.
 3. **Clustering**: centroid-linkage agglomerative clustering, threshold 0.80
-   on unit vectors; clusters with fewer prints than `max(2, 12 / every)` are
-   folded into the nearest large one.
+   on unit vectors; clusters with fewer prints than `max(2, 12 / every)`, or
+   than a tenth of all the prints if that is less, are folded into the
+   nearest large one. The second rule (pyannote's too) is what lets a short
+   clip hold two people: a 12 s clip has about five prints in all.
 4. **Reconstruction**: each window's local speakers are matched one-to-one to
    the clusters, windows are stacked, and each frame keeps as many speakers as
    the segmentation counted.
@@ -45,25 +47,53 @@ its neighbours.
 
 ## Accuracy and speed
 
-Diarization error rate (pyannote.metrics, no collar, overlap scored) on 44
-files, 171.4 minutes: AMI single distant mic test meetings (two 5 minute
-windows of each of six meetings) and VoxConverse dev files up to 8 minutes.
-4 CPU cores, release build, including process start.
+Diarization error rate (pyannote.metrics, no collar, overlap scored), release
+build, 4 CPU cores, including process start. Reproduce with
+`scripts/speakers-bench/` (`prepare.py` builds the set from the
+diarizers-community AMI and VoxConverse parquet files, `score.py` runs
+`lake speakers --rttm` and scores it). Measured 2026-12-20:
 
-| System | DER | Miss | False alarm | Confusion | Speed |
+| Set | Files | DER | Miss | False alarm | Confusion |
 |---|---|---|---|---|---|
-| Lake (this PR), cleaned audio | **9.45 %** | 3.73 | 2.55 | 3.18 | 23x real time |
-| Lake, before audio cleanup | 9.33 % | 3.72 | 2.47 | 3.13 | 23x |
+| AMI single distant mic, test: two 5 min windows of each of 16 meetings (far-field, 3 to 4 people, much overlap) | 30 | 20.85 % | 10.72 | 3.57 | 6.57 |
+| VoxConverse dev, files up to 8 min (broadcast), first 34 | 34 | 6.35 % | 2.01 | 1.89 | 2.46 |
+| **Both, 272 min** | 64 | **14.25 %** | | | |
 
-On a quarter of the set (11 files, 50 min), against sherpa-onnx's built-in
-diarizer with the same two models, at its best threshold:
+Speed: 10x real time with other jobs on the machine, 23x alone.
+
+The first version of this page reported 9.45 % on 171 minutes; that set held
+six AMI meetings and proportionally more VoxConverse, and its script was not
+kept. The two agree per corpus (AMI windows 20 to 30 %, VoxConverse well
+under 10 %): the average depends on the mix. A chest-worn Droplet is much
+closer to its wearer than AMI's table microphone, so expect the truth for
+Droplet clips between the two rows; there is no labelled Droplet recording
+yet to measure it on.
+
+**Short clips** (AMI windows in which at least two people talk for 2 s or
+more each; 103 of 12 s and 173 of 25 s):
+
+| | DER, 12 s | DER, 25 s | Wrong number of speakers |
+|---|---|---|---|
+| As first shipped | 50.9 % | 45.7 % | 273 of 276 |
+| With the cluster-size rule and slivers folded | 31.7 % | 30.7 % | 118 of 276 |
+
+As first shipped, a clip under about 20 s always came out as one speaker:
+a voice needed six prints to count and such a clip has fewer in total. Long
+recordings are all but unaffected by both fixes (272 min: 14.28 % before,
+14.25 % after).
+Short far-field clips remain hard: a third of the speech time is still
+wrong, mostly overlap that is missed.
+
+Against sherpa-onnx's built-in diarizer with the same two models (from the
+first measurement, 11 files, 50 min; not repeated in the review):
 
 | System | DER |
 |---|---|
 | Lake | **10.71 %** |
 | sherpa-onnx, threshold 0.6 / 0.8 / 1.0 / 1.2 | 22.52 / 15.64 / 17.07 / 51.38 % |
 
-Choices that were measured, not guessed (Python prototype, full set):
+Choices measured on the first set with a Python prototype (not repeated in
+the review):
 
 - Print every window 9.44 %, every 2nd 9.42 % (shipped, half the work), every
   3rd 9.68 %, every 5th 12.2 %.
@@ -90,6 +120,7 @@ over loud, coherent frames where that voice talks alone. Score:
 
 ```
 0.60 · σ((lead_us − 55) / 15)               MIC1 leads, as from above
+     · σ((150 − lead_us) / 10)              ... but no further than 37.7 mm allows
 + 0.25 · σ((level_rel_to_loudest + 4) / 2)   the loudest voice
 + 0.15 · σ((MIC1/MIC2 dB − others − 0.5)/0.4) nearer the top mic than others
 × min(frames / 60, 1)                        less than ~1 s: trust it less
@@ -99,13 +130,25 @@ A voice with score ≥ 0.75 is Me from the microphones alone. With at least
 4 s of speech it also teaches the wearer's voice print, so phone recordings
 and imports find Me by voice. **These weights come from the geometry and from
 synthetic tests (`wearer.rs` tests: wearer, far voice, voice from below, hum,
-full scale), not yet from real Droplet clips.** `lake speakers <id>` prints the
+full scale), not yet from real Droplet clips.** The only real clips so far
+(nine, 2026-12-20) were recorded with the board lying on a desk: the leads
+measured −31 to +70 µs and no voice was called Me, which is right for a
+board nobody wears. The rule is unproven until a clip is recorded on the
+chest. `lake speakers <id>` prints the
 cues per speaker; check them on real clips and adjust. If the microphones get
 it wrong, naming that speaker anything else unlearns the wearer print.
 
 ## Recognising people
 
-`voices.json` keeps one running-mean print per named person. A speaker is
+`voices.json` keeps, per named person, the print each speaker of each memory
+taught it (`taught`, at most the latest 20, keyed `<memory id>/<speaker id>`);
+the person's print is their mean. So teaching is counted once however often a
+memory's speaker stage runs (the stage first takes back what that memory
+taught, and does not recognise a voice by its own earlier print), and a
+correction takes a print back exactly: rename a speaker and the old name
+loses that print, clear the name and the voice is forgotten if this was its
+only recording. Memories that had merely recognised a voice are checked again
+after every correction. A speaker is
 recognised when the cosine to a known print is at least 0.55 and at least
 0.05 better than the next person; matches are one-to-one per memory. Between
 0.40 and 0.55 the name is only offered as a suggestion in **Who is this?**.

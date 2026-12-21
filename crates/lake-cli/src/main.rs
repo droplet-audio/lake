@@ -1338,7 +1338,7 @@ fn prep_summary(r: &lake_audio::PrepReport) -> String {
     }
     if r.two_mic {
         parts.push(format!(
-            "two mics merged (delay {:.1} samples, mic 2 {:+.1} dB, one-mic cells {:.1} %)",
+            "two mics merged (delay {:.1} samples, mic 2 gain {:+.1} dB, one-mic cells {:.1} %)",
             r.mic_delay_samples.unwrap_or(0.0),
             r.mic_gain_db.unwrap_or(0.0),
             100.0 * r.one_mic_share.unwrap_or(0.0)

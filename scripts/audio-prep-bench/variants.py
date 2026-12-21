@@ -159,3 +159,10 @@ def thr9(y): return _mt(y,9)
 def thr12(y): return _mt(y,12)
 def thr15(y): return _mt(y,15)
 def thr_inf(y): return _mt(y,1e9)
+
+# ---------- one step at a time (which step earns its place) ----------
+def hum_hpf(y): return base_hum(y)                              # hum notches + high-pass on the average
+def hum_hpf_nr(y): return nr(base_hum(y))                       # ... + noise reduction, no two-mic merge
+def merge_only(y): return m_hum(y)                              # hum, high-pass, two-mic merge, no noise reduction
+def merge_norej(y): return merge(prep_ch(y),thr_db=1e9)[0]      # ... merge without the one-mic rejection
+def merge_norej_nr(y): return nr(merge_norej(y))

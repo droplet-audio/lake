@@ -35,11 +35,24 @@ def vad_regions(x):
     while not v.empty():
         out.append((v.front.start,np.array(v.front.samples,dtype=np.float32))); v.pop()
     return out
-def transcribe(x, normalize=True):
+CONTEXT_S=float(os.environ.get('CONTEXT_S','0.5'))
+def with_context(x, regs, context_s=None):
+    """As lake-ml/src/sherpa.rs: each region is decoded with up to CONTEXT_S of
+    the audio around it, never past the middle of the gap to its neighbour."""
+    c=int((CONTEXT_S if context_s is None else context_s)*16000); out=[]
+    for i,(st,seg) in enumerate(regs):
+        en=st+len(seg)
+        prev_end=regs[i-1][0]+len(regs[i-1][1]) if i else 0
+        next_st=regs[i+1][0] if i+1<len(regs) else len(x)
+        a=max(st-c, (prev_end+st+1)//2 if i else 0, 0)
+        b=min(en+c, (en+next_st)//2 if i+1<len(regs) else len(x), len(x))
+        out.append((a, x[a:b] if (a<st or b>en) else seg))
+    return out
+def transcribe(x, normalize=True, context_s=None):
     """Lake's path: (normalize) -> silero VAD -> parakeet per region."""
     if normalize: x=normalize_rms(x)
     r=rec(); texts=[]; kept=0
-    for st,seg in vad_regions(x):
+    for st,seg in with_context(x, vad_regions(x), context_s):
         kept+=len(seg)
         s=r.create_stream(); s.accept_waveform(16000,seg); r.decode_stream(s)
         t=s.result.text.strip()

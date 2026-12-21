@@ -618,19 +618,36 @@ fn speakers_stage(
     } else {
         None
     };
+    let _book = speakers::book_lock();
     let mut book = VoiceBook::load(&lib.root)?;
+    // A run starts from what the other memories taught: whatever this memory
+    // taught before is taken back first, so a second run neither counts its
+    // voices twice nor recognises them by their own earlier prints.
+    let taught_before = book.unlearn_memory(&m.id);
     // names the user gave before stay
     let previous = Speakers::read(dir).ok().flatten();
     let mut sp = speakers::label(&d, cues.as_deref(), &book, diarizer.id(), diarizer.model());
     if let Some(prev) = &previous {
         keep_user_names(&mut sp, prev);
     }
-    // The microphones are sure who the wearer is: that teaches the wearer's
-    // voice print, so phone recordings and imports find "Me" too.
-    let mut learned = false;
+    let mut learned = !taught_before.is_empty();
     for s in &sp.speakers {
-        if s.source == "wearer-mics" && s.talk_ms as f32 / 1000.0 >= ENROL_MIN_S {
-            book.learn(Some(speakers::ME), "Me", &s.print);
+        let Some(voice) = s.voice_id.as_deref() else {
+            continue;
+        };
+        let from = speakers::taught_key(&m.id, &s.id);
+        let teach = match s.source.as_str() {
+            // The microphones are sure who the wearer is: that teaches the
+            // wearer's voice print, so phone recordings and imports find
+            // "Me" too.
+            "wearer-mics" => s.talk_ms as f32 / 1000.0 >= ENROL_MIN_S,
+            // a name the user gave teaches again what it taught before (not
+            // a voice the user has since told Lake to forget)
+            "user" => taught_before.iter().any(|v| v == voice),
+            _ => false,
+        };
+        if teach {
+            book.learn(Some(voice), &s.label, &from, &s.print);
             learned = true;
         }
     }
