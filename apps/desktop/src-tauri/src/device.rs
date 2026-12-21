@@ -334,6 +334,17 @@ fn run_sync(
         &mut progress,
         &mut queue,
     );
+    tracing::info!(
+        "droplet sync: reached {}, imported {}, deleted {}, kept {}, {} error(s)",
+        sum.reached,
+        sum.imported,
+        sum.deleted,
+        sum.kept,
+        sum.errors.len()
+    );
+    for e in &sum.errors {
+        tracing::warn!("droplet sync: {e}");
+    }
     let _ = app.emit(
         "lake://device-sync",
         &SyncEvent::Done {
@@ -418,11 +429,20 @@ pub fn watch(app: AppHandle) {
                 seen = now;
                 if arrived || again {
                     let cfg = app.state::<AppState>().lib.config().unwrap_or_default();
+                    if !cfg.droplet.auto_sync {
+                        tracing::info!("droplet sync: a Droplet is on USB, auto_sync is off");
+                    }
                     if cfg.droplet.auto_sync {
                         // let the host finish setting the device up first
                         std::thread::sleep(Duration::from_millis(1500));
                         retries = retries.saturating_sub(1);
-                        let _ = start_sync(&app, cfg.droplet.delete_after_sync, true);
+                        tracing::info!(
+                            "droplet sync: starting (delete after sync: {})",
+                            cfg.droplet.delete_after_sync
+                        );
+                        if let Err(e) = start_sync(&app, cfg.droplet.delete_after_sync, true) {
+                            tracing::warn!("droplet sync: not started: {e}");
+                        }
                     }
                 }
             }

@@ -38,6 +38,7 @@ summary() {
   [ ${#RESULTS[@]} -gt 0 ] || return 0
   printf '\n\033[1m== Result (paste this back)\033[0m\n'
   local r; for r in "${RESULTS[@]}"; do IFS='|' read -r s t d <<<"$r"; printf '%-5s %s%s\n' "$s" "$t" "${d:+  ($d)}"; done
+  [ -z "${SYNCLOG:-}" ] || printf '\nWhat Lake logged about the sync:\n%s\n' "$SYNCLOG"
 }
 
 # numbers of the finished clips on the Droplet (not the one being recorded)
@@ -81,15 +82,22 @@ fi
 if [ "$FWV" = "$WANT_FW" ]; then note PASS "firmware $WANT_FW runs" ""; else note FAIL "firmware $WANT_FW runs" "it reports '$FWV'"; fi
 
 say "2/6 Make two clips"
-BEFORE=$(max_id)
-echo "   Highest clip number on the Droplet now: $BEFORE"
-printf '   \033[1mDouble-click the button\033[0m and say a sentence first if you like. Waiting for the clip...\n'
-C1=$(wait_new_clip "$BEFORE") || fail "no new clip appeared in 90 s (is the preroll on? the default double click saves it)"
-echo "   clip $C1 saved"
-printf '   Now the knock test. \033[1mClick once\033[0m to start recording, say a few words, \033[1mtap the case hard\033[0m\n   with a fingernail three times, then \033[1mclick once\033[0m to stop. Waiting...\n'
-C2=$(wait_new_clip "$C1") || fail "no second clip appeared in 90 s"
-echo "   clip $C2 saved"
-if [ "$C2" -gt "$C1" ] && [ "$C1" -gt "$BEFORE" ]; then note PASS "clip numbers count up" "$BEFORE, $C1, $C2"; else note FAIL "clip numbers count up" "$BEFORE, $C1, $C2"; fi
+HAVE=($(clips))
+if [ ${#HAVE[@]} -ge 2 ] && [ -z "${NEW_CLIPS:-}" ]; then
+  C1=${HAVE[$((${#HAVE[@]} - 2))]}; C2=${HAVE[$((${#HAVE[@]} - 1))]}
+  echo "   ${#HAVE[@]} finished clips are already on the Droplet: using clips $C1 and $C2 (NEW_CLIPS=1 makes new ones)"
+  note PASS "clip numbers count up" "already on the Droplet: $C1, $C2"
+else
+  BEFORE=$(max_id)
+  echo "   Highest clip number on the Droplet now: $BEFORE"
+  printf '   \033[1mDouble-click the button\033[0m and say a sentence first if you like. Waiting for the clip...\n'
+  C1=$(wait_new_clip "$BEFORE") || fail "no new clip appeared in 90 s (is the preroll on? the default double click saves it)"
+  echo "   clip $C1 saved"
+  printf '   Now the knock test. \033[1mClick once\033[0m to start recording, say a few words, \033[1mtap the case hard\033[0m\n   with a fingernail three times, then \033[1mclick once\033[0m to stop. Waiting...\n'
+  C2=$(wait_new_clip "$C1") || fail "no second clip appeared in 90 s"
+  echo "   clip $C2 saved"
+  if [ "$C2" -gt "$C1" ] && [ "$C1" -gt "$BEFORE" ]; then note PASS "clip numbers count up" "$BEFORE, $C1, $C2"; else note FAIL "clip numbers count up" "$BEFORE, $C1, $C2"; fi
+fi
 ON_DEVICE=$(clips | wc -l | tr -d ' ')
 
 say "3/6 Lake from the PR branch"
@@ -100,7 +108,7 @@ MARK=$(mktemp); touch "$MARK"
 cat <<EOF
    Lake opens next (the first build takes several minutes). It syncs the
    $ON_DEVICE clip(s) on the Droplet by itself. In Lake:
-     a) wait until the new memories appear in the timeline. Their date and time
+     a) wait until the new memories appear in the timeline (give it a minute). Their date and time
         should be when you made them (a minute ago), not "now".
      b) open the first one, press play, and after a few seconds click a word in
         the middle of the transcript. Watch whether the highlighted word is the
@@ -126,6 +134,10 @@ for d in "${SERIAL_DIRS[@]:-}"; do
   while IFS= read -r n; do NOTES+=("$n"); done < <(find "$d" -maxdepth 1 -name '*.clip.json' -newer "$MARK" 2>/dev/null)
 done
 if [ ${#NOTES[@]} -ge 2 ]; then note PASS "Lake copied the new clips" "${#NOTES[@]} clip notes"; else note FAIL "Lake copied the new clips" "${#NOTES[@]} new clip notes under $LIBRARY/droplet"; fi
+SYNCLOG=$(sed $'s/\x1b\\[[0-9;]*m//g' /tmp/lake-dev.log 2>/dev/null | grep 'droplet sync' | tail -12)
+[ -n "$SYNCLOG" ] || SYNCLOG="(Lake logged nothing about a sync)"
+[ -f "$LIBRARY/lake.toml" ] && SYNCLOG="$SYNCLOG
+lake.toml: $(grep -E 'auto_sync|delete_after_sync' "$LIBRARY/lake.toml" | tr '\n' ' ')"
 BAD=0; CLIPPED=0; PEAK_WORST="-inf"
 for n in "${NOTES[@]:-}"; do
   [ -n "$n" ] || continue
