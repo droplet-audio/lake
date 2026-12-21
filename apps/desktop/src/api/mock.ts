@@ -154,7 +154,7 @@ const modelSpecs = [
 const LABELS = [
   { id: "memory", name: "Memory", description: "Something you said or heard that is none of the others: a thought, a note, a moment." },
   { id: "conversation", name: "Conversation", description: "You and other people talking, in person or on a call." },
-  { id: "reminder", name: "Reminder", description: "Something you told yourself to do: a to-do, an appointment, a deadline." },
+  { id: "reminder", name: "Reminder", description: "Something you told yourself to do: a to-do, an appointment, a deadline, something for a list." },
   { id: "research", name: "Research", description: "Something you want looked up or found out later." },
 ] as const;
 type LabelId = (typeof LABELS)[number]["id"];

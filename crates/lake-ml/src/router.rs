@@ -14,7 +14,8 @@
 //! a conversation, and a line of its script is never the wearer's reminder.
 //! The span labels (reminder, research) take their best span among the
 //! wearer's own, so one "remind me to bring wine" at the end of a long chat
-//! is enough.
+//! is enough. Something to add to a list is a reminder too: a list head, not
+//! a label either, counts towards it.
 //!
 //! Each label is a logistic head trained by models/router/train.py, which also
 //! holds the evaluation. The rules here must stay identical to train.py; the
@@ -40,6 +41,12 @@ use tokenizers::Tokenizer;
 
 /// The head that finds media. Not a label: its passages are set aside.
 pub const MEDIA: &str = "media";
+
+/// The head that finds things to add to a list. Not a label either: such a
+/// sentence is a reminder (see `E5Router::span_score`).
+pub const LIST: &str = "list";
+/// The label the list head counts towards.
+const REMINDER: &str = "reminder";
 
 /// The trained heads, written by models/router/train.py.
 pub const HEADS_JSON: &str = include_str!("../../../models/router/heads.json");
@@ -112,7 +119,7 @@ impl Heads {
                     l.weights.len()
                 );
             }
-            if l.id != MEDIA && lake_core::labels::def(&l.id).is_none() {
+            if l.id != MEDIA && l.id != LIST && lake_core::labels::def(&l.id).is_none() {
                 bail!("router head {} is not a known label", l.id);
             }
         }
@@ -122,6 +129,16 @@ impl Heads {
 
 fn sigmoid(z: f32) -> f32 {
     1.0 / (1.0 + (-z).exp())
+}
+
+/// A score of one head on the scale of another: `from` lands on `to`, 0 on 0
+/// and 1 on 1 (train.py `onto`).
+pub fn onto(p: f32, from: f32, to: f32) -> f32 {
+    if p < from {
+        p * (to / from)
+    } else {
+        to + (p - from) * ((1.0 - to) / (1.0 - from))
+    }
 }
 
 fn dot(a: &[f32], b: &[f32]) -> f32 {
@@ -816,6 +833,25 @@ impl E5Router {
         })
     }
 
+    /// What a span head says about one span, before personal examples. A
+    /// reminder is the higher of the reminder head and the list head, the list
+    /// head's score first put on the reminder head's scale, so that the
+    /// reminder threshold decides for both ("we're out of milk, put it on the
+    /// list" is a reminder).
+    fn span_score(&self, h: &HeadSpec, v: &[f32]) -> f32 {
+        let p = sigmoid(dot(&h.weights, v) + h.bias);
+        if h.id != REMINDER {
+            return p;
+        }
+        match self.heads.labels.iter().find(|l| l.id == LIST) {
+            Some(l) => {
+                let q = sigmoid(dot(&l.weights, v) + l.bias);
+                p.max(onto(q, l.threshold, h.threshold))
+            }
+            None => p,
+        }
+    }
+
     /// Pull `p` toward what the user said about the nearest personal example.
     fn personal(&self, label: &str, p: f32, vecs: &[&Vec<f32>]) -> f32 {
         let mut best: Option<(f32, bool)> = None;
@@ -924,7 +960,7 @@ impl E5Router {
 
         let mut out = Vec::new();
         for h in &self.heads.labels {
-            if h.id == MEDIA {
+            if h.id == MEDIA || h.id == LIST {
                 continue;
             }
             let (p, evidence) = if h.scope == "passage" {
@@ -941,7 +977,7 @@ impl E5Router {
                 // the best of the wearer's own spans, after personal examples
                 let mut top: Option<(f32, usize)> = None;
                 for (j, v) in s.span_vecs.iter().enumerate().filter(|(j, _)| mine[*j]) {
-                    let q = self.personal(&h.id, sigmoid(dot(&h.weights, v) + h.bias), &[v]);
+                    let q = self.personal(&h.id, self.span_score(h, v), &[v]);
                     if top.is_none_or(|t| q > t.0) {
                         top = Some((q, j));
                     }
@@ -1104,7 +1140,7 @@ impl Router for E5Router {
             .heads
             .labels
             .iter()
-            .find(|h| h.id == label && h.id != MEDIA)
+            .find(|h| h.id == label && h.id != MEDIA && h.id != LIST)
         else {
             bail!("unknown label {label}");
         };
@@ -1119,7 +1155,7 @@ impl Router for E5Router {
             let i = s
                 .span_vecs
                 .iter()
-                .map(|v| dot(&h.weights, v))
+                .map(|v| self.span_score(h, v))
                 .enumerate()
                 .fold((0, f32::MIN), |b, (i, z)| if z > b.1 { (i, z) } else { b })
                 .0;
@@ -1390,12 +1426,20 @@ mod tests {
         let known: Vec<&str> = lake_core::labels::LABELS.iter().map(|l| l.id).collect();
         // a head for every label but memory (which is what is left), and media
         for id in &ids {
-            assert!(*id == MEDIA || known.contains(id));
+            assert!(*id == MEDIA || *id == LIST || known.contains(id));
         }
         for id in &known {
             assert!(*id == lake_core::labels::MEMORY || ids.contains(id));
         }
-        assert!(ids.contains(&MEDIA));
+        assert!(ids.contains(&MEDIA) && ids.contains(&LIST));
+    }
+
+    #[test]
+    fn a_score_moves_onto_another_heads_scale() {
+        assert!((onto(0.7, 0.7, 0.65) - 0.65).abs() < 1e-6);
+        assert_eq!(onto(0.0, 0.7, 0.65), 0.0);
+        assert!((onto(1.0, 0.7, 0.65) - 1.0).abs() < 1e-6);
+        assert!(onto(0.69, 0.7, 0.65) < 0.65 && onto(0.71, 0.7, 0.65) > 0.65);
     }
 
     /// With the model installed (LAKE_ROUTER_MODEL=<dir with the three files>):
@@ -1485,6 +1529,11 @@ mod tests {
         ] {
             assert_eq!(on(test), ["memory"], "{test:?}");
         }
+        // something to add to a list is a reminder
+        assert_eq!(
+            on("We're out of milk and eggs, put them on the shopping list."),
+            ["reminder"]
+        );
         // a thought said alone is a memory too
         assert_eq!(
             on("I think the hallway would feel warmer in green. Maybe a darker one by the stairs."),
@@ -1563,6 +1612,7 @@ mod tests {
         // memory has no head: saying so by hand is kept by the memory, not here
         r.teach("m1", &input, "memory", Some(true)).unwrap();
         assert!(r.teach("m1", &input, "media", Some(true)).is_err());
+        assert!(r.teach("m1", &input, "list", Some(true)).is_err());
         r.save().unwrap();
         let _ = std::fs::remove_dir_all(tmp);
     }
