@@ -23,9 +23,10 @@
 #
 #   scripts/release/e2e-linux.sh            (needs: pnpm install in apps/desktop,
 #                                            Tauri's apt packages, xvfb, xdotool,
-#                                            python-xlib, minisign; libfuse2
-#                                            makes each launch quicker)
+#                                            python-xlib, minisign)
 # Takes about 12 minutes the first time (two release builds), 3 after.
+# E2E_TRACE=1 prints every line Lake wrote with its time, and what a start
+# that takes over 12 s is waiting for.
 set -euo pipefail
 
 ROOT="$(git rev-parse --show-toplevel)"
@@ -128,15 +129,6 @@ manifests
 # ---------- running Lake ----------
 APP="$WORK/home/Applications/Lake.AppImage"
 CONFIG="$WORK/home/.config/audio.droplet.lake"
-# An AppImage mounts itself where FUSE is there (libfuse2, /dev/fuse), as on a
-# person's computer. Without FUSE it unpacks all of itself to /tmp first, on
-# every launch: about 25 s each on a GitHub runner. E2E_UNPACK=1 forces that.
-HOW=(--)
-if [[ -n "${E2E_UNPACK:-}" ]] || [[ ! -c /dev/fuse ]] || ! command -v fusermount >/dev/null \
-  || ! ldconfig -p | grep -q 'libfuse\.so\.2'; then
-  HOW=(APPIMAGE_EXTRACT_AND_RUN=1 NO_CLEANUP=1)
-  echo "no FUSE here: each launch unpacks the AppImage first"
-fi
 # No desktop session bus for Lake. A headless machine such as a GitHub runner
 # has a bus with no desktop behind it: GTK asks it for the desktop's settings
 # at startup and waits 25 s for an answer that never comes, on every launch.
@@ -150,7 +142,7 @@ run_until() {
   mkdir -p "$CONFIG"
   echo '{"auto": true, "channel": "stable"}' > "$CONFIG/updates.json"   # a check is due at once
   : > "$WORK/run.log"
-  env "${HOW[@]}" \
+  env APPIMAGE_EXTRACT_AND_RUN=1 NO_CLEANUP=1 \
   HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/home/.config" XDG_DATA_HOME="$WORK/home/.local/share" \
   LAKE_LIBRARY="$WORK/library" DBUS_SESSION_BUS_ADDRESS="$NO_BUS" \
   WEBKIT_DISABLE_COMPOSITING_MODE=1 RUST_LOG="${E2E_RUST_LOG:-info}" \
@@ -305,7 +297,7 @@ fresh_feed; serve_feed
 install_app "$WORK/dist-$OLD/Lake_${OLD}_amd64.AppImage"
 echo '{"auto": true, "channel": "stable"}' > "$CONFIG/updates.json"
 : > "$WORK/run.log"
-env "${HOW[@]}" \
+env APPIMAGE_EXTRACT_AND_RUN=1 NO_CLEANUP=1 \
 HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/home/.config" XDG_DATA_HOME="$WORK/home/.local/share" \
 LAKE_LIBRARY="$WORK/library" DBUS_SESSION_BUS_ADDRESS="$NO_BUS" \
 WEBKIT_DISABLE_COMPOSITING_MODE=1 RUST_LOG="${E2E_RUST_LOG:-info}" \
