@@ -45,6 +45,10 @@ export interface Memory extends Omit<MemorySummary, "dir" | "when" | "status" | 
   start_estimated: boolean;
   /** Every label's score from the router, with the passage behind each label that is on. */
   routing: LabelScore[];
+  /** The parts of the clip Lake heard as TV, radio or a podcast: not the wearer's own words. */
+  media_parts?: TimeRange[];
+  /** "user" once the title was typed by hand; Lake then leaves it alone. */
+  title_by?: string;
   /** Labels the person set by hand; they always win. */
   label_overrides: Record<string, boolean>;
   /** Labels added by hook scripts. */
@@ -63,6 +67,11 @@ export interface Memory extends Omit<MemorySummary, "dir" | "when" | "status" | 
   };
   exports: { target: string; path: string; at: string; sha256: string }[];
   extra: Record<string, unknown>;
+}
+
+export interface TimeRange {
+  start_ms: number;
+  end_ms: number;
 }
 
 export interface Word {

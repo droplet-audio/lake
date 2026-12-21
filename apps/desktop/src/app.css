@@ -1120,6 +1120,11 @@ p {
   background: var(--accent-soft-strong);
 }
 
+/* words from a TV, a radio or a podcast: there, but not the wearer's own */
+.word--media {
+  color: var(--text-3);
+}
+
 .details {
   margin: 0 0 var(--sp-3);
   padding: var(--sp-2) var(--sp-3);

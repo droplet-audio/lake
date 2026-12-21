@@ -7,6 +7,10 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+- Lake tells a film or TV in the room from people talking. The TV's words are dimmed in the transcript and no longer become action items, people or the title.
+- Titles are the first thing you actually said. Humming, counting in and "Dr." no longer make a title, and a clip with no words is called "No speech".
+- A Droplet clip shows the time it was recorded, not the time it was imported.
+- Memories sorted by an older version of Lake are sorted again on their own. Labels and titles you set by hand stay.
 - Lake updates itself. It can check once a day, downloads in the background, verifies every update against Lake's release key, and installs when you quit or click Restart to update. It never restarts on its own, or while it records, imports or downloads a model.
 - Settings has an Updates section: the version, automatic checks, the Stable or Beta channel, and Check now.
 - Record from the microphone, import audio files, and read searchable transcripts, all on this computer.

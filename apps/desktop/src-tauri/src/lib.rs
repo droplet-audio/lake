@@ -113,14 +113,18 @@ fn router_of(lib: &Library, slot: &RouterSlot) -> Option<Arc<E5Router>> {
     c.router.clone()
 }
 
-/// Memories transcribed but not yet sorted (made before the router's model
-/// was there, or by an older Lake).
+/// Memories transcribed but not yet sorted by this Lake's router: made before
+/// the router's model was there, or sorted by an older router.
 fn unsorted(lib: &Library) -> Vec<PathBuf> {
     lib.memory_dirs()
         .into_iter()
         .filter(|d| {
             Library::read_memory(d)
-                .map(|m| m.stage_done("transcribe") && !m.stage_done("route"))
+                .map(|m| {
+                    m.stage_done("transcribe")
+                        && (!m.stage_done("route")
+                            || !lake_core::pipeline::sorted_by(&m, lake_ml::router::ROUTER_ID))
+                })
                 .unwrap_or(false)
         })
         .collect()

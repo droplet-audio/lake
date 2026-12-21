@@ -371,7 +371,7 @@ export function Detail({ detail, summary, labels, models, audioUrl, player, onSe
       {transcript && transcript.segments.length > 0 && (
         <section className="section">
           <h2 className="section__heading">{strings.detail.transcript}</h2>
-          <Transcript transcript={transcript} currentMs={currentMs} onSeek={seek} />
+          <Transcript transcript={transcript} currentMs={currentMs} onSeek={seek} media={memory.labels.includes("media") ? memory.media_parts : undefined} />
         </section>
       )}
 

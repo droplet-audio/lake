@@ -85,6 +85,7 @@ pub fn set_title(lib: &Library, index: &Index, id: &str, title: &str) -> Result<
     let mut m = Library::read_memory(&dir)?;
     index.record_correction(id, "title", Some(&m.title), Some(title))?;
     m.title = title.trim().to_string();
+    m.title_by = Some("user".into());
     after_edit(lib, index, &dir, &mut m)?;
     Ok(m)
 }

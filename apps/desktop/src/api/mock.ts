@@ -477,7 +477,7 @@ function build(seed: SeedMemory, libraryPath: string): Stored {
       lake_version: "0.0.1",
       transcriber: seed.status === "done" ? "sherpa-onnx" : undefined,
       transcriber_model: seed.status === "done" ? "parakeet-tdt-0.6b-v3-int8" : undefined,
-      router: routing.length ? "e5-router-v1" : undefined,
+      router: routing.length ? "e5-router-v2" : undefined,
       route_ms: routing.length ? 60 + Math.round(seed.durationMs / 4000) : undefined,
       transcribe_seconds: seed.status === "done" ? Math.round(seed.durationMs / 1000 / 11) : undefined,
     },
@@ -727,7 +727,7 @@ export function createMockApi(): LakeApi {
       actions: seed.actions,
       people: [],
       tags: ["errands"],
-      provenance: { ...s.memory.provenance, transcriber: "sherpa-onnx", transcriber_model: config.models.transcriber, router: "e5-router-v1", route_ms: 64, transcribe_seconds: 3 },
+      provenance: { ...s.memory.provenance, transcriber: "sherpa-onnx", transcriber_model: config.models.transcriber, router: "e5-router-v2", route_ms: 64, transcribe_seconds: 3 },
     } satisfies Partial<Memory>);
     s.memory.stages = {
       copy: { state: "done", at: new Date().toISOString() },

@@ -1,16 +1,23 @@
 //! The memory router: sorts a transcript into labels (conversation, reminder,
 //! idea, research, list, media), several at once.
 //!
-//! How: the transcript is cut into sentence-sized spans; each span is embedded
-//! with multilingual-e5-base (run here with candle). The span labels (reminder,
-//! idea, research, list) take their best span, so one "remind me to bring wine"
-//! at the end of a long chat is enough. The passage labels (conversation,
-//! media) look at ~64-word chunks: the mean of the chunk's span vectors plus
-//! seven numbers about how it is spoken (questions, short replies, "you"...),
-//! averaged over the clip by length. Each label is a logistic head trained by
-//! models/router/train.py, which also holds the evaluation. The span and chunk
-//! rules here must stay identical to train.py; the tests check both against
-//! fixtures that train.py wrote.
+//! How: the transcript is cut into sentence-sized spans and into passages of
+//! about 64 words; each span is embedded with multilingual-e5-base (run here
+//! with candle). A passage is the mean of its spans' vectors plus seven
+//! numbers about how it is spoken (questions, short replies, "you"...).
+//!
+//! Media is judged first, passage by passage. When the clip is media, every
+//! passage at or over the media threshold is someone else's programme and is
+//! set aside; every other label is read from what is left. So a film in the
+//! room is media and not a conversation, a line of its script is never the
+//! wearer's reminder, and a clip that is half film, half the people in the
+//! room is both. The span labels (reminder, idea, research, list) take their
+//! best span among the wearer's own, so one "remind me to bring wine" at the
+//! end of a long chat is enough.
+//!
+//! Each label is a logistic head trained by models/router/train.py, which also
+//! holds the evaluation. The rules here must stay identical to train.py; the
+//! tests check both against fixtures that train.py wrote.
 //!
 //! Corrections: when the user turns a label on or off, the span (or the clip)
 //! it was about is kept as a personal example in `learned/router.json`. A new
@@ -25,7 +32,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use candle_core::{DType, Device, Tensor};
 use candle_nn::VarBuilder;
 use candle_transformers::models::xlm_roberta::{Config as XlmConfig, XLMRobertaModel};
-use lake_core::engines::{Evidence, LabelScore, RouteInput, Router};
+use lake_core::engines::{Evidence, LabelScore, RouteInput, Routed, Router, TimeRange};
 use lake_core::transcript::Transcript;
 use serde::{Deserialize, Serialize};
 use tokenizers::Tokenizer;
@@ -37,6 +44,9 @@ pub const HEADS_JSON: &str = include_str!("../../../models/router/heads.json");
 /// from the training spans: 99.9% of unrelated pairs fall below 0.88, while
 /// rephrasings of one remark land at 0.92 to 0.97.
 pub const NEAR: f32 = 0.88;
+/// Written into each memory's provenance. A memory sorted by another router
+/// is sorted again when the app next looks (see `needs_route`).
+pub const ROUTER_ID: &str = "e5-router-v2";
 /// How many spans go through the encoder at once.
 const BATCH: usize = 16;
 
@@ -50,6 +60,13 @@ pub struct SpanRules {
     pub min_words: usize,
     pub chunk_words: usize,
     pub max_tokens: usize,
+    /// Media is on when the most media-like part of the clip, this share of
+    /// its words, scores as media.
+    pub media_share: f32,
+    /// A passage with fewer words is neither a conversation nor media: a
+    /// handful of words cannot say which ("Hello, test, test" is a mic test;
+    /// "remind me to call mum", said while the TV is on, is not the TV).
+    pub min_passage_words: usize,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -117,8 +134,26 @@ fn normalized(mut v: Vec<f32>) -> Vec<f32> {
 
 // ------------------------------------------------------------------ text (mirrors train.py)
 
+/// A full stop after one of these does not end a sentence ("Dr. Halloran",
+/// "z.B. morgen"). Lower case, without the final stop; train.py holds the same
+/// list.
+const ABBREVIATIONS: &[&str] = &[
+    "mr", "mrs", "ms", "dr", "prof", "st", "mt", "jr", "sr", "vs", "lt", "col", "gen", "sgt",
+    "capt", "e.g", "i.e", "bzw", "z.b", "ca", "nr", "pl", "kb",
+];
+
+/// Whether `s` ends in an abbreviation and its stop.
+fn ends_in_abbreviation(s: &str) -> bool {
+    let last = s.split_whitespace().next_back().unwrap_or("");
+    match last.strip_suffix('.') {
+        Some(stem) => ABBREVIATIONS.contains(&stem.to_lowercase().as_str()),
+        None => false,
+    }
+}
+
 /// Sentences of `text` as byte ranges: lines, then a split after `.`, `!` or
-/// `?` followed by white space. Each range is trimmed.
+/// `?` followed by white space, unless the stop belongs to an abbreviation.
+/// Each range is trimmed.
 pub fn sentences(text: &str) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     let mut line_start = 0;
@@ -130,8 +165,7 @@ pub fn sentences(text: &str) -> Vec<(usize, usize)> {
         let mut iter = line.char_indices().peekable();
         while let Some((i, c)) = iter.next() {
             if c.is_whitespace() && matches!(prev, Some('.' | '!' | '?')) {
-                push_trimmed(&mut out, line, base, start, i);
-                // skip the rest of the white space
+                // the rest of the white space
                 let mut j = i + c.len_utf8();
                 while let Some(&(k, d)) = iter.peek() {
                     if d.is_whitespace() {
@@ -141,8 +175,12 @@ pub fn sentences(text: &str) -> Vec<(usize, usize)> {
                         break;
                     }
                 }
-                start = j;
                 prev = None;
+                if j < line.len() && ends_in_abbreviation(&line[start..i]) {
+                    continue;
+                }
+                push_trimmed(&mut out, line, base, start, i);
+                start = j;
                 continue;
             }
             prev = Some(c);
@@ -167,6 +205,17 @@ pub struct Span {
     pub text: String,
     /// Byte offset in the clip's text of its first word.
     pub start: usize,
+    /// Index of its first word among the clip's words.
+    pub word: usize,
+}
+
+/// A passage: its text and the clip's words it covers (first, one past the last).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Chunk {
+    pub text: String,
+    pub words: (usize, usize),
+    /// Which stretch of unbroken speech (line of the text) it is in.
+    pub line: usize,
 }
 
 /// Byte offsets of the words of `text[a..b]`.
@@ -200,8 +249,11 @@ fn join_words(text: &str, w: &[(usize, usize)]) -> String {
 pub fn spans(text: &str, r: &SpanRules) -> Vec<Span> {
     let mut out: Vec<Span> = Vec::new();
     let mut carry: Option<Span> = None;
+    let mut at = 0usize; // words before the sentence being read
     for (a, b) in sentences(text) {
         let words = words_in(text, a, b);
+        let here = at;
+        at += words.len();
         if words.len() > r.long_run {
             if let Some(c) = carry.take() {
                 out.push(c);
@@ -213,6 +265,7 @@ pub fn spans(text: &str, r: &SpanRules) -> Vec<Span> {
                 out.push(Span {
                     text: join_words(text, w),
                     start: w[0].0,
+                    word: here + i,
                 });
                 i += r.run_step;
             }
@@ -222,10 +275,12 @@ pub fn spans(text: &str, r: &SpanRules) -> Vec<Span> {
             Some(c) => Span {
                 text: format!("{} {}", c.text, &text[a..b]).trim().to_string(),
                 start: c.start,
+                word: c.word,
             },
             None => Span {
                 text: text[a..b].to_string(),
                 start: a,
+                word: here,
             },
         };
         if s.text.split_whitespace().count() < r.min_words {
@@ -246,39 +301,152 @@ pub fn spans(text: &str, r: &SpanRules) -> Vec<Span> {
 }
 
 /// Passage-sized pieces: enough turns to tell a conversation from a monologue.
-pub fn chunks(text: &str, r: &SpanRules) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
+///
+/// A line break is a pause in the recording (`routing_text` starts a line
+/// after `PAUSE_MS` of silence) and no passage runs across one: what the
+/// wearer said before the film started is not part of the film.
+pub fn chunks(text: &str, r: &SpanRules) -> Vec<Chunk> {
+    let mut out: Vec<Chunk> = Vec::new();
     let mut cur: Vec<&str> = Vec::new();
     let mut n = 0usize;
+    let mut at = 0usize; // words before the sentence being read
+    let mut first = 0usize; // this line's passages start here
+    let mut prev_end = 0usize;
+    // a short tail joins the line's previous passage rather than standing alone
+    let mut line = 0usize;
+    #[allow(clippy::too_many_arguments)]
+    fn close(
+        out: &mut Vec<Chunk>,
+        cur: &mut Vec<&str>,
+        n: &mut usize,
+        at: usize,
+        first: usize,
+        quarter: usize,
+        line: usize,
+    ) {
+        if cur.is_empty() {
+            return;
+        }
+        let tail = cur.join(" ");
+        if out.len() > first && *n < quarter {
+            let last = out.last_mut().unwrap();
+            last.text.push(' ');
+            last.text.push_str(&tail);
+            last.words.1 = at;
+        } else {
+            out.push(Chunk {
+                text: tail,
+                words: (at - *n, at),
+                line,
+            });
+        }
+        cur.clear();
+        *n = 0;
+    }
     for (a, b) in sentences(text) {
+        if text[prev_end..a].contains('\n') {
+            close(
+                &mut out,
+                &mut cur,
+                &mut n,
+                at,
+                first,
+                r.chunk_words / 4,
+                line,
+            );
+            first = out.len();
+            line += 1;
+        }
+        prev_end = b;
         let s = &text[a..b];
         let w = s.split_whitespace().count();
         if !cur.is_empty() && n + w > r.chunk_words {
-            out.push(cur.join(" "));
+            out.push(Chunk {
+                text: cur.join(" "),
+                words: (at - n, at),
+                line,
+            });
             cur.clear();
             n = 0;
         }
         if w > r.chunk_words {
             let words: Vec<&str> = s.split_whitespace().collect();
-            for c in words.chunks(r.chunk_words) {
-                out.push(c.join(" "));
+            for (i, c) in words.chunks(r.chunk_words).enumerate() {
+                let start = at + i * r.chunk_words;
+                out.push(Chunk {
+                    text: c.join(" "),
+                    words: (start, start + c.len()),
+                    line,
+                });
             }
+            at += w;
             continue;
         }
         cur.push(s);
         n += w;
+        at += w;
     }
-    if !cur.is_empty() {
-        let tail = cur.join(" ");
-        match out.last_mut() {
-            Some(last) if n < r.chunk_words / 4 => {
-                last.push(' ');
-                last.push_str(&tail);
-            }
-            _ => out.push(tail),
+    close(
+        &mut out,
+        &mut cur,
+        &mut n,
+        at,
+        first,
+        r.chunk_words / 4,
+        line,
+    );
+    out
+}
+
+/// A run of words, first to one past the last, counted over the whole text.
+type WordRange = (usize, usize);
+
+/// Silence after which the router's text starts a new line.
+pub const PAUSE_MS: u32 = 5000;
+
+/// The transcript as the router reads it: `Transcript::text`, with a line
+/// break in place of the space wherever nobody spoke for `PAUSE_MS`. Byte
+/// offsets and word order are those of `text()`.
+pub fn routing_text(t: &Transcript) -> String {
+    let mut s = String::new();
+    let mut last_end: Option<u32> = None;
+    for seg in &t.segments {
+        let text = seg.text.trim();
+        if text.is_empty() {
+            continue;
+        }
+        if let Some(end) = last_end {
+            let paused = seg.start_ms.saturating_sub(end) >= PAUSE_MS;
+            s.push(if paused { '\n' } else { ' ' });
+        }
+        s.push_str(text);
+        last_end = Some(seg.end_ms);
+    }
+    s
+}
+
+/// Mean media score of the passages that score highest, up to `share` of the
+/// clip's words: a film that plays for one minute of five counts, one odd
+/// passage in a long evening of talk does not.
+pub fn media_score(pm: &[f32], weights: &[f32], share: f32) -> f32 {
+    let need = share * weights.iter().sum::<f32>();
+    let mut order: Vec<usize> = (0..pm.len()).collect();
+    // highest first; ties keep the clip's order, as numpy's stable sort does
+    order.sort_by(|&a, &b| {
+        pm[b]
+            .partial_cmp(&pm[a])
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let (mut got, mut total) = (0f32, 0f32);
+    for i in order {
+        let w = weights[i].min(need - got);
+        total += pm[i] * w;
+        got += w;
+        if got >= need - 1e-6 {
+            break;
         }
     }
-    out
+    total / got.max(1e-6)
 }
 
 /// Words that open a reply, in English, Hungarian and German (train.py REPLY).
@@ -495,13 +663,16 @@ struct Learned {
 
 // ------------------------------------------------------------------ the router
 
-/// What the router worked out for one clip, before personal examples.
+/// What the heads say about one clip, before any rule or personal example.
 struct Scored {
     spans: Vec<Span>,
     span_vecs: Vec<Vec<f32>>,
     clip_vec: Vec<f32>,
-    /// label -> (score, index of the best span for span labels)
-    raw: Vec<(f32, Option<usize>)>,
+    chunks: Vec<Chunk>,
+    /// Each passage's words (its weight in a mean).
+    weights: Vec<f32>,
+    /// Passage scores, by passage: label id -> one score per passage.
+    passage: HashMap<String, Vec<f32>>,
 }
 
 pub struct E5Router {
@@ -579,7 +750,7 @@ impl E5Router {
         normalized(m)
     }
 
-    /// Score a text: every head, no personal examples.
+    /// Embed a text's spans and passages and run the passage heads.
     fn score_text(&self, text: &str) -> Result<Scored> {
         let r = &self.heads.span;
         let mut sp = spans(text, r);
@@ -587,56 +758,57 @@ impl E5Router {
             sp.push(Span {
                 text: text.trim().to_string(),
                 start: 0,
+                word: 0,
             });
         }
         let span_texts: Vec<String> = sp.iter().map(|s| s.text.clone()).collect();
         let span_vecs = self.vectors(&span_texts)?;
         let mut ch = chunks(text, r);
         if ch.is_empty() {
-            ch.push(text.trim().to_string());
+            ch.push(Chunk {
+                text: text.trim().to_string(),
+                words: (0, text.split_whitespace().count()),
+                line: 0,
+            });
         }
-        // each chunk: the mean of its own spans' vectors, plus its shape
-        let mut chunk_feats: Vec<(Vec<f32>, f32)> = Vec::new();
+        // each passage: the mean of its own spans' vectors, plus its shape
+        let mut feats: Vec<Vec<f32>> = Vec::new();
         for c in &ch {
-            let mut csp: Vec<String> = spans(c, r).into_iter().map(|s| s.text).collect();
+            let mut csp: Vec<String> = spans(&c.text, r).into_iter().map(|s| s.text).collect();
             if csp.is_empty() {
-                csp.push(c.clone());
+                csp.push(c.text.clone());
             }
-            let v = self.mean_vec(&self.vectors(&csp)?);
-            let mut f = v;
+            let mut f = self.mean_vec(&self.vectors(&csp)?);
             if self.heads.shape_dims > 0 {
-                f.extend_from_slice(&shape(c)[..self.heads.shape_dims]);
+                f.extend_from_slice(&shape(&c.text)[..self.heads.shape_dims]);
             }
-            chunk_feats.push((f, c.split_whitespace().count() as f32));
+            feats.push(f);
         }
-        let total_w: f32 = chunk_feats.iter().map(|(_, w)| w).sum::<f32>().max(1e-6);
-        let mut raw = Vec::new();
-        for h in &self.heads.labels {
-            if h.scope == "span" {
-                let (i, p) = span_vecs
+        let weights: Vec<f32> = ch
+            .iter()
+            .map(|c| ((c.words.1 - c.words.0) as f32).max(1.0))
+            .collect();
+        let passage = self
+            .heads
+            .labels
+            .iter()
+            .filter(|h| h.scope == "passage")
+            .map(|h| {
+                let p = feats
                     .iter()
-                    .map(|v| sigmoid(dot(&h.weights, v) + h.bias))
-                    .enumerate()
-                    .fold(
-                        (0, f32::MIN),
-                        |best, (i, p)| if p > best.1 { (i, p) } else { best },
-                    );
-                raw.push((p, Some(i)));
-            } else {
-                let p: f32 = chunk_feats
-                    .iter()
-                    .map(|(f, w)| sigmoid(dot(&h.weights, f) + h.bias) * w)
-                    .sum::<f32>()
-                    / total_w;
-                raw.push((p, None));
-            }
-        }
+                    .map(|f| sigmoid(dot(&h.weights, f) + h.bias))
+                    .collect();
+                (h.id.clone(), p)
+            })
+            .collect();
         let clip_vec = self.mean_vec(&span_vecs);
         Ok(Scored {
             spans: sp,
             span_vecs,
             clip_vec,
-            raw,
+            chunks: ch,
+            weights,
+            passage,
         })
     }
 
@@ -667,33 +839,125 @@ impl E5Router {
 
     /// Route a plain text (no word times). Used by tests and `lake route`.
     pub fn route_text(&self, text: &str) -> Result<Vec<LabelScore>> {
-        self.route_inner(text, None)
+        Ok(self.route_inner(text, None)?.0)
     }
 
-    fn route_inner(&self, text: &str, t: Option<&Transcript>) -> Result<Vec<LabelScore>> {
+    /// The scores, and the ranges of the clip's words that are media.
+    fn route_inner(
+        &self,
+        text: &str,
+        t: Option<&Transcript>,
+    ) -> Result<(Vec<LabelScore>, Vec<WordRange>)> {
         let s = self.score_text(text)?;
-        let mut out = Vec::new();
-        for (h, &(p, best)) in self.heads.labels.iter().zip(&s.raw) {
-            let (p, evidence) = match best {
-                Some(i) => {
-                    // the best span after personal examples, which may move it
-                    let mut top = (self.personal(&h.id, p, &[&s.span_vecs[i]]), i);
-                    for (j, v) in s.span_vecs.iter().enumerate() {
-                        let q = self.personal(&h.id, sigmoid(dot(&h.weights, v) + h.bias), &[v]);
-                        if q > top.0 {
-                            top = (q, j);
+        let r = &self.heads.span;
+        let threshold = |id: &str| {
+            self.heads
+                .labels
+                .iter()
+                .find(|h| h.id == id)
+                .map(|h| h.threshold)
+                .unwrap_or(1.0)
+        };
+        let n = s.chunks.len();
+        // a handful of words is neither a conversation nor a film
+        let passage = |id: &str| -> Vec<f32> {
+            match s.passage.get(id) {
+                Some(p) => p
+                    .iter()
+                    .zip(&s.weights)
+                    .map(|(p, w)| {
+                        if *w >= r.min_passage_words as f32 {
+                            *p
+                        } else {
+                            0.0
                         }
+                    })
+                    .collect(),
+                None => vec![0.0; n],
+            }
+        };
+
+        // media first: its passages are set aside before anything else is read
+        let pm = passage("media");
+        let media = self.personal(
+            "media",
+            media_score(&pm, &s.weights, r.media_share),
+            &[&s.clip_vec],
+        );
+        let media_on = media >= threshold("media");
+        let mut own = vec![true; n];
+        if media_on {
+            for (o, p) in own.iter_mut().zip(&pm) {
+                *o = *p < threshold("media");
+            }
+            // A film does not stop for a passage and go on: in a stretch of
+            // speech without a pause that is two thirds media, the rest is the
+            // same film, misheard.
+            let lines = s.chunks.last().map_or(0, |c| c.line + 1);
+            for line in 0..lines {
+                let (mut all, mut media_words) = (0f32, 0f32);
+                for i in (0..n).filter(|&i| s.chunks[i].line == line) {
+                    all += s.weights[i];
+                    if !own[i] {
+                        media_words += s.weights[i];
                     }
-                    let sp = &s.spans[top.1];
-                    (
-                        top.0,
-                        Some(Evidence {
-                            text: sp.text.clone(),
-                            start_ms: t.and_then(|t| time_of(t, sp.start)),
-                        }),
-                    )
                 }
-                None => (self.personal(&h.id, p, &[&s.clip_vec]), None),
+                if media_words * 3.0 >= all * 2.0 && media_words > 0.0 {
+                    for i in (0..n).filter(|&i| s.chunks[i].line == line) {
+                        own[i] = false;
+                    }
+                }
+            }
+        }
+        let quiet: Vec<(usize, usize)> = s
+            .chunks
+            .iter()
+            .zip(&own)
+            .filter(|(_, o)| !**o)
+            .map(|(c, _)| c.words)
+            .collect();
+        let mine: Vec<bool> = s
+            .spans
+            .iter()
+            .map(|sp| !quiet.iter().any(|&(a, b)| a <= sp.word && sp.word < b))
+            .collect();
+
+        let mut out = Vec::new();
+        for h in &self.heads.labels {
+            let (p, evidence) = if h.id == "media" {
+                (media, None)
+            } else if h.scope == "passage" {
+                // over the wearer's own passages only
+                let pc = passage(&h.id);
+                let (mut total, mut words) = (0f32, 0f32);
+                for i in (0..n).filter(|&i| own[i]) {
+                    total += pc[i] * s.weights[i];
+                    words += s.weights[i];
+                }
+                let p = if words > 0.0 { total / words } else { 0.0 };
+                (self.personal(&h.id, p, &[&s.clip_vec]), None)
+            } else {
+                // the best of the wearer's own spans, after personal examples
+                let mut top: Option<(f32, usize)> = None;
+                for (j, v) in s.span_vecs.iter().enumerate().filter(|(j, _)| mine[*j]) {
+                    let q = self.personal(&h.id, sigmoid(dot(&h.weights, v) + h.bias), &[v]);
+                    if top.is_none_or(|t| q > t.0) {
+                        top = Some((q, j));
+                    }
+                }
+                match top {
+                    Some((q, j)) => {
+                        let sp = &s.spans[j];
+                        (
+                            q,
+                            Some(Evidence {
+                                text: sp.text.clone(),
+                                start_ms: t.and_then(|t| time_of(t, sp.start)),
+                            }),
+                        )
+                    }
+                    None => (0.0, None),
+                }
             };
             let on = p >= h.threshold;
             out.push(LabelScore {
@@ -704,8 +968,60 @@ impl E5Router {
                 evidence: if on { evidence } else { None },
             });
         }
-        Ok(out)
+        Ok((out, quiet))
     }
+}
+
+/// When each word of `t.text()` is said (start, end), in order. Segments whose
+/// word times do not match their text are spread evenly over the segment.
+pub fn word_times(t: &Transcript) -> Vec<(u32, u32)> {
+    let mut out = Vec::new();
+    for seg in &t.segments {
+        let n = seg.text.split_whitespace().count();
+        if n == 0 {
+            continue;
+        }
+        if seg.words.len() == n {
+            out.extend(
+                seg.words
+                    .iter()
+                    .map(|w| (w.start_ms, w.end_ms.max(w.start_ms))),
+            );
+        } else {
+            let span = seg.end_ms.saturating_sub(seg.start_ms) as u64;
+            for i in 0..n as u64 {
+                out.push((
+                    seg.start_ms + (span * i / n as u64) as u32,
+                    seg.start_ms + (span * (i + 1) / n as u64) as u32,
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// Word ranges as time ranges, neighbours joined. A part runs from the end of
+/// the word before it to the start of the word after it, so that a segment
+/// the recogniser cut in the middle of a film scene falls wholly inside.
+pub fn time_ranges(t: &Transcript, words: &[(usize, usize)], duration_ms: u64) -> Vec<TimeRange> {
+    let times = word_times(t);
+    let end_of_clip = u32::try_from(duration_ms).unwrap_or(u32::MAX);
+    let mut out: Vec<TimeRange> = Vec::new();
+    for &(a, b) in words {
+        if a >= b || b > times.len() {
+            continue;
+        }
+        let start_ms = if a == 0 { 0 } else { times[a - 1].1 };
+        let end_ms = match times.get(b) {
+            Some(next) => next.0,
+            None => end_of_clip.max(times[b - 1].1),
+        };
+        match out.last_mut() {
+            Some(last) if last.end_ms >= start_ms => last.end_ms = last.end_ms.max(end_ms),
+            _ => out.push(TimeRange { start_ms, end_ms }),
+        }
+    }
+    out
 }
 
 /// When the word at byte `offset` of `t.text()` was said.
@@ -744,12 +1060,14 @@ pub fn time_of(t: &Transcript, offset: usize) -> Option<u32> {
 
 impl Router for E5Router {
     fn id(&self) -> &str {
-        "e5-router-v1"
+        ROUTER_ID
     }
 
-    fn route(&self, input: &RouteInput) -> Result<Vec<LabelScore>> {
-        let text = input.transcript.text();
-        self.route_inner(&text, Some(input.transcript))
+    fn route(&self, input: &RouteInput) -> Result<Routed> {
+        let text = routing_text(input.transcript);
+        let (scores, quiet) = self.route_inner(&text, Some(input.transcript))?;
+        let media = time_ranges(input.transcript, &quiet, input.duration_ms);
+        Ok(Routed { scores, media })
     }
 
     fn teach(&self, key: &str, input: &RouteInput, label: &str, on: Option<bool>) -> Result<()> {
@@ -762,7 +1080,7 @@ impl Router for E5Router {
         let Some(h) = self.heads.labels.iter().find(|h| h.id == label) else {
             bail!("unknown label {label}");
         };
-        let text = input.transcript.text();
+        let text = routing_text(input.transcript);
         if text.trim().is_empty() {
             return Ok(());
         }
@@ -829,14 +1147,156 @@ mod tests {
             let sp: Vec<String> = spans(&f.text, &r).into_iter().map(|s| s.text).collect();
             assert_eq!(sp, f.spans, "spans of {:?}", f.text);
             let ch = chunks(&f.text, &r);
-            assert_eq!(ch, f.chunks, "chunks of {:?}", f.text);
-            for (c, want) in ch.iter().zip(&f.shapes) {
+            let texts: Vec<&str> = ch.iter().map(|c| c.text.as_str()).collect();
+            assert_eq!(texts, f.chunks, "chunks of {:?}", f.text);
+            // every passage and span knows which of the clip's words it holds
+            let words: Vec<&str> = f.text.split_whitespace().collect();
+            for c in &ch {
+                let own: Vec<&str> = c.text.split_whitespace().collect();
+                assert_eq!(own, words[c.words.0..c.words.1], "words of {:?}", c.text);
+            }
+            for s in spans(&f.text, &r) {
+                assert_eq!(
+                    s.text.split_whitespace().next(),
+                    words.get(s.word).copied(),
+                    "first word of {:?}",
+                    s.text
+                );
+            }
+            for (c, want) in texts.iter().zip(&f.shapes) {
                 let got = shape(c);
                 for (g, w) in got.iter().zip(want) {
                     assert!((g - w).abs() < 1e-5, "shape of {c:?}: {got:?} vs {want:?}");
                 }
             }
         }
+    }
+
+    #[test]
+    fn an_abbreviation_does_not_end_a_sentence() {
+        let text = "And his friend in blue here, Dr. Halloran, our customers. And they are guests, Edwin. Wir kommen z.B. morgen. Ask Mr. and Mrs. Kovacs. Ok.";
+        let got: Vec<&str> = sentences(text)
+            .into_iter()
+            .map(|(a, b)| &text[a..b])
+            .collect();
+        assert_eq!(
+            got,
+            [
+                "And his friend in blue here, Dr. Halloran, our customers.",
+                "And they are guests, Edwin.",
+                "Wir kommen z.B. morgen.",
+                "Ask Mr. and Mrs. Kovacs.",
+                "Ok.",
+            ]
+        );
+        // at the very end the stop is a full stop after all
+        let text = "I saw the Dr. Then I left.";
+        assert_eq!(
+            sentences(text).len(),
+            1,
+            "a known limit: \"Dr.\" mid-text never ends a sentence"
+        );
+        assert_eq!(sentences("Call the Dr.").len(), 1);
+    }
+
+    #[test]
+    fn a_pause_ends_a_passage() {
+        use lake_core::transcript::Segment;
+        let seg = |start_ms: u32, end_ms: u32, text: &str| Segment {
+            start_ms,
+            end_ms,
+            text: text.into(),
+            speaker: None,
+            words: Vec::new(),
+        };
+        let t = Transcript {
+            segments: vec![
+                seg(0, 3000, "Remind me to call mum."),
+                seg(9000, 12_000, "You brought the wrong man."),
+                seg(12_500, 14_000, "Sit down."),
+                seg(14_000, 14_000, "  "),
+            ],
+            ..Default::default()
+        };
+        let text = routing_text(&t);
+        assert_eq!(
+            text,
+            "Remind me to call mum.\nYou brought the wrong man. Sit down."
+        );
+        assert_eq!(text.len(), t.text().len(), "offsets are those of text()");
+        let ch = chunks(&text, &rules());
+        assert_eq!(ch.len(), 2);
+        assert_eq!(ch[0].words, (0, 5));
+        assert_eq!(ch[1].text, "You brought the wrong man. Sit down.");
+        assert_eq!(ch[1].words, (5, 12));
+        // without the pause it is one passage, and a short tail joins it
+        assert_eq!(chunks(&t.text(), &rules()).len(), 1);
+    }
+
+    #[test]
+    fn media_is_the_most_media_like_fifth() {
+        // one passage: its own score
+        assert!((media_score(&[0.8], &[10.0], 0.2) - 0.8).abs() < 1e-6);
+        // a film for a quarter of the clip is enough
+        let pm = [0.1, 0.9, 0.1, 0.1];
+        let w = [60.0, 60.0, 60.0, 60.0];
+        assert!((media_score(&pm, &w, 0.2) - 0.9).abs() < 1e-6);
+        // one odd passage in ten is not
+        let mut pm = vec![0.1f32; 10];
+        pm[3] = 0.9;
+        let got = media_score(&pm, &[60.0; 10], 0.2);
+        assert!((got - 0.5).abs() < 1e-6, "{got}");
+    }
+
+    #[test]
+    fn media_parts_run_from_word_to_word() {
+        use lake_core::transcript::{Segment, Word};
+        let seg = |text: &str, t0: u32| Segment {
+            start_ms: t0,
+            end_ms: t0 + 1000 * text.split_whitespace().count() as u32,
+            text: text.into(),
+            speaker: None,
+            words: text
+                .split_whitespace()
+                .enumerate()
+                .map(|(i, w)| Word {
+                    start_ms: t0 + 1000 * i as u32,
+                    end_ms: t0 + 1000 * i as u32 + 600,
+                    text: w.into(),
+                    confidence: None,
+                })
+                .collect(),
+        };
+        let t = Transcript {
+            segments: vec![seg("one two three", 0), seg("four five six seven", 10_000)],
+            ..Default::default()
+        };
+        // words 3..7 are media: from the end of "three" to the end of the clip
+        assert_eq!(
+            time_ranges(&t, &[(3, 5), (5, 7)], 20_000),
+            [TimeRange {
+                start_ms: 2600,
+                end_ms: 20_000
+            }]
+        );
+        // words 0..2: from the start to where "three" begins
+        assert_eq!(
+            time_ranges(&t, &[(0, 2)], 20_000),
+            [TimeRange {
+                start_ms: 0,
+                end_ms: 2000
+            }]
+        );
+        // two parts stay two
+        assert_eq!(time_ranges(&t, &[(0, 1), (4, 6)], 20_000).len(), 2);
+        // word times that do not match the text: spread over the segment
+        let mut loose = t.clone();
+        loose.segments[1].words.clear();
+        assert_eq!(word_times(&loose)[3], (10_000, 11_000));
+        assert!(
+            time_ranges(&t, &[(5, 9)], 20_000).is_empty(),
+            "out of range"
+        );
     }
 
     #[test]
@@ -914,6 +1374,7 @@ mod tests {
         struct Want {
             text: String,
             scores: HashMap<String, f32>,
+            media_words: Vec<(usize, usize)>,
         }
         let wants: Vec<Want> =
             serde_json::from_str(include_str!("../../../models/router/fixtures/scores.json"))
@@ -922,7 +1383,8 @@ mod tests {
         let r = E5Router::open(Path::new(&dir), &tmp).unwrap();
         let mut worst = 0f32;
         for w in &wants {
-            let got = r.route_text(&w.text).unwrap();
+            let (got, quiet) = r.route_inner(&w.text, None).unwrap();
+            assert_eq!(quiet, w.media_words, "media passages of {:?}", w.text);
             for g in &got {
                 let d = (g.score - w.scores[&g.label]).abs();
                 worst = worst.max(d);
@@ -940,6 +1402,56 @@ mod tests {
             "{} clips, largest score difference {worst:.2e}",
             wants.len()
         );
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    /// With the model installed: what real clips have shown. A film in the
+    /// room is media and nothing else; the wearer's own words before it keep
+    /// their labels; a mic test is nothing at all.
+    #[test]
+    fn a_film_is_media_and_its_lines_are_nobodys_reminder() {
+        let Ok(dir) = std::env::var("LAKE_ROUTER_MODEL") else {
+            return;
+        };
+        let tmp = std::env::temp_dir().join(format!("lake-router-film-{}", std::process::id()));
+        let r = E5Router::open(Path::new(&dir), &tmp).unwrap();
+        let on = |text: &str| -> Vec<String> {
+            r.route_text(text)
+                .unwrap()
+                .into_iter()
+                .filter(|s| s.on)
+                .map(|s| s.label)
+                .collect()
+        };
+        // written for this test in the manner of a crime film; not a quotation
+        let film = "You brought the wrong man to my table, Victor. Sit down. I said sit down. \
+            Twenty years I have run this town and nobody, nobody, walks into my house and tells me how it is going to be. \
+            You think the Albanians frighten me? I buried their fathers. Now listen to me very carefully, my friend. \
+            Remind me to send flowers to your widow. Tomorrow morning you will go to the docks, you will find Dmitri, \
+            and you will tell him the deal is off. And if he asks why, you tell him to look in the freezer. \
+            Is that a threat? No, darling. That is a promise. Get him out of my sight. With pleasure, boss.";
+        assert_eq!(on(film), ["media"], "a film scene");
+        let note = "Note to self. Remind me to call the dentist tomorrow morning about the crown.";
+        assert_eq!(on(note), ["reminder"]);
+        // a pause between them, as there is when a film starts after a note
+        let both = format!("{note}\n{film}");
+        assert_eq!(
+            on(&both),
+            ["reminder", "media"],
+            "the wearer's reminder, then the film"
+        );
+        for test in [
+            "Hello test test test.",
+            "Testing. Testing",
+            "One, two, three, four. Five. Okay.",
+        ] {
+            assert!(on(test).is_empty(), "{test:?} is nothing: {:?}", on(test));
+        }
+        // the film's own "remind me" is not the evidence for anything
+        let (scores, quiet) = r.route_inner(&both, None).unwrap();
+        assert!(!quiet.is_empty());
+        let reminder = scores.iter().find(|s| s.label == "reminder").unwrap();
+        assert!(reminder.evidence.as_ref().unwrap().text.contains("dentist"));
         let _ = std::fs::remove_dir_all(tmp);
     }
 
