@@ -74,7 +74,7 @@ interface UpdateInfo {
   supported: boolean; reason: string | null;        // false for developer builds
   current: string; channel: "stable" | "beta";
   auto: boolean | null;                              // null until the person chose
-  consent: "ask" | "opt-in"; feed_host: string | null; last_checked: string | null;
+  consent: "on" | "ask" | "opt-in"; feed_host: string | null; last_checked: string | null;
   phase: UpdatePhase;
 }
 
