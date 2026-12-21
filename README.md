@@ -51,7 +51,7 @@ out who said it, labels it, and keeps it as plain files in a folder you own.
 - **Search** across every transcript.
 - **Plain files.** The library is a folder of audio, transcripts and Markdown notes that work
   with Obsidian or any editor. Hook scripts run when a memory is made
-  ([hooks/examples](hooks/examples)).
+  ([docs/HOOKS.md](docs/HOOKS.md), [hooks/examples](hooks/examples)).
 - **A command line** (`lake`) that does everything the app does.
 - **Signed updates.** Lake installs an update only if it was signed with Lake's release key,
   and never restarts on its own.
@@ -101,7 +101,8 @@ cd apps/desktop && pnpm install && pnpm tauri dev   # the desktop app (needs the
 See [docs/DEVELOPING.md](docs/DEVELOPING.md).
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): the crates, the pipeline and the library format as built.
-- [docs/PHASE0.md](docs/PHASE0.md): the research and the architecture this repository follows.
+- [docs/HOOKS.md](docs/HOOKS.md): hook scripts, their contract and how Lake enforces it.
+- [AGENTS.md](AGENTS.md): the rules for coding agents working in this repository.
 - [docs/RELEASING.md](docs/RELEASING.md): how a release is built, signed and published.
 - [CHANGELOG.md](CHANGELOG.md): what changed in each version.
 

@@ -1,6 +1,6 @@
 # Architecture (as built)
 
-See docs/PHASE0.md for the reasoning. This file tracks what exists.
+This file tracks what exists.
 
 ```
 apps/desktop/src          React UI: views, tokens, strings; talks to the backend only through docs/UI-API.md
@@ -8,6 +8,7 @@ apps/desktop/src-tauri    Tauri 2 backend: commands, one worker thread, events
 crates/lake-cli           `lake`: the same core from a terminal
 crates/lake-ml            engines: sherpa-onnx (Parakeet/Whisper/Moonshine + Silero VAD), label router (candle), enricher, model manager
 crates/lake-core          memory + transcript model, library, SQLite index, pipeline, markdown, export, hooks, edits
+crates/lake-device        the Droplet over USB: clip sync, gesture map, device settings (nusb)
 crates/lake-audio         decode (Symphonia, libopus), resample, peaks, normalise, microphone capture (cpal)
 ```
 
@@ -17,7 +18,8 @@ crates/lake-audio         decode (Symphonia, libopus), resample, peaks, normalis
 (16 kHz mono, RMS-normalised, VAD regions, recogniser) → `route` (labels, see docs/ROUTER.md;
 stays pending without its model and runs later, without holding the memory back) → `enrich` (title,
 summary, actions; media parts left out) →
-`write` (memory.md, index) → `export` (optional, never fatal) → `hooks` (on-memory). Stage
+`write` (memory.md, index) → `export` (optional, never fatal) → `hooks` (on-memory, see
+docs/HOOKS.md). Stage
 states live in `memory.json`; `process(dir)` runs whatever is not done.
 
 ## Library
@@ -44,8 +46,7 @@ off). A new clip within cosine 0.88 of an example is pulled towards it, more the
 so a correction moves similar memories and leaves the rest alone. Setting a label back to what
 Lake had said removes the example. Corrections are also logged in the index (`corrections`).
 
-## Not built yet (Phase 1 backlog)
+## Not built yet
 
-Droplet sync (DRQ1 over nusb, simulator conformance), native audio playback, speaker
-diarization and "You" (which would settle TV drama versus a real conversation), local LLM summaries, Notion/Google Docs
-exporters, WASM plugins, MCP server, signing and updater, tray agent and autostart.
+Native audio playback, local LLM summaries, Notion/Google Docs exporters, WASM plugins, an MCP
+server, a tray agent, firmware updates from the Droplet tab.

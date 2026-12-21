@@ -1,6 +1,7 @@
 //! The hooks directory: `hooks/<event>/*` scripts run with the event as JSON
-//! on stdin. Exit 0 with JSON on stdout merges fields back; exit 2 vetoes the
-//! export; anything else is a logged, non-blocking error.
+//! on stdin. Exit 0 with JSON on stdout merges fields back; anything else is a
+//! logged, non-blocking error. The contract, and what is not enforced yet
+//! (exit 2 does not stop the export), is in docs/HOOKS.md: change both together.
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
