@@ -113,7 +113,9 @@ signing, the update feed and rollbacks are in [RELEASING.md](RELEASING.md).
 CI runs only the jobs a change can affect. `scripts/ci/changes.py` decides: a change to words
 alone (README, `docs/`) runs none of them; a change inside a crate runs the Rust job, plus the
 installers when the app depends on that crate (read from `cargo metadata`, not from a list);
-the update test runs for the app's own code, its interface and the release scripts. A path no
+the update test runs for the app's own code, its interface and the scripts it starts. A release
+script that only cuts or publishes a release (`release.sh`, the setup scripts, the workflows
+other than `ci.yml`) runs the Release scripts job alone. A path no
 rule knows runs everything. To see what a change would run:
 `python3 scripts/ci/changes.py --base origin/main`. A new top-level folder needs a rule there,
 with a case in `scripts/ci/test_changes.py`.

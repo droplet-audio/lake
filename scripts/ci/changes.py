@@ -16,8 +16,10 @@ What it prints (and writes to $GITHUB_OUTPUT as name=value):
     cli              the command line `lake` is affected
     ui               the web interface (apps/desktop, not src-tauri)
     release_scripts  the release scripts and what their tests read
-    desktop          the installers: the app, its interface or its packaging
-    update_e2e       the update test: the app's own code, interface, packaging
+    desktop          the installers: the app, its interface, or a script the
+                     installer jobs run
+    update_e2e       the update test: the app's own code, its interface, or a
+                     script the test runs
 
 The Rust job is all or nothing on purpose. `cargo test -p one-crate` builds the
 shared dependencies with other features than `--workspace` does (Cargo unifies
@@ -51,8 +53,20 @@ RELEASE = (
     "scripts/release/", "scripts/install-macos.sh", "CHANGELOG.md", ".github/workflows/",
     "Cargo.toml", "apps/desktop/package.json", "apps/desktop/pnpm-lock.yaml", "apps/desktop/src-tauri/",
 )
-# What goes into an installer besides the crates and the interface.
-PACKAGING = ("scripts/release/", "scripts/install-macos.sh", "models/manifest.toml")
+# The release scripts the installer jobs run (build, collect, sizes, the
+# macOS install check, the signing dry run), and those the update test runs.
+# The rest of scripts/release (release.sh, the setup scripts, feed-sync.sh,
+# the tests) cut and publish a release: only the Release scripts job reads
+# them. version.py is tested there too; the installers only ask it for the
+# current version. test_changes.py checks these lists against ci.yml.
+R = "scripts/release/"
+PACKAGING = (
+    R + "build.sh", R + "collect.py", R + "sizes.py", R + "e2e-macos.sh", R + "sign.py", R + "feed.py",
+    "scripts/install-macos.sh", "models/manifest.toml",
+)
+UPDATE_TEST = (
+    R + "e2e-linux.sh", R + "e2e_server.py", R + "e2e_close.py", R + "build.sh", R + "sign.py", R + "feed.py",
+)
 # Nothing in CI builds, tests or packages these.
 NOTHING = (
     "docs/", "hooks/", "scripts/", "LICENSE", "justfile", "CODEOWNERS", ".github/CODEOWNERS",
@@ -131,8 +145,9 @@ def decide(files: list[str], crates: dict[str, dict]) -> tuple[dict[str, bool], 
         if under(f, PACKAGING):
             run["desktop"] = True
             reasons.append("packaging")
-        if f.startswith("scripts/release/"):
+        if under(f, UPDATE_TEST):
             run["update_e2e"] = True
+            reasons.append("update test")
         if not reasons:
             if doc or under(f, NOTHING):
                 reasons.append("no job")
