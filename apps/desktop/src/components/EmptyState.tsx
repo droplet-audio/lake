@@ -14,7 +14,7 @@ export function EmptyState({ onRecord, onPrimeRecord, onImport }: Props) {
       <h2 className="empty__title">{strings.empty.title}</h2>
       <p className="empty__body">{strings.empty.body}</p>
       <div className="empty__actions">
-        <button type="button" className="btn btn--primary" onClick={onRecord} onMouseEnter={onPrimeRecord}>
+        <button type="button" className="btn btn--record" onClick={onRecord} onMouseEnter={onPrimeRecord}>
           <MicIcon />
           {strings.empty.record}
         </button>

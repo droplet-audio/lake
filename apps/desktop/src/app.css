@@ -256,125 +256,769 @@ p {
 
 /* ---------- frame ---------- */
 
+/* A notice across the top when there is one, then the rail and, beside it,
+   whichever view is open. The dividers between the parts drag. */
 .app {
   display: grid;
-  grid-template-rows: var(--topbar-h) auto 1fr;
+  grid-template-rows: auto minmax(0, 1fr);
   height: 100%;
   position: relative;
 }
 
-/* The bar follows the columns below it: the name over the sidebar, search
-   starting where the list starts, what Lake is doing and the two actions at
-   the right. */
-.topbar {
-  display: grid;
-  grid-template-columns: var(--sidebar-w) minmax(160px, 1fr) auto;
+.shell {
+  display: flex;
+  min-height: 0;
+  padding-left: var(--titlebar-inset);
+}
+
+.shell__rail {
+  flex: none;
+  min-height: 0;
+}
+
+.stage {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.stage__body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+/* what Lake is doing: a slim line over the view, there only while it is busy */
+.statusbar {
+  display: flex;
   align-items: center;
-  padding: 0 var(--sp-3) 0 var(--titlebar-inset);
+  justify-content: flex-end;
+  gap: var(--sp-2);
+  min-height: 36px;
+  padding: var(--sp-1) var(--sp-3);
   border-bottom: 1px solid var(--hairline);
   background: var(--bg-sunken);
 }
 
-.topbar__brand {
-  display: flex;
-  align-items: center;
-  /* lines up with the sidebar's row labels */
-  padding-left: calc(var(--sp-2) * 2);
+.statusbar--idle {
+  min-height: 0;
+  height: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+}
+
+.statusbar .pill {
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .wordmark {
   font-family: var(--font-display);
-  font-size: 26px;
+  font-weight: 500;
+  font-size: 22px;
   line-height: 1;
-  letter-spacing: 0.005em;
+  letter-spacing: -0.01em;
   color: var(--text);
-  /* the face sits high in its box */
-  transform: translateY(1px);
-  user-select: none;
-  -webkit-user-select: none;
 }
 
-.topbar__status {
+.mark {
+  width: 28px;
+  height: 28px;
+  color: var(--text);
+}
+
+/* ---------- divider ---------- */
+
+/* one hairline to look at, eight pixels to grab */
+.divider {
+  position: relative;
+  flex: none;
+  width: 1px;
+  background: var(--hairline);
+  cursor: col-resize;
+  z-index: 2;
+  touch-action: none;
+  transition: background-color var(--dur) var(--ease);
+}
+
+.divider::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -4px;
+  right: -4px;
+}
+
+.divider:hover,
+.divider--dragging,
+.divider:focus-visible {
+  background: var(--text-2);
+  outline: none;
+  box-shadow: 0 0 0 1px var(--text-2);
+}
+
+/* ---------- rail ---------- */
+
+.rail {
   display: flex;
-  flex: 0 1 auto;
-  min-width: 0;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--bg-sunken);
+  overflow: hidden;
 }
 
-/* what Lake is doing gives way before the search field or the actions do */
-.topbar__status .pill {
-  min-width: 0;
-  max-width: 420px;
-  flex: 0 1 auto;
-}
-
-.topbar__status .pill__action,
-.topbar__status .update-chip__wrap,
-.topbar__status .update-chip {
+.rail__brand {
+  display: flex;
+  align-items: center;
+  height: 40px;
+  margin: var(--sp-3) 0 var(--sp-2);
+  /* the mark sits over the icons below it */
+  padding-left: 14px;
   flex: none;
 }
 
-.topbar__right {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--sp-1);
-  min-width: 0;
-  padding-left: var(--sp-3);
+.rail__scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 
-/* the bar's two actions: an icon and a word */
-.topbtn {
-  display: inline-flex;
+.rail__list {
+  list-style: none;
+  margin: 0;
+  padding: 0 var(--sp-2);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rail__actions {
+  flex: none;
+  padding-top: var(--sp-2);
+  padding-bottom: var(--sp-2);
+  border-top: 1px solid var(--hairline);
+}
+
+.rail__heading {
+  padding: var(--sp-3) calc(var(--sp-2) + 12px) var(--sp-1);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.rail__item {
+  display: flex;
   align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 10px 0 8px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
+  gap: 12px;
+  width: 100%;
+  height: 40px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius);
   background: transparent;
   color: var(--text-2);
+  text-align: left;
   white-space: nowrap;
-  flex: none;
   transition: background-color var(--dur) var(--ease), color var(--dur) var(--ease);
 }
 
-.topbtn:hover {
+.rail__item .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.rail__item:hover {
   background: var(--hover);
   color: var(--text);
 }
 
-.topbtn:disabled {
+.rail__item--active,
+.rail__item--active:hover {
+  background: var(--accent-soft);
+  color: var(--text);
+  font-weight: 500;
+}
+
+.rail__item:disabled {
   opacity: 0.5;
   pointer-events: none;
 }
 
-.topbtn--record .icon {
+.rail__label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rail__note {
+  flex: none;
+  font-size: var(--fs-sm);
+  font-weight: 400;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* a label's dot, in the space an icon takes */
+.rail__dotbox {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.rail__dotbox .label-dot {
+  width: 9px;
+  height: 9px;
+}
+
+/* the Droplet's icon with a dot on it while one is plugged in */
+.rail__badged {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+
+.rail__badge {
+  position: absolute;
+  top: -2px;
+  right: -3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--success);
+  box-shadow: 0 0 0 2px var(--bg-sunken);
+}
+
+/* recording is the one thing Lake asks you to do: its microphone is red */
+.rail__item--record,
+.rail__item--record:hover {
   color: var(--danger);
 }
 
-.topbtn--record:hover {
+.rail__item--record:hover {
   background: color-mix(in srgb, var(--danger) 12%, transparent);
 }
 
-/* a narrow window keeps the icons and drops the words */
-@media (max-width: 960px) {
-  .topbtn {
-    width: 28px;
-    padding: 0;
-    justify-content: center;
-  }
-
-  .topbtn__label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
+.rail__item--record .rail__label {
+  color: var(--text);
 }
 
-/* icon-only buttons: the quiet controls in the top bar and the sidebar */
+/* shut: icons only, the names are tooltips */
+.rail--collapsed .rail__label,
+.rail--collapsed .rail__note,
+.rail--collapsed .rail__heading {
+  display: none;
+}
+
+.rail--collapsed .rail__scroll > .rail__list + .rail__list,
+.rail--collapsed .rail__heading + .rail__list {
+  margin-top: var(--sp-2);
+  padding-top: var(--sp-2);
+  border-top: 1px solid var(--hairline);
+}
+
+.rail--collapsed .rail__item {
+  justify-content: center;
+  padding: 0;
+}
+
+.rail .record {
+  width: 100%;
+  height: 40px;
+  border-radius: var(--radius);
+}
+
+.rail .record .record__wave {
+  flex: 1;
+  min-width: 0;
+}
+
+/* the live take in the shut rail: Stop over the clock */
+.record--compact {
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  height: 52px !important;
+  padding: 0;
+}
+
+.record--compact .record__dot {
+  display: none;
+}
+
+.record--compact .record__time {
+  order: 2;
+  min-width: 0;
+  font-size: 10px;
+}
+
+/* ---------- list pane ---------- */
+
+.listpane {
+  flex: none;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.listpane__head {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px var(--sp-3) var(--sp-2);
+}
+
+.listpane__brand {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: 0 4px;
+}
+
+.listpane__count {
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+}
+
+.listpane .search__input {
+  height: 34px;
+  border-color: transparent;
+  border-radius: var(--radius);
+  background: var(--bg-raised);
+}
+
+.list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-bottom: var(--sp-3);
+}
+
+.detail {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.empty-pane,
+.today-pane {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ---------- today ---------- */
+
+.today {
+  width: 100%;
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: var(--sp-5) 40px var(--sp-6);
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+
+.today__header {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.today__title {
+  margin-top: 14px;
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: 32px;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+
+.today__sub {
+  color: var(--text-2);
+  font-size: var(--fs-md);
+}
+
+.today__body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--sp-5);
+}
+
+.today__needs {
+  flex: 1 1 280px;
+  max-width: 360px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.today__groups {
+  flex: 999 1 440px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+
+.today__needlist,
+.today__cards {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.today__needlist {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.today__cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 12px;
+}
+
+.today__clear {
+  padding: var(--sp-3);
+  border: 1px dashed var(--hairline-strong);
+  border-radius: 12px;
+  color: var(--text-2);
+}
+
+.section__heading {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.section__count {
+  font-weight: 400;
+}
+
+.need {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: var(--bg-raised);
+}
+
+.need__kind {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+
+.need__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--label-reminder);
+}
+
+.need--failed .need__dot {
+  background: var(--warn);
+}
+
+.need--voice .need__dot {
+  background: var(--label-conversation);
+}
+
+.need__text {
+  font-size: var(--fs-md);
+  font-weight: 500;
+  line-height: 1.4;
+  user-select: text;
+}
+
+.need__from {
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+
+.need__actions {
+  display: flex;
+  gap: var(--sp-2);
+  padding-top: 2px;
+}
+
+.daycard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  width: 100%;
+  height: 100%;
+  padding: var(--sp-3);
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: var(--bg-raised);
+  text-align: left;
+  transition: border-color var(--dur) var(--ease);
+}
+
+.daycard:hover {
+  border-color: var(--hairline-strong);
+}
+
+.daycard__title {
+  font-size: var(--fs-md);
+  font-weight: 500;
+}
+
+.daycard__body {
+  flex: 1;
+  color: var(--text-2);
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+}
+
+.daycard__meta {
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- map ---------- */
+
+.map {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+}
+
+.map__canvas {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.map__header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: 20px 28px 0;
+}
+
+.map__ranges {
+  display: flex;
+  gap: 6px;
+}
+
+.rangebtn {
+  height: 26px;
+  padding: 0 12px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+
+.rangebtn:hover {
+  color: var(--text);
+}
+
+.rangebtn--on {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 500;
+}
+
+.rangebtn--on:hover {
+  color: var(--on-accent);
+}
+
+.map__stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  margin: var(--sp-3);
+  overflow: hidden;
+}
+
+.map__lines {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.map__line {
+  stroke: var(--hairline-strong);
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
+}
+
+.map__line--on {
+  stroke: var(--text-2);
+}
+
+.map__empty {
+  margin: auto;
+  max-width: 360px;
+  padding: var(--sp-4);
+  color: var(--text-2);
+  text-align: center;
+}
+
+.mapnode {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: 180px;
+  padding: 7px 14px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius);
+  background: var(--bg);
+  white-space: nowrap;
+  transition: border-color var(--dur) var(--ease);
+}
+
+.mapnode:hover {
+  border-color: var(--text-2);
+}
+
+.mapnode__name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mapnode__count {
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+}
+
+.mapnode--person {
+  border-radius: var(--radius-pill);
+  background: var(--bg-raised);
+  font-weight: 500;
+}
+
+.mapnode--me {
+  padding: 9px 18px;
+  border-color: var(--accent);
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+
+.mapnode--on,
+.mapnode--on:hover {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.mapnode--me.mapnode--on {
+  box-shadow: 0 0 0 3px var(--accent-soft-strong);
+}
+
+.map__side {
+  flex: none;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 20px var(--sp-3);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.map__title {
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: 22px;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+.map__about {
+  color: var(--text-2);
+  line-height: 1.5;
+}
+
+.map__memories {
+  list-style: none;
+  margin: 0 calc(-1 * var(--sp-2));
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.map__memory {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: var(--sp-2) 12px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  text-align: left;
+}
+
+.map__memory:hover {
+  background: var(--hover);
+}
+
+.map__memory-title {
+  font-weight: 500;
+}
+
+.map__memory-meta {
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+
+/* icon-only buttons */
 .iconbtn {
   display: inline-flex;
   align-items: center;
@@ -506,49 +1150,13 @@ p {
   min-width: 0;
 }
 
-.main {
-  display: grid;
-  grid-template-columns: var(--sidebar-w) var(--list-w) 1fr;
-  min-height: 0;
-}
-
-.sidebar {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  border-right: 1px solid var(--hairline);
-  background: var(--bg-sunken);
-}
-
-.list {
-  min-height: 0;
-  overflow-y: auto;
-  border-right: 1px solid var(--hairline);
-}
-
-.detail {
-  min-height: 0;
-  overflow-y: auto;
-}
-
-.empty-pane {
-  grid-column: 2 / 4;
-  min-height: 0;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-}
-
 /* ---------- search ---------- */
 
 .search {
   position: relative;
   display: flex;
   align-items: center;
-  /* starts where the list's text starts */
-  margin-left: var(--sp-3);
   min-width: 0;
-  max-width: 440px;
 }
 
 .search .icon {
@@ -690,96 +1298,6 @@ p {
   }
 }
 
-/* ---------- sidebar ---------- */
-
-.sidebar__scroll {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: var(--sp-2) 0;
-}
-
-.sidebar__heading {
-  padding: var(--sp-3) var(--sp-3) var(--sp-1);
-  font-size: var(--fs-xs);
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--text-3);
-}
-
-.nav {
-  list-style: none;
-  margin: 0;
-  padding: 0 var(--sp-2);
-}
-
-.nav__item {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  width: 100%;
-  height: 28px;
-  padding: 0 var(--sp-2);
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  text-align: left;
-  transition: background-color var(--dur) var(--ease);
-}
-
-.nav__item:hover {
-  background: var(--hover);
-}
-
-.nav__item--active,
-.nav__item--active:hover {
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-weight: 500;
-}
-
-.nav__label {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.nav__count {
-  font-size: var(--fs-sm);
-  color: var(--text-3);
-  font-variant-numeric: tabular-nums;
-}
-
-.nav__item--active .nav__count {
-  color: inherit;
-  opacity: 0.8;
-}
-
-.sidebar__footer {
-  display: flex;
-  padding: var(--sp-2);
-  border-top: 1px solid var(--hairline);
-}
-
-.sidebar__path {
-  padding: var(--sp-1) var(--sp-2) 0;
-  font-size: var(--fs-xs);
-  color: var(--text-3);
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  direction: rtl;
-  text-align: left;
-}
-
-.sidebar__reveal {
-  padding: 0 var(--sp-2);
-  font-size: var(--fs-sm);
-}
-
 /* ---------- list ---------- */
 
 .list__day {
@@ -798,16 +1316,16 @@ p {
 
 .row {
   display: grid;
-  grid-template-columns: auto 1fr auto;
+  grid-template-columns: 3px minmax(0, 1fr);
   grid-template-areas:
-    "time title duration"
-    ". meta meta"
-    ". summary summary";
-  column-gap: var(--sp-2);
+    "bar title"
+    "bar meta"
+    "bar summary";
+  column-gap: 12px;
   row-gap: 2px;
   margin: 0 var(--sp-2);
-  padding: var(--sp-2);
-  border-radius: var(--radius-sm);
+  padding: var(--sp-2) 12px;
+  border-radius: var(--radius);
   transition: background-color var(--dur) var(--ease);
 }
 
@@ -817,30 +1335,34 @@ p {
 
 .row--selected,
 .row--selected:hover {
-  background: var(--accent-soft);
+  background: var(--bg-raised);
+  box-shadow: inset 0 0 0 1px var(--hairline);
 }
 
 .row:focus-visible {
   outline-offset: -2px;
 }
 
-.row__time {
-  grid-area: time;
-  color: var(--text-2);
-  padding-top: 1px;
-  text-align: right;
+/* the memory's labels as a bar of their colours */
+.row__bar {
+  grid-area: bar;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border-radius: 2px;
+  background: var(--hairline);
+  overflow: hidden;
+}
+
+.row__bar > span {
+  flex: 1;
+  background: var(--label);
 }
 
 .row__title {
   grid-area: title;
   font-weight: 500;
   min-width: 0;
-}
-
-.row__duration {
-  grid-area: duration;
-  color: var(--text-3);
-  padding-top: 1px;
 }
 
 .row__meta {
@@ -853,8 +1375,9 @@ p {
   font-size: var(--fs-sm);
 }
 
-.row__people {
+.row__facts {
   min-width: 0;
+  font-variant-numeric: tabular-nums;
 }
 
 .row__summary {
@@ -898,6 +1421,12 @@ p {
 }
 
 /* ---------- empty state ---------- */
+
+/* the one call to record: a red microphone */
+.btn--record .icon {
+  color: var(--danger);
+}
+
 
 .empty {
   flex: 1;
@@ -970,7 +1499,8 @@ p {
 /* ---------- detail ---------- */
 
 .detail__inner {
-  max-width: 760px;
+  max-width: 820px;
+  margin: 0 auto;
   padding: var(--sp-4) var(--sp-5) var(--sp-6);
   display: flex;
   flex-direction: column;
@@ -992,8 +1522,10 @@ p {
 }
 
 .detail__title {
+  font-family: var(--font-display);
   font-size: var(--fs-xl);
-  font-weight: 600;
+  font-weight: 500;
+  letter-spacing: -0.02em;
   line-height: 1.2;
   border: 0;
   border-radius: var(--radius-sm);
@@ -1011,8 +1543,10 @@ p {
 }
 
 .detail__title-input {
+  font-family: var(--font-display);
   font-size: var(--fs-xl);
-  font-weight: 600;
+  font-weight: 500;
+  letter-spacing: -0.02em;
   line-height: 1.2;
   width: calc(100% + 12px);
   margin: -2px -6px;
@@ -1113,26 +1647,45 @@ p {
 
 .player {
   display: flex;
-  flex-direction: column;
-  gap: var(--sp-2);
-}
-
-.player__bar {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
+  align-items: flex-start;
+  gap: var(--sp-3);
 }
 
 .player__button {
-  width: 28px;
-  height: 28px;
-  padding: 0;
+  display: inline-flex;
+  align-items: center;
   justify-content: center;
+  width: 48px;
+  height: 48px;
+  margin-top: 8px;
+  padding: 0;
+  flex: none;
+  border: 0;
   border-radius: 50%;
+  background: var(--accent);
+  color: var(--on-accent);
+  transition: opacity var(--dur) var(--ease);
 }
 
-.player__time {
-  color: var(--text-2);
+.player__button .icon {
+  width: 18px;
+  height: 18px;
+}
+
+.player__button:hover {
+  opacity: 0.88;
+}
+
+.player__button:disabled {
+  opacity: 0.4;
+}
+
+.player__main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .player__wave {
@@ -1150,6 +1703,60 @@ p {
 
 .player__wave-wrap:focus-visible {
   outline-offset: 2px;
+}
+
+/* who spoke when, under the waveform and on the same time scale */
+.player__strip {
+  position: relative;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--hairline);
+  overflow: hidden;
+}
+
+.player__strip > span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  min-width: 1px;
+}
+
+.player__bar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 24px;
+}
+
+.player__time {
+  color: var(--text-2);
+}
+
+.player__spacer {
+  flex: 1;
+}
+
+.player__step {
+  height: 24px;
+  min-width: 34px;
+  padding: 0 var(--sp-2);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+  transition: background-color var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+
+.player__step:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.player__step:disabled {
+  opacity: 0.5;
+  pointer-events: none;
 }
 
 /* transcript */
@@ -1594,21 +2201,10 @@ button.seg__speaker:hover {
   background: var(--label, var(--text-3));
 }
 
-.label-dot--conversation, .chip--conversation, .label-toggle--conversation { --label: var(--label-conversation); }
-.label-dot--reminder, .chip--reminder, .label-toggle--reminder { --label: var(--label-reminder); }
-.label-dot--memory, .chip--memory, .label-toggle--memory { --label: var(--label-memory); }
-.label-dot--research, .chip--research, .label-toggle--research { --label: var(--label-research); }
-
-.chip--label {
-  gap: 5px;
-  padding: 0 7px 0 6px;
-  background: color-mix(in srgb, var(--label) 13%, transparent);
-  color: var(--text-2);
-}
-
-.row__meta .chip--label + .chip--label {
-  margin-left: calc(-1 * var(--sp-1));
-}
+.label-dot--conversation, .label-toggle--conversation { --label: var(--label-conversation); }
+.label-dot--reminder, .label-toggle--reminder { --label: var(--label-reminder); }
+.label-dot--memory, .label-toggle--memory { --label: var(--label-memory); }
+.label-dot--research, .label-toggle--research { --label: var(--label-research); }
 
 .labels {
   display: flex;
@@ -1767,11 +2363,6 @@ button.why__row:hover {
 
 /* ---------- updates ---------- */
 
-.topbar__status {
-  gap: var(--sp-2);
-  align-items: center;
-}
-
 /* Shown only when a verified update is waiting; quiet, never animated. */
 .update-chip__wrap {
   display: inline-flex;
@@ -1862,7 +2453,8 @@ button.why__row:hover {
 /* ---------- Droplet tab ---------- */
 
 .device-pane {
-  grid-column: 2 / 4;
+  flex: 1;
+  min-width: 0;
   min-height: 0;
   overflow-y: auto;
 }
@@ -1892,8 +2484,7 @@ button.why__row:hover {
   color: var(--success);
 }
 
-.droplet__dot,
-.nav__dot {
+.droplet__dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
@@ -1901,29 +2492,8 @@ button.why__row:hover {
   flex: none;
 }
 
-.droplet__pill--on .droplet__dot,
-.nav__state--on .nav__dot {
+.droplet__pill--on .droplet__dot {
   background: var(--success);
-}
-
-/* whether the Droplet is plugged in, on its row in the sidebar */
-.nav__state {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex: none;
-  font-size: var(--fs-sm);
-  font-weight: 400;
-  color: var(--text-3);
-}
-
-.nav__state--on {
-  color: var(--text-2);
-}
-
-.nav__item--active .nav__state {
-  color: inherit;
-  opacity: 0.8;
 }
 
 .droplet__plug {

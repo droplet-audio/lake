@@ -18,16 +18,27 @@ import type {
   UpdateInfo,
 } from "./api/types";
 import { Detail } from "./components/Detail";
+import { Divider } from "./components/Divider";
 import { Droplet } from "./components/Droplet";
 import { DropOverlay, EmptyState } from "./components/EmptyState";
 import { MemoryList, type RowItem } from "./components/MemoryList";
+import { MindMap } from "./components/MindMap";
 import { ModelCard } from "./components/ModelCard";
 import type { PlayerHandle } from "./components/Player";
+import { Rail, type View } from "./components/Rail";
+import { SearchField } from "./components/SearchField";
 import { Settings } from "./components/Settings";
-import { Sidebar, type View } from "./components/Sidebar";
-import { TopBar } from "./components/TopBar";
+import { StatusPill } from "./components/StatusPill";
+import { Today } from "./components/Today";
+import { UpdateChip } from "./components/UpdateChip";
 import { UpdatePrompt } from "./components/UpdatePrompt";
-import { errorMessage, formatDuration } from "./lib/format";
+import { loadDone, saveDone } from "./lib/done";
+import { dayKey, errorMessage, formatDuration } from "./lib/format";
+import {
+  DEFAULT_LAYOUT, LIST_MAX, LIST_MIN, RAIL_COLLAPSED, RAIL_MAX,
+  clampList, clampRail, loadLayout, railCollapsed, saveLayout, toggleRail, type Layout,
+} from "./lib/layout";
+import { latestDay, needsYou, type NeedInput } from "./lib/today";
 import { currentPlatform } from "./lib/platform";
 import { useEvent } from "./lib/useEvent";
 import { strings } from "./strings";
@@ -46,6 +57,9 @@ function isEditable(target: EventTarget | null): boolean {
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
 }
 
+/** Opening a memory from a view that has no list lands on the timeline. */
+const withList = (v: View): View => (v.kind === "timeline" || v.kind === "label" ? v : { kind: "timeline" });
+
 function Shell({ api }: { api: LakeApi }) {
   const platform = useMemo(() => currentPlatform(), []);
   const [info, setInfo] = useState<LibraryInfo | null>(null);
@@ -55,7 +69,27 @@ function Shell({ api }: { api: LakeApi }) {
   const [models, setModels] = useState<ModelStatus[]>([]);
   const [modelProgress, setModelProgress] = useState<ModelProgressEvent | null>(null);
   const [progress, setProgress] = useState<Record<string, ProgressEvent>>({});
-  const [view, setView] = useState<View>({ kind: "timeline" });
+  const [view, setView] = useState<View>({ kind: "today" });
+  const [layout, setLayoutState] = useState<Layout>(loadLayout);
+  const setLayout = useCallback((patch: Partial<Layout>) => {
+    setLayoutState((cur) => {
+      const next = { ...cur, ...patch };
+      saveLayout(next);
+      return next;
+    });
+  }, []);
+  const [done, setDoneState] = useState<Set<string>>(loadDone);
+  const setDone = useCallback((key: string, on: boolean) => {
+    setDoneState((cur) => {
+      const next = new Set(cur);
+      if (on) next.add(key);
+      else next.delete(key);
+      saveDone(next);
+      return next;
+    });
+  }, []);
+  // What the newest day's memories hold, read once the Today view asks for it.
+  const [dayDetails, setDayDetails] = useState<{ sig: string; inputs: NeedInput[] } | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<MemoryDetail | null>(null);
   const [detailTick, setDetailTick] = useState(0);
@@ -184,7 +218,7 @@ function Shell({ api }: { api: LakeApi }) {
 
   const select = useCallback((id: string) => {
     setSelectedId(id);
-    setView((v) => (v.kind === "settings" || v.kind === "droplet" ? { kind: "timeline" } : v));
+    setView(withList);
   }, []);
 
   // ---------- search ----------
@@ -254,7 +288,7 @@ function Shell({ api }: { api: LakeApi }) {
         // show the take at once; the host confirms when audio is flowing
         setRecording({ state: "starting" });
         setRecordLevels([]);
-        setView((v) => (v.kind === "settings" || v.kind === "droplet" ? { kind: "timeline" } : v));
+        setView(withList);
         const s = await api.startRecording();
         setRecording((cur) => (cur.state === "starting" ? s : cur));
       }
@@ -556,14 +590,56 @@ function Shell({ api }: { api: LakeApi }) {
     }
   });
 
+  // ---------- today ----------
+
+  const today = useMemo(() => latestDay(memories, dayKey), [memories]);
+  const dayMemories = useMemo(() => memories.filter((m) => dayKey(m.when) === today), [memories, today]);
+  // Reading every memory of the day again is only worth it when one of them changed.
+  const daySig = dayMemories.map((m) => `${m.id}:${m.status}:${m.labels.join("+")}:${m.people.join("+")}`).join("|");
+  const dayRef = useRef(dayMemories);
+  useEffect(() => {
+    dayRef.current = dayMemories;
+  }, [dayMemories]);
+  useEffect(() => {
+    if (view.kind !== "today") return;
+    const req = { live: true };
+    const list = dayRef.current;
+    Promise.all(
+      list.map(async (m): Promise<NeedInput> => {
+        const bare = { id: m.id, status: m.status, labels: m.labels, actions: [], reminder: null, newVoices: [] };
+        if (m.status !== "done") return bare;
+        // one memory that cannot be read must not hide the rest of the day
+        const d = await api.getMemory(m.id).catch(() => null);
+        if (!d) return bare;
+        return {
+          ...bare,
+          actions: d.memory.actions,
+          reminder: d.memory.routing.find((r) => r.label === "reminder" && r.on)?.evidence?.text ?? null,
+          newVoices: (d.speakers ?? []).filter((s) => !s.me && !s.voice_id && s.source === ""),
+        };
+      }),
+    ).then((inputs) => {
+      if (req.live) setDayDetails({ sig: daySig, inputs });
+    });
+    return () => {
+      req.live = false;
+    };
+  }, [api, view.kind, daySig, detailTick]);
+  const needsReady = dayDetails?.sig === daySig;
+  const needs = useMemo(() => needsYou(dayDetails?.inputs ?? [], done), [dayDetails, done]);
+
   // ---------- keyboard ----------
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        searchRef.current?.focus();
-        searchRef.current?.select();
+        // the search field lives above the list
+        setView(withList);
+        window.setTimeout(() => {
+          searchRef.current?.focus();
+          searchRef.current?.select();
+        }, 0);
         return;
       }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -600,9 +676,10 @@ function Shell({ api }: { api: LakeApi }) {
   // ---------- render ----------
 
   const libraryEmpty = loaded && memories.length === 0;
-  const showSettings = view.kind === "settings";
-  const showDroplet = view.kind === "droplet" && !searching;
   const selectedSummary = activeId ? byId.get(activeId) : undefined;
+  const collapsed = railCollapsed(layout.rail);
+  const updatePhase = update?.phase.state;
+  const statusIdle = status.state === "ready" && updatePhase !== "ready" && updatePhase !== "installing";
 
   // The first-run card stays up while the sorting model follows the speech model.
   const routerDownloading = modelDownloading && !!routerId && modelProgress?.id === routerId;
@@ -619,7 +696,15 @@ function Shell({ api }: { api: LakeApi }) {
   );
 
   const listPane = (
-    <section className="list">
+    <section className="listpane" style={{ width: layout.list }}>
+      <header className="listpane__head">
+        <div className="listpane__brand">
+          <span className="wordmark">{strings.wordmark}</span>
+          <span className="listpane__count">{strings.list.count(rows.length)}</span>
+        </div>
+        <SearchField query={query} onQueryChange={setQuery} searchRef={searchRef} platform={platform} />
+      </header>
+      <div className="list">
       {modelCard}
       {rows.length === 0 ? (
         <div className="list__note">
@@ -630,12 +715,12 @@ function Shell({ api }: { api: LakeApi }) {
       ) : (
         <MemoryList rows={rows} grouped={!searching} selectedId={activeId} progress={progress} onSelect={select} />
       )}
+      </div>
     </section>
   );
 
-  const detailPane = (
+  const settingsPane = info && (
     <section className="detail">
-      {showSettings && info ? (
         <Settings
           config={info.config}
           labels={info.labels}
@@ -661,7 +746,12 @@ function Shell({ api }: { api: LakeApi }) {
           voices={voices}
           onForgetVoice={forgetVoice}
         />
-      ) : currentDetail ? (
+    </section>
+  );
+
+  const detailPane = (
+    <section className="detail">
+      {currentDetail ? (
         <Detail
           key={currentDetail.memory.id}
           detail={currentDetail}
@@ -679,6 +769,8 @@ function Shell({ api }: { api: LakeApi }) {
           onDelete={deleteMemory}
           onResume={resume}
           onReveal={reveal}
+          done={done}
+          onDone={setDone}
         />
       ) : (
         !activeId && <div className="detail__placeholder">{strings.detail.placeholder}</div>
@@ -686,26 +778,52 @@ function Shell({ api }: { api: LakeApi }) {
     </section>
   );
 
+  const body =
+    view.kind === "droplet" ? (
+      <section className="device-pane">
+        <Droplet api={api} onConnected={setDropletConnected} />
+      </section>
+    ) : view.kind === "settings" ? (
+      settingsPane
+    ) : libraryEmpty && !searching ? (
+      <section className="empty-pane">
+        {modelCard}
+        <EmptyState onRecord={() => void toggleRecord()} onPrimeRecord={primeRecord} onImport={() => void onImport()} />
+      </section>
+    ) : view.kind === "today" && today ? (
+      <section className="today-pane">
+        {modelCard}
+        <Today
+          day={today}
+          memories={dayMemories}
+          labels={info?.labels ?? []}
+          needs={needs}
+          needsReady={needsReady}
+          onOpen={select}
+          onDone={(key) => setDone(key, true)}
+          onResume={(id) => void resume(id)}
+        />
+      </section>
+    ) : view.kind === "map" ? (
+      <MindMap memories={memories} sideWidth={layout.side} onSideWidth={(side) => setLayout({ side })} onOpen={select} />
+    ) : (
+      <>
+        {listPane}
+        <Divider
+          label={strings.rail.resizeList}
+          value={layout.list}
+          min={LIST_MIN}
+          max={LIST_MAX}
+          clamp={clampList}
+          onChange={(list) => setLayout({ list })}
+          onReset={() => setLayout({ list: DEFAULT_LAYOUT.list })}
+        />
+        {detailPane}
+      </>
+    );
+
   return (
     <div className="app">
-      <TopBar
-        status={status}
-        actionBusy={actionBusy || modelDownloading}
-        onStatusAction={onStatusAction}
-        recording={recording}
-        recordLevels={recordLevels}
-        recordBusy={recordBusy}
-        onToggleRecord={() => void toggleRecord()}
-        onPrimeRecord={primeRecord}
-        onImport={() => void onImport()}
-        query={query}
-        onQueryChange={setQuery}
-        searchRef={searchRef}
-        platform={platform}
-        update={update}
-        updateBusyReason={updateBusyReason}
-        onUpdateRestart={updateRestart}
-      />
       {notice ? (
         <div className="notice" role={notice.transient ? "status" : "alert"}>
           <span className="notice__text">{notice.text}</span>
@@ -718,33 +836,44 @@ function Shell({ api }: { api: LakeApi }) {
       ) : (
         <div />
       )}
-      <div className="main">
-        <Sidebar
-          view={view}
-          total={info?.count ?? memories.length}
-          labels={info?.labels ?? []}
-          libraryPath={info?.path ?? ""}
-          dropletConnected={dropletConnected}
-          onSelect={(v) => {
-            setView(v);
-            if (v.kind !== "settings") setQuery("");
-          }}
+      <div className="shell">
+        <div className="shell__rail" style={{ width: layout.rail }}>
+          <Rail
+            view={view}
+            collapsed={collapsed}
+            total={info?.count ?? memories.length}
+            labels={info?.labels ?? []}
+            libraryPath={info?.path ?? ""}
+            dropletConnected={dropletConnected}
+            recording={recording}
+            recordLevels={recordLevels}
+            recordBusy={recordBusy}
+            onToggleRecord={() => void toggleRecord()}
+            onPrimeRecord={primeRecord}
+            onImport={() => void onImport()}
+            onSelect={(v) => {
+              setView(v);
+              setQuery("");
+            }}
+          />
+        </div>
+        <Divider
+          label={strings.rail.resize}
+          value={layout.rail}
+          min={RAIL_COLLAPSED}
+          max={RAIL_MAX}
+          clamp={clampRail}
+          onChange={(rail) => setLayout({ rail })}
+          onReset={() => setLayout({ rail: toggleRail(layout.rail) })}
         />
-        {showDroplet ? (
-          <section className="device-pane">
-            <Droplet api={api} onConnected={setDropletConnected} />
-          </section>
-        ) : libraryEmpty && !showSettings && !searching ? (
-          <section className="empty-pane">
-            {modelCard}
-            <EmptyState onRecord={() => void toggleRecord()} onPrimeRecord={primeRecord} onImport={() => void onImport()} />
-          </section>
-        ) : (
-          <>
-            {listPane}
-            {detailPane}
-          </>
-        )}
+        <div className="stage">
+          {/* What Lake is doing, only while it is doing something. */}
+          <div className={`statusbar${statusIdle ? " statusbar--idle" : ""}`}>
+            <StatusPill status={status} busy={actionBusy || modelDownloading} onAction={onStatusAction} />
+            <UpdateChip update={update} busyReason={updateBusyReason} onRestart={updateRestart} />
+          </div>
+          <div className="stage__body">{body}</div>
+        </div>
       </div>
       <DropOverlay active={dropActive} />
     </div>

@@ -7,6 +7,14 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+- Lake has a new look: the colours of its icon (a dark pond at night, paper by day), and a slim rail down the left instead of the top bar and sidebar. Drag the rail's edge to open it and see the names beside the icons.
+- A new Today view opens first. It shows the newest day's memories as cards sorted by label, and a Needs you column with what still wants an answer: things to do, reminders, voices without a name and memories that failed.
+- A new Map view draws the people you talk with and the topics that come up around you. Pick one to list its memories.
+- The lines between the rail, the list and the memory drag, so a long memory can have more room. Lake remembers the widths.
+- The player is part of the memory's page: a larger play button, a strip showing who spoke when, 15-second skips and playback speed.
+- To-dos you tick off stay ticked, and leave Needs you.
+- In the list a memory's labels are a bar of colour at its left edge.
+
 ## 0.1.2 (2026-12-21)
 
 - Lake checks for an update every time you open it, not only once a day.

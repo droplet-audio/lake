@@ -46,7 +46,9 @@ const MemoryRow = memo(function MemoryRow({ memory, snippet, selected, tabbable,
 
   const pending = memory.status === "transcribing" || memory.status === "labelling";
   const failed = memory.status === "failed";
-  const people = listJoin(memory.people);
+  const done = !pending && !failed;
+  const labelNames = done ? listJoin(memory.labels.map((id) => strings.labelName[id] ?? id)) : "";
+  const facts = [formatTime(memory.when), formatDuration(memory.duration_ms), listJoin(memory.people)].filter(Boolean).join(" · ");
   const className = ["row", selected ? "row--selected" : "", pending ? "row--pending" : "", failed ? "row--failed" : ""]
     .filter(Boolean)
     .join(" ");
@@ -66,11 +68,12 @@ const MemoryRow = memo(function MemoryRow({ memory, snippet, selected, tabbable,
         }
       }}
     >
-      <span className="row__time mono">{formatTime(memory.when)}</span>
+      <span className="row__bar" title={labelNames || undefined}>
+        {done && memory.labels.map((id) => <span key={id} className={`label-dot--${id}`} />)}
+      </span>
       <span className="row__title ellipsis" title={memory.title}>
         {memory.title}
       </span>
-      <span className="row__duration mono">{formatDuration(memory.duration_ms)}</span>
       <span className="row__meta">
         {failed ? (
           <span className="row__warning">
@@ -87,18 +90,11 @@ const MemoryRow = memo(function MemoryRow({ memory, snippet, selected, tabbable,
                 : strings.list.waiting}
           </span>
         ) : (
-          memory.labels.map((id) => (
-            <span key={id} className={`chip chip--label chip--${id}`}>
-              <span className={`label-dot label-dot--${id}`} aria-hidden="true" />
-              {strings.labelName[id] ?? id}
-            </span>
-          ))
+          labelNames && <span className="visually-hidden">{labelNames}</span>
         )}
-        {people && (
-          <span className="row__people ellipsis" title={people}>
-            {people}
-          </span>
-        )}
+        <span className="row__facts ellipsis" title={facts}>
+          {facts}
+        </span>
       </span>
       {snippet ? (
         <span className="row__summary ellipsis">
