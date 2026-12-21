@@ -6,6 +6,7 @@ use anyhow::Result;
 use lake_core::engines::{
     Engines, Enricher, Enrichment, Evidence, LabelScore, RouteInput, Router, Transcriber,
 };
+use lake_core::speakers::{Diarization, Diarizer, Turn, Voice};
 use lake_core::transcript::{Segment, Transcript, Word};
 use lake_core::{Index, Library};
 
@@ -32,6 +33,7 @@ impl Transcriber for FakeTranscriber {
             end_ms: 1500,
             text: "Remember to buy milk tomorrow. We should call Anna about the gasket.".into(),
             speaker: None,
+            speaker_id: None,
             words: vec![Word {
                 start_ms: 0,
                 end_ms: 400,
@@ -40,6 +42,48 @@ impl Transcriber for FakeTranscriber {
             }],
         });
         Ok(t)
+    }
+}
+
+/// Two voices: the first speaks 0 to 0.7 s, the second 0.7 to 1.5 s.
+struct FakeDiarizer;
+impl Diarizer for FakeDiarizer {
+    fn id(&self) -> &str {
+        "fake"
+    }
+    fn model(&self) -> &str {
+        "fake-voices"
+    }
+    fn diarize(&self, pcm: &[f32], progress: &mut dyn FnMut(f32)) -> Result<Diarization> {
+        assert_eq!(pcm.len(), 24_000);
+        progress(1.0);
+        Ok(Diarization {
+            turns: vec![
+                Turn {
+                    start_ms: 0,
+                    end_ms: 700,
+                    voice: 1,
+                },
+                Turn {
+                    start_ms: 700,
+                    end_ms: 1500,
+                    voice: 0,
+                },
+            ],
+            voices: vec![
+                Voice {
+                    print: vec![0.0, 1.0],
+                    talk_ms: 800,
+                },
+                Voice {
+                    print: vec![1.0, 0.0],
+                    talk_ms: 700,
+                },
+            ],
+        })
+    }
+    fn print(&self, _pcm: &[f32]) -> Result<Vec<f32>> {
+        Ok(vec![1.0, 0.0])
     }
 }
 
@@ -163,6 +207,7 @@ fn import_writes_note_index_export_and_learns() -> Result<()> {
             transcriber: &FakeTranscriber,
             router: Some(&router),
             enricher: &FixedEnricher,
+            diarizer: Some(&FakeDiarizer),
         };
         let mut on = |p: lake_core::pipeline::Progress| stages.push(p.stage);
         lake_core::pipeline::import_file(&lib, &index, &mut engines, &wav, &mut on)?
@@ -191,6 +236,8 @@ fn import_writes_note_index_export_and_learns() -> Result<()> {
     }
     assert!(stages.contains(&"transcribe"));
     assert!(stages.contains(&"route"));
+    assert!(stages.contains(&"speakers"));
+    assert_eq!(m.provenance.diarizer.as_deref(), Some("fake-voices"));
 
     // files
     let dir = lib.find_dir(&m.id).expect("memory dir");
@@ -292,6 +339,7 @@ fn import_writes_note_index_export_and_learns() -> Result<()> {
         transcriber: &FakeTranscriber,
         router: Some(&router),
         enricher: &FixedEnricher,
+        diarizer: None,
     };
     let mut on2 = |_p: lake_core::pipeline::Progress| {};
     let m5 = lake_core::pipeline::process(&lib, &index, &mut engines, &dir, &mut on2)?;
@@ -310,6 +358,7 @@ fn import(
         transcriber: &FakeTranscriber,
         router,
         enricher: &FixedEnricher,
+        diarizer: None,
     };
     let mut on = |_p: lake_core::pipeline::Progress| {};
     lake_core::pipeline::import_file(lib, index, &mut engines, wav, &mut on)
@@ -341,6 +390,7 @@ fn routing_waits_for_its_model_and_catches_up() -> Result<()> {
         transcriber: &FakeTranscriber,
         router: Some(&router),
         enricher: &FixedEnricher,
+        diarizer: None,
     };
     let mut on = |_p: lake_core::pipeline::Progress| {};
     let m = lake_core::pipeline::process(&lib, &index, &mut engines, &dir, &mut on)?;
@@ -399,6 +449,7 @@ fn media_is_quiet_and_overrides_stick() -> Result<()> {
         transcriber: &FakeTranscriber,
         router: Some(&router),
         enricher: &FixedEnricher,
+        diarizer: None,
     };
     let mut on = |_p: lake_core::pipeline::Progress| {};
     let m = lake_core::pipeline::process(&lib, &index, &mut engines, &dir, &mut on)?;
@@ -454,11 +505,143 @@ fn older_libraries_open_and_route() -> Result<()> {
         transcriber: &FakeTranscriber,
         router: Some(&router),
         enricher: &FixedEnricher,
+        diarizer: None,
     };
     let mut on = |_p: lake_core::pipeline::Progress| {};
     let m = lake_core::pipeline::process(&lib, &index, &mut engines, &dir, &mut on)?;
     assert_eq!(m.labels, ["reminder"]);
     assert_eq!(index.list(5)?[0].labels, ["reminder"]);
+    Ok(())
+}
+
+/// Speaker labels end up in the transcript, speakers.json and the note, and
+/// naming a voice teaches the library: the next recording with that voice
+/// carries the name.
+#[test]
+fn speakers_are_labelled_named_and_remembered() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let lib = Library::open_or_create(tmp.path().join("Lake"))?;
+    let index = Index::open(&lib)?;
+    // two different recordings: the same audio twice would be one memory
+    let import = |name: &str, hz: f32| -> Result<std::path::PathBuf> {
+        let wav = tmp.path().join(name);
+        write_wav_hz(&wav, hz);
+        let mut engines = Engines {
+            transcriber: &FakeTranscriber,
+            router: None,
+            enricher: &FixedEnricher,
+            diarizer: Some(&FakeDiarizer),
+        };
+        let mut on = |_: lake_core::pipeline::Progress| {};
+        let m = lake_core::pipeline::import_file(&lib, &index, &mut engines, &wav, &mut on)?;
+        Ok(lib.find_dir(&m.id).unwrap())
+    };
+    let first = import("one.wav", 440.0)?;
+    let sp = lake_core::speakers::Speakers::read(&first)?.expect("speakers.json");
+    assert_eq!(sp.speakers.len(), 2);
+    assert_eq!(sp.speakers[0].label, "Speaker 1");
+    let t = Library::read_transcript(&first)?.unwrap();
+    assert_eq!(t.segments[0].speaker.as_deref(), Some("Speaker 1"));
+    assert_eq!(t.segments[0].speaker_id.as_deref(), Some("S1"));
+    let note = std::fs::read_to_string(first.join("memory.md"))?;
+    assert!(note.contains("**Speaker 1**"), "{note}");
+
+    // name the first voice; the second recording recognises it
+    let changed = lake_core::edit::name_speaker(&lib, &index, &first, "S1", "Anna")?;
+    assert_eq!(changed, 0);
+    let t = Library::read_transcript(&first)?.unwrap();
+    assert_eq!(t.segments[0].speaker.as_deref(), Some("Anna"));
+    assert!(std::fs::read_to_string(first.join("memory.md"))?.contains("**Anna**"));
+    let second = import("two.wav", 660.0)?;
+    let sp2 = lake_core::speakers::Speakers::read(&second)?.unwrap();
+    assert_eq!(sp2.speakers[0].label, "Anna");
+    assert_eq!(sp2.speakers[0].source, "voice");
+    assert_eq!(sp2.speakers[1].label, "Speaker 1");
+
+    // "me" on the other voice of the second memory relabels the first one too
+    let changed = lake_core::edit::name_speaker(&lib, &index, &second, "S2", "me")?;
+    assert_eq!(changed, 1);
+    let sp1 = lake_core::speakers::Speakers::read(&first)?.unwrap();
+    assert_eq!(sp1.speakers[1].label, "Me");
+    assert_eq!(sp1.speakers[0].label, "Anna");
+
+    // renaming the person reaches every memory with that voice
+    let book = lake_core::speakers::VoiceBook::load(&lib.root)?;
+    let anna = book
+        .voices
+        .iter()
+        .find(|v| v.name == "Anna")
+        .unwrap()
+        .id
+        .clone();
+    let changed = lake_core::edit::rename_voice(&lib, &index, &anna, "Anna Kovacs")?;
+    assert_eq!(changed, 2);
+    let sp2 = lake_core::speakers::Speakers::read(&second)?.unwrap();
+    assert_eq!(sp2.speakers[0].label, "Anna Kovacs");
+    assert!(std::fs::read_to_string(second.join("memory.md"))?.contains("**Anna Kovacs**"));
+
+    // naming a speaker someone new makes a new person, the old one stays
+    lake_core::edit::name_speaker(&lib, &index, &second, "S1", "Bea")?;
+    let book = lake_core::speakers::VoiceBook::load(&lib.root)?;
+    assert_eq!(
+        book.voices.len(),
+        3,
+        "{:?}",
+        book.voices.iter().map(|v| &v.name).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        lake_core::speakers::Speakers::read(&first)?
+            .unwrap()
+            .speakers[0]
+            .label,
+        "Anna Kovacs"
+    );
+
+    // forgetting a voice: names typed into a memory stay, recognitions go
+    // (and fall to the next voice that matches)
+    lake_core::edit::forget_voice(&lib, &index, &anna)?;
+    assert_eq!(
+        lake_core::speakers::Speakers::read(&first)?
+            .unwrap()
+            .speakers[0]
+            .label,
+        "Anna Kovacs"
+    );
+    Ok(())
+}
+
+/// No speaker models: the memory is done without labels, and the speakers
+/// stage runs by itself once a diarizer is there.
+#[test]
+fn speakers_wait_for_their_models() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let lib = Library::open_or_create(tmp.path().join("Lake"))?;
+    let index = Index::open(&lib)?;
+    let wav = tmp.path().join("memo.wav");
+    write_wav(&wav);
+    let mut on = |_: lake_core::pipeline::Progress| {};
+    let m = {
+        let mut engines = Engines {
+            transcriber: &FakeTranscriber,
+            router: None,
+            enricher: &FixedEnricher,
+            diarizer: None,
+        };
+        lake_core::pipeline::import_file(&lib, &index, &mut engines, &wav, &mut on)?
+    };
+    assert_eq!(m.status(), "done");
+    assert!(!m.stage_done("speakers"));
+    let dir = lib.find_dir(&m.id).unwrap();
+    assert!(lake_core::speakers::Speakers::read(&dir)?.is_none());
+    let mut engines = Engines {
+        transcriber: &FakeTranscriber,
+        router: None,
+        enricher: &FixedEnricher,
+        diarizer: Some(&FakeDiarizer),
+    };
+    let m = lake_core::pipeline::process(&lib, &index, &mut engines, &dir, &mut on)?;
+    assert!(m.stage_done("speakers"));
+    assert!(std::fs::read_to_string(dir.join("memory.md"))?.contains("**Speaker 1**"));
     Ok(())
 }
 
@@ -488,6 +671,7 @@ fn ingest_lists_the_memory_before_any_model() -> Result<()> {
         transcriber: &FakeTranscriber,
         router: Some(&router),
         enricher: &FixedEnricher,
+        diarizer: None,
     };
     let m = lake_core::pipeline::process(&lib, &index, &mut engines, &dir, &mut on)?;
     assert_eq!(m.status(), "done");
@@ -544,6 +728,7 @@ fn importing_the_same_audio_again_gives_the_same_memory() -> Result<()> {
         transcriber: &FakeTranscriber,
         router: Some(&router),
         enricher: &FixedEnricher,
+        diarizer: None,
     };
     let m1 = lake_core::pipeline::import_file(&lib, &index, &mut engines, &a, &mut on)?;
     let m2 = lake_core::pipeline::import_file(&lib, &index, &mut engines, &a, &mut on)?;
@@ -630,6 +815,7 @@ fn repeated_edits_change_nothing_the_second_time() -> Result<()> {
         transcriber: &FakeTranscriber,
         router: Some(&router),
         enricher: &FixedEnricher,
+        diarizer: None,
     };
     let mut on = |_: lake_core::pipeline::Progress| {};
     let m = lake_core::pipeline::import_file(&lib, &index, &mut engines, &wav, &mut on)?;

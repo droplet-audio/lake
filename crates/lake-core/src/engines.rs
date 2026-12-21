@@ -83,4 +83,7 @@ pub struct Engines<'a> {
     /// transcribed and their "route" stage waits.
     pub router: Option<&'a dyn Router>,
     pub enricher: &'a dyn Enricher,
+    /// Speaker labels; without one the "speakers" stage waits (pending) and
+    /// runs once the models are there.
+    pub diarizer: Option<&'a dyn crate::speakers::Diarizer>,
 }

@@ -125,3 +125,252 @@ pub fn delete(lib: &Library, index: &Index, id: &str) -> Result<()> {
     index.remove(id)?;
     Ok(())
 }
+
+/// Names a speaker of one memory ("me" for the wearer). Lake remembers the
+/// voice: other memories where the same voice speaks unnamed are labelled
+/// too, and so are later recordings. An empty name makes the speaker
+/// anonymous again in this memory. Returns how many other memories changed.
+pub fn name_speaker(
+    lib: &Library,
+    index: &Index,
+    dir: &Path,
+    speaker: &str,
+    name: &str,
+) -> Result<usize> {
+    use crate::speakers::{VoiceBook, ME};
+    let mut sp = crate::speakers::Speakers::read(dir)?
+        .ok_or_else(|| anyhow!("this memory has no speaker labels yet"))?;
+    let i = sp
+        .speakers
+        .iter()
+        .position(|s| s.id.eq_ignore_ascii_case(speaker))
+        .ok_or_else(|| anyhow!("no speaker {speaker} in this memory"))?;
+    let name = name.trim();
+    let mut m = Library::read_memory(dir)?;
+    let old = sp.speakers[i].label.clone();
+    let mut book = VoiceBook::load(&lib.root)?;
+    let voice_id = if name.is_empty() {
+        None
+    } else if name.eq_ignore_ascii_case("me") {
+        Some(ME.to_string())
+    } else {
+        book.voices
+            .iter()
+            .find(|v| v.id != ME && v.name.eq_ignore_ascii_case(name))
+            .map(|v| v.id.clone())
+            .or(Some(String::new()))
+    };
+    let label = match &voice_id {
+        None => String::new(),
+        Some(v) if v == ME => "Me".to_string(),
+        Some(_) => name.to_string(),
+    };
+    // the microphones taught Me this voice, and the user says otherwise
+    if sp.speakers[i].source == "wearer-mics" && voice_id.as_deref() != Some(ME) {
+        let print = sp.speakers[i].print.clone();
+        book.unlearn(ME, &print);
+    }
+    if let Some(v) = &voice_id {
+        let print = sp.speakers[i].print.clone();
+        let learned = book.learn(
+            if v.is_empty() { None } else { Some(v.as_str()) },
+            &label,
+            &print,
+        );
+        // only one Me per recording
+        if learned == ME {
+            for (j, s) in sp.speakers.iter_mut().enumerate() {
+                if j != i && s.voice_id.as_deref() == Some(ME) {
+                    s.voice_id = None;
+                    s.source = String::new();
+                }
+            }
+        }
+        let s = &mut sp.speakers[i];
+        s.voice_id = Some(learned);
+        s.label = label.clone();
+        s.source = "user".into();
+        s.confidence = None;
+    } else {
+        let s = &mut sp.speakers[i];
+        s.voice_id = None;
+        s.source = String::new();
+        s.confidence = None;
+    }
+    renumber(&mut sp);
+    book.save(&lib.root)?;
+    save_speakers(lib, index, dir, &mut m, &sp)?;
+    index.record_correction(&m.id, "speaker", Some(&old), Some(&sp.speakers[i].label))?;
+    // teach the rest of the library
+    let mut changed = 0;
+    for other in lib.memory_dirs() {
+        if other == dir {
+            continue;
+        }
+        if relabel_with_book(lib, index, &other, &book)? {
+            changed += 1;
+        }
+    }
+    Ok(changed)
+}
+
+/// Forgets a remembered voice: memories that named it by voice alone go back
+/// to "Speaker n"; names you typed into a memory stay in that memory.
+pub fn forget_voice(lib: &Library, index: &Index, voice_id: &str) -> Result<()> {
+    use crate::speakers::VoiceBook;
+    let mut book = VoiceBook::load(&lib.root)?;
+    let before = book.voices.len();
+    book.voices.retain(|v| v.id != voice_id);
+    if book.voices.len() == before {
+        return Err(anyhow!("no remembered voice {voice_id}"));
+    }
+    book.save(&lib.root)?;
+    for dir in lib.memory_dirs() {
+        let Some(mut sp) = crate::speakers::Speakers::read(&dir)? else {
+            continue;
+        };
+        let mut touched = false;
+        for s in sp.speakers.iter_mut() {
+            if s.voice_id.as_deref() == Some(voice_id) && s.source != "user" {
+                s.voice_id = None;
+                s.source = String::new();
+                s.confidence = None;
+                touched = true;
+            }
+        }
+        if touched {
+            renumber(&mut sp);
+            let mut m = Library::read_memory(&dir)?;
+            save_speakers(lib, index, &dir, &mut m, &sp)?;
+            // the voice may match someone else Lake knows
+            relabel_with_book(lib, index, &dir, &book)?;
+        }
+    }
+    Ok(())
+}
+
+/// Renames a remembered person everywhere ("Anna" becomes "Anna Kovacs").
+pub fn rename_voice(lib: &Library, index: &Index, voice_id: &str, name: &str) -> Result<usize> {
+    use crate::speakers::{VoiceBook, ME};
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(anyhow!("a name cannot be empty"));
+    }
+    if voice_id == ME {
+        return Err(anyhow!("the wearer is always \"Me\""));
+    }
+    let mut book = VoiceBook::load(&lib.root)?;
+    let v = book
+        .voices
+        .iter_mut()
+        .find(|v| v.id == voice_id)
+        .ok_or_else(|| anyhow!("no remembered voice {voice_id}"))?;
+    v.name = name.to_string();
+    book.save(&lib.root)?;
+    let mut changed = 0;
+    for dir in lib.memory_dirs() {
+        if relabel_with_book(lib, index, &dir, &book)? {
+            changed += 1;
+        }
+    }
+    Ok(changed)
+}
+
+/// Brings one memory's labels in line with the voice book: renamed voices
+/// take their new name, unnamed voices that now match a remembered one take
+/// its name. Names typed into this memory are left alone. True if changed.
+pub fn relabel_with_book(
+    lib: &Library,
+    index: &Index,
+    dir: &Path,
+    book: &crate::speakers::VoiceBook,
+) -> Result<bool> {
+    use crate::speakers::{cosine, MATCH_MARGIN, MATCH_THRESHOLD, ME};
+    let Some(mut sp) = crate::speakers::Speakers::read(dir)? else {
+        return Ok(false);
+    };
+    let mut touched = false;
+    // renamed voices
+    for s in sp.speakers.iter_mut() {
+        if let Some(v) = s.voice_id.as_deref().and_then(|id| book.get(id)) {
+            let want = if v.id == ME { "Me" } else { v.name.as_str() };
+            if s.label != want {
+                s.label = want.to_string();
+                touched = true;
+            }
+        }
+    }
+    // newly known voices, best match first, one speaker per voice
+    let mut pairs: Vec<(f32, usize, usize)> = Vec::new();
+    for (i, s) in sp.speakers.iter().enumerate() {
+        if s.voice_id.is_some() || s.print.is_empty() {
+            continue;
+        }
+        let mut sims: Vec<(f32, usize)> = book
+            .voices
+            .iter()
+            .enumerate()
+            .map(|(k, v)| (cosine(&v.print, &s.print), k))
+            .collect();
+        sims.sort_by(|a, b| b.0.total_cmp(&a.0));
+        if let Some(&(best, k)) = sims.first() {
+            let second = sims.get(1).map(|x| x.0).unwrap_or(-1.0);
+            if best >= MATCH_THRESHOLD && best - second >= MATCH_MARGIN {
+                pairs.push((best, i, k));
+            }
+        }
+    }
+    pairs.sort_by(|a, b| b.0.total_cmp(&a.0));
+    for (sim, i, k) in pairs {
+        let v = &book.voices[k];
+        if sp
+            .speakers
+            .iter()
+            .any(|s| s.voice_id.as_deref() == Some(v.id.as_str()))
+        {
+            continue;
+        }
+        let s = &mut sp.speakers[i];
+        s.voice_id = Some(v.id.clone());
+        s.label = if v.id == ME {
+            "Me".into()
+        } else {
+            v.name.clone()
+        };
+        s.source = "voice".into();
+        s.confidence = Some(sim);
+        touched = true;
+    }
+    if touched {
+        renumber(&mut sp);
+        let mut m = Library::read_memory(dir)?;
+        save_speakers(lib, index, dir, &mut m, &sp)?;
+    }
+    Ok(touched)
+}
+
+/// "Speaker n" for the unnamed, numbered in order of first speech.
+fn renumber(sp: &mut crate::speakers::Speakers) {
+    let mut n = 0;
+    for s in sp.speakers.iter_mut() {
+        if s.voice_id.is_none() {
+            n += 1;
+            s.label = format!("Speaker {n}");
+        }
+    }
+}
+
+fn save_speakers(
+    lib: &Library,
+    index: &Index,
+    dir: &Path,
+    m: &mut Memory,
+    sp: &crate::speakers::Speakers,
+) -> Result<()> {
+    sp.write(dir)?;
+    if let Some(mut t) = Library::read_transcript(dir)? {
+        crate::speakers::relabel(&mut t, sp);
+        Library::write_transcript(dir, &t)?;
+    }
+    after_edit(lib, index, dir, m)
+}

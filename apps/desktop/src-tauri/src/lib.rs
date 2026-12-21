@@ -52,6 +52,9 @@ enum Job {
     Route(PathBuf),
     /// Try again to load the engines and run the jobs kept back.
     Retry,
+    /// Label the speakers of every memory transcribed before the speaker
+    /// models were there.
+    Backfill,
 }
 
 /// The router, loaded once its model is installed, shared by the worker (to
@@ -178,7 +181,7 @@ fn job_key(job: &Job) -> Option<&PathBuf> {
         | Job::ImportClip(p)
         | Job::Resume(p)
         | Job::Route(p) => Some(p),
-        Job::Retry => None,
+        Job::Retry | Job::Backfill => None,
     }
 }
 
@@ -280,10 +283,54 @@ pub struct LabelCount {
 pub struct MemoryDetail {
     memory: Memory,
     transcript: Option<Transcript>,
+    speakers: Vec<SpeakerView>,
     peaks: Option<serde_json::Value>,
     audio_path: Option<String>,
     note: String,
     dir: String,
+}
+
+/// A speaker as the UI needs it (no voice print).
+#[derive(Serialize)]
+pub struct SpeakerView {
+    id: String,
+    label: String,
+    me: bool,
+    /// The remembered person this speaker is, if any.
+    voice_id: Option<String>,
+    /// "wearer-mics", "voice", "user" or "" (a new voice).
+    source: String,
+    confidence: Option<f32>,
+    talk_ms: u64,
+}
+
+#[derive(Serialize)]
+pub struct VoiceView {
+    id: String,
+    name: String,
+    me: bool,
+    samples: u32,
+}
+
+fn speaker_views(dir: &Path) -> Vec<SpeakerView> {
+    lake_core::speakers::Speakers::read(dir)
+        .ok()
+        .flatten()
+        .map(|sp| {
+            sp.speakers
+                .into_iter()
+                .map(|s| SpeakerView {
+                    me: s.voice_id.as_deref() == Some(lake_core::speakers::ME),
+                    voice_id: s.voice_id,
+                    id: s.id,
+                    label: s.label,
+                    source: s.source,
+                    confidence: s.confidence,
+                    talk_ms: s.talk_ms,
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 type CmdResult<T> = Result<T, String>;
@@ -364,6 +411,7 @@ fn get_memory(state: State<AppState>, id: String) -> CmdResult<MemoryDetail> {
     Ok(MemoryDetail {
         memory,
         transcript,
+        speakers: speaker_views(&dir),
         peaks,
         audio_path,
         note,
@@ -645,6 +693,69 @@ fn set_title(
     Ok(m)
 }
 
+/// Names a speaker ("me" for the wearer, "" to unname). Lake remembers the
+/// voice and relabels other memories where it speaks.
+#[tauri::command]
+fn name_speaker(
+    app: AppHandle,
+    state: State<AppState>,
+    id: String,
+    speaker: String,
+    name: String,
+) -> CmdResult<MemoryDetail> {
+    let dir = locate(&state, &id)?;
+    let changed = {
+        let index = state.index.lock().unwrap();
+        lake_core::edit::name_speaker(&state.lib, &index, &dir, &speaker, &name).map_err(err)?
+    };
+    let _ = app.emit("lake://memory-updated", &id);
+    if changed > 0 {
+        let _ = app.emit("lake://memory-updated", "");
+    }
+    get_memory(state, id)
+}
+
+#[tauri::command]
+fn known_voices(state: State<AppState>) -> CmdResult<Vec<VoiceView>> {
+    let book = lake_core::speakers::VoiceBook::load(&state.lib.root).map_err(err)?;
+    Ok(book
+        .voices
+        .into_iter()
+        .map(|v| VoiceView {
+            me: v.id == lake_core::speakers::ME,
+            id: v.id,
+            name: v.name,
+            samples: v.samples,
+        })
+        .collect())
+}
+
+/// Renames a remembered person in every memory.
+#[tauri::command]
+fn rename_voice(
+    app: AppHandle,
+    state: State<AppState>,
+    voice: String,
+    name: String,
+) -> CmdResult<()> {
+    {
+        let index = state.index.lock().unwrap();
+        lake_core::edit::rename_voice(&state.lib, &index, &voice, &name).map_err(err)?;
+    }
+    let _ = app.emit("lake://memory-updated", "");
+    Ok(())
+}
+
+#[tauri::command]
+fn forget_voice(app: AppHandle, state: State<AppState>, voice: String) -> CmdResult<()> {
+    {
+        let index = state.index.lock().unwrap();
+        lake_core::edit::forget_voice(&state.lib, &index, &voice).map_err(err)?;
+    }
+    let _ = app.emit("lake://memory-updated", "");
+    Ok(())
+}
+
 #[tauri::command]
 fn delete_memory(app: AppHandle, state: State<AppState>, id: String) -> CmdResult<()> {
     {
@@ -874,6 +985,10 @@ fn worker(
         Err(e) => tracing::warn!("source hashes: {e:#}"),
     }
     let mut transcriber: Option<Box<dyn Transcriber>> = None;
+    let mut diarizer: Option<Box<dyn lake_core::speakers::Diarizer>> = None;
+    // the speaker models are fetched once per run, quietly, when missing
+    let mut speaker_models_fetching = false;
+    let mut backfilled = false;
     let enricher = HeuristicEnricher::new();
     // jobs that could not run because the speech model was missing
     let mut pending: Vec<Job> = Vec::new();
@@ -905,14 +1020,39 @@ fn worker(
                 Err(_) => break,
             },
         };
+        if matches!(job, Job::Backfill) {
+            // after the speaker models arrive no import may follow: load here
+            if diarizer.is_none() {
+                if let Ok(cfg) = lib.config() {
+                    if cfg.models.speakers {
+                        diarizer = load_diarizer(&lib, &cfg).ok();
+                    }
+                }
+            }
+            if diarizer.is_some() {
+                backfilled = true;
+                let dirs = speakers_backlog(&lib);
+                if !dirs.is_empty() {
+                    tracing::info!("labelling speakers in {} earlier memories", dirs.len());
+                }
+                *queued.lock().unwrap() += dirs.len();
+                backlog.extend(dirs.into_iter().map(Job::Resume));
+            }
+            continue;
+        }
         if matches!(job, Job::Retry) {
             transcriber = None;
             // Each of these left the count when it was set aside; back they
             // come. (Adding, not setting: files dropped meanwhile are counted
             // already and still wait in the channel.)
             *queued.lock().unwrap() += pending.len();
+            diarizer = None;
             backlog.extend(pending.drain(..));
             catch_up(&mut backlog);
+            // not counted: it only queues the memories it finds
+            if !backfilled {
+                backlog.push_back(Job::Backfill);
+            }
             continue;
         }
         let cfg = match lib.config() {
@@ -969,6 +1109,23 @@ fn worker(
                 }
             }
         }
+        if diarizer.is_none() && cfg.models.speakers {
+            match load_diarizer(&lib, &cfg) {
+                Ok(d) => {
+                    diarizer = Some(d);
+                    if !backfilled {
+                        backfilled = true;
+                        backlog.push_back(Job::Backfill);
+                    }
+                }
+                Err(e) if !speaker_models_fetching => {
+                    tracing::info!("speaker labels: {e}; downloading the models");
+                    speaker_models_fetching = true;
+                    fetch_speaker_models(&app, &lib);
+                }
+                Err(_) => {}
+            }
+        }
         let router = router_of(&lib, &router_slot);
         let none = NoTranscriber;
         let mut engines = Engines {
@@ -978,6 +1135,7 @@ fn worker(
             },
             router: router.as_deref().map(|r| r as &dyn Router),
             enricher: &enricher,
+            diarizer: diarizer.as_deref(),
         };
         let app2 = app.clone();
         let status2 = status.clone();
@@ -1073,7 +1231,7 @@ fn ingest_job(
         Job::Import(p) => (p, false, true),
         Job::ImportOwned(p) => (p, true, true),
         Job::ImportClip(p) => (p, false, false),
-        Job::Retry => anyhow::bail!("not an import"),
+        Job::Retry | Job::Backfill => anyhow::bail!("not an import"),
     };
     let ingested = lake_core::pipeline::ingest(lib, index, &path, on)?;
     let dir = ingested.dir;
@@ -1134,6 +1292,71 @@ fn load_transcriber(lib: &Library, cfg: &Config) -> Result<Box<dyn Transcriber>,
         let _ = (spec, vad);
         Err("This build has no speech engine".into())
     }
+}
+
+#[cfg(feature = "sherpa")]
+fn load_diarizer(
+    lib: &Library,
+    cfg: &Config,
+) -> Result<Box<dyn lake_core::speakers::Diarizer>, String> {
+    let mm = ModelManager::new(lib.models_dir()).map_err(err)?;
+    let d = lake_ml::diarize::load(&mm, cfg.models.threads).map_err(err)?;
+    Ok(Box::new(d))
+}
+
+#[cfg(not(feature = "sherpa"))]
+fn load_diarizer(
+    _lib: &Library,
+    _cfg: &Config,
+) -> Result<Box<dyn lake_core::speakers::Diarizer>, String> {
+    Err("This build has no speaker engine".into())
+}
+
+/// Downloads the speaker models in the background (33 MB), then has the
+/// worker load them and label the memories that came in meanwhile.
+fn fetch_speaker_models(app: &AppHandle, lib: &Library) {
+    #[cfg(feature = "sherpa")]
+    {
+        use tauri::Manager;
+        let models_dir = lib.models_dir();
+        let jobs = app.state::<AppState>().jobs.clone();
+        std::thread::spawn(move || {
+            let Ok(mm) = ModelManager::new(&models_dir) else {
+                return;
+            };
+            for id in lake_ml::diarize::MODELS {
+                if mm.installed(id) {
+                    continue;
+                }
+                if let Err(e) = mm.pull(id, &mut |_, _| {}) {
+                    tracing::warn!("speaker model {id}: {e:#}");
+                    return;
+                }
+            }
+            let _ = jobs.send(Job::Retry);
+        });
+    }
+    #[cfg(not(feature = "sherpa"))]
+    let _ = (app, lib);
+}
+
+/// Memories transcribed but without speaker labels yet, newest first.
+fn speakers_backlog(lib: &Library) -> Vec<PathBuf> {
+    let mut v: Vec<(String, PathBuf)> = lib
+        .memory_dirs()
+        .into_iter()
+        .filter_map(|d| {
+            let m = Library::read_memory(&d).ok()?;
+            let waiting = m
+                .stages
+                .get("speakers")
+                .map(|s| s.state != "done" && s.state != "failed")
+                .unwrap_or(true);
+            (m.stage_done("transcribe") && waiting).then(|| (m.created_at.clone(), d))
+        })
+        .collect();
+    v.sort_by(|a, b| b.0.cmp(&a.0));
+    v.into_iter().map(|(_, d)| d).collect()
 }
 
 fn startup_jobs(lib: &Library, index: &Index) -> Vec<Job> {
@@ -1273,6 +1496,10 @@ pub fn run() {
             set_label,
             warm_router,
             set_title,
+            name_speaker,
+            known_voices,
+            rename_voice,
+            forget_voice,
             delete_memory,
             models_status,
             pull_model,
