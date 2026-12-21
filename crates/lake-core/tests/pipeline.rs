@@ -117,7 +117,12 @@ impl Router for FixedRouter {
         let scores = lake_core::labels::LABELS
             .iter()
             .map(|l| {
-                let on = self.on.contains(&l.id);
+                // as the real router: a memory when it is nothing else
+                let on = if l.id == lake_core::labels::MEMORY {
+                    self.on.is_empty()
+                } else {
+                    self.on.contains(&l.id)
+                };
                 LabelScore {
                     label: l.id.into(),
                     score: if on { 0.9 } else { 0.1 },
@@ -213,7 +218,7 @@ fn import_writes_note_index_export_and_learns() -> Result<()> {
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))?;
     }
 
-    let router = FixedRouter::new(&["reminder", "list"]);
+    let router = FixedRouter::new(&["reminder", "research"]);
     let mut stages = Vec::new();
     let m = {
         let mut engines = Engines {
@@ -227,7 +232,7 @@ fn import_writes_note_index_export_and_learns() -> Result<()> {
     };
 
     assert_eq!(m.duration_ms, 1500);
-    assert_eq!(m.labels, ["reminder", "list"]);
+    assert_eq!(m.labels, ["reminder", "research"]);
     assert_eq!(m.labels_by(), Some("lake"));
     assert_eq!(m.routing.len(), lake_core::labels::LABELS.len());
     assert_eq!(m.provenance.router.as_deref(), Some("fixed-router"));
@@ -267,7 +272,7 @@ fn import_writes_note_index_export_and_learns() -> Result<()> {
     assert!(note.starts_with("---\nlake_id: "));
     assert!(note.contains("- [ ] call Anna about the gasket"));
     assert!(note.contains("`00:00:00` Remember to buy milk tomorrow."));
-    assert!(note.contains("\nlabels: [reminder, list]\n"), "{note}");
+    assert!(note.contains("\nlabels: [reminder, research]\n"), "{note}");
 
     // export happened, obsidian embed present
     assert_eq!(m.exports.len(), 1, "{:?}", m.exports);
@@ -283,18 +288,19 @@ fn import_writes_note_index_export_and_learns() -> Result<()> {
     let hits = index.search("milk", 10)?;
     assert_eq!(hits.len(), 1);
     assert_eq!(index.list(10)?[0].title, m.title);
-    assert_eq!(index.list(10)?[0].labels, ["reminder", "list"]);
+    assert_eq!(index.list(10)?[0].labels, ["reminder", "research"]);
     let counts = index.label_counts()?;
     assert_eq!(counts.len(), lake_core::labels::LABELS.len());
-    assert!(counts.contains(&("list".into(), 1)) && counts.contains(&("idea".into(), 0)));
+    assert!(counts.contains(&("research".into(), 1)) && counts.contains(&("memory".into(), 0)));
 
     // a correction teaches the router and re-exports without clobbering
-    let m2 = lake_core::edit::set_label(&lib, &index, Some(&router), &m.id, "list", Some(false))?;
+    let m2 =
+        lake_core::edit::set_label(&lib, &index, Some(&router), &m.id, "research", Some(false))?;
     assert_eq!(m2.labels, ["reminder"]);
     assert_eq!(m2.labels_by(), Some("user"));
     assert_eq!(
         *router.taught.lock().unwrap(),
-        [(m.id.clone(), "list".to_string(), Some(false))]
+        [(m.id.clone(), "research".to_string(), Some(false))]
     );
     // confirming what Lake said is no lesson: the example is dropped, not added
     let m2b =
@@ -304,10 +310,19 @@ fn import_writes_note_index_export_and_learns() -> Result<()> {
         router.taught.lock().unwrap().last().unwrap(),
         &(m.id.clone(), "reminder".to_string(), None)
     );
-    let m2 = lake_core::edit::set_label(&lib, &index, Some(&router), &m.id, "idea", Some(true))?;
-    assert_eq!(m2.labels, ["reminder", "idea"]);
+    let m2 = lake_core::edit::set_label(
+        &lib,
+        &index,
+        Some(&router),
+        &m.id,
+        "conversation",
+        Some(true),
+    )?;
+    assert_eq!(m2.labels, ["conversation", "reminder"]);
+    // "idea" was a label of the first routers
+    assert!(lake_core::edit::set_label(&lib, &index, None, &m.id, "idea", Some(true)).is_err());
     assert!(lake_core::edit::set_label(&lib, &index, None, &m.id, "bogus", Some(true)).is_err());
-    assert_eq!(index.list(10)?[0].labels, ["reminder", "idea"]);
+    assert_eq!(index.list(10)?[0].labels, ["conversation", "reminder"]);
     assert_eq!(
         m2.exports.len(),
         1,
@@ -315,7 +330,7 @@ fn import_writes_note_index_export_and_learns() -> Result<()> {
     );
     let exported2 = std::fs::read_to_string(&m2.exports[0].path)?;
     assert!(
-        exported2.contains("labels: [reminder, idea]"),
+        exported2.contains("labels: [conversation, reminder]"),
         "{exported2}"
     );
 
@@ -357,7 +372,7 @@ fn import_writes_note_index_export_and_learns() -> Result<()> {
     let mut on2 = |_p: lake_core::pipeline::Progress| {};
     let m5 = lake_core::pipeline::process(&lib, &index, &mut engines, &dir, &mut on2)?;
     assert_eq!(m5.title, "Milk, Anna, gasket");
-    assert_eq!(m5.labels, ["reminder", "idea"]);
+    assert_eq!(m5.labels, ["conversation", "reminder"]);
     Ok(())
 }
 
@@ -415,34 +430,23 @@ fn routing_waits_for_its_model_and_catches_up() -> Result<()> {
     Ok(())
 }
 
-/// A clip that is only TV or radio keeps no people and no action items (the
-/// enricher would list a film's characters); TV drama that Lake also calls a
-/// conversation keeps its actions but not the names; a user's override survives
-/// a later re-route.
+/// A clip that is none of the specific labels is a memory; what the user says
+/// about it wins, survives a later re-route, and can be handed back.
 #[test]
-fn media_is_quiet_and_overrides_stick() -> Result<()> {
+fn every_clip_has_a_label_and_overrides_stick() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let lib = Library::open_or_create(tmp.path().join("Lake"))?;
     let index = Index::open(&lib)?;
-    let wav = tmp.path().join("tv.wav");
+    let wav = tmp.path().join("note.wav");
     write_wav(&wav);
 
-    let router = FixedRouter::new(&["media"]);
+    let router = FixedRouter::new(&[]);
     let m = import(&lib, &index, Some(&router), &wav)?;
-    assert_eq!(m.labels, ["media"]);
-    assert!(m.people.is_empty(), "{:?}", m.people);
-    assert!(m.actions.is_empty(), "{:?}", m.actions);
+    assert_eq!(m.labels, ["memory"]);
+    assert_eq!(index.list(5)?[0].labels, ["memory"]);
+    assert!(index.label_counts()?.contains(&("memory".into(), 1)));
 
-    // Lake hears both (TV drama reads like talk): the actions stay, the names go
-    let both = FixedRouter::new(&["conversation", "media"]);
-    let wav2 = tmp.path().join("drama.wav");
-    write_wav_hz(&wav2, 660.0); // other audio: the same bytes would be the same memory
-    let d = import(&lib, &index, Some(&both), &wav2)?;
-    assert_eq!(d.labels, ["conversation", "media"]);
-    assert!(d.people.is_empty(), "{:?}", d.people);
-    assert_eq!(d.actions.len(), 1);
-
-    // the user says it was a conversation with the TV on
+    // the user says it was a conversation: that, and no longer "memory"
     let m = lake_core::edit::set_label(
         &lib,
         &index,
@@ -451,7 +455,7 @@ fn media_is_quiet_and_overrides_stick() -> Result<()> {
         "conversation",
         Some(true),
     )?;
-    assert_eq!(m.labels, ["conversation", "media"]);
+    assert_eq!(m.labels, ["conversation"]);
 
     // routing again (say, after a better model) keeps what the user said
     let dir = lib.find_dir(&m.id).unwrap();
@@ -466,10 +470,26 @@ fn media_is_quiet_and_overrides_stick() -> Result<()> {
     };
     let mut on = |_p: lake_core::pipeline::Progress| {};
     let m = lake_core::pipeline::process(&lib, &index, &mut engines, &dir, &mut on)?;
-    assert_eq!(m.labels, ["conversation", "media"]);
-    // handing the label back to Lake removes it again
+    assert_eq!(m.labels, ["conversation"]);
+    // handing the label back to Lake makes it a memory again
     let m = lake_core::edit::set_label(&lib, &index, Some(&router), &m.id, "conversation", None)?;
-    assert_eq!(m.labels, ["media"]);
+    assert_eq!(m.labels, ["memory"]);
+
+    // Lake says conversation and the user turns it off: a memory, not nothing
+    let talk = FixedRouter::new(&["conversation"]);
+    let wav2 = tmp.path().join("talk.wav");
+    write_wav_hz(&wav2, 660.0); // other audio: the same bytes would be the same memory
+    let t = import(&lib, &index, Some(&talk), &wav2)?;
+    assert_eq!(t.labels, ["conversation"]);
+    let t = lake_core::edit::set_label(
+        &lib,
+        &index,
+        Some(&talk),
+        &t.id,
+        "conversation",
+        Some(false),
+    )?;
+    assert_eq!(t.labels, ["memory"]);
     Ok(())
 }
 
@@ -895,7 +915,7 @@ fn a_new_router_sorts_again_and_retitles() -> Result<()> {
     let again = run(&old, &dir)?;
     assert_eq!(serde_json::to_string(&again)?, serde_json::to_string(&m)?);
 
-    let mut new = FixedRouter::new(&["media"]);
+    let mut new = FixedRouter::new(&[]);
     new.id = "fixed-router-2";
     new.media = vec![TimeRange {
         start_ms: 0,
@@ -903,7 +923,7 @@ fn a_new_router_sorts_again_and_retitles() -> Result<()> {
     }];
     let m = run(&new, &dir)?;
     assert_eq!(m.provenance.router.as_deref(), Some("fixed-router-2"));
-    assert_eq!(m.labels, ["media"]);
+    assert_eq!(m.labels, ["memory"]);
     assert_eq!(m.media_parts, new.media);
     assert_eq!(m.title, "1 media parts");
     assert!(m.actions.is_empty(), "{:?}", m.actions);
@@ -916,13 +936,13 @@ fn a_new_router_sorts_again_and_retitles() -> Result<()> {
     }
     let note = std::fs::read_to_string(dir.join("memory.md"))?;
     assert!(
-        note.contains("1 media parts") && note.contains("labels: [media]"),
+        note.contains("1 media parts") && note.contains("labels: [memory]"),
         "{note}"
     );
     assert_eq!(index.search("media parts", 10)?.len(), 1);
 
     let m2 = run(&new, &dir2)?;
-    assert_eq!(m2.labels, ["media"]);
+    assert_eq!(m2.labels, ["memory"]);
     assert_eq!(m2.title, "Film night", "a title typed by hand stays");
     Ok(())
 }
@@ -1078,16 +1098,16 @@ fn repeated_edits_change_nothing_the_second_time() -> Result<()> {
         "the same title again is not a correction"
     );
 
-    lake_core::edit::set_label(&lib, &index, None, &m.id, "idea", Some(true))?;
-    lake_core::edit::set_label(&lib, &index, None, &m.id, "idea", Some(true))?;
+    lake_core::edit::set_label(&lib, &index, None, &m.id, "research", Some(true))?;
+    lake_core::edit::set_label(&lib, &index, None, &m.id, "research", Some(true))?;
     assert_eq!(
         corrections(&index)?,
         2,
         "the same label click again is not a correction"
     );
-    let back = lake_core::edit::set_label(&lib, &index, None, &m.id, "idea", None)?;
-    assert!(!back.labels.contains(&"idea".to_string()));
-    lake_core::edit::set_label(&lib, &index, None, &m.id, "idea", None)?;
+    let back = lake_core::edit::set_label(&lib, &index, None, &m.id, "research", None)?;
+    assert!(!back.labels.contains(&"research".to_string()));
+    lake_core::edit::set_label(&lib, &index, None, &m.id, "research", None)?;
     assert_eq!(corrections(&index)?, 3);
 
     lake_core::edit::delete(&lib, &index, &m.id)?;

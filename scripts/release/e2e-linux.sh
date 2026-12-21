@@ -25,6 +25,8 @@
 #                                            Tauri's apt packages, xvfb, xdotool,
 #                                            python-xlib, minisign)
 # Takes about 12 minutes the first time (two release builds), 3 after.
+# E2E_TRACE=1 prints every line Lake wrote with its time, and what a start
+# that takes over 12 s is waiting for.
 set -euo pipefail
 
 ROOT="$(git rev-parse --show-toplevel)"
@@ -127,6 +129,11 @@ manifests
 # ---------- running Lake ----------
 APP="$WORK/home/Applications/Lake.AppImage"
 CONFIG="$WORK/home/.config/audio.droplet.lake"
+# No desktop session bus for Lake. A headless machine such as a GitHub runner
+# has a bus with no desktop behind it: GTK asks it for the desktop's settings
+# at startup and waits 25 s for an answer that never comes, on every launch.
+# With no bus to ask, Lake starts at once (it asks for nothing it needs).
+NO_BUS="unix:path=$WORK/no-session-bus"
 install_app() { mkdir -p "$(dirname "$APP")"; cp "$1" "$APP"; chmod +x "$APP"; }
 
 # run Lake until the log matches $1, then close its window and wait for it to quit
@@ -135,14 +142,23 @@ run_until() {
   mkdir -p "$CONFIG"
   echo '{"auto": true, "channel": "stable"}' > "$CONFIG/updates.json"   # a check is due at once
   : > "$WORK/run.log"
+  env APPIMAGE_EXTRACT_AND_RUN=1 NO_CLEANUP=1 \
   HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/home/.config" XDG_DATA_HOME="$WORK/home/.local/share" \
-  LAKE_LIBRARY="$WORK/library" APPIMAGE_EXTRACT_AND_RUN=1 NO_CLEANUP=1 \
-  WEBKIT_DISABLE_COMPOSITING_MODE=1 RUST_LOG=info \
+  LAKE_LIBRARY="$WORK/library" DBUS_SESSION_BUS_ADDRESS="$NO_BUS" \
+  WEBKIT_DISABLE_COMPOSITING_MODE=1 RUST_LOG="${E2E_RUST_LOG:-info}" \
     "$APP" >"$WORK/run.log" 2>&1 &
   local pid=$!
-  local t=0 began=$SECONDS
+  local t=0 began=$SECONDS timer=""
+  if [[ -n "${E2E_TRACE:-}" ]]; then   # every line Lake prints, with the time it arrived
+    ( tail -n +1 -F "$WORK/run.log" 2>/dev/null | while IFS= read -r l; do printf '%s %s\n' "$(date -u +%T)" "$l"; done > "$WORK/run.timed" ) &
+    timer=$!
+  fi
   until grep -Eq "$pattern" "$WORK/run.log"; do
     sleep 1; t=$((t + 1))
+    if [[ -n "${E2E_TRACE:-}" ]] && (( t == 12 )); then   # still starting after 12 s: what is it waiting for?
+      echo "    --- processes at 12 s"; pstree -ap "$pid" 2>/dev/null | cut -c1-160 | head -30 | sed 's/^/    /' || true
+      echo "    --- system calls for 3 s"; sudo -n timeout 3 strace -f -tt -p "$pid" 2>&1 | cut -c1-200 | head -60 | sed 's/^/    /' || true
+    fi
     kill -0 "$pid" 2>/dev/null || fail "Lake exited before logging /$pattern/"
     (( t < 120 )) || { kill "$pid"; fail "no /$pattern/ within 120 s"; }
   done
@@ -156,6 +172,11 @@ run_until() {
   # where a run's time went, and its log kept for a failed job's artifact
   runs=$((runs + 1)); cp "$WORK/run.log" "$WORK/run-$runs.log"
   echo "  (run $runs: $((logged - began)) s to the log line, $((SECONDS - logged)) s to quit)"
+  if [[ -n "${E2E_TRACE:-}" ]]; then   # Lake's own log lines, with their times
+    echo "    launched $(date -u -d "@$(( $(date +%s) - SECONDS + began ))" +%T)"
+    sleep 1; pkill -P "$timer" tail 2>/dev/null || true; kill "$timer" 2>/dev/null || true
+    sed 's/\x1b\[[0-9;]*m//g' "$WORK/run.timed" | cut -c1-220 | head -80 | sed 's/^/    /'
+  fi
 }
 installed_is() { [[ "$(sha "$APP")" == "$1" ]]; }
 
@@ -276,18 +297,19 @@ fresh_feed; serve_feed
 install_app "$WORK/dist-$OLD/Lake_${OLD}_amd64.AppImage"
 echo '{"auto": true, "channel": "stable"}' > "$CONFIG/updates.json"
 : > "$WORK/run.log"
+env APPIMAGE_EXTRACT_AND_RUN=1 NO_CLEANUP=1 \
 HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/home/.config" XDG_DATA_HOME="$WORK/home/.local/share" \
-LAKE_LIBRARY="$WORK/library" APPIMAGE_EXTRACT_AND_RUN=1 NO_CLEANUP=1 \
-WEBKIT_DISABLE_COMPOSITING_MODE=1 RUST_LOG=info \
+LAKE_LIBRARY="$WORK/library" DBUS_SESSION_BUS_ADDRESS="$NO_BUS" \
+WEBKIT_DISABLE_COMPOSITING_MODE=1 RUST_LOG="${E2E_RUST_LOG:-info}" \
   "$APP" >"$WORK/run.log" 2>&1 &
 t=0
 until grep -q "update $NEW downloaded and verified" "$WORK/run.log"; do
   sleep 1; t=$((t + 1)); (( t < 120 )) || fail "no download within 120 s"
 done
 sleep 1
-# the button sits beside the status pill, top left (window 1180 wide, no window manager)
+# the button sits in the top bar, left of Record (window 1180 wide, no window manager)
 win="$(xdotool search --sync --name '^Lake$' | head -1)"
-xdotool mousemove --window "$win" 262 23 click 1
+xdotool mousemove --window "$win" 908 23 click 1
 t=0
 until grep -q "installed $NEW; restarting" "$WORK/run.log"; do
   sleep 1; t=$((t + 1)); (( t < 30 )) || fail "the click did not install and restart"

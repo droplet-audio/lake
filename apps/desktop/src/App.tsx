@@ -114,6 +114,8 @@ function Shell({ api }: { api: LakeApi }) {
     api.recordingState().then(setRecording).catch(fail);
     api.updateInfo().then(setUpdate).catch(fail);
     api.loginItem().then(setLoginItem).catch(fail);
+    // the sidebar says whether a Droplet is plugged in without the tab being open
+    api.devicePresent().then(setDropletConnected).catch(() => undefined);
     return () => window.clearTimeout(refreshTimer.current);
   }, [api, refresh, loadModels, fail]);
 
@@ -487,6 +489,7 @@ function Shell({ api }: { api: LakeApi }) {
     scheduleRefresh();
   });
   useEvent(api.onUpdate, setUpdate);
+  useEvent(api.onDevicePresent, setDropletConnected);
 
   // ---------- updates ----------
 

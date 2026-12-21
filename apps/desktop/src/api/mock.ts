@@ -123,7 +123,7 @@ const modelSpecs = [
     size: 573193982,
     license: "MIT",
     languages: [],
-    notes: "Sorts memories by what they are: conversation, reminder, idea, research, list, media.",
+    notes: "Tells conversations, reminders and research apart from your other memories.",
   },
   {
     id: "pyannote-segmentation-3.0",
@@ -152,22 +152,25 @@ const modelSpecs = [
 // ---------- labels (mirror crates/lake-core/src/labels.rs and models/router/heads.json) ----------
 
 const LABELS = [
+  { id: "memory", name: "Memory", description: "Something you said or heard that is none of the others: a thought, a note, a moment." },
   { id: "conversation", name: "Conversation", description: "You and other people talking, in person or on a call." },
-  { id: "reminder", name: "Reminder", description: "Something you told yourself to do: a to-do, an appointment, a deadline." },
-  { id: "idea", name: "Idea", description: "A thought, plan or idea you worked out aloud." },
+  { id: "reminder", name: "Reminder", description: "Something you told yourself to do: a to-do, an appointment, a deadline, something for a list." },
   { id: "research", name: "Research", description: "Something you want looked up or found out later." },
-  { id: "list", name: "List", description: "Things to add to a list: shopping, books, films, gifts, packing." },
-  { id: "media", name: "Media", description: "TV, radio, a podcast or an announcement, not the people around you." },
 ] as const;
 type LabelId = (typeof LABELS)[number]["id"];
-const THRESHOLDS: Record<LabelId, number> = { conversation: 0.67, reminder: 0.66, idea: 0.7, research: 0.65, list: 0.63, media: 0.55 };
+type SpecificId = Exclude<LabelId, "memory">;
+const THRESHOLDS: Record<SpecificId, number> = { conversation: 0.67, reminder: 0.66, research: 0.65 };
 
 /** Lake's labels with the person's overrides on top, in LABELS order (memory.rs settle_labels). */
 function settle(routing: LabelScore[], overrides: Record<string, boolean>, hook: string[]): string[] {
-  return LABELS.map((l) => l.id).filter((id) => {
+  const on: string[] = LABELS.map((l) => l.id).filter((id) => {
     if (id in overrides) return overrides[id];
-    return hook.includes(id) || routing.some((r) => r.label === id && r.on);
+    return hook.includes(id) || (id !== "memory" && routing.some((r) => r.label === id && r.on));
   });
+  // every sorted memory has a label: a memory when it is nothing else
+  const sorted = routing.length > 0 || Object.keys(overrides).length > 0;
+  if (on.length === 0 && sorted && overrides.memory !== false) on.push("memory");
+  return on;
 }
 
 // ---------- fake library ----------
@@ -185,8 +188,8 @@ interface SeedMemory {
   durationMs: number;
   title: string;
   /** Router scores per label; labels left out score 0.05. `evidence` names the line behind a label. */
-  scores?: Partial<Record<LabelId, number>>;
-  evidence?: Partial<Record<LabelId, number>>;
+  scores?: Partial<Record<SpecificId, number>>;
+  evidence?: Partial<Record<SpecificId, number>>;
   overrides?: Partial<Record<LabelId, boolean>>;
   people: string[];
   tags: string[];
@@ -212,7 +215,7 @@ const seeds: SeedMemory[] = [
     id: "m09",
     daysAgo: 0, hour: 9, minute: 12, durationMs: 14 * 60_000 + 2_000,
     title: "Standup with Anna and Tom",
-    scores: { conversation: 0.55, reminder: 0.91, idea: 0.66, research: 0.13, list: 0.5, media: 0.35 },
+    scores: { conversation: 0.55, reminder: 0.91, research: 0.13 },
     evidence: { reminder: 5 },
     overrides: { conversation: true },
     people: ["Anna", "Tom"], tags: ["rev-a3", "jlcpcb", "soak-test"],
@@ -235,8 +238,8 @@ const seeds: SeedMemory[] = [
     id: "m08",
     daysAgo: 0, hour: 11, minute: 40, durationMs: 2 * 60_000 + 17_000,
     title: "Idea: enclosure gasket",
-    scores: { conversation: 0.53, reminder: 0.17, idea: 0.93, research: 0.62, list: 0.71, media: 0.16 },
-    evidence: { idea: 1, list: 3 },
+    scores: { conversation: 0.53, reminder: 0.17, research: 0.62 },
+    evidence: {  },
     people: [], tags: ["enclosure", "gasket"],
     summary: "A moulded silicone gasket between the two shell halves could replace the adhesive ring and make the mic ports easier to seal.",
     language: "en", sourceKind: "droplet", sourceName: "droplet-0008.opus", status: "done",
@@ -252,8 +255,8 @@ const seeds: SeedMemory[] = [
     id: "m07",
     daysAgo: 0, hour: 13, minute: 5, durationMs: 48_000,
     title: "Dentist and groceries",
-    scores: { conversation: 0.1, reminder: 0.99, idea: 0.08, research: 0.02, list: 0.85, media: 0.11 },
-    evidence: { reminder: 0, list: 1 },
+    scores: { conversation: 0.1, reminder: 0.99, research: 0.02 },
+    evidence: { reminder: 0 },
     people: [], tags: ["errands"],
     summary: "Book the dentist for next week and pick up coffee, oat milk and batteries on the way home.",
     language: "en", sourceKind: "droplet", sourceName: "droplet-0009.opus", status: "done",
@@ -267,7 +270,7 @@ const seeds: SeedMemory[] = [
     id: "m06",
     daysAgo: 1, hour: 16, minute: 5, durationMs: 41 * 60_000 + 12_000,
     title: "Walk with Tom about hiring",
-    scores: { conversation: 0.46, reminder: 0.61, idea: 0.69, research: 0.34, list: 0.16, media: 0.38 },
+    scores: { conversation: 0.46, reminder: 0.61, research: 0.34 },
     evidence: {  },
     overrides: { conversation: true },
     people: ["Tom"], tags: ["hiring"],
@@ -295,7 +298,7 @@ const seeds: SeedMemory[] = [
     id: "m04",
     daysAgo: 3, hour: 18, minute: 40, durationMs: 28 * 60_000 + 50_000,
     title: "Dinner plans with Maya",
-    scores: { conversation: 0.86, reminder: 0.3, idea: 0.43, research: 0.1, list: 0.14, media: 0.28 },
+    scores: { conversation: 0.86, reminder: 0.3, research: 0.1 },
     evidence: {  },
     people: ["Maya"], tags: ["weekend"],
     summary: "Maya suggests the new Georgian place on Saturday; you will book for four at eight and invite Sam.",
@@ -312,7 +315,7 @@ const seeds: SeedMemory[] = [
     id: "m03",
     daysAgo: 3, hour: 9, minute: 0, durationMs: 52 * 60_000 + 10_000,
     title: "Lecture: room acoustics and small microphones",
-    scores: { conversation: 0.49, reminder: 0.11, idea: 0.64, research: 0.5, list: 0.18, media: 0.66 },
+    scores: { conversation: 0.49, reminder: 0.11, research: 0.5 },
     evidence: {  },
     people: [], tags: ["acoustics", "mems"],
     summary: "A lecture on how room reflections and port geometry shape what a MEMS microphone captures, with a section on wind noise and mesh.",
@@ -330,7 +333,7 @@ const seeds: SeedMemory[] = [
     id: "m02",
     daysAgo: 6, hour: 8, minute: 15, durationMs: 90_000,
     title: "Note: CPL rotations for rev A3",
-    scores: { conversation: 0.13, reminder: 0.63, idea: 0.34, research: 0.42, list: 0.1, media: 0.26 },
+    scores: { conversation: 0.13, reminder: 0.63, research: 0.42 },
     evidence: {  },
     people: [], tags: ["rev-a3", "cpl"],
     summary: "Remember that the pick-and-place rotations are relative to the fab's footprint, not KiCad's; run the checker before sending the files.",
@@ -345,8 +348,8 @@ const seeds: SeedMemory[] = [
     id: "m01",
     daysAgo: 8, hour: 15, minute: 30, durationMs: 12 * 60_000 + 5_000,
     title: "Pricing conversation with Priya",
-    scores: { conversation: 0.85, reminder: 0.33, idea: 0.96, research: 0.36, list: 0.37, media: 0.17 },
-    evidence: { idea: 0 },
+    scores: { conversation: 0.85, reminder: 0.33, research: 0.36 },
+    evidence: {  },
     people: ["Priya"], tags: ["pricing"],
     summary: "Priya argues for one price with no subscription; you agree to model a one-off price with optional cloud sync later.",
     language: "en", sourceKind: "file", sourceName: "pricing-call.m4a", status: "done",
@@ -391,7 +394,7 @@ function makeTranscript(seed: SeedMemory, rand: () => number): Transcript | null
 }
 
 function routeSeed(seed: SeedMemory, transcript: Transcript): LabelScore[] {
-  return LABELS.map(({ id }) => {
+  const specific = (Object.keys(THRESHOLDS) as SpecificId[]).map((id) => {
     const score = seed.scores?.[id] ?? 0.05;
     const on = score >= THRESHOLDS[id];
     const line = seed.evidence?.[id];
@@ -400,6 +403,9 @@ function routeSeed(seed: SeedMemory, transcript: Transcript): LabelScore[] {
     if (on && seg) r.evidence = { text: seg.text, start_ms: seg.start_ms };
     return r;
   });
+  // memory is what is left (router.rs)
+  const top = Math.max(...specific.map((r) => r.score));
+  return [{ label: "memory", score: 1 - top, on: specific.every((r) => !r.on) }, ...specific];
 }
 
 function makePeaks(seed: SeedMemory, transcript: Transcript | null, rand: () => number): Peaks {
@@ -684,8 +690,8 @@ export function createMockApi(): LakeApi {
     reason: updateMode === "dev" ? "This is a developer build of Lake, so it doesn't update itself." : null,
     current: "0.1.0",
     channel: "stable",
-    auto: updateMode === "ask" ? null : updateMode === "" ? null : true,
-    consent: updateMode === "ask" ? "ask" : "opt-in",
+    auto: updateMode === "ask" ? null : true,
+    consent: updateMode === "ask" ? "ask" : "on",
     feed_host: "dropletaudio.com",
     last_checked: updateMode === "ready" || updateMode === "rollback" ? new Date(Date.now() - 3_600_000).toISOString() : null,
     phase:
@@ -1127,6 +1133,7 @@ export function createMockApi(): LakeApi {
     setPreroll: (seconds) => droplet.setPreroll(seconds),
     deviceSync: (deleteAfter) => droplet.sync(deleteAfter),
     deviceRelease: async () => undefined,
+    devicePresent: async () => params.get("droplet") !== "none",
     reveal: async (path) => {
       console.info(`[mock] reveal ${path}`);
     },
@@ -1164,6 +1171,7 @@ export function createMockApi(): LakeApi {
     onMemoryUpdated: async (cb) => bus.on<string>("lake://memory-updated", cb),
     onImportDuplicate: async (cb) => bus.on<{ id: string; name: string }>("lake://import-duplicate", cb),
     onDeviceSync: async (cb) => bus.on<SyncEvent>("lake://device-sync", cb),
+    onDevicePresent: async (cb) => bus.on<boolean>("lake://device-present", cb),
     onModelProgress: async (cb) => bus.on<ModelProgressEvent>("lake://model-progress", cb),
     onModelsChanged: async (cb) => bus.on<undefined>("lake://models-changed", () => cb()),
     onDragDrop: async (cb) => dragHandlers(cb),

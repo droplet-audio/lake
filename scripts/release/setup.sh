@@ -24,7 +24,7 @@
 # Settings you can change by setting them before the command:
 #   LAKE_REPO          default droplet-audio/lake
 #   LAKE_UPDATE_URL    default: the feed on that repository's "feed" release
-#   LAKE_UPDATE_CONSENT  opt-in (default) or ask
+#   LAKE_UPDATE_CONSENT  on (default), opt-in or ask
 set -euo pipefail
 
 REPO="${LAKE_REPO:-droplet-audio/lake}"
@@ -49,8 +49,8 @@ die() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 [[ "$feed_url" == https://* && "$feed_url" == *"{channel}"* ]] \
   || die "LAKE_UPDATE_URL must start with https:// and contain {channel}: $feed_url"
 case "${LAKE_UPDATE_CONSENT:-}" in
-  ""|opt-in|ask) ;;
-  *) die "LAKE_UPDATE_CONSENT is opt-in or ask, not \"$LAKE_UPDATE_CONSENT\"" ;;
+  ""|on|opt-in|ask) ;;
+  *) die "LAKE_UPDATE_CONSENT is on, opt-in or ask, not \"$LAKE_UPDATE_CONSENT\"" ;;
 esac
 
 # ---- tools ----

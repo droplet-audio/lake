@@ -1,7 +1,9 @@
-//! What a memory is: the labels Lake's router puts on it. A memory can carry
-//! several at once (a chat that ends with "remind me to bring wine" is both a
-//! conversation and a reminder) or none (a mic test). The definitions here are
-//! the ones the router was trained against; docs/ROUTER.md has the full guide.
+//! What a memory is: the labels Lake's router puts on it. Every memory has at
+//! least one. Conversation, reminder and research are found by the router and
+//! can come together (a chat that ends with "remind me to bring wine" is a
+//! conversation and a reminder); memory is everything else: a thought, a note,
+//! a mic test, a film in the room. The definitions here are the ones the
+//! router was trained against; docs/ROUTER.md has the full guide.
 use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -14,7 +16,16 @@ pub struct LabelDef {
     pub description: &'static str,
 }
 
+/// The label of a memory that is none of the others (see `Memory::settle_labels`).
+pub const MEMORY: &str = "memory";
+
 pub const LABELS: &[LabelDef] = &[
+    LabelDef {
+        id: MEMORY,
+        name: "Memory",
+        description:
+            "Something you said or heard that is none of the others: a thought, a note, a moment.",
+    },
     LabelDef {
         id: "conversation",
         name: "Conversation",
@@ -23,27 +34,12 @@ pub const LABELS: &[LabelDef] = &[
     LabelDef {
         id: "reminder",
         name: "Reminder",
-        description: "Something you told yourself to do: a to-do, an appointment, a deadline.",
-    },
-    LabelDef {
-        id: "idea",
-        name: "Idea",
-        description: "A thought, plan or idea you worked out aloud.",
+        description: "Something you told yourself to do: a to-do, an appointment, a deadline, something for a list.",
     },
     LabelDef {
         id: "research",
         name: "Research",
         description: "Something you want looked up or found out later.",
-    },
-    LabelDef {
-        id: "list",
-        name: "List",
-        description: "Things to add to a list: shopping, books, films, gifts, packing.",
-    },
-    LabelDef {
-        id: "media",
-        name: "Media",
-        description: "TV, radio, a podcast or an announcement, not the people around you.",
     },
 ];
 
@@ -67,12 +63,13 @@ mod tests {
 
     #[test]
     fn normalize_orders_and_filters() {
+        // "idea" was a label once: memories that still name it lose it
         let v = normalize(&[
-            "list".into(),
-            "bogus".into(),
+            "research".into(),
+            "idea".into(),
             "conversation".into(),
-            "list".into(),
+            "research".into(),
         ]);
-        assert_eq!(v, ["conversation", "list"]);
+        assert_eq!(v, ["conversation", "research"]);
     }
 }

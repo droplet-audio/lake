@@ -16,7 +16,7 @@ crates/lake-audio         decode (Symphonia, libopus), resample, peaks, normalis
 `import_file` → `copy` (source into the memory dir) → `decode` (peaks, duration) → `transcribe`
 (16 kHz mono, RMS-normalised, VAD regions, recogniser) → `route` (labels, see docs/ROUTER.md;
 stays pending without its model and runs later, without holding the memory back) → `enrich` (title,
-summary, actions; quiet for media) →
+summary, actions; media parts left out) →
 `write` (memory.md, index) → `export` (optional, never fatal) → `hooks` (on-memory). Stage
 states live in `memory.json`; `process(dir)` runs whatever is not done.
 
@@ -31,8 +31,9 @@ states live in `memory.json`; `process(dir)` runs whatever is not done.
 
 ## Labels and learning
 
-Six fixed labels (`lake-core/src/labels.rs`), any number per memory: conversation, reminder,
-idea, research, list, media. The router (`lake-ml/src/router.rs`) embeds each sentence span with
+Four fixed labels (`lake-core/src/labels.rs`), at least one per memory: conversation, reminder
+and research where they fit, memory for everything else (`Memory::settle_labels`). TV and film
+are not a label: the router sets those parts aside (`media_parts`). The router (`lake-ml/src/router.rs`) embeds each sentence span with
 multilingual-e5-base and scores them with logistic heads from `models/router/heads.json`; how
 they were trained and how well they do is in docs/ROUTER.md. `memory.json` keeps every score
 (`routing`, with the passage behind each label that is on), the user's `label_overrides` (they

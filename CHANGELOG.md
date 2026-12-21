@@ -11,6 +11,14 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 - One person is no longer split into two speakers in a short clip (a shout or a hummed tune used to count as someone else), and pieces of a person Lake knows are joined under their name.
 - Lines from a film or TV in the room no longer show up under your name in the middle of the film.
 - Memories whose speakers an older version of Lake labelled are labelled again on their own. Names you gave stay.
+- Something to add to a list ("we're out of milk, put it on the shopping list") is labelled a Reminder.
+- Lake checks for updates on its own unless you turn that off in Settings > Updates. A check sends Lake's version and your kind of computer, nothing else, and Lake still never restarts by itself.
+- Every memory now has a label. The labels are Memory, Conversation, Reminder and Research: a conversation, a reminder or something to look up is labelled as that (more than one if it fits), and everything else is a Memory. Before, most short clips had no label at all.
+- Idea, List and Media are no longer labels. TV and film in a clip are still found and dimmed in the transcript. Your memories are sorted again on their own; labels you set by hand stay.
+- The top bar says Lake. The "Ready" pill is gone: Lake only tells you what it is doing when it is importing or needs something.
+- The sidebar shows whether your Droplet is connected, next to the Droplet tab, without opening the tab.
+- Search is wider and lines up with the list, and Record and Import are named, not just icons.
+- The Droplet tab and the Updates section of Settings have their proper look again (a slip in the stylesheet had stripped it in 0.1.0).
 
 ## 0.1.0 (2026-12-20)
 
