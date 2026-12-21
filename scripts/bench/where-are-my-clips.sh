@@ -16,7 +16,7 @@ for d in "$LIBRARY/droplet" "$LIBRARY"/droplet/*/; do
   echo "raw copies (last 12):"
   ls -lT "$d/raw" 2>/dev/null | tail -12 | awk '{print $5, $6, $7, $8, $9, $10}'
   echo "clip notes (last 12):"
-  for n in $(ls -tr "$d"/*.clip.json 2>/dev/null | tail -12 | tr ' ' '?'); do
+  ls -tr "$d"/*.clip.json 2>/dev/null | tail -12 | while IFS= read -r n; do
     python3 -c 'import json,sys,os; j=json.load(open(sys.argv[1])); print(" clip", j.get("clip_id"), "start", j.get("start_unix"), "boot", j.get("boot_id"), j.get("boot_ms"), "|", os.path.basename(sys.argv[1]))' "$n" 2>/dev/null
   done
 done
