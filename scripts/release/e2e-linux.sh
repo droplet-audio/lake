@@ -49,7 +49,7 @@ step() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 
 [[ -x "$TAURI" ]] || fail "run 'pnpm install' in apps/desktop first"
 for tool in minisign xdotool; do
-  command -v "$tool" >/dev/null || fail "$tool is not installed (sudo apt-get install $tool)"
+  command -v "$tool" >/dev/null || fail "$tool is not installed"
 done
 mkdir -p "$WORK"
 echo "work folder: $WORK"
