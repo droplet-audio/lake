@@ -7,7 +7,7 @@ script and nothing it did not get from this repository. The jobs that *build*
 the installers run thousands of third-party build scripts; they never see it.
 
     sign.py sign    --dir dist --version 0.3.0
-    sign.py verify  --dir dist --version 0.3.0 --pubkey <LAKE_UPDATER_PUBKEY>
+    sign.py verify  --dir dist --version 0.3.0 --pubkey <LAKE_UPDATER_PUBKEY> [--manifest dist/release.json]
 
 `sign` writes `<installer>.sig` next to every installer the updater can install
 (the kinds feed.py knows; a .dmg is not one). Each signature names the version
@@ -18,6 +18,9 @@ TAURI_SIGNING_PRIVATE_KEY_PASSWORD, as for `tauri signer sign`.
 `verify` checks every signature with the `minisign` program (not with the tool
 that made it) against the public key compiled into Lake, and that each one is
 bound to exactly this version. It fails if an installer has no signature.
+With --manifest it also checks that the update manifest offers exactly these
+installers with exactly these signatures, which is what feed.yml does to a
+draft's files before anyone can download them.
 """
 
 from __future__ import annotations
@@ -25,6 +28,7 @@ from __future__ import annotations
 import argparse
 import base64
 import binascii
+import json
 import os
 import shlex
 import subprocess
@@ -121,6 +125,32 @@ def verify(folder: Path, version: str, pubkey_b64: str, at_least: int = 1) -> in
     return len(found)
 
 
+def check_manifest(folder: Path, version: str, manifest_file: Path) -> int:
+    """The manifest is for `version` and offers exactly the signed installers in `folder`."""
+    version = norm(version)
+    try:
+        m = json.loads(manifest_file.read_text())
+        platforms = m["platforms"]
+        offered = {e["url"].rsplit("/", 1)[-1]: e["signature"] for e in platforms.values()}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+        raise FeedError(f"{manifest_file.name} is not an update manifest: {e!r}") from None
+    if m.get("version") != version:
+        raise FeedError(f"{manifest_file.name} is for version {m.get('version')}, not {version}")
+    here = {f.name: f.with_name(f.name + ".sig").read_text().strip() for f in installers(folder)}
+    if set(offered) != set(here):
+        only_m = sorted(set(offered) - set(here))
+        only_d = sorted(set(here) - set(offered))
+        raise FeedError(
+            f"{manifest_file.name} and the installers differ"
+            + (f"; offered but missing: {', '.join(only_m)}" if only_m else "")
+            + (f"; present but not offered: {', '.join(only_d)}" if only_d else "")
+        )
+    for name, sig in offered.items():
+        if sig != here[name]:
+            raise FeedError(f"{manifest_file.name} carries a different signature for {name} than {name}.sig")
+    return len(offered)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -136,6 +166,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     v.add_argument("--pubkey", required=True, help="the Tauri public key (LAKE_UPDATER_PUBKEY)")
     v.add_argument("--at-least", type=int, default=1, help="fail when fewer installers are signed")
+    v.add_argument("--manifest", type=Path, help="a release.json that must offer exactly these files and signatures")
     a = ap.parse_args(argv)
     try:
         if a.cmd == "sign":
@@ -144,6 +175,9 @@ def main(argv: list[str] | None = None) -> int:
         else:
             n = verify(a.dir, a.version, a.pubkey, a.at_least)
             print(f"{n} signatures match the release key and are bound to {norm(a.version)}")
+            if a.manifest:
+                check_manifest(a.dir, a.version, a.manifest)
+                print(f"{a.manifest.name} offers exactly these installers and signatures")
         return 0
     except FeedError as e:
         print(f"error: {e}", file=sys.stderr)
