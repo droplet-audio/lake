@@ -40,7 +40,8 @@ gh workflow run feed.yml -f action=rollback -f version=0.3.0  # and its users go
   Settings > Updates (`LAKE_UPDATE_CONSENT=on`, the default). With `opt-in`, checks start off
   and the same switch turns them on. With `ask`, the first launch asks once, "Check
   automatically" being the default button. Developer builds (no key compiled in) never check.
-- **Checking.** At launch (after 5 s) and once a day when checks are on; after a failed check,
+- **Checking.** Every time Lake opens (after 5 s, unless it checked in the last ten minutes)
+  and once a day while it stays open, when checks are on; after a failed check,
   again an hour later. Check now works any time. The request is one GET of the channel file;
   its URL carries Lake's version, OS, CPU and installer kind, nothing else (`docs/NETWORK.md`).
 - **Downloading.** In the background, at once. The file must carry a valid signature by the

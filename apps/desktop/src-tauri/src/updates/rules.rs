@@ -28,6 +28,9 @@ pub const CHECK_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 /// After a failed background check (offline, server down), wait this long
 /// before the next try.
 pub const RETRY_INTERVAL: Duration = Duration::from_secs(60 * 60);
+/// Opening Lake checks, unless it asked this recently: quitting and opening
+/// again (or Restart to update itself) must not ask the feed twice in a row.
+pub const LAUNCH_INTERVAL: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -123,6 +126,18 @@ pub fn check_due(prefs: &Prefs, now: Timestamp) -> bool {
     };
     older_than(since(prefs.last_success), CHECK_INTERVAL)
         && older_than(since(prefs.last_attempt), RETRY_INTERVAL)
+}
+
+/// Should Lake check as it opens? Yes, whatever the daily schedule says: a
+/// person who opens Lake expects it to know about a release from an hour
+/// ago. Only a check in the last ten minutes (`LAUNCH_INTERVAL`) is not
+/// repeated.
+pub fn launch_check_due(prefs: &Prefs, now: Timestamp) -> bool {
+    match prefs.last_attempt.map(|t| now.duration_since(t)) {
+        None => true,
+        Some(d) if d.is_negative() => true,
+        Some(d) => d.unsigned_abs() >= LAUNCH_INTERVAL,
+    }
 }
 
 /// The feed URL for a channel. `{channel}` is Lake's own placeholder; the
@@ -631,6 +646,27 @@ mod tests {
         p.last_success = Some(ts("2027-06-01T00:00:00Z"));
         p.last_attempt = p.last_success;
         assert!(check_due(&p, now), "clock went backwards");
+    }
+
+    #[test]
+    fn opening_lake_checks_unless_it_just_did() {
+        let now = ts("2026-12-21T18:42:00Z");
+        let mut p = Prefs::default();
+        assert!(launch_check_due(&p, now), "never checked");
+        // checked last night: the daily schedule says wait, opening Lake says ask
+        p.last_success = Some(ts("2026-12-21T06:05:00Z"));
+        p.last_attempt = p.last_success;
+        assert!(!check_due(&p, now));
+        assert!(launch_check_due(&p, now), "checked 12 h ago");
+        p.last_attempt = Some(ts("2026-12-21T18:31:00Z"));
+        assert!(launch_check_due(&p, now), "checked 11 min ago");
+        p.last_attempt = Some(ts("2026-12-21T18:35:00Z"));
+        assert!(!launch_check_due(&p, now), "checked 7 min ago");
+        // a failed try a moment ago counts too: it is retried on the hour
+        p.last_success = None;
+        assert!(!launch_check_due(&p, now));
+        p.last_attempt = Some(ts("2027-01-01T00:00:00Z"));
+        assert!(launch_check_due(&p, now), "clock went backwards");
     }
 
     #[test]

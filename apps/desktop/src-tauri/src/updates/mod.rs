@@ -216,12 +216,17 @@ impl Updates {
         let me = self.clone();
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(FIRST_CHECK_DELAY).await;
+            // the first pass is Lake opening; after that the daily schedule
+            let mut opening = true;
             loop {
                 let due = {
                     let p = me.prefs.lock().unwrap();
+                    let now = Timestamp::now();
                     p.auto_enabled(Consent::parse(option_env!("LAKE_UPDATE_CONSENT")))
-                        && rules::check_due(&p, Timestamp::now())
+                        && (rules::check_due(&p, now)
+                            || (opening && rules::launch_check_due(&p, now)))
                 };
+                opening = false;
                 if due {
                     me.check(&app, false).await;
                 }
