@@ -4,6 +4,7 @@
     python3 scripts/ci/test_changes.py        (needs cargo, for the crate graph)
 """
 
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -71,8 +72,47 @@ class Decide(unittest.TestCase):
 
     def test_release_scripts(self):
         self.assertEqual(jobs("scripts/release/feed.py"), {"release_scripts", "desktop", "update_e2e"})
+        self.assertEqual(jobs("scripts/release/build.sh"), {"release_scripts", "desktop", "update_e2e"})
+        self.assertEqual(jobs("scripts/release/collect.py"), {"release_scripts", "desktop"})
+        self.assertEqual(jobs("scripts/release/e2e-linux.sh"), {"release_scripts", "update_e2e"})
         self.assertEqual(jobs("scripts/install-macos.sh"), {"release_scripts", "desktop"})
         self.assertEqual(jobs(".github/workflows/release.yml"), {"release_scripts"})
+        # cutting and publishing a release builds nothing in CI
+        for f in ("release.sh", "setup.sh", "setup-cut-release.sh", "feed-sync.sh", "test_release.py", "version.py"):
+            self.assertEqual(jobs("scripts/release/" + f), {"release_scripts"}, f)
+
+    def test_a_release_pipeline_change_builds_nothing(self):
+        # lake PR 34: workflows, release scripts, docs, the justfile and the changelog
+        self.assertEqual(
+            jobs(
+                ".github/workflows/cut-release.yml", ".github/workflows/feed.yml", ".github/workflows/release.yml",
+                ".github/workflows/retry-release.yml", "CHANGELOG.md", "docs/DEVELOPING.md", "docs/RELEASING.md",
+                "justfile", "scripts/release/release.sh", "scripts/release/setup-cut-release.sh",
+                "scripts/release/setup.sh", "scripts/release/test_release.py", "scripts/release/version.py",
+            ),
+            {"release_scripts"},
+        )
+
+    def test_the_lists_name_every_script_the_jobs_run(self):
+        """A script ci.yml's installer or update jobs start must be in the list
+        for that job (what those scripts start in turn is listed by hand)."""
+        ci = (changes.ROOT / ".github/workflows/ci.yml").read_text()
+        blocks = re.split(r"(?m)^(?=  [a-z][a-z0-9-]*:\n)", ci.split("\njobs:\n", 1)[1])
+        body = {m.group(1): b for b in blocks if (m := re.match(r"(?:  #.*\n)*  ([a-z0-9-]+):", b))}
+        mention = re.compile(r"\b([A-Za-z0-9_-]+\.(?:sh|py))\b")
+        here = changes.ROOT / "scripts/release"
+
+        def reach(text):
+            return {m for m in mention.findall(text) if (here / m).exists()} - {"version.py"}
+
+        for names, listed in (
+            (("desktop", "sign-dry-run"), changes.PACKAGING),
+            (("update-e2e",), changes.UPDATE_TEST),
+        ):
+            used = reach("".join(body[n] for n in names))
+            self.assertTrue(used, names)
+            missing = {changes.R + u for u in used} - set(listed)
+            self.assertEqual(missing, set(), f"{names} run these, so a change to them must run the job")
 
     def test_ci_itself_and_unknown_paths_run_everything(self):
         self.assertEqual(jobs(".github/workflows/ci.yml"), ALL)
