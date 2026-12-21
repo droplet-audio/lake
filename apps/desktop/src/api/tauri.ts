@@ -36,6 +36,7 @@ export const tauriApi: LakeApi = {
   libraryInfo: () => invoke<LibraryInfo>("library_info"),
   listMemories: (limit) => invoke<MemorySummary[]>("list_memories", { limit }),
   getMemory: (id) => invoke<MemoryDetail>("get_memory", { id }),
+  playbackAudio: (id) => invoke<string | null>("playback_audio", { id }),
   importPaths: (paths) => invoke<number>("import_paths", { paths }),
   primeRecording: () => invoke<void>("prime_recording"),
   startRecording: () => invoke<RecordingStatus>("start_recording"),

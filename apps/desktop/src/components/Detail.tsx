@@ -14,6 +14,7 @@ interface Props {
   labels: LabelInfo[];
   models: ModelStatus[];
   audioUrl: (path: string) => string;
+  playbackAudio: (id: string) => Promise<string | null>;
   player: RefObject<PlayerHandle | null>;
   onSetTitle: (id: string, title: string) => Promise<void>;
   onSetLabel: (id: string, label: string, on: boolean | null) => Promise<void>;
@@ -273,7 +274,7 @@ function Details({ memory, transcript, dir }: { memory: Memory; transcript: Memo
   );
 }
 
-export function Detail({ detail, summary, labels, models, audioUrl, player, onSetTitle, onSetLabel, voices, onNameSpeaker, onRenameVoice, onDelete, onResume, onReveal }: Props) {
+export function Detail({ detail, summary, labels, models, audioUrl, playbackAudio, player, onSetTitle, onSetLabel, voices, onNameSpeaker, onRenameVoice, onDelete, onResume, onReveal }: Props) {
   const { memory, transcript, peaks, audio_path, dir } = detail;
   const speakers = detail.speakers ?? [];
   const colors = speakerColors(speakers);
@@ -291,7 +292,22 @@ export function Detail({ detail, summary, labels, models, audioUrl, player, onSe
 
   const status = statusOf(memory, summary);
   const durationMs = peaks?.duration_ms || memory.duration_ms;
-  const src = audio_path ? audioUrl(audio_path) : null;
+  // The player gets the file Lake prepared for it (compressed audio as WAV, so
+  // a time is an exact place in the file); the memory's own audio if that fails.
+  const [playPath, setPlayPath] = useState<string | null>(null);
+  useEffect(() => {
+    if (!audio_path) return;
+    let live = true;
+    playbackAudio(memory.id)
+      .catch(() => null)
+      .then((p) => {
+        if (live) setPlayPath(p ?? audio_path);
+      });
+    return () => {
+      live = false;
+    };
+  }, [memory.id, audio_path, playbackAudio]);
+  const src = audio_path && playPath ? audioUrl(playPath) : null;
   const sourceName = summary?.source_name ?? memory.source.original_name ?? memory.source.file ?? null;
   const when = memory.started_at ?? memory.created_at;
 
