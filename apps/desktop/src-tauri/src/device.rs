@@ -168,6 +168,16 @@ pub async fn device_set_preroll(slot: State<'_, DeviceSlot>, seconds: u16) -> Re
     .map_err(|e| e.to_string())
 }
 
+/// Whether a Droplet is plugged in. Reads the USB bus only: nothing is opened
+/// or claimed, so other programs keep the interface. Changes arrive as
+/// `lake://device-present` (see [`watch`]).
+#[tauri::command]
+pub async fn device_present() -> bool {
+    tauri::async_runtime::spawn_blocking(|| lake_device::present().is_ok_and(|d| !d.is_empty()))
+        .await
+        .unwrap_or(false)
+}
+
 /// Drops the connection so other programs can claim the interface.
 #[tauri::command]
 pub fn device_release(slot: State<'_, DeviceSlot>) {
@@ -431,6 +441,10 @@ pub fn watch(app: AppHandle) {
         loop {
             if let Ok(now) = lake_device::present() {
                 let now: HashSet<String> = now.into_iter().collect();
+                // the sidebar shows this beside the Droplet tab
+                if now.is_empty() != seen.is_empty() {
+                    let _ = app.emit("lake://device-present", !now.is_empty());
+                }
                 let arrived = now.iter().any(|s| !seen.contains(s));
                 let sync = app.state::<SyncState>().inner().clone();
                 if arrived {

@@ -70,6 +70,7 @@ export const tauriApi: LakeApi = {
   setPreroll: (seconds: number) => invoke<void>("device_set_preroll", { seconds }),
   deviceSync: (deleteAfter: boolean) => invoke<void>("device_sync", { delete: deleteAfter }),
   deviceRelease: () => invoke<void>("device_release"),
+  devicePresent: () => invoke<boolean>("device_present"),
 
   onStatus: (cb) => listen<Status>("lake://status", (e) => cb(e.payload)),
   onProgress: (cb) => listen<ProgressEvent>("lake://progress", (e) => cb(e.payload)),
@@ -77,6 +78,7 @@ export const tauriApi: LakeApi = {
   onMemoryUpdated: (cb) => listen<string>("lake://memory-updated", (e) => cb(e.payload ?? "")),
   onImportDuplicate: (cb) => listen<{ id: string; name: string }>("lake://import-duplicate", (e) => cb(e.payload)),
   onDeviceSync: (cb) => listen<SyncEvent>("lake://device-sync", (e) => cb(e.payload)),
+  onDevicePresent: (cb) => listen<boolean>("lake://device-present", (e) => cb(e.payload)),
   onModelProgress: (cb) => listen<ModelProgressEvent>("lake://model-progress", (e) => cb(e.payload)),
   onModelsChanged: (cb) => listen<unknown>("lake://models-changed", () => cb()),
   onUpdate: (cb) => listen<UpdateInfo>("lake://update", (e) => cb(e.payload)),

@@ -1127,6 +1127,7 @@ export function createMockApi(): LakeApi {
     setPreroll: (seconds) => droplet.setPreroll(seconds),
     deviceSync: (deleteAfter) => droplet.sync(deleteAfter),
     deviceRelease: async () => undefined,
+    devicePresent: async () => params.get("droplet") !== "none",
     reveal: async (path) => {
       console.info(`[mock] reveal ${path}`);
     },
@@ -1164,6 +1165,7 @@ export function createMockApi(): LakeApi {
     onMemoryUpdated: async (cb) => bus.on<string>("lake://memory-updated", cb),
     onImportDuplicate: async (cb) => bus.on<{ id: string; name: string }>("lake://import-duplicate", cb),
     onDeviceSync: async (cb) => bus.on<SyncEvent>("lake://device-sync", cb),
+    onDevicePresent: async (cb) => bus.on<boolean>("lake://device-present", cb),
     onModelProgress: async (cb) => bus.on<ModelProgressEvent>("lake://model-progress", cb),
     onModelsChanged: async (cb) => bus.on<undefined>("lake://models-changed", () => cb()),
     onDragDrop: async (cb) => dragHandlers(cb),
