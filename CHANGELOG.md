@@ -7,6 +7,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+- The highlighted word keeps up with the sound on long recordings. On a 5-minute clip it could run 20 seconds ahead of what you heard.
+
 ## 0.1.1 (2026-12-21)
 
 - A voice you have named is recognised in short clips too. A few seconds of speech used to be too little, so the same person was "Speaker 1" in one clip and their name in the next.

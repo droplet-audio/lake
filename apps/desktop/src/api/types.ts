@@ -387,6 +387,8 @@ export interface LakeApi {
   libraryInfo(): Promise<LibraryInfo>;
   listMemories(limit?: number): Promise<MemorySummary[]>;
   getMemory(id: string): Promise<MemoryDetail>;
+  /** The file to play for a memory (a WAV copy of compressed audio); null without audio. */
+  playbackAudio(id: string): Promise<string | null>;
   importPaths(paths: string[]): Promise<number>;
   /** Look the microphone up ahead of a click (hover); cheap and silent. */
   primeRecording(): Promise<void>;
