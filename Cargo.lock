@@ -3001,6 +3001,7 @@ dependencies = [
  "ogg",
  "opus",
  "realfft",
+ "rustfft",
  "serde",
  "symphonia",
  "tempfile",

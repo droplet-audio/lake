@@ -60,6 +60,8 @@ export interface Memory extends Omit<MemorySummary, "dir" | "when" | "status" | 
     route_ms?: number;
     enricher?: string;
     transcribe_seconds?: number;
+    diarizer?: string;
+    diarize_seconds?: number;
   };
   exports: { target: string; path: string; at: string; sha256: string }[];
   extra: Record<string, unknown>;
@@ -76,8 +78,34 @@ export interface Segment {
   start_ms: number;
   end_ms: number;
   text: string;
+  /** Who said it, as shown: "Me", a remembered name, or "Speaker 2". */
   speaker: string | null;
+  /** The speaker's id in MemoryDetail.speakers ("S1"...). */
+  speaker_id?: string | null;
   words: Word[];
+}
+
+/** One voice in a memory. */
+export interface SpeakerInfo {
+  id: string;
+  label: string;
+  /** The wearer. */
+  me: boolean;
+  /** The remembered person this is, if any. */
+  voice_id: string | null;
+  /** Why it has its name: the Droplet's two microphones, a remembered voice, you, or "" (a new voice). */
+  source: "wearer-mics" | "voice" | "user" | "";
+  /** Likeness to the remembered voice, 0..1. */
+  confidence: number | null;
+  talk_ms: number;
+}
+
+/** A person Lake knows by voice. */
+export interface KnownVoice {
+  id: string;
+  name: string;
+  me: boolean;
+  samples: number;
 }
 
 export interface Transcript {
@@ -113,7 +141,7 @@ export type ExportTemplate = "obsidian" | "markdown";
 
 export interface Config {
   library: { format: number };
-  models: { transcriber: string; vad: string; router: string; language: string; threads: number };
+  models: { transcriber: string; vad: string; router: string; language: string; threads: number; speakers: boolean };
   export: { enabled: boolean; path: string; folder: string; template: ExportTemplate; attach_audio: boolean };
   hooks: { enabled: boolean; timeout_seconds: number };
   droplet: { auto_sync: boolean; delete_after_sync: boolean };
@@ -165,6 +193,8 @@ export interface LibraryInfo {
 export interface MemoryDetail {
   memory: Memory;
   transcript: Transcript | null;
+  /** Empty until the speakers are labelled (or for one with no speech). */
+  speakers: SpeakerInfo[];
   peaks: Peaks | null;
   audio_path: string | null;
   note: string;
@@ -354,6 +384,12 @@ export interface LakeApi {
   setTitle(id: string, title: string): Promise<Memory>;
   /** A memory is open: load the sorting model in the background if it was unloaded while idle. */
   warmRouter(): Promise<void>;
+  /** Says who a speaker is ("me" for the wearer, "" to unname). Lake remembers the voice. */
+  nameSpeaker(id: string, speaker: string, name: string): Promise<MemoryDetail>;
+  knownVoices(): Promise<KnownVoice[]>;
+  /** Renames a remembered person in every memory. */
+  renameVoice(voice: string, name: string): Promise<void>;
+  forgetVoice(voice: string): Promise<void>;
   deleteMemory(id: string): Promise<void>;
   modelsStatus(): Promise<ModelStatus[]>;
   pullModel(id: string): Promise<void>;
@@ -386,6 +422,8 @@ export interface LakeApi {
   onProgress(cb: (progress: ProgressEvent) => void): Promise<Unlisten>;
   onRecording(cb: (status: RecordingStatus) => void): Promise<Unlisten>;
   onMemoryUpdated(cb: (id: string) => void): Promise<Unlisten>;
+  /** A file that was imported is in the library already, as memory `id`; nothing was added. */
+  onImportDuplicate(cb: (e: { id: string; name: string }) => void): Promise<Unlisten>;
   onDeviceSync(cb: (e: SyncEvent) => void): Promise<Unlisten>;
   onModelProgress(cb: (progress: ModelProgressEvent) => void): Promise<Unlisten>;
   onModelsChanged(cb: (payload: void) => void): Promise<Unlisten>;

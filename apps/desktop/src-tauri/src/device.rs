@@ -186,6 +186,13 @@ pub struct SyncState {
     unreached: Arc<AtomicBool>,
 }
 
+impl SyncState {
+    /// A sync is copying clips from the Droplet right now.
+    pub fn running(&self) -> bool {
+        self.running.load(Ordering::SeqCst)
+    }
+}
+
 /// `lake://device-sync`: progress while a sync runs, then a summary.
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
@@ -367,12 +374,15 @@ pub fn device_sync(app: AppHandle, delete: bool) -> Result<(), String> {
     start_sync(&app, delete, false)
 }
 
-/// Runs a sync on a thread unless one is running. With `release`, the USB
-/// connection is dropped afterwards so other tools can claim the Droplet.
+/// Runs a sync on a thread unless one is running: asking again while it
+/// runs (a second click, a click during the sync that plugging in started)
+/// joins it, and its `lake://device-sync` events tell both. With `release`,
+/// the USB connection is dropped afterwards so other tools can claim the
+/// Droplet.
 fn start_sync(app: &AppHandle, delete: bool, release: bool) -> Result<(), String> {
     let sync = app.state::<SyncState>().inner().clone();
     if sync.running.swap(true, Ordering::SeqCst) {
-        return Err("a sync is already running".into());
+        return Ok(());
     }
     let slot = app.state::<DeviceSlot>().inner().clone();
     let state = app.state::<AppState>();
@@ -386,7 +396,15 @@ fn start_sync(app: &AppHandle, delete: bool, release: bool) -> Result<(), String
     std::thread::spawn(move || {
         let a2 = app.clone();
         let queue = move |p: PathBuf| {
-            crate::queue_imports(&a2, &jobs, &queued, &status, vec![p]).map_err(|e| e.to_string())
+            crate::queue_imports(
+                &a2,
+                &jobs,
+                &queued,
+                &status,
+                vec![p],
+                crate::Job::ImportClip,
+            )
+            .map_err(|e| e.to_string())
         };
         let reached = run_sync(&app, &slot, delete, &root, queue);
         sync.unreached.store(!reached, Ordering::SeqCst);

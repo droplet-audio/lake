@@ -17,8 +17,12 @@ pub struct Segment {
     pub start_ms: u32,
     pub end_ms: u32,
     pub text: String,
+    /// Who said it, as shown: "Me", a remembered name, or "Speaker 2".
     #[serde(default)]
     pub speaker: Option<String>,
+    /// The speaker's id in the memory's speakers.json ("S1", "S2"...).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker_id: Option<String>,
     #[serde(default)]
     pub words: Vec<Word>,
 }

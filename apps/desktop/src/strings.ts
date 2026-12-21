@@ -142,6 +142,7 @@ export const strings = {
       model: "Model",
       transcribeTime: "Transcription time",
       transcribeSeconds: (seconds: number) => `${seconds.toFixed(1)} s`,
+      speakers: "Speaker labels",
       speed: (factor: number) => `${factor.toFixed(0)}× real time`,
       language: "Language",
       router: "Sorted by",
@@ -168,6 +169,31 @@ export const strings = {
     language: (code: string) => code.toUpperCase(),
     source: (name: string) => name,
     estimatedStart: "start estimated",
+  },
+
+  speakers: {
+    listLabel: "Speakers",
+    dialogLabel: (label: string) => `Who is ${label}?`,
+    talks: (time: string) => `Talks ${time}`,
+    why: (sp: { me: boolean; source: string; confidence: number | null }) =>
+      sp.source === "wearer-mics"
+        ? "You, heard by the Droplet's two microphones"
+        : sp.source === "voice"
+          ? `Recognised by voice${sp.confidence != null ? ` · ${Math.round(sp.confidence * 100)}% alike` : ""}`
+          : sp.source === "user"
+            ? "Named by you"
+            : "A new voice",
+    placeholder: "Who is this?",
+    nameLabel: "Name",
+    renameLabel: "New name",
+    suggestions: "People Lake knows",
+    thisIsMe: "Me",
+    notMe: "This isn't me",
+    notThem: (label: string) => `This isn't ${label}`,
+    renameEverywhere: (name: string) => `Rename ${name} everywhere`,
+    renameTitle: (name: string) => `Rename ${name}`,
+    renameHint: "Every memory with this voice changes",
+    labelling: "Finding who spoke",
   },
 
   droplet: {
@@ -347,6 +373,19 @@ export const strings = {
       title: "Labels",
       hint: "Lake gives each memory every label that fits, on this computer. Click a label on a memory to correct it: Lake learns from that and sorts similar memories your way.",
     },
+    speakers: {
+      title: "Speakers",
+      enabled: "Label who is speaking",
+      enabledHint: "Runs on this computer. Downloads two small models (33 MB) the first time.",
+      known: "People Lake knows by voice",
+      knownHint: "Name a speaker in any transcript and Lake recognises them from then on.",
+      none: "None yet. Click a speaker's name in a transcript to tell Lake who it is.",
+      me: "Me",
+      recordings: (n: number) => (n === 1 ? "1 recording" : `${n} recordings`),
+      forget: "Forget",
+      keep: "Keep",
+      forgetConfirm: (name: string) => `Forget ${name}'s voice?`,
+    },
     models: {
       title: "Models",
       cleanAudio: "Clean up audio before transcribing",
@@ -408,6 +447,7 @@ export const strings = {
     recordingSaved: (duration: string) => `Recording saved (${duration}). Lake is transcribing it.`,
     imported: (n: number) => (n === 1 ? "1 file queued." : `${n} files queued.`),
     nothingImported: "No audio files were found in what you dropped.",
+    alreadyInLibrary: (name: string) => `${name} is already in your library. Here it is.`,
   },
 
   dialog: {

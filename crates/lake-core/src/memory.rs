@@ -87,6 +87,10 @@ pub struct Source {
     pub clip_start_unix: Option<u32>,
     #[serde(default)]
     pub flags: Vec<String>,
+    /// SHA-256 of the source audio as it was imported. Importing the same
+    /// bytes again finds this memory instead of making a second one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
 }
 
 impl Source {
@@ -146,6 +150,11 @@ pub struct Provenance {
     pub enricher: Option<String>,
     #[serde(default)]
     pub transcribe_seconds: Option<f32>,
+    /// Speaker models, e.g. "pyannote-segmentation-3.0+wespeaker-resnet34-lm".
+    #[serde(default)]
+    pub diarizer: Option<String>,
+    #[serde(default)]
+    pub diarize_seconds: Option<f32>,
     /// What audio preparation found and did before transcription.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio_prep: Option<lake_audio::PrepReport>,
@@ -254,8 +263,8 @@ impl Memory {
     /// "labelling", "done" or "failed".
     pub fn status(&self) -> &'static str {
         for (stage, st) in &self.stages {
-            if st.state == "failed" {
-                let _ = stage;
+            // speaker labels are extra: a memory without them is still whole
+            if st.state == "failed" && stage != "speakers" {
                 return "failed";
             }
         }

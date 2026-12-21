@@ -1,7 +1,8 @@
 # Models Lake can download. No weights live in git. Every entry names its
 # licence; the defaults are permissive (Apache-2.0, MIT, CC-BY-4.0). SHA-256 is
-# verified after download; an empty sha256 means "not pinned yet" and Lake
-# prints the hash it saw so it can be pinned.
+# verified after download, and a model without one is refused: nothing
+# unverified is installed. For a model made of several files (`parts`), each
+# part carries its own SHA-256 and the model's `sha256` stays empty.
 
 [[model]]
 id = "parakeet-tdt-0.6b-v3-int8"
@@ -92,3 +93,28 @@ file = "model.safetensors"
 url = "https://huggingface.co/mlx-community/multilingual-e5-base-mlx/resolve/576fdf3eab52a419f6d126a0c4d7c59b3882ffde/weights.00.safetensors"
 sha256 = "458f963b0526da91fde95c0e61a3097a9a84e02a8d2f8114a53ff26bbc40d5dd"
 size = 556110628
+
+[[model]]
+id = "pyannote-segmentation-3.0"
+kind = "diarize-segmentation"
+name = "pyannote segmentation 3.0"
+url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2"
+sha256 = "24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488"
+size = 6958444
+license = "MIT"
+archive_root = "sherpa-onnx-pyannote-segmentation-3-0"
+notes = "Speaker labels, step 1: marks who of up to three voices speaks in every 17 ms of a 10 s window, overlaps included. 6 MB."
+[model.files]
+model = "model.onnx"
+
+[[model]]
+id = "wespeaker-resnet34-lm"
+kind = "diarize-embedding"
+name = "WeSpeaker ResNet34-LM (VoxCeleb)"
+url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx"
+sha256 = "ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b"
+size = 26530589
+license = "CC-BY-4.0"
+notes = "Speaker labels, step 2: a voice print for each voice, so Lake can tell voices apart and recognise people you have named. 27 MB."
+[model.files]
+model = "wespeaker_en_voxceleb_resnet34_LM.onnx"
