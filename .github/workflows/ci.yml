@@ -164,7 +164,7 @@ jobs:
       - name: Build two versions and update one to the other
         run: scripts/release/e2e-linux.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: always()
+        if: failure()
         with:
           name: update-e2e-logs
           path: /tmp/lake-e2e.*/*.log
