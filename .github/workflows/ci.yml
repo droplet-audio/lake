@@ -9,8 +9,20 @@ on:
 permissions:
   contents: read
 
+# a new push to a pull request replaces the run of the push before it
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
+  # tests and clippy need file and line in a backtrace, not full debug info:
+  # less to compile, link and keep in the cache
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  # Only main saves build caches. A pull request reads main's, and its own would
+  # be visible to no other branch: with every branch saving about 7 GB, GitHub's
+  # 10 GB limit threw main's caches out and most runs compiled everything again.
+  SAVE_RUST_CACHE: ${{ github.ref == 'refs/heads/main' }}
 
 jobs:
   rust:
@@ -25,6 +37,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ env.SAVE_RUST_CACHE }}
           # sherpa-onnx-sys unpacks its prebuilt library here, outside what the
           # cache keeps by default; a restored build-script result without it
           # fails to link ("could not find native static library sherpa-onnx-c-api")
@@ -112,13 +125,19 @@ jobs:
 
   update-e2e:
     name: Update end to end (Linux AppImage)
-    needs: [rust, ui]
     runs-on: ubuntu-22.04
+    env:
+      # This job tests what the updater does, not how fast Lake runs: two
+      # builds without whole-program optimisation. The release's own profile is
+      # built by the Desktop installers job.
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ env.SAVE_RUST_CACHE }}
           key: update-e2e
           workspaces: ". -> target/e2e"
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
@@ -145,7 +164,7 @@ jobs:
       - name: Build two versions and update one to the other
         run: scripts/release/e2e-linux.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: failure()
+        if: always()
         with:
           name: update-e2e-logs
           path: /tmp/lake-e2e.*/*.log
@@ -155,7 +174,6 @@ jobs:
     # without a signing key, then collect.py), so a release is never the first
     # time they run.
     name: Desktop installers (${{ matrix.os }})
-    needs: [rust, ui]
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -180,6 +198,7 @@ jobs:
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ env.SAVE_RUST_CACHE }}
           key: desktop-${{ matrix.target }}
       - name: Drop a partial sherpa-onnx prebuilt cache
         # sherpa-onnx-sys reuses target/sherpa-onnx-prebuilt/<archive>/lib if the
