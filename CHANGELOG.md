@@ -7,6 +7,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+## 0.1.2 (2026-12-21)
+
 - Lake checks for an update every time you open it, not only once a day.
 - Check now tells you when a new version is out and waits for you to press Install update. It no longer starts downloading on its own.
 - The highlighted word keeps up with the sound on long recordings. On a 5-minute clip it could run 20 seconds ahead of what you heard.
