@@ -1,5 +1,6 @@
 //! lake-core: everything about a memory that does not depend on a GUI or on
 //! a particular ML engine. See docs/ARCHITECTURE.md in the repository.
+pub mod clip_note;
 pub mod config;
 pub mod edit;
 pub mod engines;

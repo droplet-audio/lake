@@ -13,6 +13,11 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 - Transcribing a memory again keeps the title you typed.
 - Cleaning the audio of a long recording uses a third of the memory and is faster.
 - The speaker list no longer shows voices with almost no speech.
-- Lake updates itself. It can check once a day, downloads in the background, verifies every update against Lake's release key, and installs when you quit or click Restart to update. It never restarts on its own, or while it records, imports or downloads a model.
+- Droplet clips are safer to sync. A clip is removed from the Droplet only after Lake has written it to the disk and read it back identical, a clip can no longer be mistaken for an earlier one with the same number, and no clip file is ever overwritten.
+- Memories from a Droplet show when they were recorded, not when they were synced, and Lake sets the Droplet's clock at every sync.
+- Loud knocks and button clicks in Droplet clips are no longer clipped: the level is held just under full scale instead.
+- Lake updates itself. It can check once a day, downloads in the background, verifies every update against Lake's release key, and installs when you quit or click Restart to update. It never restarts on its own, or while it records, imports, downloads a model or syncs a Droplet.
+- Updates and speech models download on slow connections too: there is no time limit while data keeps arriving, and a model download that breaks off continues where it stopped.
+- Importing audio that is already in your library opens the memory you have instead of making a second one.
 - Settings has an Updates section: the version, automatic checks, the Stable or Beta channel, and Check now.
 - Record from the microphone, import audio files, and read searchable transcripts, all on this computer.

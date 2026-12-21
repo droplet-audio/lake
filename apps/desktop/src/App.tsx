@@ -459,6 +459,11 @@ function Shell({ api }: { api: LakeApi }) {
       refreshVoices();
     }
   });
+  // The same audio again is the same memory: show it instead of adding a copy.
+  useEvent(api.onImportDuplicate, (e) => {
+    setNotice(strings.notice.alreadyInLibrary(e.name), true);
+    select(e.id);
+  });
   useEvent(api.onModelProgress, (p) => {
     setModelProgress(p);
     if (p.finished || p.error) {

@@ -11,10 +11,10 @@ without Tauri) the UI runs against a mock that implements the same contract.
 | `library_info` | – | `{ path, count, labels: [{id, name, description, count}], config: Config, status: Status, version }` |
 | `list_memories` | `{ limit?: number }` | `MemorySummary[]` newest first |
 | `get_memory` | `{ id }` | `{ memory: Memory, transcript: Transcript \| null, peaks: Peaks \| null, audio_path: string \| null, note: string, dir: string }` |
-| `import_paths` | `{ paths: string[] }` | number of files queued (folders are expanded) |
+| `import_paths` | `{ paths: string[] }` | number of audio files found (folders are expanded); files already waiting are not queued twice but still count, so 0 means "no audio files here". A file whose audio is already in the library (same bytes, any name) makes no second memory: `lake://import-duplicate` names the one that exists |
 | `prime_recording` | – | – (looks the microphone up ahead of a click; silent, nothing opens) |
 | `start_recording` | – | `RecordingStatus` `starting` at once; `lake://recording` says when audio flows (into `<library>/inbox`) |
-| `stop_recording` | – | `{ duration_ms, imported }`; the take is queued like an import, or dropped when under 500 ms; during `starting` it cancels |
+| `stop_recording` | – | `{ duration_ms, imported }`; the take is queued like an import, or dropped when under 500 ms; during `starting` it cancels; when nothing is recording it returns `{ duration_ms: 0, imported: false }` (a second click is not an error) |
 | `recording_state` | – | `RecordingStatus` |
 | `resume_memory` | `{ id }` | – |
 | `search` | `{ query }` | `[{ id, snippet, rank }]` |
@@ -31,11 +31,11 @@ without Tauri) the UI runs against a mock that implements the same contract.
 | `update_info` | – | `UpdateInfo` |
 | `update_check` | – | `UpdateInfo` once the check (and any download) is done; a check already running is joined |
 | `update_set_prefs` | `{ auto?: boolean, channel?: "stable" \| "beta" }` | `UpdateInfo`; turning checks on checks at once when due, switching channel drops a download made for the other one |
-| `update_restart` | – | installs the downloaded update and reopens Lake; rejected with a sentence while Lake records, imports or downloads a model |
+| `update_restart` | – | installs the downloaded update and reopens Lake; rejected with a sentence while Lake records, imports, downloads a model or syncs a Droplet; a second call while it installs returns quietly |
 | `device_state` | - | the Droplet on USB (lake-device crate): `{ connected, serial, hello, status, gestures, gestures_error, error }` (`serial` = the Droplet's unique USB serial, its nRF5340 DEVICEID); never fails for "not plugged in". Only polled while the Droplet tab is open |
 | `device_set_gestures` | `{ powerOffTenths, rules }` | validates and stores the button gesture map (format 3: power-off hold 3-6 s plus up to 5 rules, each with an optional light {colour, blinks 1-4, length}) on the Droplet (firmware offload command 11), returns the map read back |
 | `device_set_preroll` | `{ seconds }` | stores the preroll length on the Droplet (offload command 7 SET_PREROLL, preroll on/off kept); the device refuses lengths outside `preroll_min_s..preroll_max_s` from the status |
-| `device_sync` | `{ delete }` | copies every finished clip not yet in the library to `<library>/droplet/<serial>/` (stereo FLAC, raw stream in `raw/`), queues its import, records it in `synced.txt`, and with `delete` removes it from the Droplet once the FLAC reads back whole; returns at once, progress and a summary arrive as `lake://device-sync` events. `device_state` now also lists `clips` (with `synced`). The same sync runs by itself when a Droplet appears on USB if `[droplet] auto_sync` is on (default; `delete_after_sync` picks the delete). Imports enter the timeline before any model runs (waiting to transcribe); copies not yet imported are picked up at start (`imported.txt`) |
+| `device_sync` | `{ delete }` | copies every finished clip Lake does not hold to `<library>/droplet/<serial>/`: the device's own bytes under `raw/`, a stereo FLAC (+18 dB under a limiter) and a `<clip>.clip.json` note (serial, clip id, recording time, press offset, SHA-256 of the raw bytes), then records it in `synced.txt` and queues its import. With `delete` a clip is removed from the Droplet only after the raw bytes and the FLAC were flushed to the disk and read back identical. A clip is told apart by its stamp (boot count and boot clock), not its number, which the device uses again; no file is overwritten with other content. The sync also sets the Droplet's clock, and places clips stamped before that by the boot clock. Returns at once (also when a sync is already running: the call joins it), progress and a summary arrive as `lake://device-sync` events. `device_state` lists `clips` (with `synced`). The same sync runs by itself when a Droplet appears on USB if `[droplet] auto_sync` is on (default; `delete_after_sync` picks the delete), and is retried if the Droplet could not be reached. Imports enter the timeline before any model runs, dated by when the clip was recorded; copies not yet imported are picked up at start (`imported.txt`) |
 | `device_release` | - | lets go of the USB interface (Droplet tab closed) so `droplet_sync.py` can claim it |
 
 ## Events (`listen`)
@@ -48,6 +48,7 @@ without Tauri) the UI runs against a mock that implements the same contract.
 | `lake://memory-updated` | `id` (string; empty = refresh the list) |
 | `lake://model-progress` | `{ id, done, total, finished?, error? }` |
 | `lake://models-changed` | – |
+| `lake://import-duplicate` | `{ id, name }`: a file the user imported was already in the library as memory `id`; sent after the status settles (the app selects it and says so). Not sent for clips Lake imports by itself |
 | `lake://update` | `UpdateInfo`, whole, on every change (checking, download progress at most 10 a second, ready, errors) |
 | `tauri://drag-drop` | Tauri's own: `{ paths: string[] }` → call `import_paths` |
 

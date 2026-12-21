@@ -52,14 +52,63 @@ pub fn import_file(
     path: &Path,
     on: OnProgress,
 ) -> Result<Memory> {
-    let dir = ingest(lib, index, path, on)?;
+    let dir = ingest(lib, index, path, on)?.dir;
     process(lib, index, engines, &dir, on)
+}
+
+/// What `ingest` did with a file.
+#[derive(Debug, Clone)]
+pub struct Ingested {
+    /// The memory's folder.
+    pub dir: PathBuf,
+    /// The same audio was in the library already: `dir` is the memory it
+    /// became then, and nothing was added.
+    pub duplicate: bool,
+}
+
+/// Record the hash of every source that has none yet (memories made before
+/// Lake kept one), so importing one of those files again is recognised too.
+/// Reads each such source once; returns how many it filled in.
+pub fn backfill_source_hashes(index: &Index) -> Result<usize> {
+    let mut n = 0;
+    for (id, dir) in index.without_source_sha256()? {
+        let dir = PathBuf::from(dir);
+        let Ok(mut m) = Library::read_memory(&dir) else {
+            continue;
+        };
+        if m.source.sha256.is_none() {
+            let Some(src) = Library::source_file(&dir, &m) else {
+                continue; // no audio kept: nothing to compare a new file with
+            };
+            m.source.sha256 = Some(crate::library::sha256_file(&src)?);
+            Library::write_memory(&dir, &m)?;
+        }
+        if let Some(sha) = &m.source.sha256 {
+            index.set_source_sha256(&id, sha)?;
+            n += 1;
+        }
+    }
+    Ok(n)
 }
 
 /// The stages that need no models: create the memory, copy the source in and
 /// read it (length, waveform). The memory is in the library and the timeline
 /// from here on; `process` runs the rest when the engines are ready.
-pub fn ingest(lib: &Library, index: &Index, path: &Path, on: OnProgress) -> Result<PathBuf> {
+///
+/// Importing is idempotent: a file whose bytes are already a memory in the
+/// library (dropped twice, synced twice, picked again next week) gives that
+/// memory back instead of a second one. A deleted memory does not count.
+pub fn ingest(lib: &Library, index: &Index, path: &Path, on: OnProgress) -> Result<Ingested> {
+    let sha256 = crate::library::sha256_file(path)?;
+    if let Some((_, dir)) = index.find_by_source_sha256(&sha256)? {
+        let dir = PathBuf::from(dir);
+        if dir.join(crate::library::MEMORY_JSON).exists() {
+            return Ok(Ingested {
+                dir,
+                duplicate: true,
+            });
+        }
+    }
     let id = ulid::Ulid::generate().to_string();
     let dir = lib.new_memory_dir(&id)?;
     let ext = path
@@ -76,9 +125,14 @@ pub fn ingest(lib: &Library, index: &Index, path: &Path, on: OnProgress) -> Resu
             .map(|s| s.to_string()),
         original_path: Some(path.to_string_lossy().into_owned()),
         file: Some(file.clone()),
+        sha256: Some(sha256),
         ..Default::default()
     };
     let mut m = Memory::new(id.clone(), source);
+    // a clip Lake copied from a Droplet: its device and when it was recorded
+    if let Some(note) = crate::clip_note::ClipNote::read(path) {
+        note.apply(&mut m);
+    }
     m.title = path
         .file_stem()
         .and_then(|n| n.to_str())
@@ -93,13 +147,24 @@ pub fn ingest(lib: &Library, index: &Index, path: &Path, on: OnProgress) -> Resu
         fraction: 0.0,
         message: "Copying".into(),
     });
-    std::fs::copy(path, dir.join(&file))
-        .with_context(|| format!("copy {} into the library", path.display()))?;
-    m.mark("copy", "done", None);
-    Library::write_memory(&dir, &m)?;
+    // Until memory.json is written the folder is not a memory: a copy that
+    // fails (disk full, file gone) must not leave a nameless folder behind.
+    let copied = std::fs::copy(path, dir.join(&file))
+        .with_context(|| format!("copy {} into the library", path.display()))
+        .and_then(|_| {
+            m.mark("copy", "done", None);
+            Library::write_memory(&dir, &m)
+        });
+    if let Err(e) = copied {
+        let _ = std::fs::remove_dir_all(&dir);
+        return Err(e);
+    }
     index.upsert(&dir, &m, None)?;
     decode_stage(index, &dir, &mut m, on)?;
-    Ok(dir)
+    Ok(Ingested {
+        dir,
+        duplicate: false,
+    })
 }
 
 /// Reads the source: duration and waveform peaks. Returns the audio.

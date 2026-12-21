@@ -7,7 +7,10 @@
 #
 # It asks for the .p12 password (typed, not shown), checks that the certificate
 # is a "Developer ID Application" one with its private key, and stores six
-# secrets next to the updater key (the "release" environment when there is one).
+# secrets in the "release-apple" environment: only release tags and main can use
+# it, and only the macOS build job asks for it. They are kept apart from the
+# updater key (the "release" environment), which no build job can read.
+# Running it again replaces the six secrets with the files you give it.
 set -euo pipefail
 
 REPO="${LAKE_REPO:-droplet-audio/lake}"
@@ -31,8 +34,19 @@ subject="$(ossl -in "$p12" -passin "pass:$pw" -nokeys -clcerts | openssl x509 -n
 ossl -in "$p12" -passin "pass:$pw" -nocerts -nodes 2>/dev/null | grep -q "PRIVATE KEY" \
   || die "the .p12 has no private key: export it from Keychain Access with the key (right-click the certificate > Export)"
 
-env_name="$(gh variable get LAKE_RELEASE_ENVIRONMENT -R "$REPO" 2>/dev/null || true)"
-scope=(-R "$REPO"); [[ -n "$env_name" ]] && scope+=(-e "$env_name")
+ENVIRONMENT="release-apple"   # release.yml's build-mac job names it; keep the two in step
+gh api -X PUT "repos/$REPO/environments/$ENVIRONMENT" \
+  -F 'deployment_branch_policy[protected_branches]=false' -F 'deployment_branch_policy[custom_branch_policies]=true' >/dev/null \
+  || die "could not create the \"$ENVIRONMENT\" environment on $REPO (you need admin rights). Nothing was uploaded."
+policies="$(gh api "repos/$REPO/environments/$ENVIRONMENT/deployment-branch-policies" --jq '.branch_policies[] | "\(.type // "branch"):\(.name)"')" \
+  || die "could not read the \"$ENVIRONMENT\" environment's rules. Nothing was uploaded."
+grep -qx 'tag:v\*' <<<"$policies" \
+  || gh api -X POST "repos/$REPO/environments/$ENVIRONMENT/deployment-branch-policies" -f name='v*' -f type=tag >/dev/null \
+  || die "could not limit the \"$ENVIRONMENT\" environment to release tags. Nothing was uploaded."
+grep -qx 'branch:main' <<<"$policies" \
+  || gh api -X POST "repos/$REPO/environments/$ENVIRONMENT/deployment-branch-policies" -f name=main -f type=branch >/dev/null \
+  || die "could not limit the \"$ENVIRONMENT\" environment to main. Nothing was uploaded."
+scope=(-R "$REPO" -e "$ENVIRONMENT")
 
 base64 < "$p12" | tr -d '\n' | gh secret set APPLE_CERTIFICATE "${scope[@]}"
 printf '%s' "$pw" | gh secret set APPLE_CERTIFICATE_PASSWORD "${scope[@]}"
@@ -47,6 +61,7 @@ Done. The next release build signs as:
   $subject
 and notarizes with API key $key_id. Keep the .p12, its password and the .p8 in
 your password manager; Apple lets you download the .p8 only once.
-To sign the current version without a new one, re-run its build:
-  gh workflow run release.yml -R $REPO -f tag=v$(gh api "repos/$REPO/contents/Cargo.toml" -H "Accept: application/vnd.github.raw" | sed -n 's/^version = "\(.*\)"/\1/p' | head -1)
+A release that is still a draft can be built again, signed this time:
+  gh workflow run release.yml -R $REPO -f tag=v<version>
+A published one never changes; the next version you release is signed.
 EOF

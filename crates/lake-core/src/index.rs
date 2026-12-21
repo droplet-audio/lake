@@ -41,6 +41,14 @@ pub struct SearchHit {
     pub rank: f64,
 }
 
+/// One change a person made to what Lake decided.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Correction {
+    pub field: String,
+    pub old: Option<String>,
+    pub new: Option<String>,
+}
+
 const SCHEMA_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS memories (
     id TEXT PRIMARY KEY,
@@ -92,6 +100,16 @@ impl Index {
                 "ALTER TABLE memories ADD COLUMN labels TEXT NOT NULL DEFAULT '[]'",
             )?;
         }
+        // Likewise the source's hash, which `backfill_source_hashes` fills in.
+        let has_hash: bool = conn
+            .prepare("SELECT 1 FROM pragma_table_info('memories') WHERE name = 'source_sha256'")?
+            .exists([])?;
+        if !has_hash {
+            conn.execute_batch("ALTER TABLE memories ADD COLUMN source_sha256 TEXT")?;
+        }
+        conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS memories_source_sha256 ON memories(source_sha256)",
+        )?;
         Ok(Index { conn })
     }
 
@@ -100,11 +118,12 @@ impl Index {
         let labels = serde_json::to_string(&m.labels)?;
         let people = serde_json::to_string(&m.people)?;
         self.conn.execute(
-            "INSERT INTO memories (id, dir, created_at, started_at, whenat, duration_ms, title, labels, tags, people, summary, language, source_kind, source_name, status)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+            "INSERT INTO memories (id, dir, created_at, started_at, whenat, duration_ms, title, labels, tags, people, summary, language, source_kind, source_name, status, source_sha256)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
              ON CONFLICT(id) DO UPDATE SET dir=excluded.dir, created_at=excluded.created_at, started_at=excluded.started_at, whenat=excluded.whenat,
              duration_ms=excluded.duration_ms, title=excluded.title, labels=excluded.labels, tags=excluded.tags, people=excluded.people,
-             summary=excluded.summary, language=excluded.language, source_kind=excluded.source_kind, source_name=excluded.source_name, status=excluded.status",
+             summary=excluded.summary, language=excluded.language, source_kind=excluded.source_kind, source_name=excluded.source_name, status=excluded.status,
+             source_sha256=excluded.source_sha256",
             params![
                 m.id,
                 dir.to_string_lossy(),
@@ -121,6 +140,7 @@ impl Index {
                 m.source.kind,
                 m.source.original_name,
                 m.status(),
+                m.source.sha256,
             ],
         )?;
         let body = t.map(|t| t.text()).unwrap_or_default();
@@ -193,6 +213,36 @@ impl Index {
             .optional()?)
     }
 
+    /// The memory made from a source with this SHA-256, if there is one:
+    /// `(id, dir)`, the oldest first when there are several.
+    pub fn find_by_source_sha256(&self, sha256: &str) -> Result<Option<(String, String)>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT id, dir FROM memories WHERE source_sha256 = ?1 ORDER BY created_at, id LIMIT 1",
+                params![sha256],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?)
+    }
+
+    /// `(id, dir)` of memories whose source has no hash recorded yet.
+    pub fn without_source_sha256(&self) -> Result<Vec<(String, String)>> {
+        let mut st = self
+            .conn
+            .prepare("SELECT id, dir FROM memories WHERE source_sha256 IS NULL ORDER BY id")?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
+    pub fn set_source_sha256(&self, id: &str, sha256: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE memories SET source_sha256 = ?2 WHERE id = ?1",
+            params![id, sha256],
+        )?;
+        Ok(())
+    }
+
     /// Full-text search; every term is a prefix match.
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<SearchHit>> {
         let terms: Vec<String> = query
@@ -240,6 +290,21 @@ impl Index {
             |r| r.get(0),
         )?;
         Ok(n > 0)
+    }
+
+    /// The corrections recorded for a memory, oldest first.
+    pub fn corrections_for(&self, memory_id: &str) -> Result<Vec<Correction>> {
+        let mut st = self
+            .conn
+            .prepare("SELECT field, old, new FROM corrections WHERE memory_id = ?1 ORDER BY seq")?;
+        let rows = st.query_map(params![memory_id], |r| {
+            Ok(Correction {
+                field: r.get(0)?,
+                old: r.get(1)?,
+                new: r.get(2)?,
+            })
+        })?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
     }
 
     pub fn count(&self) -> Result<usize> {

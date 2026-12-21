@@ -14,27 +14,114 @@ pub const SKIP_SAMPLES: usize = 1_280;
 /// OpusHead output gain, applied here instead.
 pub const GAIN_DB: f32 = 18.0;
 
-/// One microphone's packets to 16 kHz PCM, gain applied, head skipped.
-pub fn decode_packets(packets: &[Vec<u8>]) -> Result<Vec<i16>> {
+/// The loudest a written sample gets, of full scale (-1 dBFS): room for the
+/// player's resampler to overshoot without clipping.
+pub const CEILING: f32 = 0.891;
+/// How far ahead the limiter looks, samples (5 ms): the gain is already down
+/// when a peak arrives, so nothing is clipped and no click is added.
+const LOOKAHEAD: usize = 80;
+/// The limiter lets go with this time constant, samples (80 ms).
+const RELEASE: f32 = 1_280.0;
+/// One Opus packet from the Droplet: 20 ms at 16 kHz.
+const FRAME: usize = 320;
+
+/// One microphone's packets to 16 kHz PCM as decoded (no gain), head skipped.
+pub fn decode_packets(packets: &[Vec<u8>]) -> Result<Vec<f32>> {
     let mut dec =
         opus::Decoder::new(RATE, opus::Channels::Mono).map_err(|e| anyhow!("libopus: {e}"))?;
-    let gain = 10f32.powf(GAIN_DB / 20.0);
-    let mut out = Vec::with_capacity(packets.len() * 320);
+    let mut out = Vec::with_capacity(packets.len() * FRAME);
     let mut buf = vec![0f32; 5760];
     for p in packets {
-        let n = match dec.decode_float(p, &mut buf, false) {
-            Ok(n) => n,
-            // a damaged packet: conceal it so the two channels stay aligned
-            Err(_) => dec.decode_float(&[], &mut buf, false).unwrap_or(320),
-        };
-        out.extend(
-            buf[..n]
-                .iter()
-                .map(|v| (v * gain * 32767.0).clamp(-32768.0, 32767.0) as i16),
-        );
+        match dec.decode_float(p, &mut buf, false) {
+            Ok(n) => out.extend_from_slice(&buf[..n]),
+            // a damaged packet: conceal exactly its 20 ms, so the two
+            // channels stay aligned (libopus conceals as much as the buffer
+            // holds, so it gets a 20 ms buffer)
+            Err(_) => match dec.decode_float(&[], &mut buf[..FRAME], false) {
+                Ok(n) => out.extend_from_slice(&buf[..n]),
+                Err(_) => out.extend(std::iter::repeat_n(0.0, FRAME)),
+            },
+        }
     }
     out.drain(..SKIP_SAMPLES.min(out.len()));
     Ok(out)
+}
+
+/// Applies `gain_db` to every channel and holds the result under [`CEILING`]
+/// with a look-ahead limiter instead of clipping: a knock on the case or the
+/// button's click, far louder than speech, comes out with its shape intact,
+/// and speech below the ceiling is not touched at all (gain exactly
+/// `gain_db`). One gain for all channels, so the level difference between the
+/// microphones (what tells the wearer from others) is kept.
+pub fn gain_limited(channels: &[Vec<f32>], gain_db: f32) -> Vec<Vec<i16>> {
+    let n = channels.iter().map(|c| c.len()).min().unwrap_or(0);
+    let gain = 10f32.powf(gain_db / 20.0);
+    // the gain each sample needs on its own
+    let need: Vec<f32> = (0..n)
+        .map(|i| {
+            let peak = channels.iter().fold(0f32, |m, c| m.max(c[i].abs())) * gain;
+            if peak > CEILING {
+                CEILING / peak
+            } else {
+                1.0
+            }
+        })
+        .collect();
+    // lowest need over the next LOOKAHEAD samples (sliding minimum)
+    let mut ahead = vec![1f32; n];
+    let mut dq: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
+    let mut j = 0;
+    for (i, a) in ahead.iter_mut().enumerate() {
+        while j < n && j < i + LOOKAHEAD {
+            while dq.back().is_some_and(|&b| need[b] >= need[j]) {
+                dq.pop_back();
+            }
+            dq.push_back(j);
+            j += 1;
+        }
+        while dq.front().is_some_and(|&f| f < i) {
+            dq.pop_front();
+        }
+        *a = dq.front().map_or(1.0, |&f| need[f]);
+    }
+    // down at once, back up slowly; then a moving average over the look-ahead
+    // turns the step down into a ramp that ends before the peak. Every value
+    // averaged for sample i is at most need[i], so the result never exceeds it.
+    let k = 1.0 / RELEASE;
+    let mut env = 1f32;
+    for a in ahead.iter_mut() {
+        env = a.min(env + (1.0 - env) * k);
+        *a = env;
+    }
+    let mut out: Vec<Vec<i16>> = channels.iter().map(|_| Vec::with_capacity(n)).collect();
+    let mut sum = 0f64;
+    for i in 0..n {
+        sum += ahead[i] as f64;
+        if i >= LOOKAHEAD {
+            sum -= ahead[i - LOOKAHEAD] as f64;
+        }
+        let g = if i + 1 >= LOOKAHEAD {
+            (sum / LOOKAHEAD as f64) as f32
+        } else {
+            // the first samples have no history: the envelope itself
+            ahead[..=i].iter().fold(1f32, |m, v| m.min(*v))
+        };
+        for (o, c) in out.iter_mut().zip(channels) {
+            let v = c[i] * gain * g.min(need[i]);
+            o.push((v * 32767.0).round().clamp(-32767.0, 32767.0) as i16);
+        }
+    }
+    out
+}
+
+/// Flushes a directory, so a new or renamed file in it survives a power cut.
+pub fn sync_dir(dir: &Path) -> std::io::Result<()> {
+    // Windows cannot open a directory this way; the rename is journalled there
+    #[cfg(unix)]
+    std::fs::File::open(dir)?.sync_all()?;
+    #[cfg(not(unix))]
+    let _ = dir;
+    Ok(())
 }
 
 /// Writes interleaved 16-bit FLAC; channels must be the same length.
@@ -78,9 +165,21 @@ pub fn write_flac(path: &Path, rate: u32, channels: &[Vec<i16>]) -> Result<()> {
         n as u64,
         rate as u64,
     )?;
+    // written beside it, flushed to the disk, then renamed: a crash or power
+    // cut leaves the old file or the new one, never half of either
     let tmp = path.with_extension("flac.tmp");
-    std::fs::write(&tmp, &bytes).with_context(|| format!("write {}", tmp.display()))?;
-    std::fs::rename(&tmp, path)?;
+    {
+        use std::io::Write;
+        let mut f =
+            std::fs::File::create(&tmp).with_context(|| format!("write {}", tmp.display()))?;
+        f.write_all(&bytes)
+            .and_then(|_| f.sync_all())
+            .with_context(|| format!("write {}", tmp.display()))?;
+    }
+    std::fs::rename(&tmp, path).with_context(|| format!("rename to {}", path.display()))?;
+    if let Some(dir) = path.parent() {
+        sync_dir(dir).with_context(|| format!("flush {}", dir.display()))?;
+    }
     Ok(())
 }
 
@@ -171,7 +270,21 @@ pub fn add_seek_table(path: &Path) -> Result<bool> {
     if bps != 16 {
         return Ok(false);
     }
+    // STREAMINFO total samples: 36 bits from the low half of byte 21
+    let total = bytes.get(21..26).map(|b| {
+        ((b[0] & 0x0F) as u64) << 32 | u32::from_be_bytes([b[1], b[2], b[3], b[4]]) as u64
+    });
     let a = crate::decode::decode_file(path)?;
+    // The file is about to be replaced by what was decoded. A damaged file
+    // decodes short (bad frames are skipped): leave that one exactly as it is.
+    if total != Some(a.frames() as u64) || a.frames() == 0 {
+        bail!(
+            "{}: decodes to {} of {} frames, left untouched",
+            path.display(),
+            a.frames(),
+            total.unwrap_or(0)
+        );
+    }
     let pcm: Vec<Vec<i16>> = a
         .channels
         .iter()
@@ -185,13 +298,15 @@ pub fn add_seek_table(path: &Path) -> Result<bool> {
     Ok(true)
 }
 
-/// Both microphones to `path` (stereo FLAC). Returns the frames written,
-/// after reading the file back and checking it decodes to that many.
+/// Both microphones to `path` (stereo FLAC, +18 dB under a limiter). Returns
+/// the frames written, after reading the file back from the disk and checking
+/// that every sample of both channels is the one that was encoded.
 pub fn write_clip(path: &Path, left: &[Vec<u8>], right: &[Vec<u8>]) -> Result<usize> {
     let l = decode_packets(left)?;
     let r = decode_packets(right)?;
     let n = l.len().min(r.len());
-    write_flac(path, RATE, &[l[..n].to_vec(), r[..n].to_vec()])?;
+    let pcm = gain_limited(&[l[..n].to_vec(), r[..n].to_vec()], GAIN_DB);
+    write_flac(path, RATE, &pcm)?;
     let back = crate::decode::decode_file(path).context("read back the written clip")?;
     if back.channels.len() != 2 || back.frames() != n || back.sample_rate != RATE {
         bail!(
@@ -203,6 +318,18 @@ pub fn write_clip(path: &Path, left: &[Vec<u8>], right: &[Vec<u8>]) -> Result<us
             n,
             RATE
         );
+    }
+    for (want, got) in pcm.iter().zip(&back.channels) {
+        let same = want
+            .iter()
+            .zip(got)
+            .all(|(w, g)| *w == (g * 32768.0).round() as i16);
+        if !same {
+            bail!(
+                "{}: the samples read back differ from those written",
+                path.display()
+            );
+        }
     }
     Ok(n)
 }
@@ -230,6 +357,7 @@ mod tests {
         let path = dir.path().join("clip.flac");
         let n = write_clip(&path, &pk, &pk).unwrap();
         assert_eq!(n, 250 * 320 - SKIP_SAMPLES);
+        assert!(!path.with_extension("flac.tmp").exists());
         let a = crate::decode::decode_file(&path).unwrap();
         let rms = (a.channels[0].iter().map(|v| v * v).sum::<f32>() / a.frames() as f32).sqrt();
         // 2000/32767 peak -> rms 0.043, +18 dB -> ~0.34
@@ -268,5 +396,120 @@ mod tests {
             .collect();
         assert_eq!(back_l, l);
         assert!(has_seek_table(&std::fs::read(&path).unwrap()));
+    }
+
+    fn tone(n: usize, hz: f32, amp: f32) -> Vec<f32> {
+        (0..n)
+            .map(|i| (i as f32 * hz * std::f32::consts::TAU / RATE as f32).sin() * amp)
+            .collect()
+    }
+
+    #[test]
+    fn quiet_audio_gets_the_plain_gain() {
+        // peak 0.05 -> 0.397 after +18 dB: under the ceiling, so untouched
+        let x = tone(16_000, 300.0, 0.05);
+        let out = gain_limited(std::slice::from_ref(&x), GAIN_DB);
+        let g = 10f32.powf(GAIN_DB / 20.0);
+        for (o, v) in out[0].iter().zip(&x) {
+            assert_eq!(*o, (v * g * 32767.0).round() as i16);
+        }
+    }
+
+    #[test]
+    fn a_knock_is_limited_not_clipped() {
+        // speech-level tone with a 3 ms knock at full scale in the middle:
+        // +18 dB would put the knock 18 dB over full scale
+        let mut l = tone(32_000, 300.0, 0.04);
+        for (i, v) in l.iter_mut().enumerate().skip(16_000).take(48) {
+            *v = if i % 2 == 0 { 1.0 } else { -1.0 } * (1.0 - (i - 16_000) as f32 / 48.0);
+        }
+        let r: Vec<f32> = l.iter().map(|v| v * 0.5).collect();
+        let out = gain_limited(&[l.clone(), r.clone()], GAIN_DB);
+        let ceil = (CEILING * 32767.0).round() as i16;
+        let peak = out[0].iter().map(|v| v.unsigned_abs()).max().unwrap();
+        assert!(peak <= ceil as u16, "peak {peak}");
+        // no run of samples stuck at one value: the knock keeps its shape
+        let stuck = out[0]
+            .windows(3)
+            .filter(|w| w[0] == w[1] && w[1] == w[2])
+            .count();
+        assert_eq!(stuck, 0);
+        // the knock's own samples keep their ratio to each other (same gain
+        // within 1 %), where a clamp flattens them
+        let g = |i: usize| out[0][i] as f32 / (l[i] * 32767.0);
+        assert!((g(16_000) / g(16_002) - 1.0).abs() < 0.02);
+        // the two microphones keep their level difference through the knock
+        for i in (15_900..16_100).step_by(7) {
+            if out[0][i].abs() > 200 {
+                let ratio = out[1][i] as f32 / out[0][i] as f32;
+                assert!((ratio - 0.5).abs() < 0.02, "ratio {ratio} at {i}");
+            }
+        }
+        // half a second later the gain is back: plain +18 dB
+        let full = 10f32.powf(GAIN_DB / 20.0);
+        assert!((g(16_000 + 8_000 + 13) / full - 1.0).abs() < 0.01);
+        // and it was already down before the knock arrived (no step at it)
+        assert!(g(15_999 - 12) < full * 0.5);
+    }
+
+    #[test]
+    fn limiter_never_exceeds_the_ceiling_on_noise() {
+        // xorshift noise at full scale, bursts and silences
+        let mut s = 0x2545_F491u32;
+        let x: Vec<f32> = (0..48_000)
+            .map(|i| {
+                s ^= s << 13;
+                s ^= s >> 17;
+                s ^= s << 5;
+                let v = (s as f32 / u32::MAX as f32) * 2.0 - 1.0;
+                if (i / 2_000) % 3 == 0 {
+                    v
+                } else {
+                    v * 0.01
+                }
+            })
+            .collect();
+        let out = gain_limited(&[x], GAIN_DB);
+        let ceil = (CEILING * 32767.0).round() as u16;
+        assert!(out[0].iter().all(|v| v.unsigned_abs() <= ceil));
+    }
+
+    #[test]
+    fn a_damaged_packet_costs_exactly_its_20_ms() {
+        let mut enc =
+            opus::Encoder::new(RATE, opus::Channels::Mono, opus::Application::Voip).unwrap();
+        let pcm: Vec<i16> = tone(320, 440.0, 0.1)
+            .iter()
+            .map(|v| (v * 32767.0) as i16)
+            .collect();
+        let mut pk: Vec<Vec<u8>> = (0..50)
+            .map(|_| enc.encode_vec(&pcm, 400).unwrap())
+            .collect();
+        let whole = decode_packets(&pk).unwrap().len();
+        pk[20] = vec![0xFF; 7]; // not an Opus packet
+        assert_eq!(decode_packets(&pk).unwrap().len(), whole);
+        assert_eq!(whole, 50 * 320 - SKIP_SAMPLES);
+    }
+
+    #[test]
+    fn a_damaged_flac_is_not_rewritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("clip.flac");
+        let l: Vec<i16> = (0..40_000)
+            .map(|i| ((i * 37) % 20000) as i16 - 10000)
+            .collect();
+        write_flac(&path, RATE, &[l.clone(), l]).unwrap();
+        // an old-style file (no seek table) that lost its second half
+        let bytes = std::fs::read(&path).unwrap();
+        let st = 4 + 38;
+        let st_len =
+            4 + u32::from_be_bytes([0, bytes[st + 1], bytes[st + 2], bytes[st + 3]]) as usize;
+        let mut old = bytes[..st].to_vec();
+        old[4] |= 0x80;
+        old.extend_from_slice(&bytes[st + st_len..]);
+        old.truncate(old.len() / 2);
+        std::fs::write(&path, &old).unwrap();
+        assert!(add_seek_table(&path).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), old);
     }
 }

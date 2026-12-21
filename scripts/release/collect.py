@@ -1,20 +1,24 @@
 #!/usr/bin/env python3
 """Gather one platform's installers from target/<triple>/release/bundle into a flat
-folder under fixed names, each next to its updater signature where it has one.
+folder under fixed names.
 
     collect.py --version 0.3.0 --target aarch64-apple-darwin --out dist
 
-Names (what the download page and feed.py rely on):
+Names (what the download page, sign.py and feed.py rely on):
 
-    Lake_<v>_aarch64.dmg            Lake_<v>_aarch64.app.tar.gz (+ .sig)
-    Lake_<v>_x64.dmg                Lake_<v>_x64.app.tar.gz (+ .sig)
-    Lake_<v>_x64-setup.exe (+ .sig)
-    Lake_<v>_amd64.AppImage (+ .sig)
-    Lake_<v>_amd64.deb (+ .sig)     Lake_<v>_x86_64.rpm (+ .sig)
+    Lake_<v>_aarch64.dmg            Lake_<v>_aarch64.app.tar.gz
+    Lake_<v>_x64.dmg                Lake_<v>_x64.app.tar.gz
+    Lake_<v>_x64-setup.exe
+    Lake_<v>_amd64.AppImage
+    Lake_<v>_amd64.deb              Lake_<v>_x86_64.rpm
 
 Tauri names some of these after the bundle format's own version rules (an RPM
-cannot hold "-beta.1"), so renaming here keeps every name predictable. The
-signature covers the file's bytes, not its name.
+cannot hold "-beta.1"), so renaming here keeps every name predictable.
+
+No signature is collected: builds are made without the release key
+(build.sh), and sign.py signs the collected files afterwards. A .sig found
+beside an installer is refused, so a signature from anywhere else can never
+ride along into a release.
 """
 
 from __future__ import annotations
@@ -59,27 +63,28 @@ def main() -> int:
     v = a.version.lstrip("v")
     a.out.mkdir(parents=True, exist_ok=True)
 
-    # (source, new name, signed?)
-    picks: list[tuple[Path, str, bool]] = []
+    # (source, new name)
+    picks: list[tuple[Path, str]] = []
     if os_name == "macos":
-        picks.append((one(bundle / "dmg", "*.dmg"), f"Lake_{v}_{arch}.dmg", False))
-        picks.append((one(bundle / "macos", "*.app.tar.gz"), f"Lake_{v}_{arch}.app.tar.gz", True))
+        picks.append((one(bundle / "dmg", "*.dmg"), f"Lake_{v}_{arch}.dmg"))
+        picks.append((one(bundle / "macos", "*.app.tar.gz"), f"Lake_{v}_{arch}.app.tar.gz"))
     elif os_name == "windows":
-        picks.append((one(bundle / "nsis", "*-setup.exe"), f"Lake_{v}_{arch}-setup.exe", True))
+        picks.append((one(bundle / "nsis", "*-setup.exe"), f"Lake_{v}_{arch}-setup.exe"))
     else:
         n = LINUX_NAMES[arch]
-        picks.append((one(bundle / "appimage", "*.AppImage"), f"Lake_{v}_{n['appimage']}.AppImage", True))
-        picks.append((one(bundle / "deb", "*.deb"), f"Lake_{v}_{n['deb']}.deb", True))
-        picks.append((one(bundle / "rpm", "*.rpm"), f"Lake_{v}_{n['rpm']}.rpm", True))
+        picks.append((one(bundle / "appimage", "*.AppImage"), f"Lake_{v}_{n['appimage']}.AppImage"))
+        picks.append((one(bundle / "deb", "*.deb"), f"Lake_{v}_{n['deb']}.deb"))
+        picks.append((one(bundle / "rpm", "*.rpm"), f"Lake_{v}_{n['rpm']}.rpm"))
 
-    for src, name, signed in picks:
+    for src, name in picks:
+        stray = src.with_name(src.name + ".sig")
+        if stray.exists():
+            raise SystemExit(
+                f"{stray} exists: builds carry no signatures (build.sh removes the packaging ones); "
+                "refusing to collect an installer with a signature of unknown origin"
+            )
         shutil.copyfile(src, a.out / name)
         print(f"{name}  <-  {src}")
-        if signed:
-            sig = src.with_name(src.name + ".sig")
-            if not sig.exists():
-                raise SystemExit(f"{sig} is missing: was the build run with createUpdaterArtifacts and a signing key?")
-            shutil.copyfile(sig, a.out / (name + ".sig"))
     return 0
 
 
