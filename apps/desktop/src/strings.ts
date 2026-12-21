@@ -405,7 +405,7 @@ export const strings = {
       version: (v: string) => `Lake ${v}`,
       auto: "Check for updates automatically",
       autoHint: (host: string) =>
-        `Once a day Lake asks ${host} whether a new version is out. It sends only Lake's version, your system type and the channel.`,
+        `When it opens and once a day, Lake asks ${host} whether a new version is out. It sends only Lake's version, your system type and the channel.`,
       channel: "Channel",
       stable: "Stable",
       beta: "Beta",
@@ -414,6 +414,9 @@ export const strings = {
       checking: "Checking…",
       upToDate: "Lake is up to date.",
       downloading: (v: string) => `Downloading Lake ${v}…`,
+      available: (v: string) => `Lake ${v} is available.`,
+      availableRollback: (v: string) => `Lake ${v} replaces this version, which has a known problem.`,
+      install: "Install update",
       ready: (v: string) => `Lake ${v} is ready. It installs when you quit Lake, or now.`,
       readyRollback: (v: string) =>
         `Lake ${v} replaces this version, which has a known problem. It installs when you quit Lake, or now.`,

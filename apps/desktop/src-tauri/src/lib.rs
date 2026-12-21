@@ -926,7 +926,17 @@ async fn update_check(
     app: AppHandle,
     updates: State<'_, Arc<Updates>>,
 ) -> CmdResult<updates::UpdateInfo> {
-    Ok(updates.check(&app, true).await)
+    Ok(updates.check(&app, updates::Ask::Look).await)
+}
+
+/// Install update, pressed after Check now found a version: download it.
+/// It is verified like any other and then waits for Restart to update.
+#[tauri::command]
+async fn update_download(
+    app: AppHandle,
+    updates: State<'_, Arc<Updates>>,
+) -> CmdResult<updates::UpdateInfo> {
+    Ok(updates.check(&app, updates::Ask::Fetch).await)
 }
 
 #[tauri::command]
@@ -1551,6 +1561,7 @@ pub fn run() {
             reveal,
             update_info,
             update_check,
+            update_download,
             update_set_prefs,
             update_restart,
             login_item,

@@ -29,7 +29,8 @@ without Tauri) the UI runs against a mock that implements the same contract.
 | `reindex` | – | memories indexed |
 | `reveal` | `{ path }` | opens the folder in the file manager |
 | `update_info` | – | `UpdateInfo` |
-| `update_check` | – | `UpdateInfo` once the check (and any download) is done; a check already running is joined |
+| `update_check` | – | Check now: asks the feed and stops there. `UpdateInfo` with phase `available` when a version is offered (nothing is downloaded), `up-to-date` when not; a check already running is joined |
+| `update_download` | – | Install update: downloads and verifies the version on offer, then phase `ready`. Background checks (at launch, daily) download without being asked |
 | `update_set_prefs` | `{ auto?: boolean, channel?: "stable" \| "beta" }` | `UpdateInfo`; turning checks on checks at once when due, switching channel drops a download made for the other one |
 | `update_restart` | – | installs the downloaded update and reopens Lake; rejected with a sentence while Lake records, imports, downloads a model or syncs a Droplet; a second call while it installs returns quietly |
 | `login_item` | – | `{ supported, enabled }`: whether Lake opens when the person logs in. The operating system holds the answer (macOS `~/Library/LaunchAgents/audio.droplet.lake.plist`, Windows the per-user `Run` key, Linux `~/.config/autostart/Lake.desktop`), so the switch shows what will happen. `supported` is false for a copy that was not installed (a developer build), and the switch is hidden |
@@ -66,6 +67,7 @@ type Status =
 type UpdatePhase =
   | { state: "idle" } | { state: "checking" } | { state: "up-to-date" }
   | { state: "downloading"; version: string; done: number; total: number | null }
+  | { state: "available"; version: string; notes: string; rollback: boolean } // found by update_check; update_download fetches it
   | { state: "ready"; version: string; notes: string; rollback: boolean }   // installs on quit or update_restart
   | { state: "installing"; version: string }
   | { state: "error"; message: string };                                   // one sentence for people

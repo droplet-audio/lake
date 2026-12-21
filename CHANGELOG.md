@@ -8,6 +8,7 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 ## Unreleased
 
 - Lake checks for an update every time you open it, not only once a day.
+- Check now tells you when a new version is out and waits for you to press Install update. It no longer starts downloading on its own.
 
 ## 0.1.1 (2026-12-21)
 

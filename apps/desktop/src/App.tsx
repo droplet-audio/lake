@@ -508,6 +508,14 @@ function Shell({ api }: { api: LakeApi }) {
     }
   }, [api, fail]);
 
+  const updateDownload = useCallback(async () => {
+    try {
+      setUpdate(await api.updateDownload());
+    } catch (e) {
+      fail(e);
+    }
+  }, [api, fail]);
+
   const updatePrefs = useCallback(
     async (prefs: { auto?: boolean; channel?: UpdateChannel }) => {
       try {
@@ -645,6 +653,7 @@ function Shell({ api }: { api: LakeApi }) {
           update={update}
           updateBusyReason={updateBusyReason}
           onUpdateCheck={updateCheck}
+          onUpdateDownload={updateDownload}
           onUpdatePrefs={updatePrefs}
           onUpdateRestart={updateRestart}
           loginItem={loginItem}

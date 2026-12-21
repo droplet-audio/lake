@@ -354,6 +354,8 @@ export type UpdatePhase =
   | { state: "idle" }
   | { state: "checking" }
   | { state: "up-to-date" }
+  /** Check now found this version; nothing is downloaded until `updateDownload`. */
+  | { state: "available"; version: string; notes: string; rollback: boolean }
   | { state: "downloading"; version: string; done: number; total: number | null }
   | { state: "ready"; version: string; notes: string; rollback: boolean }
   | { state: "installing"; version: string }
@@ -417,6 +419,8 @@ export interface LakeApi {
   updateInfo(): Promise<UpdateInfo>;
   /** Check now; resolves when the check (and any download) is done. */
   updateCheck(): Promise<UpdateInfo>;
+  /** Download the version Check now found (phase "available"); it then waits as "ready". */
+  updateDownload(): Promise<UpdateInfo>;
   updateSetPrefs(prefs: { auto?: boolean; channel?: UpdateChannel }): Promise<UpdateInfo>;
   /** Install the downloaded update and reopen Lake; rejects with the reason while Lake is busy. */
   updateRestart(): Promise<void>;

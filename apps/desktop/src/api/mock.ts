@@ -707,13 +707,15 @@ export function createMockApi(): LakeApi {
   };
   const setPhase = (phase: UpdatePhase) => setUpdate({ phase });
   let checking: Promise<UpdateInfo> | null = null;
-  const runCheck = async (): Promise<UpdateInfo> => {
+  const releaseNotes = "- Recordings start faster.\n- Fixed a crash when a file name had an emoji.";
+  // look: Check now (say what is there); otherwise download it
+  const runCheck = async (look: boolean): Promise<UpdateInfo> => {
     if (!update.supported) {
       setPhase({ state: "error", message: update.reason ?? "" });
       return update;
     }
-    setPhase({ state: "checking" });
-    await sleep(700);
+    if (look) setPhase({ state: "checking" });
+    await sleep(look ? 700 : 200);
     if (updateMode === "offline") {
       setPhase({ state: "error", message: "Couldn't reach the update server. Lake will try again later." });
       return update;
@@ -724,17 +726,21 @@ export function createMockApi(): LakeApi {
       setPhase(update.phase);
       return update;
     }
+    if (look) {
+      setPhase({ state: "available", version: next, notes: releaseNotes, rollback: false });
+      return update;
+    }
     const total = 24_800_000;
     for (let done = 0; done < total; done += 1_900_000) {
       setPhase({ state: "downloading", version: next, done, total });
       await sleep(90);
     }
-    setPhase({ state: "ready", version: next, notes: "- Recordings start faster.\n- Fixed a crash when a file name had an emoji.", rollback: false });
+    setPhase({ state: "ready", version: next, notes: releaseNotes, rollback: false });
     return update;
   };
 
-  const check = () => {
-    checking ??= runCheck().finally(() => {
+  const check = (look: boolean) => {
+    checking ??= runCheck(look).finally(() => {
       checking = null;
     });
     return checking;
@@ -1138,7 +1144,8 @@ export function createMockApi(): LakeApi {
       console.info(`[mock] reveal ${path}`);
     },
     updateInfo: async () => update,
-    updateCheck: () => check(),
+    updateCheck: () => check(true),
+    updateDownload: () => check(false),
     updateSetPrefs: async ({ auto, channel }) => {
       const switched = channel !== undefined && channel !== update.channel;
       setUpdate({
@@ -1146,7 +1153,7 @@ export function createMockApi(): LakeApi {
         channel: channel ?? update.channel,
         ...(switched ? { phase: { state: "idle" } as UpdatePhase, last_checked: null } : {}),
       });
-      if ((auto || switched) && update.auto) void check();
+      if ((auto || switched) && update.auto) void check(false);
       return update;
     },
     updateRestart: async () => {
