@@ -15,3 +15,4 @@ apps/desktop/src-tauri/target/
 
 !/models/router/
 __pycache__/
+/.devcontainer/
