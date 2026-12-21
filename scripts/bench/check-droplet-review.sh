@@ -110,8 +110,12 @@ cat <<EOF
         the copy was checked).
    Then quit Lake (Cmd-Q). This script carries on by itself.
 EOF
-(cd "$LAKE/apps/desktop" && pnpm install >/tmp/lake-pnpm.log 2>&1 && LAKE_LIBRARY="$LIBRARY" pnpm tauri dev >/tmp/lake-dev.log 2>&1) \
-  || echo "   (Lake exited with an error; log in /tmp/lake-dev.log)"
+echo "   installing the front end packages..."
+(cd "$LAKE/apps/desktop" && pnpm install >/tmp/lake-pnpm.log 2>&1) \
+  || { tail -20 /tmp/lake-pnpm.log; fail "pnpm install failed, full log in /tmp/lake-pnpm.log"; }
+echo "   building Lake; the build output follows so you can see it move:"
+(cd "$LAKE/apps/desktop" && LAKE_LIBRARY="$LIBRARY" pnpm tauri dev 2>&1 | tee /tmp/lake-dev.log) \
+  || fail "Lake did not start or exited with an error (the lines above say why; full log in /tmp/lake-dev.log)"
 
 say "4/6 Check what Lake wrote"
 SERIAL_DIRS=()
