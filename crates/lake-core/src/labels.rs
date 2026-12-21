@@ -34,7 +34,7 @@ pub const LABELS: &[LabelDef] = &[
     LabelDef {
         id: "reminder",
         name: "Reminder",
-        description: "Something you told yourself to do: a to-do, an appointment, a deadline.",
+        description: "Something you told yourself to do: a to-do, an appointment, a deadline, something for a list.",
     },
     LabelDef {
         id: "research",

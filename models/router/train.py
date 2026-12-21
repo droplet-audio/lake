@@ -45,22 +45,53 @@ HERE = Path(__file__).resolve().parent
 LABELS = ["memory", "conversation", "reminder", "research"]
 SPECIFIC = ["conversation", "reminder", "research"]
 # What is trained. "media" is not a label: its passages are set aside and shown dimmed.
-HEADS = ["conversation", "reminder", "research", "media"]
-# Heads a single sentence can set off (scored per span, a clip takes its best span).
+# "list" is not a label either: something to add to a list is a reminder, and a sentence is
+# a reminder when the reminder head or the list head says so (see `span_scores`).
+HEADS = ["conversation", "reminder", "research", "media", "list"]
+# Labels a single sentence can set off (a clip takes its best span), and their heads.
 SPAN_LABELS = ["reminder", "research"]
+SPAN_HEADS = ["reminder", "research", "list"]
 # Heads that describe the whole passage (scored per chunk, a clip takes the mean).
 PASSAGE_LABELS = ["conversation", "media"]
-# The data files were written for six labels. "idea" and "list" are now plain memories,
-# except that nobody has said whether "add milk to the shopping list" is a reminder: on a
-# row marked list and not reminder, the reminder head is neither trained nor scored.
+# The data files were written for six labels. "idea" is now a plain memory. Something to
+# add to a list ("we're out of milk, put it on the shopping list") is a reminder.
+
+
+def today(labels) -> set[str]:
+    """A row's labels as they are read today (the files still say idea, list, media)."""
+    out = set(labels)
+    if "list" in out:
+        out.add("reminder")
+    return out
 
 
 def span_targets(labels) -> dict[str, int]:
-    """What a row with these labels teaches each span head."""
-    y = {l: int(l in labels) for l in SPAN_LABELS}
+    """What a row with these labels teaches each span head. The reminder head keeps to
+    reminders as such ("remind me", "I have to"): a row that is only a list item teaches
+    the list head and is left out of the reminder head's training, so that neither head
+    has to learn two different things."""
+    y = {l: int(l in labels) for l in SPAN_HEADS}
     if "list" in labels and "reminder" not in labels:
         del y["reminder"]
     return y
+
+
+def onto(p, t_from: float, t_to: float):
+    """Scores of one head on the scale of another: `t_from` lands on `t_to`, 0 on 0, 1 on 1."""
+    p = np.asarray(p, np.float32)
+    low = p * (t_to / t_from)
+    high = t_to + (p - t_from) * ((1.0 - t_to) / (1.0 - t_from))
+    return np.where(p < t_from, low, high)
+
+
+def span_scores(heads, thresholds, E) -> dict[str, np.ndarray]:
+    """Each span label's score for every span. Reminder is the higher of the reminder head
+    and the list head, the list head's score first put on the reminder head's scale, so
+    that one threshold (the reminder head's) decides."""
+    rem = heads["reminder"](E)
+    lst = onto(heads["list"](E), thresholds["list"], thresholds["reminder"])
+    return {"reminder": np.maximum(rem, lst), "research": heads["research"](E)}
+
 
 # ---------------------------------------------------------------- spans (mirrors router.rs)
 
@@ -439,7 +470,7 @@ def build_training(segments, dialogues, massive, external=()):
             passage_rows.append((c, dict(labels), f"x:{i}"))
         pool += [(s, f"x:{i}") for s in spans(text) if len(s.split()) >= MIN_WORDS]
     for s_, g in random.Random(5).sample(pool, min(len(pool), SPAN_NEG)):
-        span_rows.append((s_, {l: 0 for l in SPAN_LABELS}, g))
+        span_rows.append((s_, {l: 0 for l in SPAN_HEADS}, g))
     for text, labels in segments:
         for t in variants(text):
             span_rows.append((t, span_targets(labels), text))
@@ -452,7 +483,7 @@ def build_training(segments, dialogues, massive, external=()):
             for s in spans(variant):
                 # A block's span labels are known only where the block has none of them;
                 # a block marked "reminder" has one reminder sentence among many.
-                y = {l: 0 for l in span_targets(b["labels"]) if l not in b["labels"]}
+                y = {l: 0 for l in SPAN_HEADS if l not in today(b["labels"])}
                 if y:
                     span_rows.append((s, y, b["id"]))
     # Monologues: two to four remarks by one speaker in a row. Neither a conversation nor
@@ -549,7 +580,7 @@ def train_heads(emb: Embedder, span_rows, passage_rows, C: float, folds: int = 5
     heads = {}
     oof = {}
     for label in HEADS:
-        rows = span_rows if label in SPAN_LABELS else passage_rows
+        rows = span_rows if label in SPAN_HEADS else passage_rows
         rows = [(t, y[label], g) for t, y, g in rows if label in y]
         X = featurize(emb, [t for t, _, _ in rows], label in PASSAGE_LABELS)
         y = np.array([v for _, v, _ in rows])
@@ -557,8 +588,8 @@ def train_heads(emb: Embedder, span_rows, passage_rows, C: float, folds: int = 5
         random.Random(seed).shuffle(groups)
         fold_of = {g: i % folds for i, g in enumerate(groups)}
         fold = np.array([fold_of[g] for _, _, g in rows])
-        w = row_weights(y, [g for _, _, g in rows], EXT_SHARE["span" if label in SPAN_LABELS else "passage"])
-        c = C if label in SPAN_LABELS else PASSAGE_C
+        w = row_weights(y, [g for _, _, g in rows], EXT_SHARE["span" if label in SPAN_HEADS else "passage"])
+        c = C if label in SPAN_HEADS else PASSAGE_C
         pred = np.zeros(len(rows), np.float32)
         for k in range(folds):
             pred[fold == k] = Head(X[fold != k], y[fold != k], c, w[fold != k])(X[fold == k])
@@ -647,8 +678,8 @@ def score_clip(emb: Embedder, heads, text: str, thresholds=None):
     out["conversation"] = float((pc * weights)[own].sum() / weights[own].sum()) if own.any() else 0.0
     quiet = [(c[1], c[2]) for c, keep in zip(ch, own) if not keep]
     mine = np.array([not any(a <= at < b for a, b in quiet) for _, at in sp])
-    for label in SPAN_LABELS:
-        p = np.where(mine, heads[label](Es), 0.0)
+    for label, p in span_scores(heads, thresholds, Es).items():
+        p = np.where(mine, p, 0.0)
         i = int(p.argmax())
         out[label] = float(p[i])
         evidence[label] = sp[i][0] if mine[i] else ""
@@ -665,12 +696,10 @@ def labels_of(scores, thresholds) -> set[str]:
 
 def wanted(c) -> tuple[set[str], set[str], bool]:
     """A clip's labels in today's four, the labels not scored for it, and whether it holds
-    media. The files say idea, list and media: see the note at LABELS."""
+    media. The files say idea, list and media: see `today`."""
     old = set(c["labels"])
-    want = old & set(SPECIFIC)
-    maybe = set(c.get("maybe", set())) & set(SPECIFIC)
-    if "list" in old and "reminder" not in old:
-        maybe.add("reminder")
+    want = today(old) & set(SPECIFIC)
+    maybe = today(c.get("maybe", set())) & set(SPECIFIC) - want
     only = c.get("only")
     if only:
         maybe |= {l for l in SPECIFIC if l not in only}
@@ -718,7 +747,7 @@ def evaluate(emb, heads, thresholds, clips, title, show_errors=False):
         if got == want - maybe:
             exact += 1
         else:
-            errors.append((c["id"], sorted(want), sorted(got), {k: round(scores[k], 2) for k in HEADS}, c["note"]))
+            errors.append((c["id"], sorted(want), sorted(got), {k: round(scores[k], 2) for k in SPECIFIC + ["media"]}, c["note"]))
     res = {"title": title, "n": len(clips), "exact": exact / max(len(clips), 1), "labels": {}}
     tps = fps = fns = 0
     for l, (tp, fp, fn) in stats.items():
@@ -747,10 +776,9 @@ def evaluate_spans(heads, thresholds, emb, rows, title):
     """Single utterances (MASSIVE): only the span labels apply."""
     stats = {l: [0, 0, 0] for l in SPAN_LABELS}
     X = emb.embed([t for t, _, _ in rows])
-    for label in SPAN_LABELS:
-        keep = np.array([label in span_targets(labels) for _, labels, _ in rows])
-        p = (heads[label](X) >= thresholds[label]) & keep
-        y = np.array([label in labels for _, labels, _ in rows]) & keep
+    for label, p in span_scores(heads, thresholds, X).items():
+        p = p >= thresholds[label]
+        y = np.array([label in today(labels) for _, labels, _ in rows])
         stats[label] = [int((p & y).sum()), int((p & ~y).sum()), int((~p & y).sum())]
     print(f"\n== {title}: {len(rows)} utterances")
     out = {}
@@ -888,7 +916,7 @@ def main():
         sc = []
         for c in clips:
             s_, _ = score_clip(emb, heads, c["text"], thresholds)
-            sc.append({"id": c["id"], "text": c["text"], "scores": {k: round(v, 6) for k, v in s_.items() if k in LABELS + HEADS},
+            sc.append({"id": c["id"], "text": c["text"], "scores": {k: round(v, 6) for k, v in s_.items() if k in LABELS + ["media"]},
                        "media_words": s_["_media_words"]})
         (fx / "scores.json").write_text(json.dumps(sc, ensure_ascii=False) + "\n")
         print(f"wrote {fx}/text.json ({len(rows)} texts) and scores.json ({len(sc)} clips)")
@@ -906,7 +934,7 @@ def main():
             "labels": [
                 {
                     "id": l,
-                    "scope": "span" if l in SPAN_LABELS else "passage",
+                    "scope": "span" if l in SPAN_HEADS else "passage",
                     "threshold": thresholds[l],
                     "bias": round(heads[l].b, 6),
                     "weights": [round(float(x), 6) for x in heads[l].w],
