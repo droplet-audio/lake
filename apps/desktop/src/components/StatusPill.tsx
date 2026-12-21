@@ -8,7 +8,11 @@ interface Props {
   onAction: (action: string) => void;
 }
 
-/** The product's single status indicator: Ready, Importing, or Needs attention with one action. */
+/**
+ * What Lake is doing, when it is doing something: Importing, or Needs attention
+ * with one action. An idle Lake shows nothing (the live region stays, empty,
+ * so a screen reader still hears the next change).
+ */
 export function StatusPill({ status, busy, onAction }: Props) {
   if (status.state === "working") {
     const percent = formatPercent(status.fraction);
@@ -56,10 +60,5 @@ export function StatusPill({ status, busy, onAction }: Props) {
     );
   }
 
-  return (
-    <div className="pill" role="status" aria-label={strings.a11y.statusPill}>
-      <span className="pill__dot" aria-hidden="true" />
-      <span className="pill__text">{strings.status.ready}</span>
-    </div>
-  );
+  return <div className="pill pill--idle" role="status" aria-label={strings.a11y.statusPill} />;
 }

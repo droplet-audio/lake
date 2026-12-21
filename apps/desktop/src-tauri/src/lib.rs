@@ -1544,7 +1544,8 @@ pub fn run() {
             device::device_set_gestures,
             device::device_set_preroll,
             device::device_sync,
-            device::device_release
+            device::device_release,
+            device::device_present
         ])
         .build(tauri::generate_context!())
         .expect("error while building Lake")

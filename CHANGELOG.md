@@ -7,6 +7,11 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+- The top bar says Lake. The "Ready" pill is gone: Lake only tells you what it is doing when it is importing or needs something.
+- The sidebar shows whether your Droplet is connected, next to the Droplet tab, without opening the tab.
+- Search is wider and lines up with the list, and Record and Import are named, not just icons.
+- The Droplet tab and the Updates section of Settings have their proper look again (a slip in the stylesheet had stripped it in 0.1.0).
+
 ## 0.1.0 (2026-12-20)
 
 - Settings has an "Open Lake at login" switch.

@@ -35,7 +35,7 @@ export const strings = {
   },
 
   topbar: {
-    importButton: "Import…",
+    importLabel: "Import",
     importHint: "Import audio files (or drop them anywhere)",
     record: "Record",
     recordHint: "Record from the microphone (R)",
@@ -53,7 +53,6 @@ export const strings = {
   },
 
   status: {
-    ready: "Ready",
     importing: (queued: number, stage: string) => `Importing · ${queued} queued · ${stage}`,
     attention: (message: string) => `Needs attention: ${message}`,
     downloadModel: "Download the speech model",
