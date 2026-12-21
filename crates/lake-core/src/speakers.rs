@@ -79,6 +79,10 @@ pub fn alone(d: &Diarization, voice: usize) -> Vec<(u32, u32)> {
     out
 }
 
+/// Leads beyond this are not physical: 110 us end-fire plus the 1/8-sample
+/// resolution and some slack for the estimate.
+const MAX_LEAD_US: f32 = 150.0;
+
 fn sigmoid(x: f32) -> f32 {
     1.0 / (1.0 + (-x).exp())
 }
@@ -130,7 +134,11 @@ pub fn wearer_cues(top: &[f32], bottom: &[f32], d: &Diarization) -> Vec<WearerCu
                 others[others.len() / 2]
             };
             let level_rel = s.level_db - loudest;
-            let lead = sigmoid((s.lead_us - 55.0) / 15.0);
+            // from above (the mouth), but not further ahead than the 110 us the
+            // 37.7 mm between the microphones allows: a larger lead is not a
+            // direction, it is a correlation peak on noise
+            let lead =
+                sigmoid((s.lead_us - 55.0) / 15.0) * sigmoid((MAX_LEAD_US - s.lead_us) / 10.0);
             let near = sigmoid((s.top_over_bottom_db - base - 0.5) / 0.4);
             let loud = sigmoid((level_rel + 4.0) / 2.0);
             // fewer than ~1 s of clean frames: trust it less
@@ -174,17 +182,57 @@ pub const MATCH_MARGIN: f32 = 0.05;
 /// Wearer cue score from which a voice is "Me" without a voice print.
 pub const WEARER_SURE: f32 = 0.75;
 
+/// Most recordings a remembered voice is averaged over. Older ones drop
+/// out, so a voice keeps adapting (a new microphone, a cold).
+pub const MAX_TAUGHT: usize = 20;
+
+/// One recording's contribution to a remembered voice.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Taught {
+    /// Where it came from: `<memory id>/<speaker id>`, e.g. `01J…/S2`.
+    /// Empty for a print carried over from before contributions were kept.
+    pub from: String,
+    pub print: Vec<f32>,
+}
+
+/// The key of one speaker of one memory in `KnownVoice::taught`.
+pub fn taught_key(memory_id: &str, speaker_id: &str) -> String {
+    format!("{memory_id}/{speaker_id}")
+}
+
 /// A person Lake knows by voice.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct KnownVoice {
     /// "me" for the wearer; otherwise a ULID.
     pub id: String,
     pub name: String,
-    /// Running mean of the voice prints it was confirmed on (unit length).
+    /// Mean of the prints in `taught` (unit length).
     pub print: Vec<f32>,
-    /// How many recordings went into `print`.
+    /// How many recordings `print` is the mean of.
     pub samples: u32,
+    /// The prints it was taught, oldest first, at most `MAX_TAUGHT`. Each
+    /// speaker of each memory is in here once, so teaching the same one
+    /// again replaces it and taking it back is exact.
+    #[serde(default)]
+    pub taught: Vec<Taught>,
     pub updated_at: String,
+}
+
+impl KnownVoice {
+    fn settle(&mut self) {
+        let dim = self.taught.first().map(|t| t.print.len()).unwrap_or(0);
+        let mut mean = vec![0f32; dim];
+        for t in &self.taught {
+            if t.print.len() == dim {
+                for (m, v) in mean.iter_mut().zip(&t.print) {
+                    *m += v;
+                }
+            }
+        }
+        normalize(&mut mean);
+        self.print = mean;
+        self.samples = self.taught.len() as u32;
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -192,6 +240,15 @@ pub struct VoiceBook {
     pub schema: u32,
     #[serde(default)]
     pub voices: Vec<KnownVoice>,
+}
+
+/// One writer of `voices.json` (and of the speaker names that follow from
+/// it) at a time within this process: the pipeline's speaker stage and the
+/// user's edits both read, change and write it. Hold the guard from `load`
+/// to `save`.
+pub fn book_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 impl VoiceBook {
@@ -208,7 +265,19 @@ impl VoiceBook {
             });
         }
         let text = std::fs::read_to_string(&p).with_context(|| format!("read {}", p.display()))?;
-        serde_json::from_str(&text).with_context(|| format!("parse {}", p.display()))
+        let mut book: VoiceBook =
+            serde_json::from_str(&text).with_context(|| format!("parse {}", p.display()))?;
+        // a file from before contributions were kept: the print is the seed
+        for v in book.voices.iter_mut() {
+            if v.taught.is_empty() && !v.print.is_empty() {
+                v.taught.push(Taught {
+                    from: String::new(),
+                    print: v.print.clone(),
+                });
+                v.samples = 1;
+            }
+        }
+        Ok(book)
     }
 
     pub fn save(&self, root: &Path) -> Result<()> {
@@ -222,35 +291,29 @@ impl VoiceBook {
         self.voices.iter().find(|v| v.id == id)
     }
 
-    /// Best and second-best similarity of `print` to the known voices.
-    pub fn best(&self, print: &[f32]) -> Option<(usize, f32, f32)> {
-        let mut best: Option<(usize, f32)> = None;
-        let mut second = -1.0f32;
-        for (i, v) in self.voices.iter().enumerate() {
-            let s = cosine(&v.print, print);
-            match best {
-                Some((_, b)) if s <= b => second = second.max(s),
-                Some((_, b)) => {
-                    second = second.max(b);
-                    best = Some((i, s));
-                }
-                None => best = Some((i, s)),
-            }
-        }
-        best.map(|(i, s)| (i, s, second))
-    }
-
-    /// Folds `print` into the voice `id` (creating it with `name`), so the
-    /// next recording recognises it. Returns the voice's id.
-    pub fn learn(&mut self, id: Option<&str>, name: &str, print: &[f32]) -> String {
+    /// Teaches the voice `id` (created with `name` when new, or when `id` is
+    /// `None`) the print of one speaker of one memory (`from`, see
+    /// `taught_key`), so the next recording recognises it. Teaching the same
+    /// speaker again replaces what it taught before. Returns the voice's id.
+    pub fn learn(&mut self, id: Option<&str>, name: &str, from: &str, print: &[f32]) -> String {
         let now = crate::now_rfc3339();
+        let mut p = print.to_vec();
+        normalize(&mut p);
+        let entry = Taught {
+            from: from.to_string(),
+            print: p,
+        };
         if let Some(v) = id.and_then(|id| self.voices.iter_mut().find(|v| v.id == id)) {
-            // running mean, capped so a voice keeps adapting (new mic, a cold)
-            let w = (v.samples.min(19)) as f32;
-            let mut m: Vec<f32> = v.print.iter().zip(print).map(|(a, b)| a * w + b).collect();
-            normalize(&mut m);
-            v.print = m;
-            v.samples += 1;
+            // (a print carried over from before contributions were kept
+            // cannot be taken back, so it only stands in until the first
+            // one that can)
+            v.taught.retain(|t| t.from != from && !t.from.is_empty());
+            v.taught.push(entry);
+            if v.taught.len() > MAX_TAUGHT {
+                let extra = v.taught.len() - MAX_TAUGHT;
+                v.taught.drain(..extra);
+            }
+            v.settle();
             v.name = name.to_string();
             v.updated_at = now;
             return v.id.clone();
@@ -258,41 +321,59 @@ impl VoiceBook {
         let id = id
             .map(|s| s.to_string())
             .unwrap_or_else(|| ulid::Ulid::generate().to_string());
-        let mut p = print.to_vec();
-        normalize(&mut p);
-        self.voices.push(KnownVoice {
+        let mut v = KnownVoice {
             id: id.clone(),
             name: name.to_string(),
-            print: p,
-            samples: 1,
+            print: Vec::new(),
+            samples: 0,
+            taught: vec![entry],
             updated_at: now,
-        });
+        };
+        v.settle();
+        self.voices.push(v);
         id
     }
-}
 
-impl VoiceBook {
-    /// Takes back one `learn` of `print` (a wrong "Me" from the microphones,
-    /// corrected by the user). A voice left with no recordings is removed.
-    pub fn unlearn(&mut self, id: &str, print: &[f32]) {
+    /// Takes back what one speaker of one memory (`from`) taught the voice
+    /// `id`. A voice left with nothing it was taught is removed. True if
+    /// anything changed.
+    pub fn unlearn(&mut self, id: &str, from: &str) -> bool {
         let Some(i) = self.voices.iter().position(|v| v.id == id) else {
-            return;
+            return false;
         };
         let v = &mut self.voices[i];
-        if v.samples <= 1 {
-            self.voices.remove(i);
-            return;
+        let before = v.taught.len();
+        v.taught.retain(|t| t.from != from);
+        if v.taught.len() == before {
+            return false;
         }
-        let w = (v.samples - 1).min(19) as f32;
-        let mut m: Vec<f32> = v
-            .print
-            .iter()
-            .zip(print)
-            .map(|(a, b)| a * (w + 1.0) - b)
-            .collect();
-        normalize(&mut m);
-        v.print = m;
-        v.samples -= 1;
+        if v.taught.is_empty() {
+            self.voices.remove(i);
+        } else {
+            v.settle();
+        }
+        true
+    }
+
+    /// Takes back everything the memory `memory_id` taught, for a fresh run
+    /// of its speaker stage. Returns the ids of the voices it had taught.
+    pub fn unlearn_memory(&mut self, memory_id: &str) -> Vec<String> {
+        let prefix = format!("{memory_id}/");
+        let mut touched = Vec::new();
+        self.voices.retain_mut(|v| {
+            let before = v.taught.len();
+            v.taught.retain(|t| !t.from.starts_with(&prefix));
+            if v.taught.len() == before {
+                return true;
+            }
+            touched.push(v.id.clone());
+            if v.taught.is_empty() {
+                return false;
+            }
+            v.settle();
+            true
+        });
+        touched
     }
 }
 
@@ -776,8 +857,8 @@ mod tests {
     #[test]
     fn remembered_voices_are_recognised_once_each() {
         let mut book = VoiceBook::default();
-        book.learn(Some(ME), "Me", &[0.0, 1.0, 0.0]);
-        let anna = book.learn(None, "Anna", &[0.9, 0.1, 0.0]);
+        book.learn(Some(ME), "Me", "m1/S1", &[0.0, 1.0, 0.0]);
+        let anna = book.learn(None, "Anna", "m1/S2", &[0.9, 0.1, 0.0]);
         let sp = label(&diar(), None, &book, "e", "m");
         assert_eq!(sp.speakers[0].label, "Anna");
         assert_eq!(sp.speakers[0].voice_id.as_deref(), Some(anna.as_str()));
@@ -788,7 +869,7 @@ mod tests {
     #[test]
     fn a_weak_match_stays_anonymous() {
         let mut book = VoiceBook::default();
-        book.learn(None, "Anna", &[0.3, 0.0, 1.0]);
+        book.learn(None, "Anna", "m1/S1", &[0.3, 0.0, 1.0]);
         let sp = label(&diar(), None, &book, "e", "m");
         assert!(sp.speakers.iter().all(|s| s.voice_id.is_none()));
     }
@@ -796,12 +877,108 @@ mod tests {
     #[test]
     fn learning_moves_the_print_and_keeps_it_unit() {
         let mut book = VoiceBook::default();
-        book.learn(Some(ME), "Me", &[1.0, 0.0]);
-        book.learn(Some(ME), "Me", &[0.0, 1.0]);
+        book.learn(Some(ME), "Me", "m1/S1", &[1.0, 0.0]);
+        book.learn(Some(ME), "Me", "m2/S1", &[0.0, 1.0]);
         let p = &book.get(ME).unwrap().print;
         assert!((p[0] - p[1]).abs() < 1e-6);
         assert!(((p[0] * p[0] + p[1] * p[1]) - 1.0).abs() < 1e-5);
         assert_eq!(book.get(ME).unwrap().samples, 2);
+    }
+
+    #[test]
+    fn teaching_the_same_speaker_again_replaces_and_taking_back_is_exact() {
+        let mut book = VoiceBook::default();
+        book.learn(Some(ME), "Me", "m1/S1", &[1.0, 0.0]);
+        let first = book.get(ME).unwrap().print.clone();
+        // the same memory's speaker stage runs again, three times
+        for _ in 0..3 {
+            book.learn(Some(ME), "Me", "m1/S1", &[1.0, 0.0]);
+        }
+        assert_eq!(book.get(ME).unwrap().samples, 1);
+        assert_eq!(book.get(ME).unwrap().print, first);
+        // a second memory moves the print; taking it back restores it bit for bit
+        book.learn(Some(ME), "Me", "m2/S3", &[0.0, 1.0]);
+        assert_ne!(book.get(ME).unwrap().print, first);
+        assert!(book.unlearn(ME, "m2/S3"));
+        assert_eq!(book.get(ME).unwrap().print, first);
+        // something never taught takes nothing back
+        assert!(!book.unlearn(ME, "m9/S1"));
+        assert_eq!(book.get(ME).unwrap().samples, 1);
+        // the last one out removes the voice
+        assert!(book.unlearn(ME, "m1/S1"));
+        assert!(book.get(ME).is_none());
+    }
+
+    #[test]
+    fn a_memory_takes_back_all_it_taught_and_only_that() {
+        let mut book = VoiceBook::default();
+        book.learn(Some(ME), "Me", "m1/S1", &[1.0, 0.0]);
+        book.learn(Some(ME), "Me", "m10/S1", &[0.0, 1.0]);
+        let anna = book.learn(None, "Anna", "m1/S2", &[0.5, 0.5]);
+        let touched = book.unlearn_memory("m1");
+        assert_eq!(touched, vec![ME.to_string(), anna.clone()]);
+        assert!(book.get(&anna).is_none());
+        // "m10" is not "m1": its print stays, and is now all of Me
+        let me = book.get(ME).unwrap();
+        assert_eq!(me.samples, 1);
+        assert!((me.print[1] - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_voice_is_the_mean_of_its_latest_recordings() {
+        let mut book = VoiceBook::default();
+        for i in 0..MAX_TAUGHT + 5 {
+            book.learn(Some(ME), "Me", &format!("m{i}/S1"), &[1.0, i as f32]);
+        }
+        let me = book.get(ME).unwrap();
+        assert_eq!(me.taught.len(), MAX_TAUGHT);
+        assert_eq!(me.taught[0].from, "m5/S1");
+    }
+
+    #[test]
+    fn a_voice_book_from_before_contributions_still_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(VOICES_JSON),
+            r#"{"schema":1,"voices":[{"id":"me","name":"Me","print":[0.6,0.8],"samples":7,"updated_at":"2026-12-20T00:00:00Z"}]}"#,
+        )
+        .unwrap();
+        let mut book = VoiceBook::load(dir.path()).unwrap();
+        // it recognises as before ...
+        assert_eq!(book.get(ME).unwrap().samples, 1);
+        assert_eq!(book.get(ME).unwrap().print, [0.6, 0.8]);
+        // ... until a recording teaches the voice afresh
+        book.learn(Some(ME), "Me", "m1/S1", &[0.8, 0.6]);
+        assert_eq!(book.get(ME).unwrap().samples, 1);
+        assert_eq!(book.get(ME).unwrap().print, [0.8, 0.6]);
+    }
+
+    #[test]
+    fn a_lead_no_geometry_allows_is_not_the_wearer() {
+        // one voice, one second of frames, loud and coherent
+        let d = Diarization {
+            turns: vec![Turn {
+                start_ms: 0,
+                end_ms: 4000,
+                voice: 0,
+            }],
+            voices: vec![Voice::default()],
+        };
+        let score = |lead_samples: f32| {
+            let src: Vec<f32> = (0..64_000u32)
+                .map(|i| {
+                    let x = (i.wrapping_mul(2_654_435_761) >> 8) as f32 / (1u32 << 24) as f32;
+                    0.1 * (x - 0.5)
+                })
+                .collect();
+            let bottom = lake_audio::wearer::delay(&src, lead_samples);
+            wearer_cues(&src, &bottom, &d)[0]
+        };
+        let wearer = score(1.7);
+        assert!(wearer.score >= WEARER_SURE, "{wearer:?}");
+        // 2.9 samples = 181 us: further ahead than the microphones are apart
+        let ghost = score(2.9);
+        assert!(ghost.lead_us > 170.0 && ghost.score < 0.5, "{ghost:?}");
     }
 
     #[test]

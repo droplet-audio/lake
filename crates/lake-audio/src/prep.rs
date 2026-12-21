@@ -16,8 +16,8 @@
 //!    estimated every second), the pair is summed with weights from each
 //!    mic's own noise floor, and in any time-frequency cell where one mic
 //!    is more than 9 dB louder than the other (cloth rubbing a port, a
-//!    finger, wind: the two ports are 38 mm apart, so a real sound never
-//!    differs that much) the quieter mic is used.
+//!    finger, wind, and in single cells also plain room reflections: 10 to
+//!    16 % of the loud cells of real clips) the quieter mic is used.
 //! 5. **Stationary noise reduction**: a Wiener gain on the STFT with a
 //!    decision-directed SNR and a noise floor tracked as a low percentile
 //!    over a 4 s window. The gain never drops below -12 dB, so the
@@ -96,7 +96,8 @@ pub struct PrepReport {
     pub two_mic: bool,
     /// Median delay of the second mic behind the first, in samples at 16 kHz.
     pub mic_delay_samples: Option<f32>,
-    /// Second mic's gain correction, dB.
+    /// Gain applied to the second mic to match the first, dB (positive: the
+    /// second mic was quieter and is raised).
     pub mic_gain_db: Option<f32>,
     /// Share of time-frequency cells, among those 10 dB over the noise
     /// floor, where one mic was rejected (rubbing, touch, wind).
@@ -134,8 +135,11 @@ pub fn prepare(a: &Audio, opts: &PrepOptions) -> Prepared {
     let two_mic = opts.two_mic && chans.len() == 2 && n >= 16_000;
 
     if opts.dehum {
-        let mean = average(&chans);
-        report.hum = find_hum_lines(&mean);
+        report.hum = if chans.len() == 1 {
+            find_hum_lines(&chans[0])
+        } else {
+            find_hum_lines(&average(&chans))
+        };
         for c in chans.iter_mut() {
             for l in &report.hum {
                 filtfilt(c, &Biquad::notch(l.hz, HUM_NOTCH_BW_HZ));
@@ -150,26 +154,36 @@ pub fn prepare(a: &Audio, opts: &PrepOptions) -> Prepared {
     }
 
     let stft = Stft::new();
-    let mut spec = if two_mic {
+    let pcm = if two_mic {
+        // A Droplet clip is minutes long, so its two spectrograms are held
+        // whole: the merge needs statistics of the entire clip.
         let x1 = stft.forward(&chans[0]);
         let x2 = stft.forward(&chans[1]);
-        let (y, m) = merge_two_mics(&x1, &x2);
+        drop(chans);
+        let (mut spec, m) = merge_two_mics(&x1, &x2);
+        drop((x1, x2));
         report.two_mic = true;
         report.mic_delay_samples = Some(m.delay);
         report.mic_gain_db = Some(m.gain_db);
         report.one_mic_share = Some(m.one_mic_share);
-        y
-    } else {
-        stft.forward(&average(&chans))
-    };
-    if opts.denoise {
-        denoise(&mut spec, opts.denoise_floor_db);
-        report.denoised = true;
-    }
-    let pcm = if !two_mic && !opts.denoise {
-        average(&chans)
-    } else {
+        if opts.denoise {
+            denoise(&mut spec, opts.denoise_floor_db);
+            report.denoised = true;
+        }
         stft.inverse(&spec, n)
+    } else {
+        let mono = if chans.len() == 1 {
+            chans.pop().unwrap_or_default()
+        } else {
+            average(&chans)
+        };
+        if opts.denoise {
+            report.denoised = true;
+            // block by block: an imported recording can be hours long
+            denoise_long(&stft, &mono, opts.denoise_floor_db)
+        } else {
+            mono
+        }
     };
     report.millis = started.elapsed().as_millis() as u64;
     Prepared {
@@ -248,45 +262,60 @@ impl Biquad {
             a: [-2.0 * c / a0, (1.0 - alpha) / a0],
         }
     }
+}
 
-    fn run(&self, x: &mut [f64]) {
-        let (mut x1, mut x2, mut y1, mut y2) = (0.0, 0.0, 0.0, 0.0);
-        for v in x.iter_mut() {
-            let x0 = *v;
-            let y0 =
-                self.b[0] * x0 + self.b[1] * x1 + self.b[2] * x2 - self.a[0] * y1 - self.a[1] * y2;
-            x2 = x1;
-            x1 = x0;
-            y2 = y1;
-            y1 = y0;
-            *v = y0;
-        }
+#[derive(Default)]
+struct BiquadState {
+    x1: f64,
+    x2: f64,
+    y1: f64,
+    y2: f64,
+}
+
+impl BiquadState {
+    fn step(&mut self, f: &Biquad, x0: f64) -> f64 {
+        let y0 =
+            f.b[0] * x0 + f.b[1] * self.x1 + f.b[2] * self.x2 - f.a[0] * self.y1 - f.a[1] * self.y2;
+        self.x2 = self.x1;
+        self.x1 = x0;
+        self.y2 = self.y1;
+        self.y1 = y0;
+        y0
     }
 }
 
 /// Zero-phase filtering: forward, then backward. The ends are padded with
 /// an odd reflection (as scipy's filtfilt) so the filter starts settled.
+/// Works in place with f64 filter state, so an hours-long track needs no
+/// second copy; only the padding is held apart.
 fn filtfilt(x: &mut [f32], f: &Biquad) {
     let n = x.len();
     if n < 4 {
         return;
     }
     let pad = (n - 1).min(8_000); // 0.5 s: a 4 Hz notch rings for ~0.25 s
-    let mut buf = Vec::with_capacity(n + 2 * pad);
     let (first, last) = (x[0] as f64, x[n - 1] as f64);
+    // the reflections are of the unfiltered signal: take the tail's before
+    // the forward pass overwrites it
+    let mut post: Vec<f64> = (1..=pad)
+        .map(|i| 2.0 * last - x[n - 1 - i] as f64)
+        .collect();
+    let mut st = BiquadState::default();
     for i in (1..=pad).rev() {
-        buf.push(2.0 * first - x[i] as f64);
+        st.step(f, 2.0 * first - x[i] as f64);
     }
-    buf.extend(x.iter().map(|&v| v as f64));
-    for i in 1..=pad {
-        buf.push(2.0 * last - x[n - 1 - i] as f64);
+    for v in x.iter_mut() {
+        *v = st.step(f, *v as f64) as f32;
     }
-    f.run(&mut buf);
-    buf.reverse();
-    f.run(&mut buf);
-    buf.reverse();
-    for (o, v) in x.iter_mut().zip(&buf[pad..pad + n]) {
-        *o = *v as f32;
+    for v in post.iter_mut() {
+        *v = st.step(f, *v);
+    }
+    let mut st = BiquadState::default();
+    for v in post.iter().rev() {
+        st.step(f, *v);
+    }
+    for v in x.iter_mut().rev() {
+        *v = st.step(f, *v as f64) as f32;
     }
 }
 
@@ -299,6 +328,8 @@ const HUM_PROMINENCE_DB: f32 = 8.0;
 const HUM_PRESENCE: f32 = 0.7;
 const HUM_MAX_LINES: usize = 16;
 const HUM_NEIGHBOURHOOD_HZ: f32 = 25.0;
+/// Most segments the hum finder looks at (67 MB of spectra).
+const HUM_MAX_SEGMENTS: usize = 2_048;
 
 /// Steady narrow lines in `x` (16 kHz), strongest first.
 pub fn find_hum_lines(x: &[f32]) -> Vec<HumLine> {
@@ -313,6 +344,10 @@ pub fn find_hum_lines(x: &[f32]) -> Vec<HumLine> {
     let mut segs: Vec<Vec<f32>> = Vec::new();
     let mut inp = fft.make_input_vec();
     let mut out = fft.make_output_vec();
+    // every segment of a clip up to 17 minutes; of a longer one, evenly
+    // spaced segments, so hours of audio do not mean gigabytes of spectra
+    let all = (x.len() - HUM_NFFT) / hop + 1;
+    let stride = all.div_ceil(HUM_MAX_SEGMENTS);
     let mut pos = 0;
     while pos + HUM_NFFT <= x.len() {
         for (i, v) in inp.iter_mut().enumerate() {
@@ -320,7 +355,7 @@ pub fn find_hum_lines(x: &[f32]) -> Vec<HumLine> {
         }
         fft.process(&mut inp, &mut out).expect("fft");
         segs.push(out.iter().map(|c| c.norm_sqr() + 1e-20).collect());
-        pos += hop;
+        pos += hop * stride;
     }
     let df = R / HUM_NFFT as f32;
     let half = ((HUM_NEIGHBOURHOOD_HZ / df) as usize) / 2; // ±12 bins
@@ -444,15 +479,24 @@ impl Stft {
         }
     }
 
+    /// How many frames cover `n` samples.
+    fn frames(n: usize) -> usize {
+        (n + N / 2).div_ceil(H) + 1
+    }
+
     /// Frames centred every H samples from -N/2, so every input sample is
     /// covered by the same number of windows.
     fn forward(&self, x: &[f32]) -> Spec {
+        self.forward_range(x, 0, Self::frames(x.len()))
+    }
+
+    /// Frames `lo..hi` of `forward(x)`.
+    fn forward_range(&self, x: &[f32], lo: usize, hi: usize) -> Spec {
         let n = x.len();
-        let frames = (n + N / 2).div_ceil(H) + 1;
         let mut inp = self.fwd.make_input_vec();
         let mut out = self.fwd.make_output_vec();
-        let mut spec = Vec::with_capacity(frames);
-        for t in 0..frames {
+        let mut spec = Vec::with_capacity(hi.saturating_sub(lo));
+        for t in lo..hi {
             let start = t as isize * H as isize - (N / 2) as isize;
             for (i, v) in inp.iter_mut().enumerate() {
                 let j = start + i as isize;
@@ -471,37 +515,65 @@ impl Stft {
     /// Weighted overlap-add with the same window, divided by the summed
     /// squared window, so `inverse(forward(x)) == x`.
     fn inverse(&self, spec: &Spec, n: usize) -> Vec<f32> {
-        let mut acc = vec![0f32; n + N];
-        let mut norm = vec![0f32; n + N];
-        let mut buf = self.inv.make_input_vec();
-        let mut out = self.inv.make_output_vec();
+        let mut ola = OverlapAdd::new(n);
+        ola.add(self, spec, 0);
+        ola.finish(self)
+    }
+}
+
+/// The inverse STFT, fed frames in order, a block at a time. Every frame of
+/// the clip must be added once.
+struct OverlapAdd {
+    /// Output sample `i` is at `i + N/2`.
+    acc: Vec<f32>,
+    n: usize,
+}
+
+impl OverlapAdd {
+    fn new(n: usize) -> Self {
+        OverlapAdd {
+            acc: vec![0f32; n + N],
+            n,
+        }
+    }
+
+    /// Adds `frames`, the first of which is frame number `first`.
+    fn add(&mut self, stft: &Stft, frames: &[Vec<Complex32>], first: usize) {
+        let mut buf = stft.inv.make_input_vec();
+        let mut out = stft.inv.make_output_vec();
         let scale = 1.0 / N as f32;
-        for (t, fr) in spec.iter().enumerate() {
+        for (t, fr) in frames.iter().enumerate() {
             buf.copy_from_slice(fr);
             // a real signal's DC and Nyquist bins are real
             buf[0].im = 0.0;
             buf[BINS - 1].im = 0.0;
-            self.inv.process(&mut buf, &mut out).expect("ifft");
+            stft.inv.process(&mut buf, &mut out).expect("ifft");
             // frame t starts at t*H - N/2; acc is shifted by N/2
-            let base = t * H;
-            for (i, (&o, &w)) in out.iter().zip(&self.win).enumerate() {
-                let j = base + i;
-                if j < acc.len() {
-                    acc[j] += o * scale * w;
-                    norm[j] += w * w;
+            let base = (first + t) * H;
+            for (i, (&o, &w)) in out.iter().zip(&stft.win).enumerate() {
+                if let Some(a) = self.acc.get_mut(base + i) {
+                    *a += o * scale * w;
                 }
             }
         }
-        (0..n)
-            .map(|i| {
-                let k = i + N / 2;
-                if norm[k] > 1e-6 {
-                    acc[k] / norm[k]
-                } else {
-                    0.0
-                }
-            })
-            .collect()
+    }
+
+    /// Divides by the summed squared windows over each sample (those of the
+    /// frames `0..Stft::frames(n)` that cover it) and returns the track.
+    fn finish(mut self, stft: &Stft) -> Vec<f32> {
+        let frames = Stft::frames(self.n);
+        let w2: Vec<f32> = stft.win.iter().map(|w| w * w).collect();
+        for i in 0..self.n {
+            let k = i + N / 2;
+            // frames t with t*H <= k < t*H + N
+            let last = (k / H).min(frames - 1);
+            let first = (k + 1).saturating_sub(N).div_ceil(H);
+            let norm: f32 = (first..=last).map(|t| w2[k - t * H]).sum();
+            self.acc[i] = if norm > 1e-6 { self.acc[k] / norm } else { 0.0 };
+        }
+        self.acc.truncate(self.n);
+        self.acc.shrink_to_fit();
+        self.acc
     }
 }
 
@@ -674,7 +746,7 @@ fn merge_two_mics(x1: &Spec, x2: &Spec) -> (Spec, MergeInfo) {
     let mut ds = per_block.clone();
     let info = MergeInfo {
         delay: median(&mut ds),
-        gain_db: -20.0 * g.log10(),
+        gain_db: 20.0 * g.log10(),
         one_mic_share: rejected as f32 / loud_cells.max(1) as f32,
     };
     (out, info)
@@ -685,47 +757,98 @@ fn merge_two_mics(x1: &Spec, x2: &Spec) -> (Spec, MergeInfo) {
 const NOISE_WINDOW_S: f32 = 4.0;
 const NOISE_STEP_S: f32 = 0.5;
 const NOISE_PERCENTILE: f32 = 15.0;
-/// A low percentile sits under the mean noise power; this lifts it back.
+/// A low percentile sits far under the mean noise power (0.16 of it for the
+/// 15th percentile of a noise bin's power); this lifts it to 0.30 of the
+/// mean, about 5 dB under, so the gain is gentler than the textbook's.
 const NOISE_BIAS: f32 = 1.5 / (NOISE_PERCENTILE / 50.0 + 0.5);
 const DD_ALPHA: f32 = 0.98;
+
+/// Frames the noise estimate is refreshed at, and half its window.
+fn noise_grid() -> (usize, usize) {
+    let fps = R / H as f32;
+    (
+        ((NOISE_STEP_S * fps) as usize).max(1),
+        (NOISE_WINDOW_S * fps / 2.0) as usize,
+    )
+}
 
 /// Wiener gain with a decision-directed a-priori SNR, floored.
 fn denoise(spec: &mut Spec, floor_db: f32) {
     let t_n = spec.len();
-    if t_n == 0 {
+    let mut prev = vec![0f32; BINS];
+    denoise_frames(spec, 0, 0, t_n, t_n, &mut prev, floor_db);
+}
+
+/// The same on a track of any length, a block of frames at a time: only the
+/// block and the noise window around it are held as a spectrogram. The
+/// result is the whole-clip one, sample for sample.
+fn denoise_long(stft: &Stft, x: &[f32], floor_db: f32) -> Vec<f32> {
+    const BLOCK: usize = 4_096; // 33 s
+    let t_n = Stft::frames(x.len());
+    let (step, half) = noise_grid();
+    let mut ola = OverlapAdd::new(x.len());
+    let mut prev = vec![0f32; BINS];
+    for f0 in (0..t_n).step_by(BLOCK) {
+        let f1 = (f0 + BLOCK).min(t_n);
+        // the noise at f0..f1 comes from the estimates at the grid points
+        // around them, each a window of `half` frames either side
+        let lo = (f0 / step * step).saturating_sub(half);
+        let hi = (((f1 - 1) / step + 1) * step + half + 1).min(t_n);
+        let mut spec = stft.forward_range(x, lo, hi);
+        denoise_frames(&mut spec, lo, f0, f1, t_n, &mut prev, floor_db);
+        ola.add(stft, &spec[f0 - lo..f1 - lo], f0);
+    }
+    ola.finish(stft)
+}
+
+/// Applies the gain to frames `f0..f1` of a clip of `t_n` frames. `spec`
+/// holds the frames from `lo` on and must reach the noise windows of
+/// `f0..f1`; `prev` carries each bin's last output power from frame `f0 - 1`.
+fn denoise_frames(
+    spec: &mut [Vec<Complex32>],
+    lo: usize,
+    f0: usize,
+    f1: usize,
+    t_n: usize,
+    prev: &mut [f32],
+    floor_db: f32,
+) {
+    if f0 >= f1 {
         return;
     }
-    let fps = R / H as f32;
-    let step = ((NOISE_STEP_S * fps) as usize).max(1);
-    let half = (NOISE_WINDOW_S * fps / 2.0) as usize;
-    let centers: Vec<usize> = (0..t_n).step_by(step).collect();
+    let (step, half) = noise_grid();
+    let centres = t_n.div_ceil(step);
     let gmin = 10f32.powf(floor_db / 20.0);
+    let (c0, c1) = (f0 / step, ((f1 - 1) / step + 1).min(centres - 1));
     let mut col = Vec::with_capacity(2 * half + 1);
-    for k in 0..BINS {
+    for (k, prev) in prev.iter_mut().enumerate() {
         let pw: Vec<f32> = spec.iter().map(|fr| fr[k].norm_sqr()).collect();
-        let est: Vec<f32> = centers
-            .iter()
-            .map(|&c| {
+        // noise at the grid points c0..=c1
+        let est: Vec<f32> = (c0..=c1)
+            .map(|c| {
+                let c = c * step;
                 col.clear();
-                col.extend_from_slice(&pw[c.saturating_sub(half)..(c + half + 1).min(t_n)]);
+                col.extend_from_slice(
+                    &pw[c.saturating_sub(half) - lo..(c + half + 1).min(t_n) - lo],
+                );
                 percentile(&mut col, NOISE_PERCENTILE) * NOISE_BIAS + 1e-20
             })
             .collect();
-        let mut prev = 0f32;
-        for (t, fr) in spec.iter_mut().enumerate() {
-            // noise at frame t: linear between the two nearest centres
+        for t in f0..f1 {
+            // noise at frame t: linear between the two nearest grid points
             let i = t / step;
-            let nz = if i + 1 < centers.len() {
-                let f = (t - centers[i]) as f32 / step as f32;
-                est[i] * (1.0 - f) + est[i + 1] * f
+            let nz = if i + 1 < centres {
+                let f = (t - i * step) as f32 / step as f32;
+                est[i - c0] * (1.0 - f) + est[i + 1 - c0] * f
             } else {
-                est[centers.len() - 1]
+                est[centres - 1 - c0]
             };
-            let post = pw[t] / nz;
-            let prio = DD_ALPHA * prev / nz + (1.0 - DD_ALPHA) * (post - 1.0).max(0.0);
+            let p = pw[t - lo];
+            let post = p / nz;
+            let prio = DD_ALPHA * *prev / nz + (1.0 - DD_ALPHA) * (post - 1.0).max(0.0);
             let g = (prio / (1.0 + prio)).max(gmin);
-            fr[k] *= g;
-            prev = g * g * pw[t];
+            spec[t - lo][k] *= g;
+            *prev = g * g * p;
         }
     }
 }
@@ -852,7 +975,10 @@ mod tests {
             .map(|(i, v)| if (i / 8000) % 2 == 0 { *v } else { v * 0.05 })
             .collect();
         let mut m2 = vec![0f32; n];
-        m2[2..].copy_from_slice(&src[..n - 2]);
+        // ... and 2 dB quieter
+        for (o, v) in m2[2..].iter_mut().zip(&src[..n - 2]) {
+            *o = v * 0.794;
+        }
         // rub: loud low-frequency thump on mic 1 only, 9-10 s
         let mut m1 = src.clone();
         for (i, v) in tone(150.0, 16_000, 0.5).into_iter().enumerate() {
@@ -872,6 +998,9 @@ mod tests {
         let p = prepare(&a, &o);
         let d = p.report.mic_delay_samples.unwrap();
         assert!((d - 2.0).abs() < 0.15, "delay {d}");
+        // the correction is what was applied to mic 2: it is raised by 2 dB
+        let g = p.report.mic_gain_db.unwrap();
+        assert!((g - 2.0).abs() < 0.2, "gain {g}");
         // the rub is mostly gone: the merged second is near the plain source level
         let seg = |x: &[f32]| rms(&x[9 * 16_000 + 2000..10 * 16_000 - 2000]);
         let merged = seg(&p.pcm_16k);
@@ -916,6 +1045,78 @@ mod tests {
         assert!(db < -6.0 && db > -12.5, "noise cut {db} dB");
         let tone_kept = rms(&p[4 * 16_000 + 2000..6 * 16_000 - 2000]) / (0.2 / 2f32.sqrt());
         assert!((tone_kept - 1.0).abs() < 0.05, "tone {tone_kept}");
+    }
+
+    #[test]
+    fn a_long_track_is_denoised_in_blocks_exactly_as_in_one_piece() {
+        // 80 s: three blocks, the last one short; noise with a tone that comes and goes
+        let n = 16_000 * 80 + 123;
+        let x: Vec<f32> = noise(n, 0.02, 31)
+            .iter()
+            .zip(tone(700.0, n, 0.2))
+            .enumerate()
+            .map(|(i, (a, b))| if (i / 24_000) % 3 == 1 { a + b } else { *a })
+            .collect();
+        let s = Stft::new();
+        let mut whole = s.forward(&x);
+        denoise(&mut whole, -12.0);
+        let whole = s.inverse(&whole, n);
+        let blocks = denoise_long(&s, &x, -12.0);
+        assert_eq!(blocks.len(), n);
+        assert!(
+            blocks == whole,
+            "block-wise denoising differs from whole-clip"
+        );
+        // and a clip shorter than one noise window
+        let short = &x[..3_000];
+        let mut w = s.forward(short);
+        denoise(&mut w, -12.0);
+        assert!(denoise_long(&s, short, -12.0) == s.inverse(&w, short.len()));
+        assert!(denoise_long(&s, &[], -12.0).is_empty());
+    }
+
+    #[test]
+    fn filtering_in_place_matches_a_plain_two_pass_filter() {
+        // reference: the padded signal in f64, forward and backward
+        let x = noise(40_000, 0.2, 77);
+        let f = Biquad::notch(345.0, HUM_NOTCH_BW_HZ);
+        let pad = 8_000;
+        let n = x.len();
+        let mut buf: Vec<f64> = (1..=pad)
+            .rev()
+            .map(|i| 2.0 * x[0] as f64 - x[i] as f64)
+            .collect();
+        buf.extend(x.iter().map(|&v| v as f64));
+        buf.extend((1..=pad).map(|i| 2.0 * x[n - 1] as f64 - x[n - 1 - i] as f64));
+        for _ in 0..2 {
+            let mut st = BiquadState::default();
+            for v in buf.iter_mut() {
+                *v = st.step(&f, *v);
+            }
+            buf.reverse();
+        }
+        let mut y = x.clone();
+        filtfilt(&mut y, &f);
+        let err = y
+            .iter()
+            .zip(&buf[pad..pad + n])
+            .map(|(a, b)| (*a as f64 - b).abs())
+            .fold(0.0, f64::max);
+        assert!(err < 1e-6, "max difference {err}");
+    }
+
+    #[test]
+    fn the_hum_finder_looks_at_a_bounded_number_of_segments() {
+        // 40 minutes: more segments than the cap, the hum is still found
+        let n = 16_000 * 60 * 40;
+        let x: Vec<f32> = noise(n, 0.01, 13)
+            .iter()
+            .zip(tone(345.0, n, 0.004))
+            .map(|(a, b)| a + b)
+            .collect();
+        let lines = find_hum_lines(&x);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!((lines[0].hz - 345.0).abs() < 0.3);
     }
 
     #[test]

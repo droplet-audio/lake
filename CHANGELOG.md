@@ -10,6 +10,12 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 - Settings has an "Open Lake at login" switch.
 - On a Mac, one line in Terminal installs Lake or replaces the copy you have, and can turn on automatic updates, opening at login and the Dock icon: see "Install" in the README.
 - The program is called Lake everywhere on a Mac and on Windows, also in Activity Monitor and Task Manager (it was "lake-desktop").
+- Transcripts no longer lose whole sentences: the recogniser now hears half a second around each stretch of speech, which it needs to start cleanly.
+- Speaker names are remembered more carefully: labelling a memory again no longer counts a voice twice, and renaming a speaker takes the voice back from the old name.
+- Short clips can show more than one speaker.
+- Transcribing a memory again keeps the title you typed.
+- Cleaning the audio of a long recording uses a third of the memory and is faster.
+- The speaker list no longer shows voices with almost no speech.
 - Lake tells a film or TV in the room from people talking. The TV's words are dimmed in the transcript and no longer become action items, people or the title.
 - Titles are the first thing you actually said. Humming, counting in and "Dr." no longer make a title, and a clip with no words is called "No speech".
 - Memories sorted by an older version of Lake are sorted again on their own. Labels and titles you set by hand stay.

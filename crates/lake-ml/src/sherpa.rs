@@ -20,6 +20,41 @@ const VAD_WINDOW: usize = 512;
 /// window is far longer, Whisper's is 30 s).
 const MAX_SPEECH_S: f32 = 28.0;
 
+/// Audio around a speech region that the recogniser hears with it, seconds.
+/// The VAD cuts close to the first and last sound, and Parakeet, handed a
+/// region that opens on a word with nothing before it, sometimes returns
+/// nothing at all for the whole sentence (measured in docs/AUDIO-PREP.md:
+/// a tenth of a second of lead-in is enough to bring those back).
+const CONTEXT_S: f32 = 0.5;
+
+/// The span of the recording (start, end in samples) decoded for each speech
+/// region (start, length): the region plus up to `context` samples either
+/// side, never past the middle of the pause to the neighbouring region, so
+/// no sound is heard twice.
+fn context_spans(regions: &[(usize, usize)], total: usize, context: usize) -> Vec<(usize, usize)> {
+    (0..regions.len())
+        .map(|i| {
+            let (start, len) = regions[i];
+            let end = (start + len).min(total);
+            let floor = match i.checked_sub(1) {
+                Some(p) => {
+                    let prev_end = (regions[p].0 + regions[p].1).min(start);
+                    prev_end + (start - prev_end).div_ceil(2)
+                }
+                None => 0,
+            };
+            let ceiling = match regions.get(i + 1) {
+                Some(&(next, _)) => end + next.saturating_sub(end) / 2,
+                None => total,
+            };
+            (
+                start.saturating_sub(context).max(floor).min(start),
+                (end + context).min(ceiling).max(end),
+            )
+        })
+        .collect()
+}
+
 pub struct SherpaTranscriber {
     rec: OfflineRecognizer,
     vad_model: Option<PathBuf>,
@@ -208,7 +243,14 @@ impl SherpaTranscriber {
         out
     }
 
-    fn decode_region(&self, samples: &[f32], offset_ms: u32) -> Option<Segment> {
+    /// Recognises `samples`, which start at `offset_ms` in the recording and
+    /// hold the speech region `region_ms` (start, end) plus its context.
+    fn decode_region(
+        &self,
+        samples: &[f32],
+        offset_ms: u32,
+        region_ms: (u32, u32),
+    ) -> Option<Segment> {
         let stream = self.rec.create_stream();
         stream.accept_waveform(RATE, samples);
         self.rec.decode(&stream);
@@ -225,9 +267,13 @@ impl SherpaTranscriber {
             offset_ms,
             end_ms,
         );
+        // the segment is the speech region, widened to any word the
+        // recogniser placed in the context
+        let first = words.first().map(|w| w.start_ms).unwrap_or(region_ms.0);
+        let last = words.last().map(|w| w.end_ms).unwrap_or(region_ms.1);
         Some(Segment {
-            start_ms: offset_ms,
-            end_ms,
+            start_ms: region_ms.0.min(first),
+            end_ms: region_ms.1.max(last).min(end_ms),
             text,
             speaker: None,
             speaker_id: None,
@@ -308,12 +354,15 @@ impl Transcriber for SherpaTranscriber {
         let regions = self.regions(pcm);
         let total = pcm.len() as f32;
         let _ = (&self.kind, self.threads);
-        for (start, samples) in regions {
-            let offset_ms = (start as u64 * 1000 / RATE as u64) as u32;
-            if let Some(seg) = self.decode_region(&samples, offset_ms) {
+        let ms = |sample: usize| (sample as u64 * 1000 / RATE as u64) as u32;
+        let bounds: Vec<(usize, usize)> = regions.iter().map(|(s, x)| (*s, x.len())).collect();
+        let spans = context_spans(&bounds, pcm.len(), (CONTEXT_S * RATE as f32) as usize);
+        for ((start, samples), (a, b)) in regions.iter().zip(spans) {
+            let end = (start + samples.len()).min(pcm.len());
+            if let Some(seg) = self.decode_region(&pcm[a..b], ms(a), (ms(*start), ms(end))) {
                 t.segments.push(seg);
             }
-            progress(((start + samples.len()) as f32 / total).min(1.0));
+            progress((end as f32 / total).min(1.0));
         }
         progress(1.0);
         Ok(t)
@@ -322,7 +371,31 @@ impl Transcriber for SherpaTranscriber {
 
 #[cfg(test)]
 mod tests {
-    use super::words_from_tokens;
+    use super::{context_spans, words_from_tokens};
+
+    #[test]
+    fn regions_are_heard_with_context_but_no_sound_twice() {
+        // regions at 1.0-2.0 s, 2.2-3.0 s (0.2 s pause) and 5.0-6.0 s; 8 s clip
+        let r = [(16_000, 16_000), (35_200, 12_800), (80_000, 16_000)];
+        let spans = context_spans(&r, 128_000, 8_000);
+        // half a second before the first; the short pause is shared in halves
+        assert_eq!(spans[0], (8_000, 33_600));
+        assert_eq!(spans[1], (33_600, 56_000));
+        assert_eq!(spans[2], (72_000, 104_000));
+        // a region at the very start and end of the clip, and touching regions
+        let r = [(0, 16_000), (16_000, 16_000)];
+        assert_eq!(
+            context_spans(&r, 32_000, 8_000),
+            [(0, 16_000), (16_000, 32_000)]
+        );
+        // every span holds its region and spans never overlap
+        for w in spans.windows(2) {
+            assert!(w[0].1 <= w[1].0);
+        }
+        assert!(context_spans(&[], 100, 8_000).is_empty());
+        // a region the VAD reports past the end of the audio stays inside it
+        assert_eq!(context_spans(&[(900, 500)], 1_000, 8_000), [(0, 1_000)]);
+    }
 
     fn toks(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()

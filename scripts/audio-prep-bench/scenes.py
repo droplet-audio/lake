@@ -118,7 +118,9 @@ def build(name, utts):
     return y.astype(np.float32), ' '.join(refs)
 if __name__=='__main__':
     os.makedirs(OUT,exist_ok=True)
+    only=[s for s in os.environ.get('SCENES','').split(',') if s]
     for name in SCENES:
+        if only and name not in only: continue
         if os.path.exists(f'{OUT}/{name}.flac'): continue
         y,ref=build(name, ALL)
         sf.write(f'{OUT}/{name}.flac',y.T,R); open(f'{OUT}/{name}.txt','w').write(ref)
