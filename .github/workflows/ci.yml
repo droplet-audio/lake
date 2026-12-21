@@ -25,17 +25,65 @@ env:
   SAVE_RUST_CACHE: ${{ github.ref == 'refs/heads/main' }}
 
 jobs:
+  # Which jobs this change can affect. A change to words alone (README, docs)
+  # runs nothing else; a change to one crate runs what depends on that crate,
+  # read from Cargo's own graph. The three jobs main requires (Rust, UI,
+  # Release scripts) always start and skip their steps, so they still report;
+  # the others are skipped whole.
+  changes:
+    name: Changes
+    runs-on: ubuntu-24.04
+    outputs:
+      rust: ${{ steps.decide.outputs.rust }}
+      cli: ${{ steps.decide.outputs.cli }}
+      ui: ${{ steps.decide.outputs.ui }}
+      release_scripts: ${{ steps.decide.outputs.release_scripts }}
+      desktop: ${{ steps.decide.outputs.desktop }}
+      update_e2e: ${{ steps.decide.outputs.update_e2e }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - name: The rules hold (scripts/ci/test_changes.py)
+        run: python3 scripts/ci/test_changes.py
+      - name: Decide
+        id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          # a pull request is checked out as its merge into main: the first
+          # parent is main. A push to main is compared with main before it.
+          if [ "$EVENT" = pull_request ]; then
+            base="$(git rev-parse --verify --quiet 'HEAD^1' || true)"
+          else
+            base="$BEFORE"
+          fi
+          python3 scripts/ci/changes.py --base "$base"
+
   rust:
     name: Rust (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    needs: changes
+    env:
+      # 'true' when this change can affect a crate (scripts/ci/changes.py)
+      RUN: ${{ needs.changes.outputs.rust }}
+    # with nothing to do, report from a Linux machine: a Mac one can take
+    # minutes to become free, and the check would wait for it
+    runs-on: ${{ needs.changes.outputs.rust == 'true' && matrix.os || 'ubuntu-24.04' }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-22.04, macos-latest, windows-latest]
     steps:
+      - name: Skipped, this change cannot affect a crate
+        if: env.RUN != 'true'
+        run: echo "Nothing this job checks changed (see the Changes job's summary)."
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: env.RUN == 'true'
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        if: env.RUN == 'true'
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: env.RUN == 'true'
         with:
           save-if: ${{ env.SAVE_RUST_CACHE }}
           # sherpa-onnx-sys unpacks its prebuilt library here, outside what the
@@ -44,6 +92,7 @@ jobs:
           key: sherpa-prebuilt
           cache-directories: target/sherpa-onnx-prebuilt
       - name: Drop a partial sherpa-onnx prebuilt cache
+        if: env.RUN == 'true'
         # sherpa-onnx-sys reuses target/sherpa-onnx-prebuilt/<archive>/lib if the
         # folder exists; a restored cache can hold the folder without the
         # libraries, and the link then fails ("could not find native static
@@ -55,24 +104,30 @@ jobs:
             ls "$d"lib/*sherpa-onnx-c-api* >/dev/null 2>&1 || { echo "removing $d"; rm -rf "$d"; }
           done
       - name: Linux prerequisites (Tauri)
-        if: runner.os == 'Linux'
+        if: env.RUN == 'true' && runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf libasound2-dev libbz2-dev
       - name: Format
+        if: env.RUN == 'true'
         run: cargo fmt --all -- --check
       - name: Clippy
+        if: env.RUN == 'true'
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test
+        if: env.RUN == 'true'
         run: cargo test --workspace
       - name: Build CLI
+        if: env.RUN == 'true' && needs.changes.outputs.cli == 'true'
         run: cargo build --release -p lake-cli
       - name: Smoke (CLI)
+        if: env.RUN == 'true' && needs.changes.outputs.cli == 'true'
         shell: bash
         run: |
           ./target/release/lake --library ./.lake-ci doctor
           ./target/release/lake --library ./.lake-ci models list
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: env.RUN == 'true' && needs.changes.outputs.cli == 'true'
         with:
           name: lake-cli-${{ matrix.os }}
           path: |
@@ -82,49 +137,79 @@ jobs:
 
   ui:
     name: UI
+    needs: changes
+    env:
+      # 'true' when this change can affect the interface (scripts/ci/changes.py)
+      RUN: ${{ needs.changes.outputs.ui }}
     runs-on: ubuntu-24.04
     steps:
+      - name: Skipped, this change cannot affect the interface
+        if: env.RUN != 'true'
+        run: echo "Nothing this job checks changed (see the Changes job's summary)."
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: env.RUN == 'true'
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+        if: env.RUN == 'true'
         with:
           version: 10
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: env.RUN == 'true'
         with:
           node-version: 22
           cache: pnpm
           cache-dependency-path: apps/desktop/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
+        if: env.RUN == 'true'
         working-directory: apps/desktop
       - run: pnpm lint
+        if: env.RUN == 'true'
         working-directory: apps/desktop
       - run: pnpm build
+        if: env.RUN == 'true'
         working-directory: apps/desktop
 
   release-scripts:
     name: Release scripts
+    needs: changes
+    env:
+      # 'true' when this change can affect the release scripts (scripts/ci/changes.py)
+      RUN: ${{ needs.changes.outputs.release_scripts }}
     runs-on: ubuntu-24.04
     steps:
+      - name: Skipped, this change cannot affect the release scripts
+        if: env.RUN != 'true'
+        run: echo "Nothing this job checks changed (see the Changes job's summary)."
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: env.RUN == 'true'
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+        if: env.RUN == 'true'
         with:
           version: 10
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: env.RUN == 'true'
         with:
           node-version: 22
           cache: pnpm
           cache-dependency-path: apps/desktop/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
+        if: env.RUN == 'true'
         working-directory: apps/desktop
       - run: sudo apt-get install -y -qq minisign shellcheck
+        if: env.RUN == 'true'
       - name: feed.py, version.py, collect.py (signing checked with the real Tauri signer and minisign)
+        if: env.RUN == 'true'
         run: python3 scripts/release/test_release.py
       - name: Shell scripts
+        if: env.RUN == 'true'
         run: shellcheck scripts/release/*.sh scripts/install-macos.sh
       - name: CHANGELOG.md has an Unreleased section
+        if: env.RUN == 'true'
         run: grep -q '^## Unreleased' CHANGELOG.md
 
   update-e2e:
     name: Update end to end (Linux AppImage)
+    needs: changes
+    if: needs.changes.outputs.update_e2e == 'true'
     runs-on: ubuntu-22.04
     env:
       # This job tests what the updater does, not how fast Lake runs: two
@@ -174,6 +259,8 @@ jobs:
     # without a signing key, then collect.py), so a release is never the first
     # time they run.
     name: Desktop installers (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false

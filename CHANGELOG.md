@@ -7,6 +7,7 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+- The highlighted word keeps up with the sound on long recordings. On a 5-minute clip it could run 20 seconds ahead of what you heard.
 - Click any word in a transcript to play from that word.
 
 ## 0.1.1 (2026-12-21)

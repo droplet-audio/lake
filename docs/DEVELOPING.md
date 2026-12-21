@@ -110,6 +110,14 @@ installers for all three the way a release does (`scripts/release/build.sh`), as
 artifacts; those copies never check for updates. Releases (`just release X`),
 signing, the update feed and rollbacks are in [RELEASING.md](RELEASING.md).
 
+CI runs only the jobs a change can affect. `scripts/ci/changes.py` decides: a change to words
+alone (README, `docs/`) runs none of them; a change inside a crate runs the Rust job, plus the
+installers when the app depends on that crate (read from `cargo metadata`, not from a list);
+the update test runs for the app's own code, its interface and the release scripts. A path no
+rule knows runs everything. To see what a change would run:
+`python3 scripts/ci/changes.py --base origin/main`. A new top-level folder needs a rule there,
+with a case in `scripts/ci/test_changes.py`.
+
 Developer builds cannot update themselves: the updater's key and feed are compiled in only by
 the release workflow. To try the updater locally, `scripts/release/e2e-linux.sh` builds two
 signed AppImages and updates one to the other.
