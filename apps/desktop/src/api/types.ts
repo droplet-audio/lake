@@ -375,8 +375,8 @@ export interface UpdateInfo {
   channel: UpdateChannel;
   /** null until the person has chosen. */
   auto: boolean | null;
-  /** "ask": the first launch asks; "opt-in": checks stay off until turned on in Settings. */
-  consent: "ask" | "opt-in";
+  /** "on": checks are on until turned off in Settings; "ask": the first launch asks; "opt-in": off until turned on. */
+  consent: "on" | "ask" | "opt-in";
   feed_host: string | null;
   last_checked: string | null; // RFC 3339
   phase: UpdatePhase;

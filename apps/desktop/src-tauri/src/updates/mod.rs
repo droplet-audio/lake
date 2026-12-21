@@ -13,8 +13,9 @@
 //!   build cannot update itself (every developer build).
 //! - `LAKE_UPDATE_URL`: the feed, with `{channel}` for `stable` or `beta`,
 //!   e.g. `https://example.com/lake/{channel}.json?v={{current_version}}`.
-//! - `LAKE_UPDATE_CONSENT`: `opt-in` (default: checks start off) or `ask`
-//!   (the first launch asks, with "Check automatically" as the default).
+//! - `LAKE_UPDATE_CONSENT`: `on` (default: checks are on until turned off in
+//!   Settings), `opt-in` (checks start off) or `ask` (the first launch asks,
+//!   with "Check automatically" as the default).
 //!
 //! At run time `LAKE_UPDATE_URL` may point a copy at another feed (a staging
 //! feed, a test). The public key cannot be changed at run time.
@@ -145,13 +146,19 @@ impl Updates {
 
     pub fn info(&self) -> UpdateInfo {
         let prefs = self.prefs.lock().unwrap().clone();
+        let consent = Consent::parse(option_env!("LAKE_UPDATE_CONSENT"));
         UpdateInfo {
             supported: self.unsupported.is_none(),
             reason: self.unsupported.clone(),
             current: self.current.to_string(),
             channel: prefs.channel,
-            auto: prefs.auto,
-            consent: Consent::parse(option_env!("LAKE_UPDATE_CONSENT")),
+            // "ask" needs to know that nobody has answered yet; elsewhere the
+            // switch shows what Lake does
+            auto: match consent {
+                Consent::Ask => prefs.auto,
+                _ => Some(prefs.auto_enabled(consent)),
+            },
+            consent,
             feed_host: tauri::Url::parse(&feed_template())
                 .ok()
                 .and_then(|u| u.host_str().map(str::to_string)),
@@ -212,7 +219,8 @@ impl Updates {
             loop {
                 let due = {
                     let p = me.prefs.lock().unwrap();
-                    p.auto_enabled() && rules::check_due(&p, Timestamp::now())
+                    p.auto_enabled(Consent::parse(option_env!("LAKE_UPDATE_CONSENT")))
+                        && rules::check_due(&p, Timestamp::now())
                 };
                 if due {
                     me.check(&app, false).await;

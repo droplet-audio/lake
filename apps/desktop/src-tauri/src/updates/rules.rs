@@ -51,6 +51,8 @@ impl Channel {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Consent {
+    /// Checks are on until the person turns them off in Settings (the default).
+    On,
     /// Checks are off until the person turns them on in Settings.
     OptIn,
     /// The first launch asks once, with "Check automatically" as the default
@@ -62,7 +64,8 @@ impl Consent {
     pub fn parse(s: Option<&str>) -> Consent {
         match s.map(str::trim) {
             Some("ask") => Consent::Ask,
-            _ => Consent::OptIn,
+            Some("opt-in") => Consent::OptIn,
+            _ => Consent::On,
         }
     }
 }
@@ -102,8 +105,9 @@ impl Prefs {
         std::fs::rename(&tmp, path)
     }
 
-    pub fn auto_enabled(&self) -> bool {
-        self.auto.unwrap_or(false)
+    /// What the person chose, or the build's default while they have not.
+    pub fn auto_enabled(&self, consent: Consent) -> bool {
+        self.auto.unwrap_or(consent == Consent::On)
     }
 }
 
@@ -655,11 +659,30 @@ mod tests {
     }
 
     #[test]
-    fn consent_defaults_to_opt_in() {
-        assert_eq!(Consent::parse(None), Consent::OptIn);
-        assert_eq!(Consent::parse(Some("")), Consent::OptIn);
+    fn checks_are_on_unless_the_build_or_the_person_says_otherwise() {
+        assert_eq!(Consent::parse(None), Consent::On);
+        assert_eq!(Consent::parse(Some("")), Consent::On);
+        assert_eq!(Consent::parse(Some("on")), Consent::On);
         assert_eq!(Consent::parse(Some("opt-in")), Consent::OptIn);
-        assert_eq!(Consent::parse(Some("ask")), Consent::Ask);
+        assert_eq!(Consent::parse(Some(" ask ")), Consent::Ask);
+
+        let untouched = Prefs::default();
+        assert!(untouched.auto_enabled(Consent::On));
+        assert!(!untouched.auto_enabled(Consent::OptIn));
+        assert!(!untouched.auto_enabled(Consent::Ask));
+        // the person's own choice wins over every default
+        for consent in [Consent::On, Consent::OptIn, Consent::Ask] {
+            let off = Prefs {
+                auto: Some(false),
+                ..Prefs::default()
+            };
+            let on = Prefs {
+                auto: Some(true),
+                ..Prefs::default()
+            };
+            assert!(!off.auto_enabled(consent));
+            assert!(on.auto_enabled(consent));
+        }
     }
 
     #[test]
