@@ -11,6 +11,7 @@ without Tauri) the UI runs against a mock that implements the same contract.
 | `library_info` | – | `{ path, count, labels: [{id, name, description, count}], config: Config, status: Status, version }` |
 | `list_memories` | `{ limit?: number }` | `MemorySummary[]` newest first |
 | `get_memory` | `{ id }` | `{ memory: Memory, transcript: Transcript \| null, peaks: Peaks \| null, audio_path: string \| null, note: string, dir: string }` |
+| `playback_audio` | `{ id }` | `string \| null`: the file the player plays for this memory. Its own audio when that is WAV; otherwise a 16-bit WAV copy (same rate and channels) in Lake's cache folder (`<app cache>/playback/<id>.wav`), made on first use, which can take seconds for a long recording. The folder is kept under 1 GB, oldest copies first. `null` when the memory has no audio |
 | `import_paths` | `{ paths: string[] }` | number of audio files found (folders are expanded); files already waiting are not queued twice but still count, so 0 means "no audio files here". A file whose audio is already in the library (same bytes, any name) makes no second memory: `lake://import-duplicate` names the one that exists |
 | `prime_recording` | – | – (looks the microphone up ahead of a click; silent, nothing opens) |
 | `start_recording` | – | `RecordingStatus` `starting` at once; `lake://recording` says when audio flows (into `<library>/inbox`) |
@@ -120,7 +121,12 @@ interface Config {
 interface ModelSpec { id: string; kind: string; name: string; url: string; sha256: string; size: number; license: string; languages: string[]; notes: string }
 ```
 
-Audio playback: `convertFileSrc(audio_path)` from `@tauri-apps/api/core` gives a URL the
-webview's `<audio>` can play (asset protocol). Platform note: WKWebView on macOS before
-15.4 and WebKitGTK without GStreamer plugins may not play Ogg/Opus; native playback in Rust
-is the planned fix (docs/PHASE0.md §5.5).
+Audio playback: `convertFileSrc(path)` from `@tauri-apps/api/core` gives a URL the webview's
+`<audio>` can play (asset protocol), where `path` is what `playback_audio` returns
+(`audio_path` if it fails). The player is not given compressed audio: a webview finds a time
+in it by guessing from the bitrate, and on macOS a 5-minute Droplet FLAC played about 20 s
+behind the time the player reported, so the transcript's highlight ran ahead of the sound
+(a guess from the clip's quiet first seconds lands 11 to 26 s early in its second half; the
+seek table did not help). In WAV every time is an exact byte, and formats the webview cannot
+decode (Ogg/Opus on older macOS) play too. The copy is never the record: the memory's own audio stays
+as it was imported.

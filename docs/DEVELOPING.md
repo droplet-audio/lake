@@ -99,6 +99,8 @@ a bare dev binary inherits the permission of the terminal that launched it.
 - No network calls except model downloads from the manifest and integrations the user turns
   on. Keep it that way; list any new host in `docs/NETWORK.md`.
 - User-facing strings in the UI live in `apps/desktop/src/strings.ts`.
+- Hook scripts follow the contract in [HOOKS.md](HOOKS.md); a change to it changes the doc and
+  `crates/lake-core/tests/hooks.rs` with it.
 - Commit at green checkpoints; `just check` before pushing (fmt, clippy, lint).
 
 ## Releases
@@ -107,6 +109,14 @@ CI (`.github/workflows/ci.yml`) builds and tests on Linux, macOS and Windows and
 installers for all three the way a release does (`scripts/release/build.sh`), as workflow
 artifacts; those copies never check for updates. Releases (`just release X`),
 signing, the update feed and rollbacks are in [RELEASING.md](RELEASING.md).
+
+CI runs only the jobs a change can affect. `scripts/ci/changes.py` decides: a change to words
+alone (README, `docs/`) runs none of them; a change inside a crate runs the Rust job, plus the
+installers when the app depends on that crate (read from `cargo metadata`, not from a list);
+the update test runs for the app's own code, its interface and the release scripts. A path no
+rule knows runs everything. To see what a change would run:
+`python3 scripts/ci/changes.py --base origin/main`. A new top-level folder needs a rule there,
+with a case in `scripts/ci/test_changes.py`.
 
 Developer builds cannot update themselves: the updater's key and feed are compiled in only by
 the release workflow. To try the updater locally, `scripts/release/e2e-linux.sh` builds two

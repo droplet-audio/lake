@@ -285,6 +285,35 @@ pub struct LabelCount {
     count: usize,
 }
 
+/// Most disk the player's WAV copies may take (about three hours of
+/// 16 kHz stereo); the oldest go first.
+const PLAYBACK_CACHE_BYTES: u64 = 1 << 30;
+
+/// The file the player plays for a memory: its audio when that is WAV,
+/// otherwise a WAV copy in Lake's cache folder, where every time is at an
+/// exact byte (see `lake_audio::playback`). Decoding a long recording takes
+/// seconds, so this runs off the main thread.
+#[tauri::command]
+async fn playback_audio(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> CmdResult<Option<String>> {
+    let dir = locate(&state, &id)?;
+    let memory = Library::read_memory(&dir).map_err(err)?;
+    let Some(source) = Library::source_file(&dir, &memory) else {
+        return Ok(None);
+    };
+    let cache = app.path().app_cache_dir().map_err(err)?.join("playback");
+    tauri::async_runtime::spawn_blocking(move || {
+        lake_audio::playback::playable(&source, &memory.id, &cache, PLAYBACK_CACHE_BYTES)
+            .map(|p| Some(p.to_string_lossy().into_owned()))
+            .map_err(err)
+    })
+    .await
+    .map_err(err)?
+}
+
 #[derive(Serialize)]
 pub struct MemoryDetail {
     memory: Memory,
@@ -1537,6 +1566,7 @@ pub fn run() {
             library_info,
             list_memories,
             get_memory,
+            playback_audio,
             import_paths,
             start_recording,
             stop_recording,

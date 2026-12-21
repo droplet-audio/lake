@@ -669,6 +669,7 @@ function Shell({ api }: { api: LakeApi }) {
           labels={info?.labels ?? []}
           models={models}
           audioUrl={api.audioUrl}
+          playbackAudio={api.playbackAudio}
           player={player}
           onSetTitle={setTitle}
           onSetLabel={setLabel}

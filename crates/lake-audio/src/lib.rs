@@ -4,6 +4,7 @@ pub mod capture;
 pub mod decode;
 pub mod droplet;
 pub mod peaks;
+pub mod playback;
 pub mod prep;
 pub mod resample;
 pub mod wearer;
