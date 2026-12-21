@@ -10,7 +10,7 @@ export type Status =
       fraction: number;
       message: string;
     }
-  | { state: "attention"; message: string; action: string | null }; // action: "download-model" | "retry-model" | null
+  | { state: "attention"; message: string; action: string | null }; // action: "download-model" | "retry-model" | "download-router" | null
 
 export type MemoryStatus = "transcribing" | "labelling" | "done" | "failed";
 
@@ -22,7 +22,8 @@ export interface MemorySummary {
   when: string; // RFC 3339 UTC
   duration_ms: number;
   title: string;
-  category: string | null;
+  /** Label ids (see `LabelInfo`), in the order Lake lists them. */
+  labels: string[];
   tags: string[];
   people: string[];
   summary: string | null;
@@ -42,8 +43,12 @@ export interface Memory extends Omit<MemorySummary, "dir" | "when" | "status" | 
   schema: number;
   source: { kind: string; original_name?: string; original_path?: string; file?: string };
   start_estimated: boolean;
-  category_confidence: number | null;
-  category_source: "lake" | "user" | "hook" | null;
+  /** Every label's score from the router, with the passage behind each label that is on. */
+  routing: LabelScore[];
+  /** Labels the person set by hand; they always win. */
+  label_overrides: Record<string, boolean>;
+  /** Labels added by hook scripts. */
+  hook_labels: string[];
   actions: string[];
   consent: "unknown" | "announced" | "oneparty";
   stages: Record<string, StageRecord>;
@@ -51,7 +56,8 @@ export interface Memory extends Omit<MemorySummary, "dir" | "when" | "status" | 
     lake_version: string;
     transcriber?: string;
     transcriber_model?: string;
-    classifier?: string;
+    router?: string;
+    route_ms?: number;
     enricher?: string;
     transcribe_seconds?: number;
     diarizer?: string;
@@ -117,17 +123,25 @@ export interface Peaks {
   values: [number, number][];
 }
 
-export interface Category {
-  name: string;
-  description: string;
+export interface Evidence {
+  text: string;
+  /** Where the passage starts in the audio, when the transcript has word times. */
+  start_ms: number | null;
+}
+
+export interface LabelScore {
+  label: string;
+  score: number;
+  on: boolean;
+  /** The passage that carried the label (labels that are on only). */
+  evidence?: Evidence;
 }
 
 export type ExportTemplate = "obsidian" | "markdown";
 
 export interface Config {
   library: { format: number };
-  models: { transcriber: string; vad: string; language: string; threads: number; speakers: boolean };
-  categories: Category[];
+  models: { transcriber: string; vad: string; router: string; language: string; threads: number; speakers: boolean };
   export: { enabled: boolean; path: string; folder: string; template: ExportTemplate; attach_audio: boolean };
   hooks: { enabled: boolean; timeout_seconds: number };
   droplet: { auto_sync: boolean; delete_after_sync: boolean };
@@ -159,15 +173,18 @@ export interface ModelStatus {
   path: string;
 }
 
-export interface CategoryCount {
+/** One of Lake's fixed labels and how many memories carry it. */
+export interface LabelInfo {
+  id: string;
   name: string;
+  description: string;
   count: number;
 }
 
 export interface LibraryInfo {
   path: string;
   count: number;
-  categories: CategoryCount[];
+  labels: LabelInfo[];
   config: Config;
   status: Status;
   version: string;
@@ -322,6 +339,33 @@ export interface DeviceState {
 }
 
 /** Everything the UI needs from the host, implemented by `tauri.ts` and `mock.ts`. */
+export type UpdateChannel = "stable" | "beta";
+
+export type UpdatePhase =
+  | { state: "idle" }
+  | { state: "checking" }
+  | { state: "up-to-date" }
+  | { state: "downloading"; version: string; done: number; total: number | null }
+  | { state: "ready"; version: string; notes: string; rollback: boolean }
+  | { state: "installing"; version: string }
+  | { state: "error"; message: string };
+
+/** Everything about updates, sent whole on every change (`lake://update`). */
+export interface UpdateInfo {
+  /** False for builds that cannot update themselves (developer builds); `reason` says why. */
+  supported: boolean;
+  reason: string | null;
+  current: string;
+  channel: UpdateChannel;
+  /** null until the person has chosen. */
+  auto: boolean | null;
+  /** "ask": the first launch asks; "opt-in": checks stay off until turned on in Settings. */
+  consent: "ask" | "opt-in";
+  feed_host: string | null;
+  last_checked: string | null; // RFC 3339
+  phase: UpdatePhase;
+}
+
 export interface LakeApi {
   // Commands
   libraryInfo(): Promise<LibraryInfo>;
@@ -335,8 +379,11 @@ export interface LakeApi {
   recordingState(): Promise<RecordingStatus>;
   resumeMemory(id: string): Promise<void>;
   search(query: string): Promise<SearchHit[]>;
-  setCategory(id: string, category: string): Promise<Memory>;
+  /** Turn a label on or off by hand, or hand it back to Lake with `null`. */
+  setLabel(id: string, label: string, on: boolean | null): Promise<Memory>;
   setTitle(id: string, title: string): Promise<Memory>;
+  /** A memory is open: load the sorting model in the background if it was unloaded while idle. */
+  warmRouter(): Promise<void>;
   /** Says who a speaker is ("me" for the wearer, "" to unname). Lake remembers the voice. */
   nameSpeaker(id: string, speaker: string, name: string): Promise<MemoryDetail>;
   knownVoices(): Promise<KnownVoice[]>;
@@ -351,6 +398,12 @@ export interface LakeApi {
   exportAll(): Promise<number>;
   reindex(): Promise<number>;
   reveal(path: string): Promise<void>;
+  updateInfo(): Promise<UpdateInfo>;
+  /** Check now; resolves when the check (and any download) is done. */
+  updateCheck(): Promise<UpdateInfo>;
+  updateSetPrefs(prefs: { auto?: boolean; channel?: UpdateChannel }): Promise<UpdateInfo>;
+  /** Install the downloaded update and reopen Lake; rejects with the reason while Lake is busy. */
+  updateRestart(): Promise<void>;
   /** The Droplet on USB, if any. Never throws for "not plugged in". */
   deviceState(): Promise<DeviceState>;
   /** Stores the map on the Droplet and returns what it now holds. */
@@ -373,6 +426,7 @@ export interface LakeApi {
   onModelProgress(cb: (progress: ModelProgressEvent) => void): Promise<Unlisten>;
   onModelsChanged(cb: (payload: void) => void): Promise<Unlisten>;
   onDragDrop(cb: (event: DragDropEvent) => void): Promise<Unlisten>;
+  onUpdate(cb: (info: UpdateInfo) => void): Promise<Unlisten>;
 
   // Host helpers
   audioUrl(path: string): string;

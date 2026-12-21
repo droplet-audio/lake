@@ -1,11 +1,29 @@
 // Every user-facing string, in one place. Components never contain literals.
 
+const labelName: Record<string, string> = {
+  conversation: "Conversation",
+  reminder: "Reminder",
+  idea: "Idea",
+  research: "Research",
+  list: "List",
+  media: "Media",
+};
+
+const labelPlural: Record<string, string> = {
+  conversation: "Conversations",
+  reminder: "Reminders",
+  idea: "Ideas",
+  research: "Research",
+  list: "Lists",
+  media: "Media",
+};
+
 export const strings = {
   appName: "Lake",
 
   sidebar: {
     timeline: "Timeline",
-    categories: "Categories",
+    labels: "Labels",
     settings: "Settings",
     settingsHint: "Settings",
     library: "Library",
@@ -40,6 +58,7 @@ export const strings = {
     attention: (message: string) => `Needs attention: ${message}`,
     downloadModel: "Download the speech model",
     retryModel: "Retry",
+    downloadRouter: "Download",
     label: "Status",
   },
 
@@ -52,7 +71,7 @@ export const strings = {
     failed: "Failed",
     results: "Results",
     noResults: (query: string) => `Nothing matches “${query}”.`,
-    noneInCategory: "No memories in this category yet.",
+    noneWithLabel: "No memories with this label yet.",
     inProgressTitle: "In progress",
     memoriesLabel: "Memories",
   },
@@ -71,6 +90,10 @@ export const strings = {
 
   modelCard: {
     title: "Download the speech model",
+    routerTitle: "Downloading the sorting model",
+    routerBody: (size: string) =>
+      `Lake can transcribe already. This model (${size}) sorts memories into conversations, reminders, ideas, research, lists and media, on this computer.`,
+    thenRouter: (size: string) => `The sorting model (${size}) follows, so Lake can tell reminders, ideas and lists apart.`,
     body: (name: string, size: string) =>
       `Lake needs ${name} (${size}) to transcribe on this computer. It downloads once and stays on this computer.`,
     bodyUnknown: "Lake needs a speech model to transcribe on this computer. It downloads once and stays on this computer.",
@@ -85,16 +108,20 @@ export const strings = {
     placeholder: "Select a memory to read it.",
     titleLabel: "Title",
     titleHint: "Click to edit",
-    categoryLabel: "Category",
-    noCategory: "No category",
-    guess: (percent: number) => `Lake's guess · ${percent}%`,
-    guessNoConfidence: "Lake's guess",
+    labelsLabel: "Labels",
+    lakeScore: (percent: number, on: boolean) => `Lake: ${percent}%${on ? "" : ", not enough to label it"}`,
+    setByYou: "Set by you",
+    letLakeDecide: "Let Lake decide",
+    letLakeDecideHint: "Undo your changes to these labels and use Lake's own",
+    unsorted: "Not sorted yet",
+    why: "Why",
+    playFrom: "Play from here",
     summary: "Summary",
     noSummary: "No summary yet.",
     actions: "Actions",
     transcript: "Transcript",
     transcribing: "Lake is transcribing this memory. The transcript appears here when it is done.",
-    labelling: "Lake is labelling this memory. The summary and category appear here in a moment.",
+    labelling: "Lake is labelling this memory. The summary appears here in a moment.",
     failedTitle: "This memory could not be processed.",
     failedRetry: "Try again",
     audioUnavailable: "The audio file is not available.",
@@ -118,10 +145,13 @@ export const strings = {
       speakers: "Speaker labels",
       speed: (factor: number) => `${factor.toFixed(0)}× real time`,
       language: "Language",
-      classifier: "Classifier",
-      categorySource: "Category set by",
-      categoryBy: { lake: "Lake", user: "you", hook: "a hook script" },
-      confidence: (percent: number) => `${percent}% confidence`,
+      router: "Sorted by",
+      routeMs: (ms: number) => `${Math.round(ms)} ms`,
+      scores: "Label scores",
+      setByYou: "Labels set by you",
+      hookLabels: "Labels from hooks",
+      on: "on",
+      off: "off",
       source: "Source",
       originalPath: "Original file",
       folder: "Folder",
@@ -339,13 +369,9 @@ export const strings = {
       exportAll: "Export all now",
       exported: (n: number) => `${n} notes written.`,
     },
-    categories: {
-      title: "Categories",
-      hint: "Lake files each memory under one of these. The description tells it what belongs there.",
-      name: "Name",
-      description: "Description",
-      add: "Add category",
-      remove: "Remove",
+    labels: {
+      title: "Labels",
+      hint: "Lake gives each memory every label that fits, on this computer. Click a label on a memory to correct it: Lake learns from that and sorts similar memories your way.",
     },
     speakers: {
       title: "Speakers",
@@ -370,12 +396,49 @@ export const strings = {
       size: (mb: string) => mb,
       default: "Default",
     },
+    updates: {
+      title: "Updates",
+      version: (v: string) => `Lake ${v}`,
+      auto: "Check for updates automatically",
+      autoHint: (host: string) =>
+        `Once a day Lake asks ${host} whether a new version is out. It sends only Lake's version, your system type and the channel.`,
+      channel: "Channel",
+      stable: "Stable",
+      beta: "Beta",
+      channelHint: "Beta gets new versions first, for testers. Going back to Stable keeps your version until Stable passes it.",
+      checkNow: "Check now",
+      checking: "Checking…",
+      upToDate: "Lake is up to date.",
+      downloading: (v: string) => `Downloading Lake ${v}…`,
+      ready: (v: string) => `Lake ${v} is ready. It installs when you quit Lake, or now.`,
+      readyRollback: (v: string) =>
+        `Lake ${v} replaces this version, which has a known problem. It installs when you quit Lake, or now.`,
+      restart: "Restart to update",
+      installing: (v: string) => `Installing Lake ${v}…`,
+      lastChecked: (when: string) => `Last checked ${when}.`,
+      notes: "What's new",
+    },
     maintenance: {
       title: "Maintenance",
       reindex: "Rebuild index",
       reindexHint: "Re-reads every memory from disk. Safe to run any time.",
       reindexed: (n: number) => `${n} memories indexed.`,
     },
+  },
+
+  update: {
+    chip: "Restart to update",
+    chipTitle: (v: string) => `Lake ${v} is ready. It installs when you quit Lake, or click to restart now.`,
+    installing: "Updating…",
+    theServer: "the update server",
+    busyRecording: "Lake will update after you stop recording.",
+    busyImporting: "Lake will update when the import finishes.",
+    busyModel: "Lake will update when the model download finishes.",
+    promptTitle: "Keep Lake up to date?",
+    promptBody: (host: string) =>
+      `Lake can ask ${host} for a new version once a day. It sends only Lake's version, your system type and the channel. You can change this in Settings.`,
+    promptYes: "Check automatically",
+    promptNo: "Not now",
   },
 
   notice: {
@@ -392,14 +455,21 @@ export const strings = {
     folderTitle: "Choose a folder",
   },
 
+  time: {
+    justNow: "just now",
+  },
+
   a11y: {
     sidebar: "Library navigation",
     list: "Memories",
     detail: "Memory",
     statusPill: "Status",
+    updateProgress: "Update download",
     selected: "Selected",
-    categoryCount: (name: string, n: number) => `${name}, ${n}`,
   },
+
+  labelName,
+  labelPlural,
 } as const;
 
 export type Strings = typeof strings;

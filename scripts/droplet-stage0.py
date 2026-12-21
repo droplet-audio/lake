@@ -43,7 +43,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 PAIR = re.compile(r"^(~?\d+_\d+)_L\.opus$")   # droplet_sync base names: [~]<start>_<id>
 LOG_FIELDS = ["logged_at", "kind", "memory_id", "recorded_at", "time_estimated", "length_s",
-              "category", "press_s", "clips", "file"]
+              "labels", "press_s", "clips", "file"]
 
 
 def log(msg):

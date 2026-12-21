@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import type { Config, ExportTemplate, KnownVoice, ModelProgressEvent, ModelStatus } from "../api/types";
+import type { Config, ExportTemplate, KnownVoice, LabelInfo, ModelProgressEvent, ModelStatus, UpdateChannel, UpdateInfo } from "../api/types";
 import { formatMB, formatPercent } from "../lib/format";
 import { applyTheme, loadTheme, type Theme } from "../lib/theme";
 import { strings } from "../strings";
+import { UpdatesPanel } from "./UpdatesPanel";
 
 interface Props {
   config: Config;
+  labels: LabelInfo[];
   libraryPath: string;
   version: string;
   models: ModelStatus[];
@@ -17,12 +19,18 @@ interface Props {
   onExportAll: () => Promise<number>;
   onPullModel: (id: string) => Promise<void>;
   onReindex: () => Promise<number>;
+  update: UpdateInfo | null;
+  updateBusyReason: string | null;
+  onUpdateCheck: () => Promise<void>;
+  onUpdatePrefs: (prefs: { auto?: boolean; channel?: UpdateChannel }) => Promise<void>;
+  onUpdateRestart: () => void;
   voices: KnownVoice[];
   onForgetVoice: (voice: string) => Promise<void>;
 }
 
 export function Settings({
   config,
+  labels,
   libraryPath,
   version,
   models,
@@ -34,6 +42,11 @@ export function Settings({
   onExportAll,
   onPullModel,
   onReindex,
+  update,
+  updateBusyReason,
+  onUpdateCheck,
+  onUpdatePrefs,
+  onUpdateRestart,
   voices,
   onForgetVoice,
 }: Props) {
@@ -85,11 +98,6 @@ export function Settings({
     if (e.key === "Enter") e.currentTarget.blur();
   };
 
-  const updateCategory = (i: number, patch: Partial<Config["categories"][number]>) => {
-    const categories = draft.categories.map((c, j) => (j === i ? { ...c, ...patch } : c));
-    setDraft({ ...draft, categories });
-  };
-
   const downloadingId = modelProgress && !modelProgress.finished && !modelProgress.error ? modelProgress.id : null;
   const s = strings.settings;
 
@@ -119,10 +127,22 @@ export function Settings({
             </button>
           </div>
         </div>
-        <div className="field">
-          <span className="field__hint">{s.library.version(version)}</span>
-        </div>
+        {!update && (
+          <div className="field">
+            <span className="field__hint">{s.library.version(version)}</span>
+          </div>
+        )}
       </section>
+
+      {update && (
+        <UpdatesPanel
+          update={update}
+          busyReason={updateBusyReason}
+          onCheck={onUpdateCheck}
+          onSetPrefs={onUpdatePrefs}
+          onRestart={onUpdateRestart}
+        />
+      )}
 
       <section className="panel" aria-label={s.appearance.title}>
         <h2 className="panel__title">{s.appearance.title}</h2>
@@ -232,49 +252,19 @@ export function Settings({
         </div>
       </section>
 
-      <section className="panel" aria-label={s.categories.title}>
-        <h2 className="panel__title">{s.categories.title}</h2>
-        <p className="panel__hint">{s.categories.hint}</p>
-        <div>
-          {draft.categories.map((c, i) => (
-            <div className="cat-row" key={i}>
-              <input
-                className="input"
-                aria-label={s.categories.name}
-                placeholder={s.categories.name}
-                value={c.name}
-                onChange={(e) => updateCategory(i, { name: e.target.value })}
-                onBlur={flush}
-                onKeyDown={blurOnEnter}
-              />
-              <input
-                className="input"
-                aria-label={s.categories.description}
-                placeholder={s.categories.description}
-                value={c.description}
-                onChange={(e) => updateCategory(i, { description: e.target.value })}
-                onBlur={flush}
-                onKeyDown={blurOnEnter}
-              />
-              <button
-                type="button"
-                className="btn btn--quiet btn--small"
-                onClick={() => commit({ ...draft, categories: draft.categories.filter((_, j) => j !== i) })}
-              >
-                {s.categories.remove}
-              </button>
-            </div>
+      <section className="panel" aria-label={s.labels.title}>
+        <h2 className="panel__title">{s.labels.title}</h2>
+        <p className="panel__hint">{s.labels.hint}</p>
+        <ul className="label-list">
+          {labels.map((l) => (
+            <li key={l.id} className="label-list__row">
+              <span className={`label-dot label-dot--${l.id}`} aria-hidden="true" />
+              <span className="label-list__name">{l.name}</span>
+              <span className="label-list__desc">{l.description}</span>
+              <span className="label-list__count mono">{l.count}</span>
+            </li>
           ))}
-        </div>
-        <div className="panel__footer">
-          <button
-            type="button"
-            className="btn btn--small"
-            onClick={() => setDraft({ ...draft, categories: [...draft.categories, { name: "", description: "" }] })}
-          >
-            {s.categories.add}
-          </button>
-        </div>
+        </ul>
       </section>
 
       <section className="panel" aria-label={s.speakers.title}>

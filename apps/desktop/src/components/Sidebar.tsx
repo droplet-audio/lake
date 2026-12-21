@@ -1,13 +1,13 @@
-import type { CategoryCount } from "../api/types";
+import type { LabelInfo } from "../api/types";
 import { strings } from "../strings";
 import { GearIcon } from "./Icons";
 
-export type View = { kind: "timeline" } | { kind: "category"; name: string } | { kind: "settings" } | { kind: "droplet" };
+export type View = { kind: "timeline" } | { kind: "label"; id: string } | { kind: "settings" } | { kind: "droplet" };
 
 interface Props {
   view: View;
   total: number;
-  categories: CategoryCount[];
+  labels: LabelInfo[];
   libraryPath: string;
   /** null while unknown */
   dropletConnected: boolean | null;
@@ -16,30 +16,32 @@ interface Props {
 
 function isActive(view: View, other: View): boolean {
   if (view.kind !== other.kind) return false;
-  return view.kind === "category" && other.kind === "category" ? view.name === other.name : true;
+  return view.kind === "label" && other.kind === "label" ? view.id === other.id : true;
 }
 
-function NavItem({
-  label,
-  count,
-  active,
-  onClick,
-  dot,
-}: {
+interface NavItemProps {
   label: string;
   count?: number;
   active: boolean;
-  onClick: () => void;
+  /** A label's colour dot before the name. */
+  labelDot?: string;
+  /** A status dot after the count (the Droplet's connection). */
   dot?: { on: boolean; title: string };
-}) {
+  title?: string;
+  onClick: () => void;
+}
+
+function NavItem({ label, count, active, labelDot, dot, title, onClick }: NavItemProps) {
   return (
     <li>
       <button
         type="button"
         className={`nav__item${active ? " nav__item--active" : ""}`}
         aria-current={active ? "page" : undefined}
+        title={title}
         onClick={onClick}
       >
+        {labelDot && <span className={`label-dot label-dot--${labelDot}`} aria-hidden="true" />}
         <span className="nav__label">{label}</span>
         {count !== undefined && <span className="nav__count">{count}</span>}
         {dot && <span className={`nav__dot${dot.on ? " nav__dot--on" : ""}`} title={dot.title} aria-label={dot.title} />}
@@ -48,9 +50,9 @@ function NavItem({
   );
 }
 
-export function Sidebar({ view, total, categories, libraryPath, dropletConnected, onSelect }: Props) {
-  // Only categories that hold something are worth a row; the full list lives in Settings.
-  const shown = categories.filter((c) => c.count > 0);
+export function Sidebar({ view, total, labels, libraryPath, dropletConnected, onSelect }: Props) {
+  // Only labels that hold something are worth a row; what each means is in Settings.
+  const shown = labels.filter((l) => l.count > 0);
   return (
     <nav className="sidebar" aria-label={strings.a11y.sidebar}>
       <div className="sidebar__scroll">
@@ -74,15 +76,17 @@ export function Sidebar({ view, total, categories, libraryPath, dropletConnected
         </ul>
         {shown.length > 0 && (
           <>
-            <div className="sidebar__heading">{strings.sidebar.categories}</div>
+            <div className="sidebar__heading">{strings.sidebar.labels}</div>
             <ul className="nav">
-              {shown.map((c) => (
+              {shown.map((l) => (
                 <NavItem
-                  key={c.name}
-                  label={c.name}
-                  count={c.count}
-                  active={isActive(view, { kind: "category", name: c.name })}
-                  onClick={() => onSelect({ kind: "category", name: c.name })}
+                  key={l.id}
+                  label={strings.labelPlural[l.id] ?? l.name}
+                  count={l.count}
+                  labelDot={l.id}
+                  title={l.description}
+                  active={isActive(view, { kind: "label", id: l.id })}
+                  onClick={() => onSelect({ kind: "label", id: l.id })}
                 />
               ))}
             </ul>

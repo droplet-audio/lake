@@ -87,7 +87,12 @@ const MemoryRow = memo(function MemoryRow({ memory, snippet, selected, tabbable,
                 : strings.list.waiting}
           </span>
         ) : (
-          memory.category && <span className="chip">{memory.category}</span>
+          memory.labels.map((id) => (
+            <span key={id} className={`chip chip--label chip--${id}`}>
+              <span className={`label-dot label-dot--${id}`} aria-hidden="true" />
+              {strings.labelName[id] ?? id}
+            </span>
+          ))
         )}
         {people && (
           <span className="row__people ellipsis" title={people}>

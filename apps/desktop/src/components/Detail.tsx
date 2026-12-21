@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import type { Category, KnownVoice, Memory, MemoryDetail, MemoryStatus, MemorySummary, ModelStatus, SpeakerInfo } from "../api/types";
+import type { KnownVoice, LabelInfo, Memory, MemoryDetail, MemoryStatus, MemorySummary, ModelStatus, SpeakerInfo } from "../api/types";
 import { formatDateTime, formatDuration } from "../lib/format";
 import { speakerColors } from "../lib/speakers";
 import { strings } from "../strings";
@@ -11,12 +11,12 @@ import { Transcript } from "./Transcript";
 interface Props {
   detail: MemoryDetail;
   summary: MemorySummary | undefined;
-  categories: Category[];
+  labels: LabelInfo[];
   models: ModelStatus[];
   audioUrl: (path: string) => string;
   player: RefObject<PlayerHandle | null>;
   onSetTitle: (id: string, title: string) => Promise<void>;
-  onSetCategory: (id: string, category: string) => Promise<void>;
+  onSetLabel: (id: string, label: string, on: boolean | null) => Promise<void>;
   voices: KnownVoice[];
   onNameSpeaker: (id: string, speaker: string, name: string) => Promise<void>;
   onRenameVoice: (voice: string, name: string) => Promise<void>;
@@ -89,10 +89,116 @@ function TitleEditor({ title, onSave }: { title: string; onSave: (t: string) => 
   );
 }
 
+/**
+ * The six labels as toggles: filled when on. A click sets it by hand (Lake learns
+ * from that); "Let Lake decide" hands every hand-set label back.
+ */
+function LabelBar({
+  memory,
+  labels,
+  busy,
+  onSet,
+}: {
+  memory: Memory;
+  labels: LabelInfo[];
+  busy: boolean;
+  onSet: (label: string, on: boolean | null) => void;
+}) {
+  const d = strings.detail;
+  const overridden = Object.keys(memory.label_overrides);
+  const scores = new Map(memory.routing.map((r) => [r.label, r]));
+  const unsorted = memory.routing.length === 0 && memory.stages.route?.state === "pending";
+  return (
+    <div className="labels" role="group" aria-label={d.labelsLabel}>
+      {labels.map((l) => {
+        const on = memory.labels.includes(l.id);
+        const byHand = l.id in memory.label_overrides;
+        const r = scores.get(l.id);
+        const hint = [
+          l.description,
+          r ? d.lakeScore(Math.round(r.score * 100), r.on) : null,
+          byHand ? d.setByYou : null,
+        ]
+          .filter(Boolean)
+          .join("\n");
+        return (
+          <button
+            key={l.id}
+            type="button"
+            className={`label-toggle label-toggle--${l.id}${on ? " label-toggle--on" : ""}${byHand ? " label-toggle--hand" : ""}`}
+            aria-pressed={on}
+            title={hint}
+            disabled={busy}
+            onClick={() => {
+              // Back to Lake's own verdict when that is what the click asks for.
+              const lake = r?.on ?? memory.hook_labels.includes(l.id);
+              onSet(l.id, byHand && lake === !on ? null : !on);
+            }}
+          >
+            <span className={`label-dot label-dot--${l.id}`} aria-hidden="true" />
+            {l.name}
+          </button>
+        );
+      })}
+      {overridden.length > 0 ? (
+        <button
+          type="button"
+          className="btn btn--quiet btn--small labels__reset"
+          disabled={busy}
+          title={d.letLakeDecideHint}
+          onClick={() => overridden.forEach((id) => onSet(id, null))}
+        >
+          {d.letLakeDecide}
+        </button>
+      ) : unsorted ? (
+        <span className="labels__note">{d.unsorted}</span>
+      ) : null}
+    </div>
+  );
+}
+
+/** The passages behind each label that is on, each one a jump into the audio. */
+function Why({ memory, labels, onSeek }: { memory: Memory; labels: LabelInfo[]; onSeek: (ms: number) => void }) {
+  const names = new Map(labels.map((l) => [l.id, l.name]));
+  const rows = memory.routing.filter((r) => r.on && r.evidence && memory.labels.includes(r.label));
+  if (rows.length === 0) return null;
+  return (
+    <section className="section">
+      <h2 className="section__heading">{strings.detail.why}</h2>
+      <ul className="why">
+        {rows.map((r) => {
+          const ev = r.evidence!;
+          const body = (
+            <>
+              <span className="why__label">
+                <span className={`label-dot label-dot--${r.label}`} aria-hidden="true" />
+                {names.get(r.label) ?? r.label}
+              </span>
+              <span className="why__text">“{ev.text}”</span>
+              {ev.start_ms != null && <span className="why__time mono">{formatDuration(ev.start_ms)}</span>}
+            </>
+          );
+          return (
+            <li key={r.label}>
+              {ev.start_ms != null ? (
+                <button type="button" className="why__row" title={strings.detail.playFrom} onClick={() => onSeek(ev.start_ms!)}>
+                  {body}
+                </button>
+              ) : (
+                <div className="why__row">{body}</div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
 /** Everything Lake knows about how a memory was made, for the curious. */
 function Details({ memory, transcript, dir }: { memory: Memory; transcript: MemoryDetail["transcript"]; dir: string }) {
   const d = strings.detail.details;
-  const stageOrder = ["copy", "decode", "transcribe", "speakers", "enrich", "write", "export", "hooks"];
+  const stageOrder = ["copy", "decode", "transcribe", "speakers", "route", "enrich", "write", "export", "hooks"];
   const stages = stageOrder.filter((k) => memory.stages[k]).map((k) => [k, memory.stages[k]] as const);
   const processedAt = stages.map(([, v]) => v.at).sort().at(-1);
   const secs = memory.provenance.transcribe_seconds;
@@ -117,17 +223,20 @@ function Details({ memory, transcript, dir }: { memory: Memory; transcript: Memo
         : null,
     ],
     [d.language, memory.language ? strings.detail.language(memory.language) : null],
-    [d.classifier, memory.provenance.classifier],
     [
-      d.categorySource,
-      memory.category_source
-        ? `${d.categoryBy[memory.category_source]}${
-            memory.category_source === "lake" && memory.category_confidence != null
-              ? ` · ${d.confidence(Math.round(memory.category_confidence * 100))}`
-              : ""
-          }`
+      d.router,
+      memory.provenance.router
+        ? `${memory.provenance.router}${memory.provenance.route_ms != null ? ` · ${d.routeMs(memory.provenance.route_ms)}` : ""}`
         : null,
     ],
+    [
+      d.scores,
+      memory.routing.length ? memory.routing.map((r) => `${r.label} ${Math.round(r.score * 100)}%`).join(", ") : null,
+    ],
+    [d.setByYou, Object.keys(memory.label_overrides).length
+      ? Object.entries(memory.label_overrides).map(([k, v]) => `${k} ${v ? d.on : d.off}`).join(", ")
+      : null],
+    [d.hookLabels, memory.hook_labels.length ? memory.hook_labels.join(", ") : null],
     [d.source, memory.source.original_name ?? memory.source.file],
     [d.originalPath, memory.source.original_path],
     [d.folder, dir],
@@ -164,7 +273,7 @@ function Details({ memory, transcript, dir }: { memory: Memory; transcript: Memo
   );
 }
 
-export function Detail({ detail, summary, categories, models, audioUrl, player, onSetTitle, onSetCategory, voices, onNameSpeaker, onRenameVoice, onDelete, onResume, onReveal }: Props) {
+export function Detail({ detail, summary, labels, models, audioUrl, player, onSetTitle, onSetLabel, voices, onNameSpeaker, onRenameVoice, onDelete, onResume, onReveal }: Props) {
   const { memory, transcript, peaks, audio_path, dir } = detail;
   const speakers = detail.speakers ?? [];
   const colors = speakerColors(speakers);
@@ -186,18 +295,8 @@ export function Detail({ detail, summary, categories, models, audioUrl, player, 
   const sourceName = summary?.source_name ?? memory.source.original_name ?? memory.source.file ?? null;
   const when = memory.started_at ?? memory.created_at;
 
-  const categoryNames = categories.map((c) => c.name);
-  if (memory.category && !categoryNames.includes(memory.category)) categoryNames.push(memory.category);
-
   const onTime = useCallback((ms: number) => setCurrentMs(ms), []);
   const seek = useCallback((ms: number) => player.current?.seek(ms), [player]);
-
-  const guess =
-    memory.category_source === "lake"
-      ? memory.category_confidence != null
-        ? strings.detail.guess(Math.round(memory.category_confidence * 100))
-        : strings.detail.guessNoConfidence
-      : null;
 
   const modelId = transcript?.model ?? memory.provenance.transcriber_model;
   const modelName = modelId ? (models.find((m) => m.spec.id === modelId)?.spec.name ?? modelId) : null;
@@ -235,30 +334,9 @@ export function Detail({ detail, summary, categories, models, audioUrl, player, 
             </>
           )}
         </div>
-        <div className="detail__category">
-          <select
-            className="select"
-            aria-label={strings.detail.categoryLabel}
-            value={memory.category ?? ""}
-            disabled={busy}
-            onChange={(e) => {
-              const v = e.target.value;
-              if (v) void run(() => onSetCategory(memory.id, v));
-            }}
-          >
-            {!memory.category && (
-              <option value="" disabled>
-                {strings.detail.noCategory}
-              </option>
-            )}
-            {categoryNames.map((name) => (
-              <option key={name} value={name}>
-                {name}
-              </option>
-            ))}
-          </select>
-          {guess && <span className="detail__guess">{guess}</span>}
-        </div>
+        {transcript && (
+          <LabelBar memory={memory} labels={labels} busy={busy} onSet={(l, on) => void run(() => onSetLabel(memory.id, l, on))} />
+        )}
         <SpeakerChips speakers={speakers} colors={colors} active={naming?.speaker.id ?? null} onOpen={openSpeaker} />
       </header>
 
@@ -285,6 +363,8 @@ export function Detail({ detail, summary, categories, models, audioUrl, player, 
           <p className="summary">{memory.summary ?? strings.detail.labelling}</p>
         </section>
       )}
+
+      <Why memory={memory} labels={labels} onSeek={seek} />
 
       {memory.actions.length > 0 && (
         <section className="section">

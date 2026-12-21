@@ -1,6 +1,6 @@
 [package]
 name = "lake-ml"
-description = "Lake's ML engines: speech recognition, VAD, classification, enrichment, model manager"
+description = "Lake's ML engines: speech recognition, VAD, the memory router, enrichment, model manager"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -28,3 +28,16 @@ reqwest = { version = "0.13", default-features = false, features = ["blocking", 
 tar = "0.4"
 bzip2 = "0.6"
 sherpa-onnx = { version = "2.0.1", optional = true }
+# The memory router: multilingual-e5-base run with candle (pure Rust, no
+# second ONNX Runtime next to sherpa-onnx's), tokenised with HF tokenizers.
+candle-core = "0.11.1"
+candle-nn = "0.11.1"
+candle-transformers = "0.11.1"
+tokenizers = { version = "0.23", default-features = false, features = ["fancy-regex"] }
+
+# Apple's Accelerate (BLAS on the CPU's matrix units) makes the encoder
+# several times faster on a Mac.
+[target.'cfg(target_os = "macos")'.dependencies]
+candle-core = { version = "0.11.1", features = ["accelerate"] }
+candle-nn = { version = "0.11.1", features = ["accelerate"] }
+candle-transformers = { version = "0.11.1", features = ["accelerate"] }

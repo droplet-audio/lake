@@ -35,7 +35,9 @@ lake --library ./.lake-dev record --seconds 10            # from the microphone
 lake --library ./.lake-dev import some-recording.m4a
 lake --library ./.lake-dev list
 lake --library ./.lake-dev show <id>
-lake --library ./.lake-dev category <id> "Note to self"    # Lake learns from it
+lake --library ./.lake-dev models pull multilingual-e5-base   # the sorting model
+lake --library ./.lake-dev label <id> reminder on             # Lake learns from it
+lake --library ./.lake-dev route --text "remind me to call Anna on Friday"
 lake --library ./.lake-dev export --to ~/ObsidianVault
 ```
 
@@ -48,10 +50,11 @@ from a terminal (or by an agent) and the UI alone can be checked in a browser:
 |---|---|
 | Record / Stop | `lake record [--seconds N] [--device NAME] [--list-devices] [--no-import]` |
 | Import…, drag and drop | `lake import FILE…` |
-| Timeline, categories | `lake list` |
+| Timeline, labels | `lake list` |
 | Search | `lake search QUERY` |
 | Detail pane | `lake show ID`, `lake where ID` |
-| Category menu | `lake category ID NAME` |
+| Label toggles, Let Lake decide | `lake label ID LABEL on\|off\|auto` |
+| Sort again (after a model download) | `lake route ID… \| --all` |
 | Title edit | `lake title ID TEXT` |
 | Delete | `lake delete ID` |
 | Try again | `lake resume ID` |
@@ -91,5 +94,9 @@ a bare dev binary inherits the permission of the terminal that launched it.
 ## Releases
 
 CI (`.github/workflows/ci.yml`) builds and tests on Linux, macOS and Windows and, on pushes
-to `main`, produces unsigned installers as workflow artifacts. Signing and notarization are
-added later (docs/PHASE0.md §5.12).
+to `main`, produces unsigned installers as workflow artifacts. Releases (`just release X`),
+signing, the update feed and rollbacks are in [RELEASING.md](RELEASING.md).
+
+Developer builds cannot update themselves: the updater's key and feed are compiled in only by
+the release workflow. To try the updater locally, `scripts/release/e2e-linux.sh` builds two
+signed AppImages and updates one to the other.

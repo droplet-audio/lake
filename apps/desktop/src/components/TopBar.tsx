@@ -1,10 +1,11 @@
 import type { RefObject } from "react";
-import type { RecordingStatus, Status } from "../api/types";
+import type { RecordingStatus, Status, UpdateInfo } from "../api/types";
 import { formatDuration } from "../lib/format";
 import type { Platform } from "../lib/platform";
 import { strings } from "../strings";
 import { CloseIcon, ImportIcon, MicIcon, SearchIcon, StopIcon } from "./Icons";
 import { StatusPill } from "./StatusPill";
+import { UpdateChip } from "./UpdateChip";
 
 interface Props {
   status: Status;
@@ -20,6 +21,9 @@ interface Props {
   onQueryChange: (q: string) => void;
   searchRef: RefObject<HTMLInputElement | null>;
   platform: Platform;
+  update: UpdateInfo | null;
+  updateBusyReason: string | null;
+  onUpdateRestart: () => void;
 }
 
 /** Bars for the last few seconds of microphone level, newest at the right. */
@@ -111,11 +115,15 @@ export function TopBar({
   onQueryChange,
   searchRef,
   platform,
+  update,
+  updateBusyReason,
+  onUpdateRestart,
 }: Props) {
   return (
     <header className="topbar">
       <div className="topbar__status">
         <StatusPill status={status} busy={actionBusy} onAction={onStatusAction} />
+        <UpdateChip update={update} busyReason={updateBusyReason} onRestart={onUpdateRestart} />
       </div>
       <div className="topbar__right">
         <div className="search">

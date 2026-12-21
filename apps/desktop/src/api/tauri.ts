@@ -24,6 +24,7 @@ import type {
   RecordingStatus,
   SearchHit,
   Status,
+  UpdateInfo,
 } from "./types";
 
 const AUDIO_EXTENSIONS = [
@@ -41,7 +42,8 @@ export const tauriApi: LakeApi = {
   recordingState: () => invoke<RecordingStatus>("recording_state"),
   resumeMemory: (id) => invoke<void>("resume_memory", { id }),
   search: (query) => invoke<SearchHit[]>("search", { query }),
-  setCategory: (id, category) => invoke<Memory>("set_category", { id, category }),
+  setLabel: (id, label, on) => invoke<Memory>("set_label", { id, label, on }),
+  warmRouter: () => invoke<void>("warm_router"),
   setTitle: (id, title) => invoke<Memory>("set_title", { id, title }),
   nameSpeaker: (id, speaker, name) => invoke<MemoryDetail>("name_speaker", { id, speaker, name }),
   knownVoices: () => invoke<KnownVoice[]>("known_voices"),
@@ -55,6 +57,10 @@ export const tauriApi: LakeApi = {
   exportAll: () => invoke<number>("export_all"),
   reindex: () => invoke<number>("reindex"),
   reveal: (path) => invoke<void>("reveal", { path }),
+  updateInfo: () => invoke<UpdateInfo>("update_info"),
+  updateCheck: () => invoke<UpdateInfo>("update_check"),
+  updateSetPrefs: ({ auto, channel }) => invoke<UpdateInfo>("update_set_prefs", { auto, channel }),
+  updateRestart: () => invoke<void>("update_restart"),
   deviceState: () => invoke<DeviceState>("device_state"),
   setGestures: (powerOffTenths: number, rules: GestureRule[]) =>
     invoke<GestureMap>("device_set_gestures", { powerOffTenths, rules }),
@@ -69,6 +75,7 @@ export const tauriApi: LakeApi = {
   onDeviceSync: (cb) => listen<SyncEvent>("lake://device-sync", (e) => cb(e.payload)),
   onModelProgress: (cb) => listen<ModelProgressEvent>("lake://model-progress", (e) => cb(e.payload)),
   onModelsChanged: (cb) => listen<unknown>("lake://models-changed", () => cb()),
+  onUpdate: (cb) => listen<UpdateInfo>("lake://update", (e) => cb(e.payload)),
   onDragDrop: (cb) =>
     getCurrentWebview().onDragDropEvent((e) => {
       const p = e.payload;

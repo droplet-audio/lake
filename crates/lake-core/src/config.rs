@@ -9,7 +9,6 @@ use serde::{Deserialize, Serialize};
 pub struct Config {
     pub library: LibraryConfig,
     pub models: ModelsConfig,
-    pub categories: Vec<Category>,
     pub export: ExportConfig,
     pub hooks: HooksConfig,
     pub droplet: DropletConfig,
@@ -80,19 +79,14 @@ pub struct ModelsConfig {
     /// Model id from the manifest.
     pub transcriber: String,
     pub vad: String,
+    /// Model id of the text embedder the router sorts memories with.
+    pub router: String,
     /// BCP-47 code or "auto".
     pub language: String,
     /// Threads for the recogniser; 0 = physical cores minus two.
     pub threads: usize,
     /// Label who is speaking (downloads two small models, 33 MB).
     pub speakers: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Category {
-    pub name: String,
-    #[serde(default)]
-    pub description: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -120,7 +114,6 @@ impl Default for Config {
         Config {
             library: LibraryConfig { format: 1 },
             models: ModelsConfig::default(),
-            categories: default_categories(),
             export: ExportConfig::default(),
             hooks: HooksConfig::default(),
             droplet: DropletConfig::default(),
@@ -140,6 +133,7 @@ impl Default for ModelsConfig {
         ModelsConfig {
             transcriber: "parakeet-tdt-0.6b-v3-int8".into(),
             vad: "silero-vad".into(),
+            router: "multilingual-e5-base".into(),
             language: "auto".into(),
             threads: 0,
             speakers: true,
@@ -168,23 +162,6 @@ impl Default for HooksConfig {
     }
 }
 
-pub fn default_categories() -> Vec<Category> {
-    let c = |name: &str, description: &str| Category {
-        name: name.into(),
-        description: description.into(),
-    };
-    vec![
-        c("Meeting", "A planned discussion with two or more people about work: agenda, decisions, status, next steps, project names, deadlines."),
-        c("Conversation", "An informal talk with one or more people: catching up, stories, opinions, everyday plans, small talk."),
-        c("Note to self", "The wearer speaking alone to remember something: a reminder, a thought, a list, a short memo."),
-        c("Idea", "A new idea being worked out aloud: what if, we could, a concept, a design, a plan that does not exist yet."),
-        c("Call", "A phone or video call: one side clearly audible, greetings, 'can you hear me', hanging up."),
-        c("Talk or lecture", "One person speaking at length to an audience: a presentation, a class, a talk, a sermon, a tour."),
-        c("Task", "Things to do: errands, shopping, chores, appointments, instructions to follow, deadlines to meet."),
-        c("Other", "Anything else: media playing, ambient sound, music, unclear audio."),
-    ]
-}
-
 impl Config {
     pub fn load(path: &Path) -> Result<Config> {
         let text =
@@ -197,9 +174,5 @@ impl Config {
     pub fn save(&self, path: &Path) -> Result<()> {
         let text = toml::to_string_pretty(self).context("serialise config")?;
         crate::library::write_atomic(path, text.as_bytes())
-    }
-
-    pub fn category_names(&self) -> Vec<String> {
-        self.categories.iter().map(|c| c.name.clone()).collect()
     }
 }

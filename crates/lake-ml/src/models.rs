@@ -29,6 +29,19 @@ pub struct ModelSpec {
     pub files: std::collections::BTreeMap<String, String>,
     #[serde(default)]
     pub notes: String,
+    /// Models made of several files (a Hugging Face repo): each is downloaded
+    /// and verified on its own. When set, `url` is only for people to read.
+    #[serde(default)]
+    pub parts: Vec<ModelPart>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModelPart {
+    /// File name inside the model directory.
+    pub file: String,
+    pub url: String,
+    pub sha256: String,
+    pub size: u64,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -134,6 +147,32 @@ impl ModelManager {
         target: &Path,
         progress: &mut dyn FnMut(u64, u64),
     ) -> Result<PathBuf> {
+        if !spec.parts.is_empty() {
+            let staged = tmp_dir.join("unpacked");
+            std::fs::create_dir_all(&staged)?;
+            let total: u64 = spec.parts.iter().map(|p| p.size).sum();
+            let mut before = 0u64;
+            let mut hashes = String::new();
+            for part in &spec.parts {
+                let dst = staged.join(&part.file);
+                download(&part.url, &dst, part.size, &mut |done, _| {
+                    progress(before + done, total)
+                })?;
+                let sha = sha256_of(&dst)?;
+                if sha != part.sha256 {
+                    bail!(
+                        "{id}: checksum mismatch on {} (got {sha}, expected {}); the download is discarded",
+                        part.file,
+                        part.sha256
+                    );
+                }
+                before += part.size;
+                hashes.push_str(&sha);
+            }
+            // one stamp for the set: the hash of the parts' hashes
+            let sha = hex::encode(Sha256::digest(hashes.as_bytes()));
+            return self.install(id, spec, &staged, &sha, target);
+        }
         let file_name = spec
             .url
             .rsplit('/')
@@ -173,6 +212,18 @@ impl ModelManager {
             Some(r) if staged.join(r).is_dir() => staged.join(r),
             _ => staged.clone(),
         };
+        self.install(id, spec, &src_root, &sha, target)
+    }
+
+    /// Move a verified, unpacked model into place.
+    fn install(
+        &self,
+        id: &str,
+        spec: &ModelSpec,
+        src_root: &Path,
+        sha: &str,
+        target: &Path,
+    ) -> Result<PathBuf> {
         if !spec.files.is_empty() {
             for f in spec.files.values() {
                 if !src_root.join(f).exists() {
@@ -183,12 +234,12 @@ impl ModelManager {
         // Another pull of the same model may have finished first: a verified
         // install is kept rather than swapped out under a running engine.
         if self.installed(id)
-            && std::fs::read_to_string(target.join(".ok")).ok() == Some(sha.clone())
+            && std::fs::read_to_string(target.join(".ok")).ok().as_deref() == Some(sha)
         {
             return Ok(target.to_path_buf());
         }
         let _ = std::fs::remove_dir_all(target);
-        if let Err(e) = std::fs::rename(&src_root, target) {
+        if let Err(e) = std::fs::rename(src_root, target) {
             if self.installed(id) {
                 return Ok(target.to_path_buf()); // lost the race to an identical install
             }

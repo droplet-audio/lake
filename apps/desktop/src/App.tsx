@@ -13,6 +13,8 @@ import type {
   RecordingStatus,
   SearchHit,
   Status,
+  UpdateChannel,
+  UpdateInfo,
 } from "./api/types";
 import { Detail } from "./components/Detail";
 import { Droplet } from "./components/Droplet";
@@ -23,6 +25,7 @@ import type { PlayerHandle } from "./components/Player";
 import { Settings } from "./components/Settings";
 import { Sidebar, type View } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
+import { UpdatePrompt } from "./components/UpdatePrompt";
 import { errorMessage, formatDuration } from "./lib/format";
 import { currentPlatform } from "./lib/platform";
 import { useEvent } from "./lib/useEvent";
@@ -67,6 +70,7 @@ function Shell({ api }: { api: LakeApi }) {
   const [recording, setRecording] = useState<RecordingStatus>({ state: "idle" });
   const [recordLevels, setRecordLevels] = useState<number[]>([]);
   const [recordBusy, setRecordBusy] = useState(false);
+  const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const [dropletConnected, setDropletConnected] = useState<boolean | null>(null);
 
   const searchRef = useRef<HTMLInputElement>(null);
@@ -106,6 +110,7 @@ function Shell({ api }: { api: LakeApi }) {
     void refresh();
     loadModels();
     api.recordingState().then(setRecording).catch(fail);
+    api.updateInfo().then(setUpdate).catch(fail);
     return () => window.clearTimeout(refreshTimer.current);
   }, [api, refresh, loadModels, fail]);
 
@@ -128,7 +133,7 @@ function Shell({ api }: { api: LakeApi }) {
       }
       return out;
     }
-    const filtered = view.kind === "category" ? memories.filter((m) => m.category === view.name) : memories;
+    const filtered = view.kind === "label" ? memories.filter((m) => m.labels.includes(view.id)) : memories;
     return filtered.map((memory) => ({ memory }));
   }, [searching, hits, byId, memories, view]);
 
@@ -147,6 +152,8 @@ function Shell({ api }: { api: LakeApi }) {
   const needsModel = status.state === "attention" && status.action === "download-model";
   const transcriberId = info?.config.models.transcriber;
   const transcriberSpec = models.find((m) => m.spec.id === transcriberId)?.spec;
+  const routerId = info?.config.models.router;
+  const routerModel = models.find((m) => m.spec.id === routerId);
 
   // ---------- selection and detail ----------
 
@@ -157,6 +164,8 @@ function Shell({ api }: { api: LakeApi }) {
       .getMemory(activeId)
       .then((d) => {
         if (req.live) setDetail(d);
+        // A label click may follow: have the sorting model ready for it.
+        if (d.transcript) api.warmRouter().catch(() => undefined);
       })
       .catch((e: unknown) => {
         if (req.live) fail(e);
@@ -285,8 +294,9 @@ function Shell({ api }: { api: LakeApi }) {
   const onStatusAction = useCallback(
     (action: string) => {
       if ((action === "download-model" || action === "retry-model") && transcriberId) void pullModel(transcriberId);
+      if (action === "download-router" && routerId) void pullModel(routerId);
     },
-    [pullModel, transcriberId],
+    [pullModel, transcriberId, routerId],
   );
 
   const reveal = useCallback((path: string) => api.reveal(path).catch(fail), [api, fail]);
@@ -344,10 +354,10 @@ function Shell({ api }: { api: LakeApi }) {
     [api, refreshVoices, scheduleRefresh, fail],
   );
 
-  const setCategory = useCallback(
-    async (id: string, category: string) => {
+  const setLabel = useCallback(
+    async (id: string, label: string, on: boolean | null) => {
       try {
-        const m = await api.setCategory(id, category);
+        const m = await api.setLabel(id, label, on);
         setDetail((d) => (d && d.memory.id === id ? { ...d, memory: m } : d));
         scheduleRefresh();
       } catch (e) {
@@ -455,11 +465,56 @@ function Shell({ api }: { api: LakeApi }) {
       loadModels();
       scheduleRefresh();
     }
+    // One click on first run gets both models: the sorting model follows the speech model.
+    if (p.finished && !p.error && p.id === transcriberId && routerId && routerModel && !routerModel.installed) {
+      setModelProgress({ id: routerId, done: 0, total: 0 });
+      api.pullModel(routerId).catch((e: unknown) => {
+        setModelProgress(null);
+        fail(e);
+      });
+    }
   });
   useEvent(api.onModelsChanged, () => {
     loadModels();
     scheduleRefresh();
   });
+  useEvent(api.onUpdate, setUpdate);
+
+  // ---------- updates ----------
+
+  // Lake never restarts in the middle of something; the backend refuses too.
+  const updateBusyReason =
+    recording.state !== "idle" ? strings.update.busyRecording
+    : status.state === "working" ? strings.update.busyImporting
+    : modelDownloading ? strings.update.busyModel
+    : null;
+
+  const updateCheck = useCallback(async () => {
+    try {
+      setUpdate(await api.updateCheck());
+    } catch (e) {
+      fail(e);
+    }
+  }, [api, fail]);
+
+  const updatePrefs = useCallback(
+    async (prefs: { auto?: boolean; channel?: UpdateChannel }) => {
+      try {
+        setUpdate(await api.updateSetPrefs(prefs));
+      } catch (e) {
+        fail(e);
+      }
+    },
+    [api, fail],
+  );
+
+  const updateRestart = useCallback(() => {
+    api.updateRestart().catch(fail);
+  }, [api, fail]);
+
+  const askAboutUpdates =
+    update !== null && update.supported && update.consent === "ask" && update.auto === null;
+
   useEvent(api.onDragDrop, (e) => {
     if (e.type === "enter" || e.type === "over") setDropActive(true);
     else if (e.type === "leave") setDropActive(false);
@@ -517,9 +572,12 @@ function Shell({ api }: { api: LakeApi }) {
   const showDroplet = view.kind === "droplet" && !searching;
   const selectedSummary = activeId ? byId.get(activeId) : undefined;
 
-  const modelCard = needsModel && (
+  // The first-run card stays up while the sorting model follows the speech model.
+  const routerDownloading = modelDownloading && !!routerId && modelProgress?.id === routerId;
+  const modelCard = (needsModel || routerDownloading) && (
     <ModelCard
       spec={transcriberSpec}
+      routerSpec={routerModel && !routerModel.installed ? routerModel.spec : undefined}
       progress={modelProgress}
       busy={actionBusy || modelDownloading}
       onDownload={() => {
@@ -535,7 +593,7 @@ function Shell({ api }: { api: LakeApi }) {
         <div className="list__note">
           {searching
             ? searchPending ? null : strings.list.noResults(trimmedQuery)
-            : view.kind === "category" ? strings.list.noneInCategory : null}
+            : view.kind === "label" ? strings.list.noneWithLabel : null}
         </div>
       ) : (
         <MemoryList rows={rows} grouped={!searching} selectedId={activeId} progress={progress} onSelect={select} />
@@ -548,6 +606,7 @@ function Shell({ api }: { api: LakeApi }) {
       {showSettings && info ? (
         <Settings
           config={info.config}
+          labels={info.labels}
           libraryPath={info.path}
           version={info.version}
           models={models}
@@ -559,6 +618,11 @@ function Shell({ api }: { api: LakeApi }) {
           onExportAll={exportAll}
           onPullModel={pullModel}
           onReindex={reindex}
+          update={update}
+          updateBusyReason={updateBusyReason}
+          onUpdateCheck={updateCheck}
+          onUpdatePrefs={updatePrefs}
+          onUpdateRestart={updateRestart}
           voices={voices}
           onForgetVoice={forgetVoice}
         />
@@ -567,12 +631,12 @@ function Shell({ api }: { api: LakeApi }) {
           key={currentDetail.memory.id}
           detail={currentDetail}
           summary={selectedSummary}
-          categories={info?.config.categories ?? []}
+          labels={info?.labels ?? []}
           models={models}
           audioUrl={api.audioUrl}
           player={player}
           onSetTitle={setTitle}
-          onSetCategory={setCategory}
+          onSetLabel={setLabel}
           voices={voices}
           onNameSpeaker={nameSpeaker}
           onRenameVoice={renameVoice}
@@ -602,6 +666,9 @@ function Shell({ api }: { api: LakeApi }) {
         onQueryChange={setQuery}
         searchRef={searchRef}
         platform={platform}
+        update={update}
+        updateBusyReason={updateBusyReason}
+        onUpdateRestart={updateRestart}
       />
       {notice ? (
         <div className="notice" role={notice.transient ? "status" : "alert"}>
@@ -610,6 +677,8 @@ function Shell({ api }: { api: LakeApi }) {
             {strings.notice.dismiss}
           </button>
         </div>
+      ) : askAboutUpdates ? (
+        <UpdatePrompt host={update.feed_host ?? strings.update.theServer} onAnswer={(auto) => void updatePrefs({ auto })} />
       ) : (
         <div />
       )}
@@ -617,7 +686,7 @@ function Shell({ api }: { api: LakeApi }) {
         <Sidebar
           view={view}
           total={info?.count ?? memories.length}
-          categories={info?.categories ?? []}
+          labels={info?.labels ?? []}
           libraryPath={info?.path ?? ""}
           dropletConnected={dropletConnected}
           onSelect={(v) => {

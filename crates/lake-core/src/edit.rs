@@ -1,14 +1,13 @@
 //! User edits: every one is a correction Lake records and learns from.
 use std::path::Path;
 
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, bail, Result};
 
-use crate::engines::{Classifier, ClassifyInput};
-use crate::export::export_memory;
+use crate::engines::{RouteInput, Router};
 use crate::index::Index;
 use crate::library::Library;
 use crate::memory::Memory;
-use crate::pipeline::write_note;
+use crate::pipeline::refresh_outputs;
 
 fn locate(lib: &Library, index: &Index, id: &str) -> Result<std::path::PathBuf> {
     if let Some(d) = index.dir_of(id)? {
@@ -23,49 +22,59 @@ fn locate(lib: &Library, index: &Index, id: &str) -> Result<std::path::PathBuf> 
 
 fn after_edit(lib: &Library, index: &Index, dir: &Path, m: &mut Memory) -> Result<()> {
     let t = Library::read_transcript(dir)?;
-    write_note(dir, m, t.as_ref())?;
-    let cfg = lib.config()?;
-    if cfg.export.enabled && m.stage_done("export") {
-        if let Err(e) = export_memory(dir, &cfg.export, m, t.as_ref()) {
-            tracing::warn!("re-export: {e:#}");
-        }
-    }
-    Library::write_memory(dir, m)?;
-    index.upsert(dir, m, t.as_ref())?;
-    Ok(())
+    refresh_outputs(lib, index, dir, m, t.as_ref())
 }
 
-/// Set the category by hand; the classifier learns the example.
-pub fn set_category(
+/// Turn a label on or off by hand (`Some`), or hand it back to Lake (`None`).
+/// The router learns from it, so the next memory like this one comes sorted.
+pub fn set_label(
     lib: &Library,
     index: &Index,
-    classifier: &mut dyn Classifier,
+    router: Option<&dyn Router>,
     id: &str,
-    category: &str,
+    label: &str,
+    on: Option<bool>,
 ) -> Result<Memory> {
+    if crate::labels::def(label).is_none() {
+        bail!("unknown label {label}");
+    }
     let dir = locate(lib, index, id)?;
     let mut m = Library::read_memory(&dir)?;
-    let old = m.category.clone();
-    let old_was_learned = m.category_source.as_deref() == Some("user");
-    m.category = Some(category.to_string());
-    m.category_confidence = Some(1.0);
-    m.category_source = Some("user".into());
-    index.record_correction(id, "category", old.as_deref(), Some(category))?;
-    if let Some(t) = Library::read_transcript(&dir)? {
-        let text = t.text();
-        let input = ClassifyInput {
-            text: &text,
-            duration_ms: m.duration_ms,
-            word_count: t.word_count(),
-            speakers: t.speakers().len(),
-        };
-        if old_was_learned {
-            if let Some(prev) = old.as_deref().filter(|p| *p != category) {
-                classifier.unlearn(&input, prev)?;
-            }
+    let was = m.labels.iter().any(|l| l == label);
+    match on {
+        Some(v) => {
+            m.label_overrides.insert(label.to_string(), v);
         }
-        classifier.learn(&input, category)?;
-        classifier.save()?;
+        None => {
+            m.label_overrides.remove(label);
+        }
+    }
+    m.settle_labels();
+    let now = m.labels.iter().any(|l| l == label);
+    index.record_correction(
+        id,
+        &format!("label:{label}"),
+        Some(if was { "on" } else { "off" }),
+        Some(match on {
+            Some(true) => "on",
+            Some(false) => "off",
+            None => "lake",
+        }),
+    )?;
+    if let (Some(router), Some(t)) = (router, Library::read_transcript(&dir)?) {
+        let input = RouteInput {
+            transcript: &t,
+            duration_ms: m.duration_ms,
+        };
+        // Only a real disagreement is an example worth keeping: confirming
+        // what Lake already said teaches nothing new.
+        let lake_said = m.routing.iter().any(|s| s.label == label && s.on);
+        let teach = on.filter(|v| *v != lake_said || m.routing.is_empty());
+        router.teach(id, &input, label, teach)?;
+        router.save()?;
+    }
+    if was != now {
+        crate::pipeline::quiet_media(&mut m);
     }
     after_edit(lib, index, &dir, &mut m)?;
     Ok(m)
