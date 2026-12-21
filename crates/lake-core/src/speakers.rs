@@ -24,10 +24,13 @@ pub struct Turn {
 /// One anonymous voice found in a recording.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Voice {
-    /// Mean voice print, unit length.
+    /// Voice print, unit length.
     pub print: Vec<f32>,
     /// Speech time, ms (overlaps counted for each voice).
     pub talk_ms: u64,
+    /// Seconds of speech `print` is made from (0: not known).
+    #[serde(default)]
+    pub print_s: f32,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -171,12 +174,63 @@ pub const VOICES_JSON: &str = "voices.json";
 /// The id of the wearer's voice in `voices.json`.
 pub const ME: &str = "me";
 
-/// Cosine similarity above which a voice is taken to be a remembered one.
-/// Measured on AMI (same people across different meetings, far microphone):
-/// see docs/SPEAKERS.md.
+/// Cosine similarity above which a voice is taken to be a remembered one
+/// when both prints are made from plenty of speech. Prints of a few seconds
+/// are judged by `match_threshold`.
 pub const MATCH_THRESHOLD: f32 = 0.55;
+/// The least `match_threshold` ever asks: under this, different people are
+/// no longer rare (about 1 pair in 100 on AMI, docs/SPEAKERS.md).
+pub const MATCH_FLOOR: f32 = 0.40;
+/// What the floor rises by each time the number of remembered voices
+/// doubles past two. Every remembered voice is one more chance for a
+/// stranger's few seconds to look like somebody: with 16 voices and the
+/// plain floor, 12 in 100 strangers with under 5 s of speech got a name on
+/// AMI, with this 6 (docs/SPEAKERS.md).
+pub const MATCH_FLOOR_PER_DOUBLING: f32 = 0.035;
+/// `match_threshold` as a share of how alike one person's two prints are
+/// expected to be.
+pub const MATCH_SHARE: f32 = 0.62;
 /// Below this the best match is not even offered as a suggestion.
 pub const SUGGEST_THRESHOLD: f32 = 0.40;
+/// Seconds of speech at which a voice print is half way to settled: the
+/// cosine of two prints of one voice, made from `a` and `b` seconds, comes
+/// out near `sqrt(a / (a + 3.3) * b / (b + 3.3))` (medians on AMI: 0.33 for
+/// 1.5 s against 1.5 s, 0.65 for 3 s against 24 s, 0.84 for 24 s against
+/// 24 s), while two different people stay under about 0.3 whatever the
+/// length. One fixed threshold therefore cannot serve both a five-minute
+/// talk and a five-second clip.
+pub const PRINT_HALF_S: f32 = 3.3;
+/// Speech a print is taken to be made from when nothing says (files from
+/// before the seconds were kept).
+pub const UNKNOWN_PRINT_S: f32 = 10.0;
+
+/// How settled a voice print made from `seconds` of speech is, 0..1.
+pub fn reliability(seconds: f32) -> f32 {
+    let s = seconds.max(0.0);
+    s / (s + PRINT_HALF_S)
+}
+
+/// The cosine two prints of the same voice are expected to have, made from
+/// `a_s` and `b_s` seconds of speech.
+pub fn expected_alike(a_s: f32, b_s: f32) -> f32 {
+    (reliability(a_s) * reliability(b_s)).sqrt()
+}
+
+/// The least likeness asked when `known_voices` voices are remembered:
+/// `MATCH_FLOOR` for one or two, more as the list grows, never more than
+/// `MATCH_THRESHOLD`.
+pub fn match_floor(known_voices: usize) -> f32 {
+    let doublings = (known_voices.max(2) as f32 / 2.0).log2();
+    (MATCH_FLOOR + MATCH_FLOOR_PER_DOUBLING * doublings).min(MATCH_THRESHOLD)
+}
+
+/// The cosine from which a speaker with a print of `speaker_s` seconds is
+/// taken to be a remembered voice known from `known_s` seconds, one of
+/// `known_voices` remembered voices.
+pub fn match_threshold(speaker_s: f32, known_s: f32, known_voices: usize) -> f32 {
+    (MATCH_SHARE * expected_alike(speaker_s, known_s))
+        .clamp(match_floor(known_voices), MATCH_THRESHOLD)
+}
 /// A voice must be at least this far ahead of the second-best match.
 pub const MATCH_MARGIN: f32 = 0.05;
 /// Wearer cue score from which a voice is "Me" without a voice print.
@@ -193,6 +247,19 @@ pub struct Taught {
     /// Empty for a print carried over from before contributions were kept.
     pub from: String,
     pub print: Vec<f32>,
+    /// Seconds of speech the print is made from (0: not known).
+    #[serde(default)]
+    pub seconds: f32,
+}
+
+impl Taught {
+    fn seconds(&self) -> f32 {
+        if self.seconds > 0.0 {
+            self.seconds
+        } else {
+            UNKNOWN_PRINT_S
+        }
+    }
 }
 
 /// The key of one speaker of one memory in `KnownVoice::taught`.
@@ -206,7 +273,8 @@ pub struct KnownVoice {
     /// "me" for the wearer; otherwise a ULID.
     pub id: String,
     pub name: String,
-    /// Mean of the prints in `taught` (unit length).
+    /// Mean of the prints in `taught`, each weighed by how settled it is
+    /// (`reliability`), unit length.
     pub print: Vec<f32>,
     /// How many recordings `print` is the mean of.
     pub samples: u32,
@@ -222,16 +290,27 @@ impl KnownVoice {
     fn settle(&mut self) {
         let dim = self.taught.first().map(|t| t.print.len()).unwrap_or(0);
         let mut mean = vec![0f32; dim];
+        // (all as long as each other: a plain mean, exactly as before)
+        let even = self
+            .taught
+            .iter()
+            .all(|t| t.seconds() == self.taught[0].seconds());
         for t in &self.taught {
             if t.print.len() == dim {
+                let w = if even { 1.0 } else { reliability(t.seconds()) };
                 for (m, v) in mean.iter_mut().zip(&t.print) {
-                    *m += v;
+                    *m += w * v;
                 }
             }
         }
         normalize(&mut mean);
         self.print = mean;
         self.samples = self.taught.len() as u32;
+    }
+
+    /// Seconds of speech this voice is known from.
+    pub fn seconds(&self) -> f32 {
+        self.taught.iter().map(|t| t.seconds()).sum()
     }
 }
 
@@ -273,6 +352,7 @@ impl VoiceBook {
                 v.taught.push(Taught {
                     from: String::new(),
                     print: v.print.clone(),
+                    seconds: 0.0,
                 });
                 v.samples = 1;
             }
@@ -296,12 +376,25 @@ impl VoiceBook {
     /// `taught_key`), so the next recording recognises it. Teaching the same
     /// speaker again replaces what it taught before. Returns the voice's id.
     pub fn learn(&mut self, id: Option<&str>, name: &str, from: &str, print: &[f32]) -> String {
+        self.learn_from(id, name, from, print, 0.0)
+    }
+
+    /// `learn`, with the seconds of speech the print is made from.
+    pub fn learn_from(
+        &mut self,
+        id: Option<&str>,
+        name: &str,
+        from: &str,
+        print: &[f32],
+        seconds: f32,
+    ) -> String {
         let now = crate::now_rfc3339();
         let mut p = print.to_vec();
         normalize(&mut p);
         let entry = Taught {
             from: from.to_string(),
             print: p,
+            seconds,
         };
         if let Some(v) = id.and_then(|id| self.voices.iter_mut().find(|v| v.id == id)) {
             // (a print carried over from before contributions were kept
@@ -442,6 +535,22 @@ pub struct Speaker {
     /// The voice print, so naming this speaker later teaches `voices.json`.
     #[serde(default)]
     pub print: Vec<f32>,
+    /// Seconds of speech `print` is made from (0 in files from before it
+    /// was kept: see `Speaker::print_seconds`).
+    #[serde(default)]
+    pub print_s: f32,
+}
+
+impl Speaker {
+    /// Seconds of speech the print is made from; for an older file, the
+    /// speaker's talk time (its print was the mean over its windows).
+    pub fn print_seconds(&self) -> f32 {
+        if self.print_s > 0.0 {
+            self.print_s
+        } else {
+            self.talk_ms as f32 / 1000.0
+        }
+    }
 }
 
 impl Speakers {
@@ -507,87 +616,44 @@ pub fn label(
             label: format!("Speaker {}", i + 1),
             talk_ms: d.voices[v].talk_ms,
             print: d.voices[v].print.clone(),
+            print_s: d.voices[v].print_s,
             wearer: cues.and_then(|c| c.get(v).copied()),
             ..Default::default()
         })
         .collect();
 
-    // 1. Me. The microphones decide when they are sure; the wearer's voice
-    //    print decides otherwise (an imported phone recording, a pendant
-    //    worn upside down). At most one voice is Me.
+    // 1. Me, when the microphones are sure. At most one voice.
     let me_print = book.get(ME).map(|v| v.print.as_slice());
-    let mut me: Option<(usize, f32, &'static str)> = None;
-    for (i, s) in speakers.iter().enumerate() {
-        let mic = s.wearer.map(|w| w.score).unwrap_or(0.0);
-        let voice = me_print.map(|p| cosine(p, &s.print)).unwrap_or(0.0);
-        let (score, source) = if mic >= WEARER_SURE {
-            (1.0 + mic, "wearer-mics")
-        } else if voice >= MATCH_THRESHOLD {
-            (voice + 0.5 * mic, "voice")
-        } else {
-            continue;
-        };
-        if me.map(|(_, b, _)| score > b).unwrap_or(true) {
-            me = Some((i, score, source));
-        }
-    }
-    if let Some((i, _, source)) = me {
+    let by_mics = speakers
+        .iter()
+        .enumerate()
+        .filter_map(|(i, s)| s.wearer.map(|w| (i, w.score)))
+        .filter(|(_, score)| *score >= WEARER_SURE)
+        .max_by(|a, b| a.1.total_cmp(&b.1));
+    if let Some((i, _)) = by_mics {
         let s = &mut speakers[i];
         s.label = "Me".into();
         s.voice_id = Some(ME.into());
-        s.source = source.into();
+        s.source = "wearer-mics".into();
         s.confidence = me_print.map(|p| cosine(p, &s.print));
     }
 
-    // 2. Everyone else Lake has been told about. One voice per person.
-    let mut taken: Vec<String> = speakers.iter().filter_map(|s| s.voice_id.clone()).collect();
-    let mut pairs: Vec<(f32, usize, usize)> = Vec::new();
-    for (i, s) in speakers.iter().enumerate() {
+    // 2. Everyone Lake has been told about, the wearer included (an
+    //    imported phone recording, a pendant worn upside down).
+    for s in speakers.iter_mut() {
         if s.voice_id.is_some() {
             continue;
         }
-        for (k, v) in book.voices.iter().enumerate() {
-            if v.id == ME {
-                continue;
-            }
-            let sim = cosine(&v.print, &s.print);
-            if sim >= MATCH_THRESHOLD {
-                // margin over every other remembered voice
-                let second = book
-                    .voices
-                    .iter()
-                    .enumerate()
-                    .filter(|(j, _)| *j != k)
-                    .map(|(_, o)| cosine(&o.print, &s.print))
-                    .fold(-1.0f32, f32::max);
-                if sim - second >= MATCH_MARGIN {
-                    pairs.push((sim, i, k));
-                }
-            }
-        }
-    }
-    pairs.sort_by(|a, b| b.0.total_cmp(&a.0));
-    for (sim, i, k) in pairs {
-        let v = &book.voices[k];
-        if speakers[i].voice_id.is_some() || taken.contains(&v.id) {
-            continue;
-        }
-        taken.push(v.id.clone());
-        let s = &mut speakers[i];
-        s.label = v.name.clone();
-        s.voice_id = Some(v.id.clone());
-        s.source = "voice".into();
-        s.confidence = Some(sim);
-    }
-
-    // 3. Anonymous voices are numbered in order of speech, skipping none:
-    //    "Me", "Speaker 2", "Speaker 3" reads oddly, so number from 1 among
-    //    the unnamed ones only.
-    let mut n = 0;
-    for s in speakers.iter_mut() {
-        if s.voice_id.is_none() {
-            n += 1;
-            s.label = format!("Speaker {n}");
+        if let Some((k, sim)) = recognise(book, &s.print, s.print_seconds()) {
+            let v = &book.voices[k];
+            s.label = if v.id == ME {
+                "Me".into()
+            } else {
+                v.name.clone()
+            };
+            s.voice_id = Some(v.id.clone());
+            s.source = "voice".into();
+            s.confidence = Some(sim);
         }
     }
 
@@ -600,13 +666,176 @@ pub fn label(
             ..*t
         })
         .collect();
-    Speakers {
+    let mut sp = Speakers {
         schema: crate::SCHEMA,
         engine: engine.into(),
         model: model.into(),
         speakers,
         turns,
         seconds: 0.0,
+    };
+
+    // 3. Two voices of the clip that are the same remembered person are one
+    //    speaker: the diarizer split them (a shout, a hummed tune, a change
+    //    of room), the voice book knows better.
+    sp.merge_same_voice();
+    for (i, s) in sp.speakers.iter_mut().enumerate() {
+        s.id = format!("S{}", i + 1);
+    }
+
+    // 4. Anonymous voices are numbered in order of speech, skipping none:
+    //    "Me", "Speaker 2", "Speaker 3" reads oddly, so number from 1 among
+    //    the unnamed ones only.
+    let mut n = 0;
+    for s in sp.speakers.iter_mut() {
+        if s.voice_id.is_none() {
+            n += 1;
+            s.label = format!("Speaker {n}");
+        }
+    }
+    sp
+}
+
+/// The remembered voice a print of `seconds` of speech belongs to: the most
+/// alike one, if it is alike enough for the speech both are known from
+/// (`match_threshold`) and `MATCH_MARGIN` ahead of every other. Its place in
+/// `book.voices` and the cosine.
+pub fn recognise(book: &VoiceBook, print: &[f32], seconds: f32) -> Option<(usize, f32)> {
+    if print.is_empty() {
+        return None;
+    }
+    let mut sims: Vec<(f32, usize)> = book
+        .voices
+        .iter()
+        .enumerate()
+        .map(|(k, v)| (cosine(&v.print, print), k))
+        .collect();
+    sims.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let &(best, k) = sims.first()?;
+    let second = sims.get(1).map(|x| x.0).unwrap_or(-1.0);
+    let need = match_threshold(seconds, book.voices[k].seconds(), book.voices.len());
+    (best >= need && best - second >= MATCH_MARGIN).then_some((k, best))
+}
+
+impl Speakers {
+    /// Folds speakers that carry the same remembered voice into the one who
+    /// speaks first (a speaker the user named is never folded away; two the
+    /// user gave the same name stay two). Turns, talk time and prints are
+    /// joined. Returns the folded ids with the id each went into, for the
+    /// transcript (`rename_speaker_ids`).
+    pub fn merge_same_voice(&mut self) -> Vec<(String, String)> {
+        let mut gone: Vec<(usize, usize)> = Vec::new();
+        for i in 0..self.speakers.len() {
+            let Some(voice) = self.speakers[i].voice_id.clone() else {
+                continue;
+            };
+            if gone.iter().any(|(g, _)| *g == i) {
+                continue;
+            }
+            for j in i + 1..self.speakers.len() {
+                if self.speakers[j].voice_id.as_deref() != Some(voice.as_str())
+                    || gone.iter().any(|(g, _)| *g == j)
+                {
+                    continue;
+                }
+                // which of the two stays: one the user named, else the first
+                match (
+                    self.speakers[i].source == "user",
+                    self.speakers[j].source == "user",
+                ) {
+                    (true, true) => {}
+                    (false, true) => {
+                        gone.push((i, j));
+                        break;
+                    }
+                    _ => gone.push((j, i)),
+                }
+            }
+        }
+        if gone.is_empty() {
+            return Vec::new();
+        }
+        // a chain a -> b -> c ends at c
+        let end = |mut i: usize| {
+            while let Some((_, to)) = gone.iter().find(|(g, _)| *g == i) {
+                i = *to;
+            }
+            i
+        };
+        let mut renamed = Vec::new();
+        for &(g, _) in &gone {
+            let to = end(g);
+            renamed.push((self.speakers[g].id.clone(), self.speakers[to].id.clone()));
+            let from = self.speakers[g].clone();
+            let s = &mut self.speakers[to];
+            let (a, b) = (s.print_seconds(), from.print_seconds());
+            if s.print.len() == from.print.len() {
+                for (x, y) in s.print.iter_mut().zip(&from.print) {
+                    *x = *x * a + y * b;
+                }
+                normalize(&mut s.print);
+            }
+            s.print_s = a + b;
+            s.confidence = match (s.confidence, from.confidence) {
+                (Some(x), Some(y)) => Some(x.max(y)),
+                (x, y) => x.or(y),
+            };
+            if s.wearer.is_none() || from.talk_ms > s.talk_ms {
+                s.wearer = from.wearer.or(s.wearer);
+            }
+        }
+        // new places, turns joined where one speaker's now touch or overlap
+        let mut place = vec![usize::MAX; self.speakers.len()];
+        let mut n = 0;
+        for (i, p) in place.iter_mut().enumerate() {
+            if !gone.iter().any(|(g, _)| *g == i) {
+                *p = n;
+                n += 1;
+            }
+        }
+        for t in self.turns.iter_mut() {
+            t.voice = place[end(t.voice)];
+        }
+        self.turns.sort_by_key(|t| (t.voice, t.start_ms));
+        let mut joined: Vec<Turn> = Vec::with_capacity(self.turns.len());
+        for t in self.turns.drain(..) {
+            match joined.last_mut() {
+                Some(l) if l.voice == t.voice && t.start_ms <= l.end_ms => {
+                    l.end_ms = l.end_ms.max(t.end_ms)
+                }
+                _ => joined.push(t),
+            }
+        }
+        joined.sort_by_key(|t| (t.start_ms, t.voice));
+        self.turns = joined;
+        let mut i = 0;
+        self.speakers.retain(|_| {
+            i += 1;
+            !gone.iter().any(|(g, _)| *g == i - 1)
+        });
+        for (v, s) in self.speakers.iter_mut().enumerate() {
+            if renamed.iter().any(|(_, to)| *to == s.id) {
+                s.talk_ms = self
+                    .turns
+                    .iter()
+                    .filter(|t| t.voice == v)
+                    .map(|t| (t.end_ms - t.start_ms) as u64)
+                    .sum();
+            }
+        }
+        renamed
+    }
+}
+
+/// After `Speakers::merge_same_voice`: the transcript's segments of a folded
+/// speaker now belong to the one it went into.
+pub fn rename_speaker_ids(t: &mut Transcript, renamed: &[(String, String)]) {
+    for seg in t.segments.iter_mut() {
+        if let Some(id) = &seg.speaker_id {
+            if let Some((_, to)) = renamed.iter().find(|(from, _)| from == id) {
+                seg.speaker_id = Some(to.clone());
+            }
+        }
     }
 }
 
@@ -817,10 +1046,12 @@ mod tests {
                 Voice {
                     print: unit(&[0.0, 1.0, 0.0]),
                     talk_ms: 1900,
+                    ..Default::default()
                 },
                 Voice {
                     print: unit(&[1.0, 0.0, 0.0]),
                     talk_ms: 2000,
+                    ..Default::default()
                 },
             ],
         }
@@ -922,6 +1153,176 @@ mod tests {
         let me = book.get(ME).unwrap();
         assert_eq!(me.samples, 1);
         assert!((me.print[1] - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_few_seconds_of_speech_need_less_likeness_than_a_long_talk() {
+        // what one person's two prints are expected to give (AMI medians)
+        assert!((expected_alike(1.5, 1.5) - 0.33).abs() < 0.04);
+        assert!((expected_alike(3.0, 24.0) - 0.65).abs() < 0.04);
+        assert!((expected_alike(24.0, 24.0) - 0.84).abs() < 0.05);
+        // plenty of speech on both sides: the old fixed bar
+        assert_eq!(match_threshold(30.0, 60.0, 1), MATCH_THRESHOLD);
+        // three seconds against a well-known voice: lower, not below the floor
+        let t = match_threshold(3.0, 40.0, 1);
+        assert!(t > MATCH_FLOOR && t < 0.45, "{t}");
+        assert_eq!(match_threshold(1.0, 40.0, 1), MATCH_FLOOR);
+        // the more voices are remembered, the more a few seconds must show
+        assert_eq!(match_floor(0), MATCH_FLOOR);
+        assert_eq!(match_floor(2), MATCH_FLOOR);
+        assert!((match_floor(8) - 0.47).abs() < 1e-4);
+        assert!((match_threshold(1.0, 40.0, 16) - 0.505).abs() < 1e-4);
+        assert_eq!(match_floor(1000), MATCH_THRESHOLD);
+        assert_eq!(match_threshold(30.0, 60.0, 1000), MATCH_THRESHOLD);
+
+        // a known voice (40 s) and a clip speaker 0.47 alike
+        let mut book = VoiceBook::default();
+        let anna = book.learn_from(None, "Anna", "m1/S1", &[1.0, 0.0, 0.0], 40.0);
+        let probe = unit(&[0.47, 0.883, 0.0]);
+        // three seconds of speech: that is Anna
+        let (k, sim) = recognise(&book, &probe, 3.0).unwrap();
+        assert_eq!(book.voices[k].id, anna);
+        assert!((sim - 0.47).abs() < 0.01);
+        // half a minute of speech that is only 0.47 alike: someone else
+        assert!(recognise(&book, &probe, 30.0).is_none());
+        // two remembered voices it is equally like: neither
+        book.learn_from(None, "Bea", "m2/S1", &[0.0, 1.0, 0.0], 40.0);
+        assert!(recognise(&book, &unit(&[0.7, 0.7, 0.1]), 3.0).is_none());
+    }
+
+    #[test]
+    fn two_voices_of_a_clip_that_are_one_known_person_become_one_speaker() {
+        let mut book = VoiceBook::default();
+        let anna = book.learn_from(None, "Anna", "m1/S1", &[1.0, 0.0, 0.0], 40.0);
+        let voice = |p: &[f32], s: f32| Voice {
+            print: unit(p),
+            talk_ms: (s * 1000.0) as u64,
+            print_s: s,
+        };
+        let turn = |a: u32, b: u32, voice: usize| Turn {
+            start_ms: a,
+            end_ms: b,
+            voice,
+        };
+        // Anna speaking, Anna humming (the diarizer heard two voices), and
+        // a stranger in between
+        let d = Diarization {
+            turns: vec![
+                turn(0, 3000, 0),
+                turn(3000, 5000, 2),
+                turn(5000, 8000, 1),
+                turn(7900, 9000, 0),
+            ],
+            voices: vec![
+                voice(&[0.9, 0.4, 0.0], 4.1),
+                voice(&[0.6, 0.0, 0.8], 3.0),
+                voice(&[0.0, 1.0, 0.1], 2.0),
+            ],
+        };
+        let sp = label(&d, None, &book, "e", "m");
+        assert_eq!(sp.speakers.len(), 2);
+        assert_eq!(sp.speakers[0].id, "S1");
+        assert_eq!(sp.speakers[0].label, "Anna");
+        assert_eq!(sp.speakers[0].voice_id.as_deref(), Some(anna.as_str()));
+        assert_eq!(sp.speakers[0].source, "voice");
+        assert!((sp.speakers[0].print_s - 7.1).abs() < 0.01);
+        assert_eq!(sp.speakers[1].id, "S2");
+        assert_eq!(sp.speakers[1].label, "Speaker 1");
+        // her turns: 0-3 s, and 5-9 s joined from the two that overlapped
+        assert_eq!(
+            sp.turns,
+            vec![turn(0, 3000, 0), turn(3000, 5000, 1), turn(5000, 9000, 0)]
+        );
+        assert_eq!(sp.speakers[0].talk_ms, 7000);
+        assert_eq!(sp.speakers[1].talk_ms, 2000);
+    }
+
+    #[test]
+    fn a_speaker_named_by_hand_is_the_one_that_stays() {
+        let speaker = |id: &str, source: &str, voice: Option<&str>| Speaker {
+            id: id.into(),
+            label: voice.map(|_| "Anna".to_string()).unwrap_or(id.to_string()),
+            voice_id: voice.map(|v| v.to_string()),
+            source: source.into(),
+            talk_ms: 1000,
+            print: vec![1.0],
+            ..Default::default()
+        };
+        let turn = |a: u32, b: u32, voice: usize| Turn {
+            start_ms: a,
+            end_ms: b,
+            voice,
+        };
+        let mut sp = Speakers {
+            speakers: vec![
+                speaker("S1", "voice", Some("a")),
+                speaker("S2", "", None),
+                speaker("S3", "user", Some("a")),
+                speaker("S4", "voice", Some("a")),
+            ],
+            turns: vec![
+                turn(0, 1000, 0),
+                turn(1000, 2000, 1),
+                turn(2000, 3000, 2),
+                turn(3500, 4500, 3),
+            ],
+            ..Default::default()
+        };
+        let mut folded = sp.merge_same_voice();
+        folded.sort();
+        assert_eq!(
+            folded,
+            [
+                ("S1".to_string(), "S3".to_string()),
+                ("S4".to_string(), "S3".to_string())
+            ]
+        );
+        let ids: Vec<&str> = sp.speakers.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, ["S2", "S3"]);
+        assert_eq!(sp.speakers[1].source, "user");
+        assert_eq!(sp.speakers[1].talk_ms, 3000);
+        assert_eq!(
+            sp.turns,
+            vec![
+                turn(0, 1000, 1),
+                turn(1000, 2000, 0),
+                turn(2000, 3000, 1),
+                turn(3500, 4500, 1)
+            ]
+        );
+        // the transcript follows
+        let mut t = Transcript {
+            segments: vec![Segment {
+                speaker_id: Some("S4".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        rename_speaker_ids(&mut t, &folded);
+        assert_eq!(t.segments[0].speaker_id.as_deref(), Some("S3"));
+        // two speakers the user gave the same name stay two; nothing to do
+        let mut two = Speakers {
+            speakers: vec![
+                speaker("S1", "user", Some("a")),
+                speaker("S2", "user", Some("a")),
+            ],
+            ..Default::default()
+        };
+        assert!(two.merge_same_voice().is_empty());
+        assert_eq!(two.speakers.len(), 2);
+    }
+
+    #[test]
+    fn a_long_recording_weighs_more_in_a_voice_than_a_short_one() {
+        let mut book = VoiceBook::default();
+        let id = book.learn_from(None, "Anna", "m1/S1", &[1.0, 0.0], 60.0);
+        book.learn_from(Some(&id), "Anna", "m2/S1", &[0.0, 1.0], 1.0);
+        let v = book.get(&id).unwrap();
+        assert!(v.print[0] > 3.0 * v.print[1], "{:?}", v.print);
+        assert!((v.seconds() - 61.0).abs() < 1e-3);
+        // prints from before the seconds were kept count as ten seconds each
+        let old = book.learn(None, "Bea", "m3/S1", &[1.0, 0.0]);
+        assert_eq!(book.get(&old).unwrap().seconds(), UNKNOWN_PRINT_S);
     }
 
     #[test]
@@ -1030,10 +1431,12 @@ mod tests {
                 Voice {
                     print: vec![1.0],
                     talk_ms: 3000,
+                    ..Default::default()
                 },
                 Voice {
                     print: vec![1.0],
                     talk_ms: 100,
+                    ..Default::default()
                 },
             ],
         };
@@ -1067,6 +1470,7 @@ mod tests {
             voices: vec![Voice {
                 print: vec![1.0],
                 talk_ms: 1000,
+                ..Default::default()
             }],
         };
         assert_eq!(word_speaker(&d.turns, 2300, 2600), Some(0));

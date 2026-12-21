@@ -7,6 +7,10 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+- A voice you have named is recognised in short clips too. A few seconds of speech used to be too little, so the same person was "Speaker 1" in one clip and their name in the next.
+- One person is no longer split into two speakers in a short clip (a shout or a hummed tune used to count as someone else), and pieces of a person Lake knows are joined under their name.
+- Lines from a film or TV in the room no longer show up under your name in the middle of the film.
+- Memories whose speakers an older version of Lake labelled are labelled again on their own. Names you gave stay.
 - Something to add to a list ("we're out of milk, put it on the shopping list") is labelled a Reminder.
 - Lake checks for updates on its own unless you turn that off in Settings > Updates. A check sends Lake's version and your kind of computer, nothing else, and Lake still never restarts by itself.
 - Every memory now has a label. The labels are Memory, Conversation, Reminder and Research: a conversation, a reminder or something to look up is labelled as that (more than one if it fits), and everything else is a Memory. Before, most short clips had no label at all.

@@ -8,6 +8,12 @@ $BENCH/set/<name>.wav (16 kHz mono) with <name>.rttm (the reference turns):
 - VoxConverse: every dev file of at most 8 minutes
 - short: 12 s and 25 s windows of the AMI meetings in which at least two
   people talk for 2 s or more each (what a quick Droplet clip looks like)
+- solo: 12 s and 25 s windows in which one person talks for 3 s or more and
+  nobody else for more than 0.3 s in all (a note to self; any second voice
+  found is one voice split in two)
+
+$BENCH/set/offsets.tsv keeps where in its meeting each short and solo clip
+starts (recognise.py needs it).
 """
 import glob, io, os, sys
 import numpy as np, pyarrow.parquet as pq, soundfile as sf
@@ -51,6 +57,7 @@ def talk(turns, a, b):
 
 
 n = 0
+offsets = open(os.path.join(OUT, "offsets.tsv"), "w")
 for i, (x, turns) in enumerate(rows("ami-test-*.parquet")):
     dur = len(x) / R
     for j, a in enumerate((300, 900)):
@@ -63,9 +70,23 @@ for i, (x, turns) in enumerate(rows("ami-test-*.parquet")):
             t = talk(turns, a, a + length)
             if sum(1 for v in t.values() if v >= 2.0) >= 2:
                 write(f"short{length}_{i:02d}_{k:02d}", x, turns, a, a + length)
+                offsets.write(f"short{length}_{i:02d}_{k:02d}\t{a}\t{a + length}\n")
                 n += 1
+        # one person alone: up to 8 per meeting, not overlapping
+        k, a = 0, 60
+        while a < dur - length and k < 8:
+            v = sorted(talk(turns, a, a + length).values(), reverse=True)
+            if v and v[0] >= 3.0 and sum(v[1:]) <= 0.3:
+                write(f"solo{length}_{i:02d}_{k:02d}", x, turns, a, a + length)
+                offsets.write(f"solo{length}_{i:02d}_{k:02d}\t{a}\t{a + length}\n")
+                k += 1
+                n += 1
+                a += length * 2
+            else:
+                a += 3
 for i, (x, turns) in enumerate(rows("vox-dev-*.parquet")):
     if len(x) / R <= 480:
         write(f"vox{i:03d}", x, turns, 0, len(x) / R)
         n += 1
+offsets.close()
 print(n, "files in", OUT)

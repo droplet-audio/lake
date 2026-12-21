@@ -1029,6 +1029,9 @@ fn worker(
         }
     };
     catch_up(&mut backlog);
+    // ... and those whose speakers an older Lake labelled are labelled again
+    // (not counted: it only queues the memories it finds)
+    backlog.push_back(Job::Backfill);
     loop {
         let job = match backlog.pop_front() {
             Some(j) => j,
@@ -1357,7 +1360,8 @@ fn fetch_speaker_models(app: &AppHandle, lib: &Library) {
     let _ = (app, lib);
 }
 
-/// Memories transcribed but without speaker labels yet, newest first.
+/// Memories transcribed but without speaker labels yet, or labelled by an
+/// older diarizer, newest first.
 fn speakers_backlog(lib: &Library) -> Vec<PathBuf> {
     let mut v: Vec<(String, PathBuf)> = lib
         .memory_dirs()
@@ -1369,11 +1373,22 @@ fn speakers_backlog(lib: &Library) -> Vec<PathBuf> {
                 .get("speakers")
                 .map(|s| s.state != "done" && s.state != "failed")
                 .unwrap_or(true);
-            (m.stage_done("transcribe") && waiting).then(|| (m.created_at.clone(), d))
+            let outdated = m.stage_done("speakers") && !labelled_by_this_lake(&d);
+            (m.stage_done("transcribe") && (waiting || outdated)).then(|| (m.created_at.clone(), d))
         })
         .collect();
     v.sort_by(|a, b| b.0.cmp(&a.0));
     v.into_iter().map(|(_, d)| d).collect()
+}
+
+#[cfg(feature = "sherpa")]
+fn labelled_by_this_lake(dir: &std::path::Path) -> bool {
+    lake_core::pipeline::labelled_by(dir, lake_ml::diarize::ENGINE)
+}
+
+#[cfg(not(feature = "sherpa"))]
+fn labelled_by_this_lake(_dir: &std::path::Path) -> bool {
+    true
 }
 
 fn startup_jobs(lib: &Library, index: &Index) -> Vec<Job> {

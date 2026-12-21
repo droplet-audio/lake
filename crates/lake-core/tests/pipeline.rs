@@ -75,10 +75,12 @@ impl Diarizer for FakeDiarizer {
                 Voice {
                     print: vec![0.0, 1.0],
                     talk_ms: 800,
+                    ..Default::default()
                 },
                 Voice {
                     print: vec![1.0, 0.0],
                     talk_ms: 700,
+                    ..Default::default()
                 },
             ],
         })
@@ -1116,5 +1118,129 @@ fn repeated_edits_change_nothing_the_second_time() -> Result<()> {
         1,
         "deleted once, kept once in the trash"
     );
+    Ok(())
+}
+
+/// A diarizer that hears the voices it is given: (print, start ms, end ms).
+struct Hears {
+    id: &'static str,
+    voices: Vec<(Vec<f32>, u32, u32)>,
+}
+impl Diarizer for Hears {
+    fn id(&self) -> &str {
+        self.id
+    }
+    fn model(&self) -> &str {
+        "fake-voices"
+    }
+    fn diarize(&self, _pcm: &[f32], progress: &mut dyn FnMut(f32)) -> Result<Diarization> {
+        progress(1.0);
+        Ok(Diarization {
+            turns: self
+                .voices
+                .iter()
+                .enumerate()
+                .map(|(voice, (_, a, b))| Turn {
+                    start_ms: *a,
+                    end_ms: *b,
+                    voice,
+                })
+                .collect(),
+            voices: self
+                .voices
+                .iter()
+                .map(|(print, a, b)| Voice {
+                    print: print.clone(),
+                    talk_ms: (b - a) as u64,
+                    print_s: (b - a) as f32 / 1000.0,
+                })
+                .collect(),
+        })
+    }
+    fn print(&self, _pcm: &[f32]) -> Result<Vec<f32>> {
+        Ok(vec![1.0, 0.0])
+    }
+}
+
+/// One person the diarizer heard as two voices is one speaker once Lake
+/// knows them; and a memory labelled by an older diarizer is labelled again
+/// by the new one, keeping the names given by hand.
+#[test]
+fn a_known_person_is_one_speaker_and_a_new_diarizer_labels_again() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let lib = Library::open_or_create(tmp.path().join("Lake"))?;
+    let index = Index::open(&lib)?;
+    let run = |dir: Option<&Path>, name: &str, hz: f32, d: &Hears| -> Result<std::path::PathBuf> {
+        let mut engines = Engines {
+            transcriber: &FakeTranscriber,
+            router: None,
+            enricher: &FixedEnricher,
+            diarizer: Some(d),
+        };
+        let mut on = |_: lake_core::pipeline::Progress| {};
+        match dir {
+            Some(dir) => {
+                lake_core::pipeline::process(&lib, &index, &mut engines, dir, &mut on)?;
+                Ok(dir.to_path_buf())
+            }
+            None => {
+                let wav = tmp.path().join(name);
+                write_wav_hz(&wav, hz);
+                let m =
+                    lake_core::pipeline::import_file(&lib, &index, &mut engines, &wav, &mut on)?;
+                Ok(lib.find_dir(&m.id).unwrap())
+            }
+        }
+    };
+    let old = Hears {
+        id: "fake",
+        voices: vec![(vec![1.0, 0.0], 0, 700), (vec![0.0, 1.0], 700, 1500)],
+    };
+    let first = run(None, "one.wav", 440.0, &old)?;
+    lake_core::edit::name_speaker(&lib, &index, &first, "S1", "Anna")?;
+
+    // a later clip: Anna talking, someone else, Anna laughing (her print
+    // only 0.8 like her own, and the diarizer made it a third voice)
+    let split = Hears {
+        id: "fake",
+        voices: vec![
+            (vec![1.0, 0.0], 0, 500),
+            (vec![0.0, 1.0], 500, 1000),
+            (vec![0.8, 0.6], 1000, 1500),
+        ],
+    };
+    let second = run(None, "two.wav", 660.0, &split)?;
+    let sp = lake_core::speakers::Speakers::read(&second)?.unwrap();
+    let labels: Vec<&str> = sp.speakers.iter().map(|s| s.label.as_str()).collect();
+    assert_eq!(labels, ["Anna", "Speaker 1"]);
+    assert_eq!(sp.speakers[0].talk_ms, 1000);
+    assert!(sp.turns.iter().all(|t| t.voice < 2));
+
+    // the same engine again: nothing to redo
+    let before = std::fs::read(first.join("speakers.json"))?;
+    run(Some(&first), "", 0.0, &old)?;
+    assert_eq!(std::fs::read(first.join("speakers.json"))?, before);
+
+    // a newer diarizer: the first memory is labelled again, Anna stays Anna
+    // and is still taught once
+    let newer = Hears {
+        id: "fake-2",
+        voices: vec![(vec![0.96, 0.28], 0, 700), (vec![0.0, 1.0], 700, 1500)],
+    };
+    assert!(!lake_core::pipeline::labelled_by(&first, "fake-2"));
+    run(Some(&first), "", 0.0, &newer)?;
+    assert!(lake_core::pipeline::labelled_by(&first, "fake-2"));
+    let sp = lake_core::speakers::Speakers::read(&first)?.unwrap();
+    assert_eq!(sp.speakers[0].label, "Anna");
+    assert_eq!(sp.speakers[0].source, "user");
+    assert_eq!(sp.speakers[1].label, "Speaker 1");
+    let book = lake_core::speakers::VoiceBook::load(&lib.root)?;
+    assert_eq!(book.voices.len(), 1);
+    assert_eq!(book.voices[0].taught.len(), 1);
+    assert!((book.voices[0].print[0] - 0.96).abs() < 1e-3);
+    // ... and what it now teaches reaches the other memory, still one Anna
+    let sp = lake_core::speakers::Speakers::read(&second)?.unwrap();
+    let labels: Vec<&str> = sp.speakers.iter().map(|s| s.label.as_str()).collect();
+    assert_eq!(labels, ["Anna", "Speaker 1"]);
     Ok(())
 }

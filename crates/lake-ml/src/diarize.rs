@@ -48,6 +48,19 @@ const MIN_PRINT: usize = 6_400;
 /// evaluation set: 0.75 to 0.80 are within 0.3 % DER of each other.
 pub const CLUSTER_THRESHOLD: f32 = 0.80;
 const BATCH: usize = 16;
+/// How alike two voices of one clip must be, as a fraction of what one
+/// person's two prints would be (`Options::merge`). Measured in
+/// docs/SPEAKERS.md: lower joins different people in short clips, higher
+/// leaves one person split in two.
+pub const SAME_VOICE: f32 = 0.80;
+/// A window's local voice that the one-to-one rule sends to a cluster
+/// stays there only if it is at least `FORCED_SHARE` as alike as that
+/// cluster's own voice would be (`speakers::reliability` of the speech in
+/// the window's print; 0.55 is where same and different people err equally
+/// on AMI), or its best cluster is no more than `FORCED_GAP` better. See
+/// `reconstruct`.
+const FORCED_SHARE: f32 = 0.55;
+const FORCED_GAP: f32 = 0.15;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Options {
@@ -57,6 +70,10 @@ pub struct Options {
     pub threshold: f32,
     /// Merge a voice's turns separated by less than this, seconds.
     pub min_gap_s: f32,
+    /// Two voices of a clip are one person when their prints are at least
+    /// this fraction as alike as one person's prints of that much speech
+    /// are expected to be (`speakers::expected_alike`). 0 turns it off.
+    pub merge: f32,
 }
 
 impl Default for Options {
@@ -65,9 +82,15 @@ impl Default for Options {
             print_every: 2,
             threshold: CLUSTER_THRESHOLD,
             min_gap_s: 0.0,
+            merge: SAME_VOICE,
         }
     }
 }
+
+/// This diarizer's name in `speakers.json`. Memories labelled under another
+/// name are labelled again (`pipeline::labelled_by`): raise the number when
+/// the labels it gives change.
+pub const ENGINE: &str = "lake-pyannote-2";
 
 /// The models speaker labels need, by manifest id.
 pub const SEGMENTATION_MODEL: &str = "pyannote-segmentation-3.0";
@@ -298,18 +321,23 @@ impl PyannoteDiarizer {
             min_cluster_size(every, prints.len()),
         );
         let keys: Vec<(usize, usize)> = jobs.iter().map(|(c, k, _)| (*c, *k)).collect();
+        // speech in each window print
+        let seconds: Vec<f32> = jobs
+            .iter()
+            .map(|(_, _, x)| x.len() as f32 / RATE as f32)
+            .collect();
         let mut labels = labels;
         let d = loop {
-            let d = reconstruct(
-                &starts,
-                &act,
-                frames,
-                &keys,
-                &prints,
-                &labels,
-                n,
-                self.options.min_gap_s,
-            );
+            let fr = reconstruct(&starts, &act, frames, &keys, &prints, &seconds, &labels, n);
+            let d = fr.diarization(self.options.min_gap_s);
+            // Two "voices" whose prints are as alike as one person's would
+            // be, given how much speech each print is made of, are one
+            // person: the windows' prints of a short or lively clip (a few
+            // words each, a shout, a hummed tune) are too rough to tell.
+            if let Some((a, b)) = most_alike_pair(&d.voices, self.options.merge) {
+                join(&mut labels, a, b);
+                continue;
+            }
             // A "voice" that ends up with less than a second of speech in
             // the whole clip is not a person worth a name (on real Droplet
             // clips these were slivers of someone else's turn): its prints
@@ -374,7 +402,7 @@ impl PyannoteDiarizer {
 
 impl Diarizer for PyannoteDiarizer {
     fn id(&self) -> &str {
-        "lake-pyannote"
+        ENGINE
     }
 
     fn model(&self) -> &str {
@@ -630,10 +658,10 @@ fn reconstruct(
     frames: usize,
     keys: &[(usize, usize)],
     prints: &[Vec<f32>],
+    seconds: &[f32],
     labels: &[usize],
     n: usize,
-    min_gap_s: f32,
-) -> Diarization {
+) -> Frames {
     let k = labels.iter().max().map(|m| m + 1).unwrap_or(0);
     let dim = prints[0].len();
     let mut centroid = vec![vec![0f32; dim]; k];
@@ -679,7 +707,23 @@ fn reconstruct(
                     .collect()
             })
             .collect();
-        let to = assign(&sim);
+        let mut to = assign(&sim);
+        // One to one is right when the clusters are people. When one
+        // cluster holds several (the actors of a film on the television
+        // came out as one voice on a real clip), the second of them in a
+        // window was pushed onto whoever was left, and film lines carried
+        // the wearer's name. So a local voice sent to a cluster it is too
+        // unlike to be (for the speech its print is made of), with a far
+        // better one taken, goes to that one after all.
+        for ((row, cl), &(_, j)) in sim.iter().zip(to.iter_mut()).zip(items) {
+            let best = (0..row.len())
+                .max_by(|&a, &b| row[a].total_cmp(&row[b]))
+                .unwrap_or(*cl);
+            let could_be = FORCED_SHARE * lake_core::speakers::reliability(seconds[j]).sqrt();
+            if row[*cl] < could_be && row[best] - row[*cl] > FORCED_GAP {
+                *cl = best;
+            }
+        }
         for (&(local, _), &cl) in items.iter().zip(&to) {
             for f in f0..f1 {
                 if act[c][f - f0][local] {
@@ -703,50 +747,137 @@ fn reconstruct(
             }
         }
     }
-    // frames to turns
-    let to_ms = |f: usize| -> u32 {
-        (((f * FRAME + FIELD / 2) as f64 - FRAME as f64 / 2.0).max(0.0) * 1000.0 / RATE as f64)
-            as u32
-    };
-    let gap = (min_gap_s * 1000.0) as u32;
-    let mut turns: Vec<Turn> = Vec::new();
-    let mut talk = vec![0u64; k];
-    for cl in 0..k {
-        let mut f = 0;
-        let mut last: Option<usize> = None;
-        while f < total {
-            if !on[f * k + cl] {
-                f += 1;
-                continue;
-            }
-            let a = f;
-            while f < total && on[f * k + cl] {
-                f += 1;
-            }
-            let (s, e) = (to_ms(a), to_ms(f));
-            match last {
-                Some(i) if s.saturating_sub(turns[i].end_ms) <= gap => turns[i].end_ms = e,
-                _ => {
-                    turns.push(Turn {
-                        start_ms: s,
-                        end_ms: e,
-                        voice: cl,
-                    });
-                    last = Some(turns.len() - 1);
+    Frames {
+        on,
+        voices: k,
+        centroid,
+    }
+}
+
+/// Which voices speak in every 17 ms frame of the clip.
+struct Frames {
+    /// `on[frame * voices + voice]`.
+    on: Vec<bool>,
+    voices: usize,
+    /// Mean of each voice's window prints, unit length.
+    centroid: Vec<Vec<f32>>,
+}
+
+/// Start of frame `f`, ms.
+fn frame_ms(f: usize) -> u32 {
+    (((f * FRAME + FIELD / 2) as f64 - FRAME as f64 / 2.0).max(0.0) * 1000.0 / RATE as f64) as u32
+}
+
+impl Frames {
+    fn total(&self) -> usize {
+        self.on.len().checked_div(self.voices).unwrap_or(0)
+    }
+
+    /// Seconds of speech behind a voice's print: where it speaks alone
+    /// (anywhere it speaks if that is under `MIN_PRINT`), as the window
+    /// prints are made.
+    fn own_seconds(&self, voice: usize) -> f32 {
+        let k = self.voices;
+        let count = |alone: bool| -> usize {
+            (0..self.total())
+                .filter(|&f| {
+                    self.on[f * k + voice]
+                        && (!alone || (0..k).all(|o| o == voice || !self.on[f * k + o]))
+                })
+                .count()
+        };
+        let mut frames = count(true);
+        if frames * FRAME < MIN_PRINT {
+            frames = count(false);
+        }
+        (frames * FRAME) as f32 / RATE as f32
+    }
+
+    /// Frames to turns; each voice's print is the mean of its window
+    /// prints.
+    fn diarization(&self, min_gap_s: f32) -> Diarization {
+        let (k, total, on) = (self.voices, self.total(), &self.on);
+        let to_ms = frame_ms;
+        let gap = (min_gap_s * 1000.0) as u32;
+        let mut turns: Vec<Turn> = Vec::new();
+        let mut talk = vec![0u64; k];
+        for cl in 0..k {
+            let mut f = 0;
+            let mut last: Option<usize> = None;
+            while f < total {
+                if !on[f * k + cl] {
+                    f += 1;
+                    continue;
+                }
+                let a = f;
+                while f < total && on[f * k + cl] {
+                    f += 1;
+                }
+                let (s, e) = (to_ms(a), to_ms(f));
+                match last {
+                    Some(i) if s.saturating_sub(turns[i].end_ms) <= gap => turns[i].end_ms = e,
+                    _ => {
+                        turns.push(Turn {
+                            start_ms: s,
+                            end_ms: e,
+                            voice: cl,
+                        });
+                        last = Some(turns.len() - 1);
+                    }
                 }
             }
         }
+        turns.sort_by_key(|t| (t.start_ms, t.voice));
+        for t in &turns {
+            talk[t.voice] += (t.end_ms - t.start_ms) as u64;
+        }
+        let voices = self
+            .centroid
+            .iter()
+            .zip(talk)
+            .enumerate()
+            .map(|(v, (print, talk_ms))| Voice {
+                print: print.clone(),
+                talk_ms,
+                print_s: self.own_seconds(v),
+            })
+            .collect();
+        Diarization { turns, voices }
     }
-    turns.sort_by_key(|t| (t.start_ms, t.voice));
-    for t in &turns {
-        talk[t.voice] += (t.end_ms - t.start_ms) as u64;
+}
+
+/// The two voices of a clip most surely one person, if any are: the cosine
+/// of their prints against `same` times what one person's two prints of
+/// that much speech are expected to give.
+fn most_alike_pair(voices: &[Voice], same: f32) -> Option<(usize, usize)> {
+    if same <= 0.0 {
+        return None;
     }
-    let voices = centroid
-        .into_iter()
-        .zip(talk)
-        .map(|(print, talk_ms)| Voice { print, talk_ms })
-        .collect();
-    Diarization { turns, voices }
+    let mut best: Option<(f32, usize, usize)> = None;
+    for a in 0..voices.len() {
+        for b in a + 1..voices.len() {
+            let alike = lake_core::speakers::cosine(&voices[a].print, &voices[b].print);
+            let need =
+                same * lake_core::speakers::expected_alike(voices[a].print_s, voices[b].print_s);
+            let over = alike - need;
+            if over >= 0.0 && best.map(|(o, _, _)| over > o).unwrap_or(true) {
+                best = Some((over, a, b));
+            }
+        }
+    }
+    best.map(|(_, a, b)| (a, b))
+}
+
+/// Relabels voice `b`'s prints as voice `a` (`a < b`) and closes the gap in
+/// the numbering.
+fn join(labels: &mut [usize], a: usize, b: usize) {
+    for l in labels.iter_mut() {
+        if *l == b {
+            *l = a;
+        } else if *l > b {
+            *l -= 1;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -773,6 +904,7 @@ mod tests {
         let voice = |print: Vec<f32>, talk_ms: u64| Voice {
             print: unit(print),
             talk_ms,
+            print_s: talk_ms as f32 / 1000.0,
         };
         let voices = [
             voice(vec![1.0, 0.0], 8_000),
@@ -791,6 +923,93 @@ mod tests {
         assert!(!fold_briefest(&mut [0, 1], &long));
         // a clip with one short voice keeps it
         assert!(!fold_briefest(&mut [0], &[voice(vec![1.0], 400)]));
+    }
+
+    #[test]
+    fn prints_of_little_speech_are_one_voice_sooner() {
+        let voice = |print: Vec<f32>, seconds: f32| Voice {
+            print: unit(print),
+            talk_ms: (seconds * 1000.0) as u64,
+            print_s: seconds,
+        };
+        // cosine 0.5 between the two
+        let (a, b) = (vec![1.0, 0.0], vec![0.5, 0.866]);
+        // two seconds each: one person's prints would be about 0.38 alike,
+        // so 0.5 is the same voice
+        let short = [voice(a.clone(), 2.0), voice(b.clone(), 2.0)];
+        assert_eq!(most_alike_pair(&short, SAME_VOICE), Some((0, 1)));
+        // twenty seconds each: one person's would be about 0.86, so 0.5 is
+        // two people
+        let long = [voice(a.clone(), 20.0), voice(b.clone(), 20.0)];
+        assert_eq!(most_alike_pair(&long, SAME_VOICE), None);
+        // switched off
+        assert_eq!(most_alike_pair(&short, 0.0), None);
+        // of three, the pair furthest over its bar goes first
+        let three = [voice(a, 2.0), voice(b, 2.0), voice(vec![0.6, 0.8], 2.0)];
+        assert_eq!(most_alike_pair(&three, SAME_VOICE), Some((1, 2)));
+        let mut labels = vec![0, 1, 2, 1, 2, 0];
+        join(&mut labels, 1, 2);
+        assert_eq!(labels, [0, 1, 1, 1, 1, 0]);
+        let mut labels = vec![0, 1, 2, 3];
+        join(&mut labels, 0, 2);
+        assert_eq!(labels, [0, 1, 0, 2]);
+    }
+
+    #[test]
+    fn a_print_counts_the_speech_a_voice_has_alone() {
+        // voice 0 in frames 0..2200, voice 1 over it in 100..200 only
+        let total = 2300;
+        let mut on = vec![false; total * 2];
+        for f in 0..2200 {
+            on[f * 2] = true;
+        }
+        for f in 100..200 {
+            on[f * 2 + 1] = true;
+        }
+        let fr = Frames {
+            on,
+            voices: 2,
+            centroid: vec![vec![1.0], vec![1.0]],
+        };
+        let s = |frames: usize| (frames * FRAME) as f32 / RATE as f32;
+        assert_eq!(fr.own_seconds(0), s(2100));
+        // never alone: the overlapped frames have to do
+        assert_eq!(fr.own_seconds(1), s(100));
+        let d = fr.diarization(0.0);
+        assert_eq!(d.voices[0].print_s, s(2100));
+    }
+
+    #[test]
+    fn two_people_of_one_cluster_are_not_forced_apart() {
+        // one window; local voices 0 and 1 both sound like cluster 0 (the
+        // actors of a film), cluster 1 is someone else entirely (the wearer)
+        let n = 10 * RATE;
+        let frames = 589;
+        let mut window = vec![[false; LOCAL]; frames];
+        for a in window.iter_mut().take(200) {
+            a[0] = true;
+        }
+        for a in window.iter_mut().take(500).skip(300) {
+            a[1] = true;
+        }
+        let prints = vec![
+            unit(vec![1.0, 0.1, 0.0]),
+            unit(vec![1.0, 0.0, 0.1]),
+            unit(vec![1.0, 0.05, 0.05]),
+            unit(vec![0.0, 0.0, 1.0]),
+        ];
+        // prints 0 and 1 are this window's; 2 and 3 stand for other windows
+        let keys = [(0, 0), (0, 1), (1, 0), (1, 1)];
+        let labels = [0, 0, 0, 1];
+        let starts = vec![0, 20 * RATE];
+        let act2 = vec![window, vec![[false; LOCAL]; frames]];
+        let d = reconstruct(
+            &starts, &act2, frames, &keys, &prints, &[3.0; 4], &labels, n,
+        )
+        .diarization(0.0);
+        assert_eq!(d.voices[1].talk_ms, 0, "{:?}", d.turns);
+        assert!(d.turns.iter().all(|t| t.voice == 0));
+        assert_eq!(d.turns.len(), 2);
     }
 
     #[test]
@@ -867,10 +1086,11 @@ mod tests {
             frames,
             &[(0, 0), (1, 1)],
             &prints,
+            &[6.0, 6.0],
             &[0, 1],
             n,
-            0.0,
-        );
+        )
+        .diarization(0.0);
         assert_eq!(d.voices.len(), 2);
         assert_eq!(d.turns.len(), 2);
         assert_eq!(d.turns[0].voice, 0);
