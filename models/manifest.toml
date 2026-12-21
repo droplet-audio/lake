@@ -55,3 +55,40 @@ license = "MIT"
 notes = "Voice activity detection: splits audio into speech regions before recognition."
 [model.files]
 model = "silero_vad.onnx"
+
+[[model]]
+id = "multilingual-e5-base"
+kind = "text-embedder"
+name = "multilingual-e5-base (intfloat)"
+# Three files, each pinned to one revision and verified (see [[model.parts]]).
+# Licence checked 2026-12-20: the model card says MIT; XLM-RoBERTa, which it is
+# fine-tuned from, is MIT as well. The weights come as 16-bit floats from
+# mlx-community's conversion (MIT): every one of the 278,043,648 values is
+# bit-identical to intfloat's 32-bit file (all of them are exact 16-bit values),
+# so scores do not change and the download halves. Lake widens them to 32 bits
+# on load.
+url = "https://huggingface.co/intfloat/multilingual-e5-base/tree/d128750597153bb5987e10b1c3493a34e5a4502a"
+sha256 = ""
+size = 573193982
+license = "MIT"
+languages = ["multilingual"]
+notes = "Sorts memories (conversation, reminder, idea, research, list, media). About 100 languages; Lake's router was trained in English and checked in Hungarian and German. 573 MB on disk."
+[model.files]
+config = "config.json"
+tokenizer = "tokenizer.json"
+weights = "model.safetensors"
+[[model.parts]]
+file = "config.json"
+url = "https://huggingface.co/intfloat/multilingual-e5-base/resolve/d128750597153bb5987e10b1c3493a34e5a4502a/config.json"
+sha256 = "9dab198f24c8c0879e481cf7822005d5ecbceedbacb390ffafa594e28d31bac4"
+size = 694
+[[model.parts]]
+file = "tokenizer.json"
+url = "https://huggingface.co/intfloat/multilingual-e5-base/resolve/d128750597153bb5987e10b1c3493a34e5a4502a/tokenizer.json"
+sha256 = "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626"
+size = 17082660
+[[model.parts]]
+file = "model.safetensors"
+url = "https://huggingface.co/mlx-community/multilingual-e5-base-mlx/resolve/576fdf3eab52a419f6d126a0c4d7c59b3882ffde/weights.00.safetensors"
+sha256 = "458f963b0526da91fde95c0e61a3097a9a84e02a8d2f8114a53ff26bbc40d5dd"
+size = 556110628

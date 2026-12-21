@@ -35,7 +35,9 @@ lake --library ./.lake-dev record --seconds 10            # from the microphone
 lake --library ./.lake-dev import some-recording.m4a
 lake --library ./.lake-dev list
 lake --library ./.lake-dev show <id>
-lake --library ./.lake-dev category <id> "Note to self"    # Lake learns from it
+lake --library ./.lake-dev models pull multilingual-e5-base   # the sorting model
+lake --library ./.lake-dev label <id> reminder on             # Lake learns from it
+lake --library ./.lake-dev route --text "remind me to call Anna on Friday"
 lake --library ./.lake-dev export --to ~/ObsidianVault
 ```
 
@@ -48,10 +50,11 @@ from a terminal (or by an agent) and the UI alone can be checked in a browser:
 |---|---|
 | Record / Stop | `lake record [--seconds N] [--device NAME] [--list-devices] [--no-import]` |
 | Import…, drag and drop | `lake import FILE…` |
-| Timeline, categories | `lake list` |
+| Timeline, labels | `lake list` |
 | Search | `lake search QUERY` |
 | Detail pane | `lake show ID`, `lake where ID` |
-| Category menu | `lake category ID NAME` |
+| Label toggles, Let Lake decide | `lake label ID LABEL on\|off\|auto` |
+| Sort again (after a model download) | `lake route ID… \| --all` |
 | Title edit | `lake title ID TEXT` |
 | Delete | `lake delete ID` |
 | Try again | `lake resume ID` |

@@ -8,7 +8,7 @@ without Tauri) the UI runs against a mock that implements the same contract.
 
 | Command | Arguments | Returns |
 |---|---|---|
-| `library_info` | – | `{ path, count, categories: [{name, count}], config: Config, status: Status, version }` |
+| `library_info` | – | `{ path, count, labels: [{id, name, description, count}], config: Config, status: Status, version }` |
 | `list_memories` | `{ limit?: number }` | `MemorySummary[]` newest first |
 | `get_memory` | `{ id }` | `{ memory: Memory, transcript: Transcript \| null, peaks: Peaks \| null, audio_path: string \| null, note: string, dir: string }` |
 | `import_paths` | `{ paths: string[] }` | number of files queued (folders are expanded) |
@@ -18,7 +18,8 @@ without Tauri) the UI runs against a mock that implements the same contract.
 | `recording_state` | – | `RecordingStatus` |
 | `resume_memory` | `{ id }` | – |
 | `search` | `{ query }` | `[{ id, snippet, rank }]` |
-| `set_category` | `{ id, category }` | `Memory` (Lake learns from it) |
+| `set_label` | `{ id, label, on: boolean \| null }` | `Memory`; `null` hands the label back to Lake (Lake learns from corrections) |
+| `warm_router` | – | – (a memory is open: loads the sorting model in the background if it was let go after 10 min idle) |
 | `set_title` | `{ id, title }` | `Memory` |
 | `delete_memory` | `{ id }` | – |
 | `models_status` | – | `[{ spec: ModelSpec, installed, path }]` |
@@ -56,7 +57,7 @@ without Tauri) the UI runs against a mock that implements the same contract.
 type Status =
   | { state: "ready" }
   | { state: "working"; queued: number; memory_id: string | null; stage: string; fraction: number; message: string }
-  | { state: "attention"; message: string; action: string | null };   // action: "download-model" | "retry-model" | null
+  | { state: "attention"; message: string; action: string | null };   // action: "download-model" | "retry-model" | "download-router" | null
 
 type UpdatePhase =
   | { state: "idle" } | { state: "checking" } | { state: "up-to-date" }
@@ -81,17 +82,19 @@ type RecordingStatus =
 
 interface MemorySummary {
   id: string; dir: string; created_at: string; started_at: string | null; when: string; // RFC 3339 UTC
-  duration_ms: number; title: string; category: string | null; tags: string[]; people: string[];
+  duration_ms: number; title: string; labels: string[]; tags: string[]; people: string[];
   summary: string | null; language: string | null; source_kind: "file" | "droplet"; source_name: string | null;
   status: "transcribing" | "labelling" | "done" | "failed";
 }
 
 interface Memory extends Omit<MemorySummary, "dir" | "when" | "status" | "source_kind" | "source_name"> {
   schema: number; source: { kind: string; original_name?: string; original_path?: string; file?: string };
-  start_estimated: boolean; category_confidence: number | null; category_source: "lake" | "user" | "hook" | null;
+  start_estimated: boolean;
+  routing: { label: string; score: number; on: boolean; evidence?: { text: string; start_ms: number | null } }[];
+  label_overrides: Record<string, boolean>; hook_labels: string[];
   actions: string[]; consent: "unknown" | "announced" | "oneparty";
   stages: Record<string, { state: "pending" | "done" | "failed"; at: string; error?: string }>;
-  provenance: { lake_version: string; transcriber?: string; transcriber_model?: string; classifier?: string; enricher?: string; transcribe_seconds?: number };
+  provenance: { lake_version: string; transcriber?: string; transcriber_model?: string; router?: string; route_ms?: number; enricher?: string; transcribe_seconds?: number };
   exports: { target: string; path: string; at: string; sha256: string }[];
   extra: Record<string, unknown>;
 }
@@ -103,8 +106,7 @@ interface Peaks { buckets: number; duration_ms: number; values: [number, number]
 
 interface Config {
   library: { format: number };
-  models: { transcriber: string; vad: string; language: string; threads: number };
-  categories: { name: string; description: string }[];
+  models: { transcriber: string; vad: string; router: string; language: string; threads: number };
   export: { enabled: boolean; path: string; folder: string; template: "obsidian" | "markdown"; attach_audio: boolean };
   hooks: { enabled: boolean; timeout_seconds: number };
 }

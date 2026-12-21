@@ -1,0 +1,235 @@
+# Router training data: longer passages, one per block. A block starts with "## labels"
+# and holds one or more lines of transcript (speakers are not marked: Lake does not know
+# them yet). Training cuts each block into the same windows Lake uses at run time.
+# Written for Lake (Apache-2.0) by the Lake authors. Not used for evaluation.
+
+## conversation
+Hey, how was the weekend? Oh, it was good, we finally went up to the lake. Nice, was it busy? Not really, the weather was a bit grey so it was quiet. Did you swim? God no, it was freezing. We just walked around and had lunch at that place with the terrace. The one with the fish soup? Yeah, that one. Still as good? Better, honestly.
+
+## conversation
+So are we still on for Thursday? I think so, but I might be late, I've got the dentist at five. That's fine, we'll order first. What are you getting? Probably the curry again, I always get the curry. You should try the noodles, they're really good. Maybe. I'm a creature of habit.
+
+## conversation
+Can you pass me the charger? Which one? The white one, the USB-C. Here. Thanks. Is your laptop dying again? It's the battery, it's like two hours now. You should get it replaced. I know, I know.
+
+## conversation
+How's your mum doing? Better, thanks, she's home now. Oh good. Yeah, the doctor said she just needs to rest for a couple of weeks. That must be a relief. It is. I was really worried on Tuesday. I can imagine. Let me know if you need anything, seriously. Thanks, that means a lot.
+
+## conversation
+Okay, so where are we on the board? The new revision came back Friday. And? Two of them boot, the third one has a short on the battery line. Do we know where? Probably the FET, Luca's going to look tomorrow. Fine. And the microphones? Both working, levels look a bit low. Okay, let's not panic, we'll check the gain.
+
+## conversation
+Did you see the game last night? No, I fell asleep. You missed a great one, they came back from two down. No way. Yeah, last ten minutes, two goals. I'll watch the highlights. Do, it's worth it.
+
+## conversation
+So what do you think about the flat? I like it, the light is great. The kitchen is small though. It is small, but we never cook anyway. Speak for yourself. Fine, you never cook. The rent is okay for the area. It's a bit much, but the commute would be twenty minutes. That's the thing, the commute.
+
+## conversation
+Excuse me, is this seat taken? No, go ahead. Thanks. Busy today, isn't it? Always on Fridays. Are you going far? Just to Vienna. Oh, me too. Work or fun? Bit of both, a conference. What kind? Audio engineering, if you can believe it.
+
+## conversation
+Hi, can I get a flat white please? Of course, to have here or take away? Take away. Anything else? One of those cinnamon buns. That's six forty. Card is fine? Sure, just tap. Lovely, thanks. Thank you, have a good one.
+
+## conversation
+Mum, can I have a snack? You just had lunch. But I'm hungry. Okay, an apple. Can I have crisps? An apple or nothing. Fine, an apple. And then homework. Ugh. Homework, then you can play.
+
+## conversation
+I'm not sure the pitch works. Which part? The opening. It's too long before we say what it is. I agree, we spend a minute on the problem. Could we start with the demo? Like, press the button and play the clip? That's good. Then explain. Yeah, show then tell.
+
+## conversation
+Hello, it's me. Can you hear me okay? Yeah, you're a bit quiet. Is that better? Much better. So I wanted to ask about the weekend, are you still coming down? Yes, we'll drive on Saturday morning. Great, the kids are excited. Us too. See you then. Bye, love you. Love you, bye.
+
+## conversation
+What did the doctor say? She thinks it's just a sprain. Thank goodness. I have to keep it up and put ice on it. Does it still hurt? Only when I walk. Then don't walk. Very funny. I'll make dinner tonight. You're a star.
+
+## conversation
+So the plan is to launch the waitlist next week? That's the idea, if the site is ready. Is the copy done? Mostly, I want another pass on the FAQ. Who's doing the photos? My friend said she'd shoot the necklace on Sunday. Perfect. And the budget? Five hundred for ads, no more.
+
+## conversation
+It's so nice to finally meet you in person. Likewise, after all those calls. How was the flight? Long, but fine. I slept most of it. Lucky you, I can never sleep on planes. Have you had dinner? Not yet. There's a good place around the corner. Lead the way.
+
+## conversation
+Wait, which way is the station? I think left, then straight. Are you sure? No. Let me check the map. Okay, it's actually right. Told you I wasn't sure. Come on, we'll miss the train.
+
+## conversation,reminder
+Okay, so I'll send you the slides tonight. Great, and I'll book the room. Thursday at ten? Thursday at ten works. Perfect. Oh, remind me to print the handouts on Wednesday. Will do. Note to self, print the handouts Wednesday.
+
+## conversation,reminder
+Are you coming to the party on Saturday? Yes, we'll be there around eight. Should I bring something? Maybe some drinks? Sure. Okay, don't forget, Saturday at eight, bring drinks. I won't. Right, remind me to grab wine on the way.
+
+## conversation,reminder
+So the vet said she needs the second jab in three weeks. Three weeks from today? Yes, around the twentieth. I'll never remember that. Remind me to book the vet for the twentieth. Okay, noted.
+
+## conversation,list
+What do we need for tonight? We're out of onions, and we need cream for the sauce. Anything else? Parmesan, and maybe a bottle of red. Okay, add onions, cream, parmesan and wine to the list. And bread. And bread.
+
+## conversation,list
+Have you watched anything good lately? Oh, you have to watch The Bear, it's brilliant. Is that the cooking one? Yes, it's so stressful but so good. Okay, putting it on my list. And read Tomorrow and Tomorrow and Tomorrow, the novel. Add that to my books list too.
+
+## conversation,idea
+You know what would be great? What? If the necklace could tell when you're talking to someone and just mark it. Like an automatic bookmark? Exactly, no button. That's a good idea. We could use the two mics to tell who's talking. Let's sketch it tomorrow.
+
+## conversation,idea
+Here's a thought for the shop: what if we did a repair café once a month? People bring broken stuff and we fix it with them. I love that. It would bring people in on quiet Sundays. And we could sell spare parts. Let's try it in March.
+
+## conversation,research
+Who was the guy that invented the light bulb, really? Edison, wasn't it? I heard it was someone else first, a British guy. Swan? Maybe. Let's look it up later, I want to know. Yeah, find out who actually did it first.
+
+## conversation,research
+How long do you think it takes to drive to Split? Eight hours? More, with the border. We should check if the motorway is finished. Look up the route and the tolls tonight. Okay, I'll research it.
+
+## conversation,reminder,list
+We need to sort out the camping trip. Right, what do we need? Tent pegs, the stove, gas. And sleeping mats for the kids. Okay, I'll buy those Saturday. Remind me to check the tent for holes before we go. Add gas and pegs to the list.
+
+## reminder,list,idea
+Okay, a few things. Tomorrow, call the electrician about the outdoor socket. Shopping, we need coffee, rice and dishwasher salt. And an idea for the garden, a little bench under the apple tree, facing west for the evening sun.
+
+## idea
+So I've been thinking about the onboarding. The problem is people don't know what to record at first. What if the first thing the app does is ask you to tell it about your day, like thirty seconds, and then shows you what it got out of it? That way the value shows up in the first minute. And it teaches you the button. I think that's the whole trick really.
+
+## idea
+Thinking out loud here. The case is too round, it rolls off the table. If we flattened the back just a few millimetres it would sit still and also lie better against the chest. Maybe a slight concave curve. That could also give us room for the battery. Yeah, flat back, rounded front.
+
+## idea
+A thought on the newsletter. Instead of updates about the product, each issue could be one story from a tester about a moment they captured. Real stories. People would forward that. And it's easier to write.
+
+## research
+Things I want to look up: how hearing aids separate your voice from others, whether two microphones are enough for that, and what the patents say. Also who makes the best small MEMS microphones right now.
+
+## media
+Good evening and welcome to the six o'clock news. Our top story tonight, flooding in the south has forced hundreds of families from their homes. Our correspondent is at the scene. Thank you. Behind me you can see the river, which burst its banks early this morning. Emergency services have been working through the day. Residents say they had little warning.
+
+## media
+Where were you last night? I was at work. Don't lie to me, Thomas. I called the office. Fine. I was with her. With who? You know who. Get out. Get out of my house. Sarah, please, let me explain. There's nothing to explain.
+
+## media
+And we're back. My guest today has written a book about sleep, and I have to say it changed how I go to bed. Welcome to the show. Thank you for having me. So, let's start with the big question, how much sleep do we really need? Well, it depends, but for most adults it's seven to nine hours.
+
+## media
+They're coming round the final bend now, and it's neck and neck. Silver Arrow on the inside, Midnight Dancer pushing hard on the outside. And at the line, it's Midnight Dancer by a head! What a race!
+
+## media
+Hi everyone, welcome back to my kitchen. Today we're making the easiest sourdough you'll ever bake. If you enjoy these videos, don't forget to like and subscribe. Okay, let's get started. You'll need five hundred grams of flour, three hundred and fifty of water.
+
+## media
+The detective leaned over the body. Strangled, he said. No sign of a struggle. So she knew him. Or her. Get forensics in here and nobody touches anything. Yes sir. And find out who she called last night.
+
+## media
+This is your captain speaking. We've reached our cruising altitude of thirty-six thousand feet. The weather in Lisbon is sunny and twenty-two degrees. Our flight time today is two hours and forty minutes. Sit back, relax and enjoy the flight.
+
+## media
+Michael, listen to me. Raymond's not coming back. You understand? It's just us now. And if Aslan finds out what we took, we're dead. Both of us. So we keep our heads down and we wait.
+
+## media
+Welcome to the podcast. I'm here with my co-host, as always. Today we're talking about the most overrated tech products of the decade. Before we start, a quick word from our sponsor. Okay, number one on my list, and you're going to hate this.
+
+## media
+In the spring, the herd begins its long journey north. Over two thousand kilometres, through rivers full of crocodiles. Not all of them will make it. The young are the most vulnerable.
+
+## conversation
+yeah so what time are you getting in tomorrow about ten i think okay can you grab the keys from mum on the way sure no problem is she home all day yeah shes working from home perfect
+
+## conversation
+did you see the email from the school no what did it say the trip is cancelled again why the bus company apparently unbelievable i know the kids will be gutted
+
+## conversation
+Excuse me, does this bus go to the airport? No, you need the hundred E, from the other side. Oh, thank you. It comes every twenty minutes. Great, thanks a lot.
+
+## conversation
+So what are you working on these days? A wearable, actually. Like a watch? More like a necklace, it remembers conversations. Wait, really? It records? Only when you press it, and it keeps the last minute. Huh. That's kind of clever. Would you wear one? Maybe. Depends what it looks like.
+
+## conversation
+Do you want to split a dessert? Which one? The tiramisu? Go on then. Two spoons please. Coffee as well? Just one espresso. Make it two.
+
+## conversation
+Hey, sorry I'm late. No worries, I just got here. Traffic? Parking, actually. Took me fifteen minutes. Should've taken the tram. I know. Anyway, what are we having?
+
+## conversation
+Have you thought about the holidays? A bit. Your parents or mine? We did yours last year. True. Mine then. They'll be happy. Should we drive or take the train? Train, I don't want to drive in the snow.
+
+## conversation
+Can I ask you something? Sure. Do you think I should take the job? Honestly? Yes. The money's better and you've been bored for a year. But the commute. It's one hour. You'd read on the train. That's true, I would.
+
+## conversation
+What's wrong with the printer? It says paper jam but there's no paper in it. Did you open the back? There's a back? Here, let me. See, a little bit of paper stuck. Ah. Magic.
+
+## conversation
+Doctor, is it serious? No, it's a mild infection. You'll need antibiotics for a week. Can I still go running? Give it a few days. Okay, thank you.
+
+## conversation
+how many are coming on saturday twelve i think including the kids okay do we have enough chairs we can borrow some from next door good idea
+
+## conversation
+Hi, I'm calling about the order I placed last week. Can I have the order number? Yes, it's four seven two one. Thank you. I can see it's been shipped yesterday. Oh great. It should arrive by Thursday. Thank you very much.
+
+## conversation
+What should we call the cat? Mochi? Too cute. Pickle? Ha. What about Pepper? Pepper. I like Pepper. Pepper it is.
+
+## conversation
+Did you lock the door? I think so. You think? Yes, I locked it. Okay. Did you turn off the oven? Now you're making me worried.
+
+## conversation,idea
+I was thinking we should redo the garden this spring. Like what? Get rid of the lawn and plant wildflowers. Less mowing. And the bees would love it. Exactly. And a little path through the middle. Ooh, with stepping stones. Let's do it.
+
+## conversation,reminder
+Your mum called. What did she want? She asked if we're coming on Sunday. Oh right. I told her probably. I need to call her back tonight then. Yeah. Remind me after dinner.
+
+## conversation,research
+What's that bird? The one with the red chest? Yeah. A robin, no? Too big for a robin. Hmm. Let's look it up when we get home, I want to know.
+
+## media
+Question number five, for two hundred points. What is the capital of Australia? Sydney? I'm sorry, that's incorrect. The answer is Canberra.
+
+## media
+Good morning, you're listening to Radio Twelve. It's eight o'clock and here's the news. The finance minister will present the budget today. Traffic now, there are delays on the ring road.
+
+## media
+Welcome back to the show. My guest today is a chef who opened three restaurants in five years. Thanks for having me. So tell me, where did it all start? In my grandmother's kitchen, honestly.
+
+## media
+Okay friends, it's story time! Today's story is about a little bear who couldn't sleep. Are you comfy? Let's begin.
+
+## media
+Hey guys, welcome back to the channel. Today I'm unboxing the new phone. Let's see what's in the box. Okay, so we've got the phone, a cable, and that's it. No charger.
+
+## media
+Previously on the show. I can't trust you anymore. Then don't. They're coming for us, Mark. We need to leave tonight.
+
+## media
+Sale ends Sunday! Up to fifty percent off everything in store. Don't miss it. Terms and conditions apply.
+
+## media
+The lecture today is about the causes of the First World War. As we saw last week, the alliances in Europe were fragile. Let's look at the map.
+
+## media
+Dear passengers, due to a technical fault, the train will be delayed by approximately fifteen minutes. We apologise for the inconvenience.
+
+## media
+And here's Rossi on the outside, he's going for it, he's past! What a move into turn one! The crowd on their feet here.
+
+## media
+In the year eighteen forty-eight, revolution swept across Europe. In Pest, a group of young poets read their demands on the steps of the museum.
+
+## media
+Cut to the chase, detective. Where were you on the night of the murder? At home. Alone? With my wife. She says you weren't.
+
+## media
+How are you feeling about the final? Confident. The team has worked so hard this season. Any message for the fans? Keep believing. Thanks, and good luck.
+
+## idea
+Okay, walking the dog, thinking about the cases. The tricky thing is people want different colours but we can't stock ten colours. What if the base is always white and you buy a coloured sleeve? Cheap to make, easy to swap. Like a phone case for the necklace. Yeah, I like that.
+
+## idea
+um so ive been thinking about how i spend weekends and i think the problem is i never plan anything so it just disappears maybe sunday mornings should be something fixed like a long walk or the market
+
+## reminder
+okay so tomorrow first the bank about the card then the pharmacy for mums prescription and then i have to call the school back before three
+
+## reminder,list
+On the way home, the shop. Bread, milk, and something for dinner. And remember to pick up the parcel.
+
+## research
+I really want to understand how noise cancelling actually works. Like, how do you cancel a sound you haven't heard yet? Look into that later. Also whether it works for voices or only steady noise.
+
+## list
+Okay, books people recommended this month. The Overstory, from Anna. Piranesi, from Bence. And that one about the history of salt, I forgot who said it.

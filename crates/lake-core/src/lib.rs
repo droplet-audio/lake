@@ -6,6 +6,7 @@ pub mod engines;
 pub mod export;
 pub mod hooks;
 pub mod index;
+pub mod labels;
 pub mod library;
 pub mod markdown;
 pub mod memory;

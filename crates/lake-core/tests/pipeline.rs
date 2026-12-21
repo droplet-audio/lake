@@ -1,10 +1,10 @@
 //! The whole loop without a speech model: a fake recogniser, a generated WAV,
-//! import, note, index, hooks, export, correction, reindex.
+//! import, routing, note, index, hooks, export, corrections, reindex.
 use std::path::Path;
 
 use anyhow::Result;
 use lake_core::engines::{
-    Classifier, ClassifyInput, Engines, Enricher, Enrichment, Scored, Transcriber,
+    Engines, Enricher, Enrichment, Evidence, LabelScore, RouteInput, Router, Transcriber,
 };
 use lake_core::transcript::{Segment, Transcript, Word};
 use lake_core::{Index, Library};
@@ -43,25 +43,46 @@ impl Transcriber for FakeTranscriber {
     }
 }
 
-struct FixedClassifier(Vec<(String, String)>);
-impl Classifier for FixedClassifier {
+/// Says what it is told; records what it is taught.
+struct FixedRouter {
+    on: Vec<&'static str>,
+    taught: std::sync::Mutex<Vec<(String, String, Option<bool>)>>,
+}
+impl FixedRouter {
+    fn new(on: &[&'static str]) -> Self {
+        FixedRouter {
+            on: on.to_vec(),
+            taught: Default::default(),
+        }
+    }
+}
+impl Router for FixedRouter {
     fn id(&self) -> &str {
-        "fixed"
+        "fixed-router"
     }
-    fn classify(&self, _input: &ClassifyInput) -> Result<Vec<Scored>> {
-        Ok(vec![
-            Scored {
-                category: "Note to self".into(),
-                score: 0.7,
-            },
-            Scored {
-                category: "Task".into(),
-                score: 0.3,
-            },
-        ])
+    fn route(&self, input: &RouteInput) -> Result<Vec<LabelScore>> {
+        assert!(!input.transcript.text().is_empty());
+        Ok(lake_core::labels::LABELS
+            .iter()
+            .map(|l| {
+                let on = self.on.contains(&l.id);
+                LabelScore {
+                    label: l.id.into(),
+                    score: if on { 0.9 } else { 0.1 },
+                    on,
+                    evidence: on.then(|| Evidence {
+                        text: "Remember to buy milk tomorrow.".into(),
+                        start_ms: Some(0),
+                    }),
+                }
+            })
+            .collect())
     }
-    fn learn(&mut self, input: &ClassifyInput, category: &str) -> Result<()> {
-        self.0.push((input.text.to_string(), category.to_string()));
+    fn teach(&self, key: &str, _input: &RouteInput, label: &str, on: Option<bool>) -> Result<()> {
+        self.taught
+            .lock()
+            .unwrap()
+            .push((key.into(), label.into(), on));
         Ok(())
     }
     fn save(&self) -> Result<()> {
@@ -135,12 +156,12 @@ fn import_writes_note_index_export_and_learns() -> Result<()> {
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))?;
     }
 
-    let mut classifier = FixedClassifier(Vec::new());
+    let router = FixedRouter::new(&["reminder", "list"]);
     let mut stages = Vec::new();
     let m = {
         let mut engines = Engines {
             transcriber: &FakeTranscriber,
-            classifier: &mut classifier,
+            router: Some(&router),
             enricher: &FixedEnricher,
         };
         let mut on = |p: lake_core::pipeline::Progress| stages.push(p.stage);
@@ -148,8 +169,11 @@ fn import_writes_note_index_export_and_learns() -> Result<()> {
     };
 
     assert_eq!(m.duration_ms, 1500);
-    assert_eq!(m.category.as_deref(), Some("Note to self"));
-    assert_eq!(m.category_source.as_deref(), Some("lake"));
+    assert_eq!(m.labels, ["reminder", "list"]);
+    assert_eq!(m.labels_by(), Some("lake"));
+    assert_eq!(m.routing.len(), lake_core::labels::LABELS.len());
+    assert_eq!(m.provenance.router.as_deref(), Some("fixed-router"));
+    assert!(m.category.is_none());
     assert_eq!(m.title, "Remember to buy milk tomorrow");
     assert_eq!(m.people, vec!["Anna".to_string()]);
     assert!(m.tags.contains(&"memo".to_string()));
@@ -166,6 +190,7 @@ fn import_writes_note_index_export_and_learns() -> Result<()> {
         assert!(m.stage_done(s), "stage {s} not done: {:?}", m.stages);
     }
     assert!(stages.contains(&"transcribe"));
+    assert!(stages.contains(&"route"));
 
     // files
     let dir = lib.find_dir(&m.id).expect("memory dir");
@@ -182,6 +207,7 @@ fn import_writes_note_index_export_and_learns() -> Result<()> {
     assert!(note.starts_with("---\nlake_id: "));
     assert!(note.contains("- [ ] call Anna about the gasket"));
     assert!(note.contains("`00:00:00` Remember to buy milk tomorrow."));
+    assert!(note.contains("\nlabels: [reminder, list]\n"), "{note}");
 
     // export happened, obsidian embed present
     assert_eq!(m.exports.len(), 1, "{:?}", m.exports);
@@ -197,20 +223,41 @@ fn import_writes_note_index_export_and_learns() -> Result<()> {
     let hits = index.search("milk", 10)?;
     assert_eq!(hits.len(), 1);
     assert_eq!(index.list(10)?[0].title, m.title);
+    assert_eq!(index.list(10)?[0].labels, ["reminder", "list"]);
+    let counts = index.label_counts()?;
+    assert_eq!(counts.len(), lake_core::labels::LABELS.len());
+    assert!(counts.contains(&("list".into(), 1)) && counts.contains(&("idea".into(), 0)));
 
-    // a correction teaches the classifier and re-exports without clobbering
-    let m2 = lake_core::edit::set_category(&lib, &index, &mut classifier, &m.id, "Task")?;
-    assert_eq!(m2.category.as_deref(), Some("Task"));
-    assert_eq!(m2.category_source.as_deref(), Some("user"));
-    assert_eq!(classifier.0.len(), 1);
-    assert_eq!(classifier.0[0].1, "Task");
+    // a correction teaches the router and re-exports without clobbering
+    let m2 = lake_core::edit::set_label(&lib, &index, Some(&router), &m.id, "list", Some(false))?;
+    assert_eq!(m2.labels, ["reminder"]);
+    assert_eq!(m2.labels_by(), Some("user"));
+    assert_eq!(
+        *router.taught.lock().unwrap(),
+        [(m.id.clone(), "list".to_string(), Some(false))]
+    );
+    // confirming what Lake said is no lesson: the example is dropped, not added
+    let m2b =
+        lake_core::edit::set_label(&lib, &index, Some(&router), &m.id, "reminder", Some(true))?;
+    assert_eq!(m2b.labels, ["reminder"]);
+    assert_eq!(
+        router.taught.lock().unwrap().last().unwrap(),
+        &(m.id.clone(), "reminder".to_string(), None)
+    );
+    let m2 = lake_core::edit::set_label(&lib, &index, Some(&router), &m.id, "idea", Some(true))?;
+    assert_eq!(m2.labels, ["reminder", "idea"]);
+    assert!(lake_core::edit::set_label(&lib, &index, None, &m.id, "bogus", Some(true)).is_err());
+    assert_eq!(index.list(10)?[0].labels, ["reminder", "idea"]);
     assert_eq!(
         m2.exports.len(),
         1,
         "re-export must replace the record, not add one"
     );
     let exported2 = std::fs::read_to_string(&m2.exports[0].path)?;
-    assert!(exported2.contains("category: Task"));
+    assert!(
+        exported2.contains("labels: [reminder, idea]"),
+        "{exported2}"
+    );
 
     // a title change renames the note; the user-edited old note is kept, untouched
     std::fs::write(&m2.exports[0].path, format!("{exported2}\nmy own line\n"))?;
@@ -243,12 +290,175 @@ fn import_writes_note_index_export_and_learns() -> Result<()> {
     // resume is a no-op on a finished memory
     let mut engines = Engines {
         transcriber: &FakeTranscriber,
-        classifier: &mut classifier,
+        router: Some(&router),
         enricher: &FixedEnricher,
     };
     let mut on2 = |_p: lake_core::pipeline::Progress| {};
     let m5 = lake_core::pipeline::process(&lib, &index, &mut engines, &dir, &mut on2)?;
     assert_eq!(m5.title, "Milk, Anna, gasket");
+    assert_eq!(m5.labels, ["reminder", "idea"]);
+    Ok(())
+}
+
+fn import(
+    lib: &Library,
+    index: &Index,
+    router: Option<&dyn Router>,
+    wav: &Path,
+) -> Result<lake_core::Memory> {
+    let mut engines = Engines {
+        transcriber: &FakeTranscriber,
+        router,
+        enricher: &FixedEnricher,
+    };
+    let mut on = |_p: lake_core::pipeline::Progress| {};
+    lake_core::pipeline::import_file(lib, index, &mut engines, wav, &mut on)
+}
+
+/// Without the router's model a memory is still transcribed and written; it
+/// gets its labels, note and index entry once the model is there.
+#[test]
+fn routing_waits_for_its_model_and_catches_up() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let lib = Library::open_or_create(tmp.path().join("Lake"))?;
+    let index = Index::open(&lib)?;
+    let wav = tmp.path().join("memo.wav");
+    write_wav(&wav);
+
+    let m = import(&lib, &index, None, &wav)?;
+    assert_eq!(
+        m.status(),
+        "done",
+        "a memory without labels is still complete"
+    );
+    assert_eq!(m.stages["route"].state, "pending");
+    assert!(m.labels.is_empty());
+    assert_eq!(m.people, ["Anna"]);
+    let dir = lib.find_dir(&m.id).unwrap();
+
+    let router = FixedRouter::new(&["conversation", "reminder"]);
+    let mut engines = Engines {
+        transcriber: &FakeTranscriber,
+        router: Some(&router),
+        enricher: &FixedEnricher,
+    };
+    let mut on = |_p: lake_core::pipeline::Progress| {};
+    let m = lake_core::pipeline::process(&lib, &index, &mut engines, &dir, &mut on)?;
+    assert!(m.stage_done("route"));
+    assert_eq!(m.labels, ["conversation", "reminder"]);
+    let note = std::fs::read_to_string(dir.join("memory.md"))?;
+    assert!(note.contains("labels: [conversation, reminder]"), "{note}");
+    assert_eq!(index.list(5)?[0].labels, ["conversation", "reminder"]);
+    Ok(())
+}
+
+/// A clip that is only TV or radio keeps no people and no action items (the
+/// enricher would list a film's characters); TV drama that Lake also calls a
+/// conversation keeps its actions but not the names; a user's override survives
+/// a later re-route.
+#[test]
+fn media_is_quiet_and_overrides_stick() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let lib = Library::open_or_create(tmp.path().join("Lake"))?;
+    let index = Index::open(&lib)?;
+    let wav = tmp.path().join("tv.wav");
+    write_wav(&wav);
+
+    let router = FixedRouter::new(&["media"]);
+    let m = import(&lib, &index, Some(&router), &wav)?;
+    assert_eq!(m.labels, ["media"]);
+    assert!(m.people.is_empty(), "{:?}", m.people);
+    assert!(m.actions.is_empty(), "{:?}", m.actions);
+
+    // Lake hears both (TV drama reads like talk): the actions stay, the names go
+    let both = FixedRouter::new(&["conversation", "media"]);
+    let wav2 = tmp.path().join("drama.wav");
+    write_wav(&wav2);
+    let d = import(&lib, &index, Some(&both), &wav2)?;
+    assert_eq!(d.labels, ["conversation", "media"]);
+    assert!(d.people.is_empty(), "{:?}", d.people);
+    assert_eq!(d.actions.len(), 1);
+
+    // the user says it was a conversation with the TV on
+    let m = lake_core::edit::set_label(
+        &lib,
+        &index,
+        Some(&router),
+        &m.id,
+        "conversation",
+        Some(true),
+    )?;
+    assert_eq!(m.labels, ["conversation", "media"]);
+
+    // routing again (say, after a better model) keeps what the user said
+    let dir = lib.find_dir(&m.id).unwrap();
+    let mut mm = Library::read_memory(&dir)?;
+    mm.mark("route", "pending", None);
+    Library::write_memory(&dir, &mm)?;
+    let mut engines = Engines {
+        transcriber: &FakeTranscriber,
+        router: Some(&router),
+        enricher: &FixedEnricher,
+    };
+    let mut on = |_p: lake_core::pipeline::Progress| {};
+    let m = lake_core::pipeline::process(&lib, &index, &mut engines, &dir, &mut on)?;
+    assert_eq!(m.labels, ["conversation", "media"]);
+    // handing the label back to Lake removes it again
+    let m = lake_core::edit::set_label(&lib, &index, Some(&router), &m.id, "conversation", None)?;
+    assert_eq!(m.labels, ["media"]);
+    Ok(())
+}
+
+/// Libraries from before labels: memory.json with a category, an index
+/// without the labels column. Both open; routing fills the labels in.
+#[test]
+fn older_libraries_open_and_route() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let lib = Library::open_or_create(tmp.path().join("Lake"))?;
+    // an index made by the previous version
+    {
+        let conn = rusqlite::Connection::open(lib.index_path())?;
+        conn.execute_batch(
+            "CREATE TABLE memories (id TEXT PRIMARY KEY, dir TEXT NOT NULL, created_at TEXT NOT NULL, started_at TEXT,
+             whenat TEXT NOT NULL, duration_ms INTEGER NOT NULL DEFAULT 0, title TEXT NOT NULL DEFAULT '', category TEXT,
+             tags TEXT NOT NULL DEFAULT '[]', people TEXT NOT NULL DEFAULT '[]', summary TEXT, language TEXT,
+             source_kind TEXT NOT NULL DEFAULT 'file', source_name TEXT, status TEXT NOT NULL DEFAULT 'done');",
+        )?;
+    }
+    let index = Index::open(&lib)?;
+    let wav = tmp.path().join("memo.wav");
+    write_wav(&wav);
+    let router = FixedRouter::new(&["reminder"]);
+    let m = import(&lib, &index, Some(&router), &wav)?;
+    let dir = lib.find_dir(&m.id).unwrap();
+    // make it look like an old memory: a category, no route stage, no labels
+    let mut json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("memory.json"))?)?;
+    let o = json.as_object_mut().unwrap();
+    o.remove("labels");
+    o.remove("routing");
+    o.remove("label_overrides");
+    o.remove("hook_labels");
+    o.insert("category".into(), "Note to self".into());
+    o.insert("category_source".into(), "lake".into());
+    o["stages"].as_object_mut().unwrap().remove("route");
+    std::fs::write(
+        dir.join("memory.json"),
+        serde_json::to_string_pretty(&json)?,
+    )?;
+    let old = Library::read_memory(&dir)?;
+    assert_eq!(old.category.as_deref(), Some("Note to self"));
+    assert!(old.labels.is_empty() && !old.stages.contains_key("route"));
+
+    let mut engines = Engines {
+        transcriber: &FakeTranscriber,
+        router: Some(&router),
+        enricher: &FixedEnricher,
+    };
+    let mut on = |_p: lake_core::pipeline::Progress| {};
+    let m = lake_core::pipeline::process(&lib, &index, &mut engines, &dir, &mut on)?;
+    assert_eq!(m.labels, ["reminder"]);
+    assert_eq!(index.list(5)?[0].labels, ["reminder"]);
     Ok(())
 }
 
@@ -273,14 +483,15 @@ fn ingest_lists_the_memory_before_any_model() -> Result<()> {
         Some("Droplet 2026-12-20 12.00.00.wav")
     );
 
-    let mut classifier = FixedClassifier(Vec::new());
+    let router = FixedRouter::new(&["reminder"]);
     let mut engines = Engines {
         transcriber: &FakeTranscriber,
-        classifier: &mut classifier,
+        router: Some(&router),
         enricher: &FixedEnricher,
     };
     let m = lake_core::pipeline::process(&lib, &index, &mut engines, &dir, &mut on)?;
     assert_eq!(m.status(), "done");
+    assert_eq!(m.labels, ["reminder"]);
     assert_eq!(index.list(10)?[0].status, "done");
     Ok(())
 }

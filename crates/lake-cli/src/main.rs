@@ -4,9 +4,10 @@ use std::path::{Path, PathBuf};
 use anyhow::{anyhow, bail, Context, Result};
 use clap::{Parser, Subcommand};
 use lake_core::engines::Engines;
+use lake_core::engines::Router;
 use lake_core::transcript::duration_text;
 use lake_core::{Index, Library};
-use lake_ml::{BowClassifier, HeuristicEnricher, ModelManager};
+use lake_ml::{E5Router, HeuristicEnricher, ModelManager};
 
 #[derive(Parser)]
 #[command(
@@ -52,7 +53,7 @@ enum Cmd {
     /// Re-run the stages a memory still needs (after a crash or a failure)
     Resume { id: String },
     /// Transcribe memories again with the current model and audio settings
-    /// (title, category and summary are redone; a category you set is kept)
+    /// (labels, title and summary are redone; labels you set by hand are kept)
     Retranscribe {
         /// Memory ids (see `lake list`)
         ids: Vec<String>,
@@ -88,8 +89,27 @@ enum Cmd {
     Show { id: String },
     /// Full-text search
     Search { query: String },
-    /// Set the category of a memory (Lake learns from it)
-    Category { id: String, category: String },
+    /// Turn a label on or off on a memory (Lake learns from it), or `auto` to
+    /// hand it back to Lake. Labels: conversation, reminder, idea, research,
+    /// list, media
+    Label {
+        id: String,
+        label: String,
+        #[arg(value_parser = ["on", "off", "auto"])]
+        state: String,
+    },
+    /// Sort memories again with the router (keeps the labels you set by hand),
+    /// or score a text: `lake route --text "remind me to call Anna"`
+    Route {
+        /// Memory ids
+        ids: Vec<String>,
+        /// Every memory in the library
+        #[arg(long)]
+        all: bool,
+        /// Score this text instead of a memory and print every label
+        #[arg(long)]
+        text: Option<String>,
+    },
     /// Set the title of a memory
     Title { id: String, title: String },
     /// Delete a memory (it moves to <library>/trash)
@@ -191,6 +211,46 @@ fn load_transcriber(
     }
 }
 
+/// For commands that only route: memories they touch are transcribed already.
+struct NoTranscriber;
+impl lake_core::engines::Transcriber for NoTranscriber {
+    fn id(&self) -> &str {
+        "none"
+    }
+    fn model(&self) -> &str {
+        "none"
+    }
+    fn transcribe(
+        &self,
+        _pcm: &[f32],
+        _language: Option<&str>,
+        _progress: &mut dyn FnMut(f32),
+    ) -> Result<lake_core::Transcript> {
+        bail!("no speech model loaded")
+    }
+}
+
+/// The router, when its model is installed; None (with a hint) otherwise.
+fn load_router(lib: &Library) -> Result<Option<E5Router>> {
+    let cfg = lib.config()?;
+    let mm = ModelManager::new(lib.models_dir())?;
+    let id = &cfg.models.router;
+    if !mm.installed(id) {
+        let mb = mm.spec(id).map(|s| s.size / 1_000_000).unwrap_or(0);
+        tracing::warn!("memories are not sorted until the router model is downloaded: `lake models pull {id}` ({mb} MB)");
+        return Ok(None);
+    }
+    Ok(Some(E5Router::open(&mm.path(id), &lib.learned_dir())?))
+}
+
+fn labels_text(labels: &[String]) -> String {
+    if labels.is_empty() {
+        "-".into()
+    } else {
+        labels.join(", ")
+    }
+}
+
 /// The folder of a memory: the index first, then a walk of the library.
 fn locate(lib: &Library, index: &Index, id: &str) -> Result<PathBuf> {
     index
@@ -202,7 +262,7 @@ fn locate(lib: &Library, index: &Index, id: &str) -> Result<PathBuf> {
 }
 
 /// Set `a.b.c` in a TOML table, parsing the value as a bool, integer, float
-/// or string. Array elements are addressed by index (`categories.2.name`).
+/// or string. Array elements are addressed by index (`hooks.timeout_seconds`).
 fn set_toml_key(table: &mut toml::Table, key: &str, value: &str) -> Result<()> {
     let parts: Vec<&str> = key.split('.').collect();
     let (last, path) = parts.split_last().ok_or_else(|| anyhow!("empty key"))?;
@@ -332,9 +392,8 @@ fn main() -> Result<()> {
         }
         Cmd::Import { paths, model } => {
             let (lib, index) = open(&cli)?;
-            let cfg = lib.config()?;
             let transcriber = load_transcriber(&lib, model.as_deref())?;
-            let mut classifier = BowClassifier::open(&lib.learned_dir(), &cfg.categories)?;
+            let router = load_router(&lib)?;
             let enricher = HeuristicEnricher::new();
             let files = collect_files(paths);
             if files.is_empty() {
@@ -345,7 +404,7 @@ fn main() -> Result<()> {
                 let started = std::time::Instant::now();
                 let mut engines = Engines {
                     transcriber: transcriber.as_ref(),
-                    classifier: &mut classifier,
+                    router: router.as_ref().map(|r| r as &dyn Router),
                     enricher: &enricher,
                 };
                 let mut last = String::new();
@@ -369,7 +428,7 @@ fn main() -> Result<()> {
                             "  {} · {} · {} · {:.0}x real time",
                             m.id,
                             m.title,
-                            m.category.clone().unwrap_or_default(),
+                            labels_text(&m.labels),
                             rt
                         );
                         if cli.json {
@@ -427,13 +486,12 @@ fn main() -> Result<()> {
                 println!("{}", rec.path.display());
                 return Ok(());
             }
-            let cfg = lib.config()?;
             let transcriber = load_transcriber(&lib, None)?;
-            let mut classifier = BowClassifier::open(&lib.learned_dir(), &cfg.categories)?;
+            let router = load_router(&lib)?;
             let enricher = HeuristicEnricher::new();
             let mut engines = Engines {
                 transcriber: transcriber.as_ref(),
-                classifier: &mut classifier,
+                router: router.as_ref().map(|r| r as &dyn Router),
                 enricher: &enricher,
             };
             let mut on =
@@ -444,24 +502,18 @@ fn main() -> Result<()> {
             if cli.json {
                 println!("{}", serde_json::to_string(&m)?);
             } else {
-                println!(
-                    "{} · {} · {}",
-                    m.id,
-                    m.title,
-                    m.category.clone().unwrap_or_default()
-                );
+                println!("{} · {} · {}", m.id, m.title, labels_text(&m.labels));
             }
         }
         Cmd::Resume { id } => {
             let (lib, index) = open(&cli)?;
-            let cfg = lib.config()?;
             let dir = locate(&lib, &index, id)?;
             let transcriber = load_transcriber(&lib, None)?;
-            let mut classifier = BowClassifier::open(&lib.learned_dir(), &cfg.categories)?;
+            let router = load_router(&lib)?;
             let enricher = HeuristicEnricher::new();
             let mut engines = Engines {
                 transcriber: transcriber.as_ref(),
-                classifier: &mut classifier,
+                router: router.as_ref().map(|r| r as &dyn Router),
                 enricher: &enricher,
             };
             let mut on =
@@ -471,7 +523,6 @@ fn main() -> Result<()> {
         }
         Cmd::Retranscribe { ids, all } => {
             let (lib, index) = open(&cli)?;
-            let cfg = lib.config()?;
             let ids: Vec<String> = if *all {
                 index
                     .list(usize::MAX >> 1)?
@@ -485,17 +536,17 @@ fn main() -> Result<()> {
                 bail!("name one or more memory ids, or pass --all");
             }
             let transcriber = load_transcriber(&lib, None)?;
-            let mut classifier = BowClassifier::open(&lib.learned_dir(), &cfg.categories)?;
+            let router = load_router(&lib)?;
             let enricher = HeuristicEnricher::new();
             let mut engines = Engines {
                 transcriber: transcriber.as_ref(),
-                classifier: &mut classifier,
+                router: router.as_ref().map(|r| r as &dyn Router),
                 enricher: &enricher,
             };
             for id in &ids {
                 let dir = locate(&lib, &index, id)?;
                 let mut m = Library::read_memory(&dir)?;
-                for stage in ["transcribe", "enrich", "write"] {
+                for stage in ["transcribe", "route", "enrich", "write"] {
                     m.stages.remove(stage);
                 }
                 Library::write_memory(&dir, &m)?;
@@ -656,11 +707,11 @@ fn main() -> Result<()> {
             } else {
                 for r in rows {
                     println!(
-                        "{}  {}  {:>7}  {:<14} {}",
+                        "{}  {}  {:>7}  {:<22} {}",
                         r.id,
                         r.when.get(..16).unwrap_or(&r.when),
                         duration_text(r.duration_ms),
-                        r.category.unwrap_or_default(),
+                        labels_text(&r.labels),
                         r.title
                     );
                 }
@@ -692,17 +743,89 @@ fn main() -> Result<()> {
                 }
             }
         }
-        Cmd::Category { id, category } => {
+        Cmd::Label { id, label, state } => {
             let (lib, index) = open(&cli)?;
-            let cfg = lib.config()?;
-            let mut classifier = BowClassifier::open(&lib.learned_dir(), &cfg.categories)?;
-            let m = lake_core::edit::set_category(&lib, &index, &mut classifier, id, category)?;
-            println!(
-                "{} · {} · {}",
-                m.id,
-                m.title,
-                m.category.unwrap_or_default()
-            );
+            let router = load_router(&lib)?;
+            let on = match state.as_str() {
+                "on" => Some(true),
+                "off" => Some(false),
+                _ => None,
+            };
+            let m = lake_core::edit::set_label(
+                &lib,
+                &index,
+                router.as_ref().map(|r| r as &dyn Router),
+                id,
+                label,
+                on,
+            )?;
+            println!("{} · {} · {}", m.id, m.title, labels_text(&m.labels));
+        }
+        Cmd::Route { ids, all, text } => {
+            let (lib, index) = open(&cli)?;
+            let Some(router) = load_router(&lib)? else {
+                bail!(
+                    "the router model is not downloaded; run `lake models pull {}`",
+                    lib.config()?.models.router
+                );
+            };
+            if let Some(text) = text {
+                let started = std::time::Instant::now();
+                let scores = router.route_text(text)?;
+                let ms = started.elapsed().as_secs_f32() * 1000.0;
+                if cli.json {
+                    println!("{}", serde_json::to_string_pretty(&scores)?);
+                } else {
+                    for s in &scores {
+                        println!(
+                            "{} {:<13} {:.2}{}",
+                            if s.on { "●" } else { "·" },
+                            s.label,
+                            s.score,
+                            s.evidence
+                                .as_ref()
+                                .map(|e| format!("  “{}”", e.text))
+                                .unwrap_or_default()
+                        );
+                    }
+                    eprintln!("{ms:.0} ms");
+                }
+                return Ok(());
+            }
+            let dirs: Vec<PathBuf> = if *all {
+                lib.memory_dirs()
+            } else {
+                if ids.is_empty() {
+                    bail!("name memory ids, or --all, or --text");
+                }
+                ids.iter()
+                    .map(|id| locate(&lib, &index, id))
+                    .collect::<Result<_>>()?
+            };
+            let enricher = HeuristicEnricher::new();
+            // routing needs no speech model: a stand-in that is never called,
+            // since every memory routed here is already transcribed
+            let none = NoTranscriber;
+            let mut n = 0;
+            for dir in dirs {
+                let mut m = Library::read_memory(&dir)?;
+                if !m.stage_done("transcribe") {
+                    eprintln!("{}: not transcribed yet, skipped", m.id);
+                    continue;
+                }
+                m.mark("route", "pending", None);
+                Library::write_memory(&dir, &m)?;
+                let mut engines = Engines {
+                    transcriber: &none,
+                    router: Some(&router as &dyn Router),
+                    enricher: &enricher,
+                };
+                let mut on = |_p: lake_core::pipeline::Progress| {};
+                let m = lake_core::pipeline::process(&lib, &index, &mut engines, &dir, &mut on)?;
+                println!("{}  {:<26} {}", m.id, labels_text(&m.labels), m.title);
+                n += 1;
+            }
+            eprintln!("{n} memories sorted");
         }
         Cmd::Title { id, title } => {
             let (lib, index) = open(&cli)?;
@@ -759,7 +882,9 @@ fn main() -> Result<()> {
             );
             for s in mm.status() {
                 let mark = if s.installed { "ok " } else { "-- " };
-                let default = if s.spec.id == cfg.models.transcriber || s.spec.id == cfg.models.vad
+                let default = if s.spec.id == cfg.models.transcriber
+                    || s.spec.id == cfg.models.vad
+                    || s.spec.id == cfg.models.router
                 {
                     " (configured)"
                 } else {

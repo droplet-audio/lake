@@ -1,0 +1,486 @@
+# Held-out evaluation set: whole clips as a Droplet would capture them. NEVER train on this
+# file, and never tune a threshold on it (thresholds are tuned on the training split's
+# cross-validation; see train.py). Written separately from the training data, in different
+# words, after the label guide in docs/ROUTER.md was fixed.
+# Block header: "## <id> | <labels or -> | <lang> | <note>". Text follows until the next header.
+# Written for Lake (Apache-2.0) by the Lake authors.
+
+## e001 | reminder | en | plain reminder
+Okay so tomorrow I have to ring the insurance company about the windscreen claim, they close at five.
+
+## e002 | reminder | en | asr lowercase
+um note to self the school trip money is due on wednesday twelve euros cash
+
+## e003 | list | en | groceries
+We've run out of coffee again. And honey. Put those on the shopping list, plus the gluten free pasta for Sunday.
+
+## e004 | research | en | look up
+I keep hearing about this thing called the Baader-Meinhof effect. I'd like to know what that actually is. Look into it.
+
+## e005 | idea | en | product idea
+What if the light on the necklace just pulsed once when it saved something, like a little heartbeat? Nobody would notice except you. I like that.
+
+## e006 | conversation | en | small talk
+Morning! Morning, you're in early. Couldn't sleep, the neighbours had a party. Oh no. Until three. Coffee? Please, a big one.
+
+## e007 | media | en | tv news
+Police are appealing for witnesses after a collision on the A road late last night. The driver of the van was taken to hospital with minor injuries. In other news, the council has approved plans for a new library in the town centre.
+
+## e008 | media | en | tv drama with names (the Dec 20 clip)
+You think you can walk in here and take what's mine? Sit down, Raymond. I said sit down. Michael told me everything. Aslan's men are outside. So you're going to tell me where the money is, and then maybe you walk out of here.
+
+## e009 | conversation,reminder | en | call then note
+Yeah, I'll have it to you by Friday, no problem. Great, thanks so much. Talk soon. Bye. Right. Friday. I need to finish the quote for Tamas by Friday, don't let that slip.
+
+## e010 | - | en | mic test
+Testing. One two. Okay, it's blinking. Good.
+
+## e011 | list | en | asr, books
+add the overstory no wait i already have that add piranesi to the books to read
+
+## e012 | research | en | question to self
+How does a fridge actually make things cold if it's just using electricity? Never understood that. Find out.
+
+## e013 | idea | en | reflection
+I think what I actually want from the evenings is one hour where nobody needs anything from me. Maybe the walk after dinner could be that. No phone, just walk.
+
+## e014 | conversation | en | work chat
+Did the parts arrive? Half of them. The connectors are stuck in customs. Again? Again. Can we use the old ones for the next build? Only for two boards. Fine, two boards then.
+
+## e015 | conversation,list | en | shopping discussion
+What else do we need for the weekend? Charcoal, definitely. And those sausages the kids like. Okay. Corn on the cob? Yes, and ketchup, we're nearly out. Right, charcoal, sausages, corn, ketchup. I'll write it down.
+
+## e016 | reminder,list | en | errand with items
+On the way home tonight, stop at the pharmacy. Plasters, ibuprofen, and the eye drops.
+
+## e017 | media | en | podcast ad
+This episode is brought to you by a mattress company. Go to their website and use our code for a hundred-night free trial. Now, back to the interview.
+
+## e018 | research | en | asr
+whats the deal with daylight saving time why do we still do it look it up
+
+## e019 | conversation,idea | en | brainstorm
+Okay, hear me out. The app shows a tiny map of your week, dots for every conversation. Bigger dots for longer ones. Oh, like a constellation? Yes! You could tap a dot and hear it. That's beautiful. Let's mock it up.
+
+## e020 | idea | en | writing
+Opening line for the essay, something like, my grandmother kept every receipt she ever got, and she was the happiest person I knew. Then go from there into what we keep and why.
+
+## e021 | reminder | en | appointment
+Haircut is Thursday at two, I keep forgetting it. Put it somewhere. Thursday, two o'clock, haircut.
+
+## e022 | conversation | en | family dinner
+Can you pass the salt? Here. This is really good, what's in it? Lemon and a bit of thyme. Mm. Can I have more? Of course, there's plenty. Did you finish your homework? Mostly. Mostly? Most of it. Finish it after dinner.
+
+## e023 | media | en | sports radio
+And it's a corner. Swung in, headed clear, but only as far as the edge of the area, and it's volleyed over. Close! The crowd here sensing a second goal.
+
+## e024 | list | en | movies
+Two films Laura said I'd love, Aftersun and The Worst Person in the World. Add them to the watch list.
+
+## e025 | research | en | technical
+Need to find out how much current the nRF actually draws during an Opus encode. I'll measure it but first see if anyone has published numbers.
+
+## e026 | reminder | en | meds
+Remember the antibiotics at eight tonight, it's the last day of the course.
+
+## e027 | conversation,research | en | debate
+Is a tomato a fruit or a vegetable? Fruit. Botanically. But the court ruled it was a vegetable once, in America. Really? Yeah, for taxes. No way. Let's look it up later, I want to know if that's true.
+
+## e028 | - | en | ambient muttering
+Where did I put... ah. There it is. Okay. Right.
+
+## e029 | conversation | en | phone call
+Hi, it's me. Yeah, I'm on the train. About forty minutes. No, I already ate. Okay. Do you need anything from the shop? No? Okay. See you soon. Bye.
+
+## e030 | idea | en | startup
+Thought on pricing: instead of a subscription, charge for the necklace and make the desktop app free forever. Then sell nice cases. People hate subscriptions for hardware.
+
+## e031 | media | en | documentary
+For thousands of years, people have looked up at the night sky and wondered whether we are alone. Today, new telescopes are giving us the first real chance to find out.
+
+## e032 | reminder,research | en | mixed
+Tomorrow I've got to figure out whether we need a permit for the shed. Ask the council or look it up online.
+
+## e033 | list | en | packing
+For the ski trip, goggles, the thermal socks, hand warmers, and the old helmet for Lili.
+
+## e034 | conversation | en | small shop
+Is this the gluten free bread? That one, yes. Great. Do you have it sliced? Only on Saturdays, sorry. No problem, I'll slice it at home. Anything else? That's all. Three twenty please.
+
+## e035 | conversation,reminder | en | meeting with self note
+Okay team, quick one today. The prototype review moved to Wednesday. Everyone okay with that? Fine. Fine by me. Good. Kati, can you bring the two boards? Sure. Great, that's it. Note for me, update the calendar invite for Wednesday.
+
+## e036 | media | en | youtube tutorial
+In this video I'll show you how to replace the battery in your phone. You'll need a heat gun, a suction cup and a set of picks. Make sure the battery is below twenty-five percent before you start. Let's go.
+
+## e037 | idea | en | asr
+ok idea the case could have a little magnet in the back so it sticks to the fridge when youre home and charges there
+
+## e038 | research | en | history
+Why did the Romans stop building with that concrete that lasts forever? Somebody told me they lost the recipe. Look into that.
+
+## e039 | conversation | en | catching up long
+Long time no see! I know, it's been what, two years? At least. You look great. So do you. How's the new job? Honestly, I love it. The team is small, like eight people, and we actually build things. That sounds amazing. And you? Still at the bank? Still at the bank. But I'm thinking about leaving. Really? What would you do? I don't know yet. Maybe teach. You'd be a great teacher. You think? Definitely. You were always explaining things to me at uni. That's true. Anyway, are you still in the same flat? No, we moved to the other side of the river. Bigger, quieter. And the cat? The cat is fine, she's fat and happy. Ha, good. We should do dinner properly. Yes, let's. Next week?
+
+## e040 | reminder | en | car
+Car's making that noise again. I need to book it in at the garage this week before it gets worse.
+
+## e041 | list | en | gifts
+Gift ideas for Anna: those ceramic cups from the market, a plant, or tickets to the jazz thing in March.
+
+## e042 | conversation,list | en | planning a party
+Who's on the guest list so far? Your parents, my sister, the Kovacs. Add Bence and Dora. And the neighbours? Sure, the neighbours too. That's fourteen. Okay, fourteen.
+
+## e043 | media | en | radio music announcer
+That was the new single from the band everyone's talking about. Coming up after the news, we've got three in a row from the eighties. Stay with us.
+
+## e044 | idea,research | en | product question
+Maybe the necklace could detect when I'm in a car and stop recording road noise. Is there a cheap way to tell? I should read up on how phones detect driving.
+
+## e045 | - | en | sigh
+Phew. Okay. That was a lot. I'm just going to sit here for a minute.
+
+## e046 | reminder | en | asr, work
+tomorrow morning merge the fix for the button debounce and then tag zero point five
+
+## e047 | research | en | recipe question
+What's the actual difference between baking soda and baking powder? I always mix them up. Check that.
+
+## e048 | conversation | en | kid conversation
+Daddy, why is the moon following us? It's not following us, it's just really far away. But it keeps moving with the car. That's because it's so far. Whoa. Can we go there? Maybe one day.
+
+## e049 | media | en | audiobook
+Chapter seven. The house stood at the end of the lane, its windows dark. Elizabeth paused at the gate, her hand on the cold iron, and wondered whether she should have come at all.
+
+## e050 | conversation,reminder,list | en | partner planning
+So we've got the dinner with your parents on Saturday. Yes. Should we bring dessert? Let's bring that apple cake. We'll need apples, cinnamon and cream. I'll get them. Remind me to order the cake tin, ours broke.
+
+## e051 | idea | en | design
+The settings page is overwhelming. What if there were just three switches on the first screen and everything else behind an advanced link? I bet nobody would miss anything.
+
+## e052 | reminder | en | follow-up
+Follow up with Gergo about the investor intro, he said he'd send it last week and nothing yet. Ping him Monday.
+
+## e053 | list | en | hardware
+For the next board order, more of the 0402 caps, a reel of the LEDs, and spare battery connectors.
+
+## e054 | research | en | health
+Is it bad to drink coffee on an empty stomach? Everyone says different things. Want to find some actual research on it.
+
+## e055 | conversation | en | neighbour
+Hi! Hello, are you the new neighbours? Yes, we moved in on Tuesday. Welcome! If you need anything, we're at number twelve. That's so kind. The bins go out on Thursdays, by the way. Good to know, thank you.
+
+## e056 | media | en | trailer
+This summer. One man. One mission. And no way back. Coming soon, only in cinemas.
+
+## e057 | idea | en | life idea
+I should start a tradition: every new year, write a letter to myself and open it the next year. Kind of a time capsule. Could do it with the kids too.
+
+## e058 | conversation,idea | en | work idea in chat
+The landing page converts badly on mobile. Yeah, the button is below the fold. What if we put the signup right under the headline? And the video after? Exactly. Worth a test. Let's set up the A/B.
+
+## e059 | reminder | en | asr birthday
+dont forget zsofis birthday is on the twelfth get a card
+
+## e060 | research | en | travel
+Do we need an international driving permit for Japan? I think so but I'm not sure. Look that up before we book the car.
+
+## e061 | list | en | asr groceries
+shopping list um avocados limes coriander and tortillas for taco night
+
+## e062 | conversation | en | car conversation
+Turn left here. Here? Yes, here. Oh, sorry, missed it. It's fine, take the next one. Is the GPS on? It keeps losing signal. Let's just follow the signs.
+
+## e063 | media | en | game show
+For one thousand points, which planet is known as the red planet? Mars! Correct! And that takes you into the lead.
+
+## e064 | idea | en | home
+What if we moved the desk to the window and put the sofa where the desk is now? The room would feel much bigger and I'd get the light when I work.
+
+## e065 | reminder,list | en | asr
+need to grab nappies and wipes on the way to grandmas tomorrow
+
+## e066 | conversation,research | en | trivia at dinner
+How tall is the Eiffel Tower? Three hundred metres? More, I think, with the antenna. Three thirty? Something like that. I'll check. No phones at the table! Okay, okay, later.
+
+## e067 | media | en | train announcement
+The next train to arrive at platform four is the eleven fifteen service to Budapest Keleti, calling at all stations. This train is formed of eight coaches.
+
+## e068 | - | en | walking
+Oh, it's started raining. Great. No umbrella, obviously.
+
+## e069 | idea | en | asr, music
+idea for the song the bridge drops to just voice and the clap then everything comes back in bigger
+
+## e070 | conversation | en | doctor
+So how long have you had the cough? About two weeks. Any fever? Only the first couple of days. Okay, let me listen to your chest. Breathe in. And out. It sounds clear. I think it's a lingering virus.
+
+## e071 | reminder | en | vague time
+At some point this week I really have to sort out the tax return. The accountant's waiting.
+
+## e072 | research | en | named fact
+Who was the first woman to win a Nobel Prize? Marie Curie, I think, but check.
+
+## e073 | list | en | wishlist
+Wishlist, a decent pair of running shoes, the Garmin, and a foam roller.
+
+## e074 | conversation,reminder | en | colleague handoff
+Can you cover the support inbox while I'm away? Sure, which days? Monday to Wednesday. No problem. Thanks. I need to write you a handover note, I'll do it Friday. Friday is fine.
+
+## e075 | media | en | news foreign
+Elections in the region have been delayed after protests in the capital. The opposition says the decision is unconstitutional. Our correspondent sent this report.
+
+## e076 | idea,list | en | gift brainstorm
+For Dad's sixtieth, what if we made a book of photos from every decade? Or a trip back to his village. Or both. Ideas so far: photo book, the village trip, a framed map.
+
+## e077 | conversation | en | long work meeting
+Okay let's get going, we've got a lot. First the firmware. The PSRAM build is stable, we ran it overnight with no crashes. Nice. How long was the run? Fourteen hours. Clips every ten minutes. And the battery? Down to forty percent, which matches the estimate. Good. Second, the case. The new back shell prints fine but the button feels mushy. Is that the cap or the dome? We think the cap, it's too tall by half a millimetre. Can you reprint it shorter? Yes, tomorrow. Third, the app. Sync works, the gesture map works, transcription is better since the level fix. Any complaints from testers? One said the timeline is hard to scan. Okay, that's for the design pass. Anything else? No. Great, thanks everyone.
+
+## e078 | reminder | en | short
+Bins. Tonight. Don't forget.
+
+## e079 | research | en | product research
+I want to understand how the Plaud and the Limitless pendant handle consent. What do they do when someone else is talking? Research that before the launch.
+
+## e080 | conversation | en | argument
+You said you'd be home by seven. I know, I'm sorry, the meeting ran over. You could have texted. I know. I should have. It's fine. It's just, we had plans. I know. Let me make it up to you.
+
+## e081 | media | en | tv show with laughter
+And then he says, that's not my dog! Laughter. No, seriously, that's not my dog. And the dog just sits there looking at him. Applause.
+
+## e082 | list | en | movies asr
+movies to watch perfect days anatomy of a fall and the zone of interest
+
+## e083 | idea | en | reflection on work
+Realisation: I do my best work before ten. Every meeting before ten is stealing the best hours. Maybe I block mornings, no calls until eleven.
+
+## e084 | reminder,research | en | asr
+before the trip check if we need adapters for switzerland and remind me to order them
+
+## e085 | conversation,list | en | roommate
+We need toilet paper. And dish soap. I'll get it. Also the coffee. Okay, toilet paper, soap, coffee. Write it on the fridge list. Done.
+
+## e086 | media | en | weather forecast
+Tomorrow will start bright, but cloud will spread from the west by the afternoon, bringing showers to most areas by evening. Highs of fourteen degrees.
+
+## e087 | - | en | counting
+One, two, three, four. Five. Okay.
+
+## e088 | conversation | en | long dinner chat
+So how did you two meet? At a concert, actually. Really? Which one? It was a tiny gig in a basement, maybe thirty people. And he spilled a beer on my shoes. I did not! You did. And then he bought me another one to say sorry. Smooth. It wasn't on purpose! Sure. And then what? Then we talked until they kicked us out. That's so sweet. How long ago? Eleven years in May. Wow. Any tips? Honestly, just keep talking. Even about stupid stuff. Especially stupid stuff. I'll remember that.
+
+## e089 | reminder | en | phrased as need
+I need to get the passport photos done before Friday, the appointment's on Monday.
+
+## e090 | research | en | asr
+how many people actually live in tokyo like the whole metro area find out
+
+## e091 | idea | en | asr, kids
+what if we let the kids plan one dinner a week they choose and help cook could be fun
+
+## e092 | media | en | sports tv
+And he's through on goal, just the keeper to beat, and he's put it wide! Unbelievable! He had all the time in the world.
+
+## e093 | conversation,reminder | en | appointment with someone
+The plumber can come Tuesday or Thursday. Thursday's better, I'm home. Thursday then, between eight and twelve. Okay. I'll text him. Reminder, plumber Thursday morning, be home.
+
+## e094 | list | en | home items
+We need a new shower curtain, picture hooks and one of those drawer organisers. Add to the home list.
+
+## e095 | conversation | en | shop assistant
+Do you have this in a medium? Let me check. Sorry, only small or large. Will you get more in? Next week, probably. Could you hold one for me? Sure, what's the name? Andi. Okay, I'll put it aside.
+
+## e096 | research | en | science curiosity
+Why do cats purr? Is it only when they're happy? I read somewhere they purr when they're hurt too. Look into that.
+
+## e097 | idea | en | long monologue
+Okay, walking home, thinking about the necklace again. The thing that keeps bugging me is the moment after you press the button. Right now nothing happens. The light blinks and that's it. But that's the moment where you most want to know it worked, and also what it caught. So what if the phone buzzed a second later with the first line of the transcript? Just the first line. That would close the loop, you'd trust it more, and it would make people want to press it again. And if it got the line wrong you'd know right away. I think that's the whole retention story right there. The feedback loop. Okay. That's it.
+
+## e098 | media | en | podcast host monologue
+Welcome back everybody. Today's episode is a bit different. I've been getting a lot of questions about productivity systems, so I wanted to share mine. Let me start with my morning routine, which a lot of you have asked about.
+
+## e099 | conversation,list | en | movies with friend
+What should we watch tonight? Something light. Paddington? We've seen it five times. Then something new. Add Barbie and Oppenheimer to the list for the weekend, we said we'd do both.
+
+## e100 | reminder | en | work
+Remind me Friday afternoon to send the weekly update to the testers.
+
+## e101 | - | en | empty-ish
+Hm. Okay. Nope.
+
+## e102 | research | en | look into
+Look into whether the post office can send lithium batteries abroad. I think there are rules.
+
+## e103 | conversation,idea | en | spouse idea
+We should do something for our anniversary. What if we went back to that little hotel in the hills? Oh, I'd love that. Or a cooking class in Bologna? Ooh. Both are good. Let's pick this weekend.
+
+## e104 | list | en | garden
+Seeds to buy for spring: tomatoes, basil, sweet peas, and the purple carrots.
+
+## e105 | media | en | movie dialogue
+I'm not leaving without you. You have to. They'll be here any minute. Then we fight. Together. Always together.
+
+## e106 | reminder | en | asr school
+tomorrow pack lilis swimming stuff its pool day
+
+## e107 | conversation | en | coworker gossip
+Did you hear Marton is leaving? No! When? End of the month. Where's he going? A startup in Berlin. Good for him. Yeah, but who's going to run the release now? No idea. That's going to be fun.
+
+## e108 | idea,reminder | en | idea plus todo
+The demo would land better if we started with a real clip from someone's day. Remind me to ask the testers if anyone's happy to share one.
+
+## e109 | research,list | en | reading research
+I want to read more about memory and forgetting. Find the best books on it. Start a reading list.
+
+## e110 | conversation | en | asr no punctuation
+yeah so i told him that we cant ship before january and he was fine with it honestly i thought hed push back no he was really chill about it good so january then january
+
+## e111 | media | en | advert
+Feeling tired? New Boost energy drink, with real fruit and no added sugar. Boost. Get up and go.
+
+## e112 | reminder | en | evening routine
+Before bed, set the alarm for five thirty, early flight.
+
+## e113 | idea | en | blog
+Blog post idea: the six mistakes we made building our first hardware prototype. Honest, a bit funny. People love failure stories.
+
+## e114 | conversation,research | en | colleague question
+Do you know if the battery we use is certified for shipping by air? I don't, actually. Can you find out? Sure, I'll look at the datasheet and the UN38.3 stuff.
+
+## e115 | list | en | packing asr
+for the hospital bag pyjamas phone charger snacks and the baby clothes in newborn size
+
+## e116 | media | en | sermon/talk recorded
+And so I say to you, friends, that kindness is never wasted. Not one act of it. Let us take a moment of silence together.
+
+## e117 | conversation | en | long casual with reminder-like words but not a reminder
+You have to try the new bakery, the cardamom buns are unreal. I have to? You have to. Okay, I'll go Saturday. Get there early, they sell out by ten. Noted. Seriously, you need to go.
+
+## e118 | research | en | tech research
+Find out if WebKit on macOS supports seeking in FLAC without a seek table. That might be the highlight lag.
+
+## e119 | reminder,list | en | buy for event
+Saturday morning, buy balloons, the number six candle and juice boxes for the party.
+
+## e120 | - | en | humming
+La la la. Hmm hmm. Okay.
+
+## e121 | conversation | hu | hungarian small talk
+Szia, hogy vagy? Jól, köszi, és te? Megvagyok, kicsit fáradt vagyok. Sokat dolgozol mostanában? Igen, nagyon sokat. Majd pihenj a hétvégén.
+
+## e122 | reminder | hu | hungarian reminder
+Holnap reggel fel kell hívnom a fogorvost, és időpontot kell kérnem jövő hétre.
+
+## e123 | list | hu | hungarian groceries
+Bevásárlólista: tej, kenyér, tojás, és egy kis sajt a hétvégére.
+
+## e124 | idea | hu | hungarian idea
+Mi lenne, ha a nyaklánc rezegne, amikor valaki a nevemet mondja? Ez szerintem nagyon jó ötlet lenne.
+
+## e125 | research | hu | hungarian research
+Nézz utána, hogy mennyi ideig tart a vonat Bécsbe, és hogy kell-e előre jegyet venni.
+
+## e126 | reminder | de | german reminder
+Morgen muss ich unbedingt die Steuererklärung abschicken, die Frist läuft am Freitag ab.
+
+## e127 | list | de | german list
+Einkaufsliste: Milch, Brot, Äpfel und Kaffee.
+
+## e128 | conversation | de | german chat
+Hallo, wie geht's? Gut, danke, und dir? Auch gut. Was machst du am Wochenende? Wir fahren in die Berge. Schön!
+
+## e129 | conversation,reminder | en | long: conversation then a reminder at the end
+So did you end up going to the concert? We did, it was amazing, the second half especially. They played the whole new album? Most of it, and then three old ones at the end. Jealous. Next time come with us. I will, I promise. How's the new apartment? Getting there, still boxes everywhere. Need help unpacking? Honestly, yes, if you're free Sunday. I can do Sunday afternoon. You're a lifesaver. I'll bring pizza. Deal. Okay I have to run, see you Sunday. See you. Okay. Sunday afternoon at Dani's, helping unpack, bring pizza. Remind me Sunday morning.
+
+## e130 | conversation,list | en | long: conversation with an embedded list
+Did you get everything for the barbecue? Not yet, I'm going after work. What's on the list? Burgers, buns, the halloumi for Kata, a big salad, and drinks. Don't forget ice. Right, ice too. And charcoal, we used it all last time. Okay, add charcoal and ice.
+
+## e131 | media,conversation | en | tv on while couple talks
+Is this the episode where she finds out? I think so. Tonight on the show, the truth comes out. Shh, it's starting. You lied to me, Daniel. I never lied. Can you pass the popcorn? Here. She's going to leave him. You don't know that.
+
+## e132 | idea | en | asr with ums
+um so i was thinking uh what if the timeline grouped clips by place instead of time like all the kitchen ones together i think thats how i remember things anyway
+
+## e133 | reminder | en | thing for someone
+Must tell Eszter that the meeting with the bank moved to Thursday, she doesn't know yet.
+
+## e134 | research | en | rhetorical wonder
+I wonder how many words a person speaks in a day. Must be thousands. Would be fun to know the real number.
+
+## e135 | conversation | en | asr misrecognitions
+yeah i i think the uh the boards came back with the wrong far mat on the battery pads so we have to re spin it or bodge it and honestly bodging is faster okay bodge it then fine
+
+## e136 | list | en | addition to existing list
+Oh and add sesame oil to the list, the Asian shop has the good one.
+
+## e137 | media | en | tv cooking show
+Now, the secret to a perfect risotto is patience. Add the stock one ladle at a time and keep stirring. Don't walk away from it. See how creamy that's getting?
+
+## e138 | idea | en | business
+Maybe we partner with a hearing aid shop instead of selling online. They already fit things on people, they have trust, and older users are exactly who forgets conversations.
+
+## e139 | reminder | en | asr deadline
+the grant application closes on the thirtieth i have to get the budget table done by the twenty fifth
+
+## e140 | conversation | en | at the playground
+Is that your son on the slide? The one in red, yes. He's fearless. Tell me about it. How old? Four. Mine's five, over there. They should play together. Sure!
+
+## e141 | research | en | product comparison
+Compare the Bose and Sony earbuds, which one has better call quality? Need to decide before Black Friday.
+
+## e142 | idea,research | en | idea needing research
+What if we coated the case in that soft-touch paint? I need to find out if it wears off with skin contact.
+
+## e143 | list | en | errands as list
+Errands list: post office, key cutting, the bike shop for the inner tube.
+
+## e144 | conversation,reminder,research | en | long mixed
+So the venue wants a deposit by next Friday. How much? Twenty percent. Okay, that's fine. Do they do vegetarian? I think so, but I'm not sure about vegan. We have three vegans. I'll find out. And the music, can we bring our own speaker? Need to check that too. Okay, note to self, pay the deposit by Friday, ask about vegan options and the speaker.
+
+## e145 | media | en | kids tv
+Hello friends! Today we're going on an adventure to find the rainbow. Are you ready? I can't hear you! Let's go!
+
+## e146 | idea | en | short idea
+Idea: give every tester a sticker for their laptop. Cheap, and they'd show it off.
+
+## e147 | conversation | en | quick exchange
+Is the meeting still at three? Yep. Same room? Same room. Cool.
+
+## e148 | reminder | en | asr long-ish
+okay so things for tomorrow first call the bank about the transfer limit then email the landlord about the radiator then pick up the parcel from the locker
+
+## e149 | research | en | asr question
+does honey ever actually go off i heard they found some in egypt that was still fine check that
+
+## e150 | conversation,idea | en | long brainstorm
+We need a name for the feature. The one that finds who you talk to? Yeah. People? Too plain. Circle? Hmm, Google Plus vibes. What about Threads? Taken. Constellation? Long, but I like it. What if it's not a name, just your people, like a tab called People with faces? Honestly that's the clearest. Okay, People it is, and the map view could be called Constellation inside it. I like that a lot.
+
+## e151 | list | en | single item
+Add sunscreen to the holiday list.
+
+## e152 | media | en | podcast interview
+So when you started the company, did you know it would be this big? Not at all. We were three people in a garage, honestly. And what changed? I think the moment was when we got our first big customer. Fascinating. We'll be right back after this.
+
+## e153 | reminder | en | relative time
+In two weeks, check if the refund from the airline came through.
+
+## e154 | conversation | en | tech support call
+Have you tried turning it off and on again? Yes. Twice. Okay, can you tell me what the light is doing? It's blinking orange. That means it's not connected. Can you check the cable? Oh. It's unplugged. That would do it.
+
+## e155 | idea | en | asr reflection
+honestly i think i should stop checking email in the morning thats when i think best maybe email only after lunch
+
+## e156 | - | en | noise words
+Mm. Yeah. Mm-hm. Hmm.
+
+## e157 | research | en | find out who
+Find out who's running the maker fair this year, I want to ask about a table.
+
+## e158 | conversation,list | en | kids wishlist
+What do you want for your birthday? A bike! And a unicorn. A real one? A toy one. Okay. And a book about dinosaurs. Bike, toy unicorn, dinosaur book. Got it, I'll put it on the list.
+
+## e159 | media | en | announcement
+Attention shoppers, the store will close in fifteen minutes. Please bring your final purchases to the checkout.
+
+## e160 | reminder | en | gym
+Tomorrow's leg day, pack the gym bag tonight.

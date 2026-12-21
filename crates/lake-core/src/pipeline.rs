@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 use lake_audio::{decode_file, normalize_rms, Audio, PrepOptions, Prepared};
 
 use crate::config::Config;
-use crate::engines::{ClassifyInput, Engines};
+use crate::engines::{Engines, RouteInput};
 use crate::export::export_memory;
 use crate::hooks;
 use crate::index::Index;
@@ -20,6 +20,7 @@ pub const STAGES: &[&str] = &[
     "copy",
     "decode",
     "transcribe",
+    "route",
     "enrich",
     "write",
     "export",
@@ -232,7 +233,57 @@ pub fn process(
     }
     let t: Transcript = transcript.unwrap_or_default();
 
-    // enrich: category, title, summary, actions
+    // route: what the memory is (conversation, reminder, idea, ...)
+    if !m.stage_done("route") {
+        match engines.router {
+            Some(router) => {
+                on(Progress {
+                    memory_id: id.clone(),
+                    stage: "route",
+                    fraction: 0.0,
+                    message: "Sorting".into(),
+                });
+                let started = Instant::now();
+                let routed = if t.word_count() == 0 {
+                    // Nothing was said: no label fits, and none is guessed.
+                    Ok(Vec::new())
+                } else {
+                    router.route(&RouteInput {
+                        transcript: &t,
+                        duration_ms: m.duration_ms,
+                    })
+                };
+                match routed {
+                    Ok(scores) => {
+                        m.routing = scores;
+                        m.settle_labels();
+                        m.provenance.router = Some(router.id().to_string());
+                        m.provenance.route_ms = Some(started.elapsed().as_secs_f32() * 1000.0);
+                        if m.stage_done("enrich") {
+                            quiet_media(&mut m);
+                        }
+                        m.mark("route", "done", None);
+                        Library::write_memory(dir, &m)?;
+                        if m.stage_done("write") {
+                            // an older memory routed after the fact
+                            refresh_outputs(lib, index, dir, &mut m, Some(&t))?;
+                        }
+                    }
+                    // Not fatal, and not "failed": the memory is complete without
+                    // labels, and the stage runs again next time.
+                    Err(e) => tracing::warn!("router: {e:#}"),
+                }
+            }
+            None => {
+                if !m.stages.contains_key("route") {
+                    m.mark("route", "pending", None);
+                    Library::write_memory(dir, &m)?;
+                }
+            }
+        }
+    }
+
+    // enrich: title, summary, actions
     if !m.stage_done("enrich") {
         on(Progress {
             memory_id: id.clone(),
@@ -240,42 +291,13 @@ pub fn process(
             fraction: 0.0,
             message: "Labelling".into(),
         });
-        let text = t.text();
-        let input = ClassifyInput {
-            text: &text,
-            duration_ms: m.duration_ms,
-            word_count: t.word_count(),
-            speakers: t.speakers().len(),
-        };
-        if input.word_count == 0 {
-            // Nothing was said: file it under "Other" (when configured) rather
-            // than let the classifier guess from an empty string.
-            if m.category_source.as_deref() != Some("user") {
-                m.category = cfg
-                    .categories
-                    .iter()
-                    .find(|c| c.name.eq_ignore_ascii_case("other"))
-                    .map(|c| c.name.clone());
-                m.category_confidence = None;
-                m.category_source = m.category.as_ref().map(|_| "lake".to_string());
-            }
+        let words = t.word_count();
+        if words == 0 {
             m.summary = None;
             m.actions.clear();
-        } else if m.category_source.as_deref() != Some("user") {
-            match engines.classifier.classify(&input) {
-                Ok(scores) => {
-                    if let Some(best) = scores.first() {
-                        m.category = Some(best.category.clone());
-                        m.category_confidence = Some(best.score);
-                        m.category_source = Some("lake".into());
-                    }
-                }
-                Err(e) => tracing::warn!("classifier: {e}"),
-            }
-            m.provenance.classifier = Some(engines.classifier.id().to_string());
         }
         match engines.enricher.enrich(&t, m.duration_ms) {
-            Ok(_) if input.word_count == 0 => {}
+            Ok(_) if words == 0 => {}
             Ok(e) => {
                 if !e.title.trim().is_empty() {
                     m.title = e.title.trim().to_string();
@@ -289,6 +311,7 @@ pub fn process(
                 }
                 m.people = e.people;
                 m.provenance.enricher = Some(engines.enricher.id().to_string());
+                quiet_media(&mut m);
             }
             Err(e) => tracing::warn!("enricher: {e}"),
         }
@@ -357,6 +380,47 @@ pub fn process(
         message: "Done".into(),
     });
     Ok(m)
+}
+
+/// Words from a TV, a radio or a podcast are not the user's. With media on, the
+/// names in the transcript are mostly the programme's (the heuristic enricher
+/// would list a film's characters), so they are dropped unless the user said by
+/// hand that it was a conversation: from text alone, TV drama also reads as a
+/// conversation, so Lake's own "conversation and media" is no proof of real
+/// people. Action items go only when the clip is media alone.
+pub fn quiet_media(m: &mut Memory) {
+    let media = m.labels.iter().any(|l| l == "media");
+    if !media {
+        return;
+    }
+    let talk = m.labels.iter().any(|l| l == "conversation");
+    if m.label_overrides.get("conversation") != Some(&true) {
+        m.people.clear();
+    }
+    if !talk {
+        m.actions.clear();
+    }
+}
+
+/// After a memory changed outside the pipeline's own stages (an edit, a late
+/// route): rewrite the note, re-export it if it was exported, update the index.
+pub fn refresh_outputs(
+    lib: &Library,
+    index: &Index,
+    dir: &Path,
+    m: &mut Memory,
+    t: Option<&Transcript>,
+) -> Result<()> {
+    write_note(dir, m, t)?;
+    let cfg = lib.config()?;
+    if cfg.export.enabled && m.stage_done("export") {
+        if let Err(e) = export_memory(dir, &cfg.export, m, t) {
+            tracing::warn!("re-export: {e:#}");
+        }
+    }
+    Library::write_memory(dir, m)?;
+    index.upsert(dir, m, t)?;
+    Ok(())
 }
 
 pub fn write_note(dir: &Path, m: &Memory, t: Option<&Transcript>) -> Result<()> {

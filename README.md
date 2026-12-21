@@ -1,12 +1,13 @@
 # Lake
 
 Lake is the desktop companion for [Droplet](https://github.com/droplet-audio/droplet-device), a
-wearable recorder. It turns audio into **memories**: transcribed, labelled, categorised,
+wearable recorder. It turns audio into **memories**: transcribed, sorted by what they are,
 searchable, and written into your own notes. Everything runs on your computer. Nothing leaves it.
 
 **State: pre-alpha, first vertical slice.** Press Record, or drop audio files in (wav, flac,
-mp3, m4a, ogg, opus), and get memories: local transcription (NVIDIA Parakeet via sherpa-onnx), categories that
-learn from your corrections, a searchable library of plain files, Markdown notes for Obsidian
+mp3, m4a, ogg, opus), and get memories: local transcription (NVIDIA Parakeet via sherpa-onnx), labels
+(conversation, reminder, idea, research, list, media) from a local multilingual model that
+learns from your corrections ([docs/ROUTER.md](docs/ROUTER.md)), a searchable library of plain files, Markdown notes for Obsidian
 or any folder, hook scripts, and a CLI that does everything the app does. Direct sync from
 the Droplet and firmware update follow once the hardware exists. Builds are unsigned for now;
 titles and summaries are heuristics until the local language-model tier lands.
@@ -18,9 +19,9 @@ titles and summaries are heuristics until the local language-model tier lands.
 ## Layout
 
 ```
-crates/lake-core    domain model, library on disk, SQLite index, pipeline, categories, hooks, export
+crates/lake-core    domain model, library on disk, SQLite index, pipeline, labels, hooks, export
 crates/lake-audio   decoding any audio file to 16 kHz PCM, peaks, loudness
-crates/lake-ml      engine traits and backends (speech recognition, VAD, classification), model manager
+crates/lake-ml      engine traits and backends (speech recognition, VAD, the label router), model manager
 crates/lake-cli     the `lake` command line
 apps/desktop        the Tauri 2 desktop app (React + TypeScript UI)
 models/             manifest of downloadable models (no weights in git)
