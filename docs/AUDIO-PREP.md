@@ -19,29 +19,83 @@ Word error rate through Lake's own path (RMS normalisation, Silero VAD,
 Parakeet TDT 0.6B v3 int8, the parameters in `lake-ml/src/sherpa.rs`), on two
 independently generated sets of eight Droplet-like scenes of about 4 minutes
 each (about 650 reference words per scene). "Before" is the plain channel
-average Lake used until now; "after" is `lake prep` as shipped.
+average; "after" is `lake prep` as shipped. Measured again on 2026-12-20 in
+the review of this code; the numbers first published here did not all
+reproduce (see "What the review changed" below).
 
 | Scene | Before (set 1 / set 2) | After (set 1 / set 2) |
 |---|---|---|
-| Clean speech, no noise | 1.8 / 2.3 % | 3.0 / 2.4 % |
-| Quiet room with a 345 + 690 Hz lamp hum | 4.0 / 3.8 % | 2.1 / 2.0 % |
-| Quiet room, no hum | 5.5 / 6.2 % | 2.3 / 2.6 % |
-| Partner at 1 m (reverberant) in the hum room | 81.2 / 53.4 % | 39.3 / 20.7 % |
-| TV playing music, hum | 7.2 / 4.9 % | 4.1 / 3.4 % |
-| Café babble | 17.1 / 16.6 % | 12.0 / 10.2 % |
-| Lapel rubbing one port, hum | 12.3 / 15.4 % | 4.6 / 3.4 % |
-| Mains hum (60 Hz + harmonics) and a fan | 17.4 / 19.8 % | 9.6 / 9.9 % |
-| **Mean of all 16** | **16.8 %** | **8.2 %** |
+| Clean speech, no noise | 2.9 / 3.0 % | 3.4 / 2.0 % |
+| Quiet room with a 345 + 690 Hz lamp hum | 3.2 / 2.9 % | 3.0 / 2.3 % |
+| Quiet room, no hum | 3.5 / 2.7 % | 3.2 / 2.7 % |
+| Partner at 1 m (reverberant) in the hum room | 36.4 / 38.3 % | 16.9 / 18.9 % |
+| TV playing music, hum | 4.9 / 4.3 % | 6.1 / 2.9 % |
+| Café babble | 13.0 / 14.8 % | 14.9 / 10.8 % |
+| Lapel rubbing one port, hum | 11.9 / 14.9 % | 4.7 / 2.7 % |
+| Mains hum (60 Hz + harmonics) and a fan | 15.7 / 14.8 % | 7.0 / 10.2 % |
+| **Mean of all 16** | **11.7 %** | **7.0 %** |
 
-One reference word is 0.15 %, so differences of about 1 % are noise: clean
-speech moved by +1.2 and +0.1 points (8 and 1 words), every other scene
-improved on both sets. Cost: 1.5 to 2 s on one
-core for 4 minutes of stereo audio (`lake prep`, release build, including
-decoding).
+How to read it. One reference word is 0.15 %, but the two sets of the same
+scene differ by up to 4 points, so **a difference under about 3 points in one
+scene is noise**. What is outside the noise: the partner at 1 m (errors
+halved), rubbing on one port (cut to a third or less) and mains hum with a
+fan (cut by a third to a half). Clean speech, the two quiet rooms, TV music
+and the café are unchanged within the noise. Cost: 1.5 to 2 s on one core for
+4 minutes of stereo audio (`lake prep`, release build, including decoding).
 
-The partner case gains the most because of the level: before, the whole-clip
-RMS was set by the noise floor and hum, so the partner's speech reached the
-VAD too quiet and most of it was dropped (59 s of speech kept out of 190 s).
+On Andras's nine real Droplet clips (2026-12-20, the board lying on a desk)
+cleaning changed the word count from 680 to 684: no measurable difference,
+which is what the bench predicts for a quiet room.
+
+### Which step does what
+
+Each step alone, same bench (`VARIANTS=hum_hpf,hum_hpf_nr,merge_only,merge_norej_nr`):
+
+| Scene (sets averaged) | Plain average | + hum, high-pass | + noise reduction, no merge | Merge, no noise reduction | Merge without the one-mic rule + noise reduction | **Shipped** |
+|---|---|---|---|---|---|---|
+| Quiet room with hum (2) | 3.0 % | 3.4 % | 3.4 % | 2.2 % | 3.0 % | 2.7 % |
+| Partner at 1 m (2) | 37.3 % | 25.9 % | 15.2 % | 26.8 % | 15.4 % | 17.9 % |
+| TV music (4) | 4.0 % | 3.6 % | 3.5 % | 2.8 % | 2.7 % | 3.6 % |
+| Café babble (4) | 13.9 % | 13.6 % | 16.5 % | 12.0 % | 14.2 % | 12.8 % |
+| Lapel rub (2) | 13.4 % | 12.9 % | 14.7 % | 2.9 % | 14.4 % | 3.7 % |
+| Mains hum and fan (2) | 15.2 % | 15.6 % | 9.1 % | 11.4 % | 7.4 % | 8.6 % |
+
+(The number in brackets is how many scene sets were averaged; the first four
+columns after the plain average are the Python prototypes in `variants.py`,
+"shipped" is the Rust build.) Every step is there for a reason the numbers
+show:
+
+- **Hum and high-pass** matter through the level: without them the partner's
+  quiet speech reaches the VAD under the hum (37 → 26 %).
+- **Noise reduction** is what makes the far partner and the fan scene work
+  (26 → 15 % and 16 → 9 %). It has a cost in babble, which is not steady
+  noise: about 3 points in the café on a single channel (13.6 → 16.5 %).
+- **The two-mic merge** takes that cost back on a Droplet (café 12.8 %
+  shipped) and is the whole of the gain when something touches a port
+  (13 → 3 %).
+- **The one-mic rule** is that gain (14.4 % without it, 3.7 % with), and it
+  costs about 2.5 points for the far partner (15.4 → 17.9 %).
+
+So an ordinary mono import recorded in a café is the one case where cleaning
+measurably hurts, by about 3 points. `denoise = false` in `[audio]` turns
+that step off.
+
+### What the review changed
+
+- **The recogniser hears 0.5 s around each speech region.** The largest
+  source of error on this bench was not noise: Parakeet returned nothing at
+  all for some regions that open directly on a word (the VAD cuts close), so
+  whole sentences vanished, different ones in every variant. A tenth of a
+  second of lead-in brings them back. With it the uncleaned average fell
+  from 15.1 % to 11.7 % and the cleaned one from 8.6 % to 7.0 %. The earlier
+  table here (16.8 % → 8.2 %) was measured without it, and its gains in the
+  quiet rooms and the café were mostly this lottery, not cleaning.
+- The first version of this page said every noisy scene improved on both
+  sets. Measured again, café and quiet-no-hum were worse after cleaning on
+  set 1 (18.6 vs 14.9 % and 8.2 vs 5.3 %), again from dropped sentences.
+- Noise reduction on an hours-long import runs block by block, with output
+  identical to the whole-clip result (unit test); a 2-hour mono recording
+  peaked at 4.0 GB before and 1.3 GB after, in 17 s instead of 29 s.
 
 ## What it does, and why each step is there
 
@@ -63,16 +117,19 @@ VAD too quiet and most of it was dropped (59 s of speech kept out of 190 s).
    (GCC-PHAT over the loud frames of each second, median over 7 s); the pair is
    summed with each mic weighted by the inverse of its own noise floor; and in
    any time-frequency cell where one mic is more than 9 dB louder than the
-   other, the louder one is faded out over the next 6 dB. The ports are 38 mm
-   apart, so no sound in the room differs by 9 dB between them; cloth on a
-   port, a finger or wind does. Thresholds swept: 9 dB beat 12 dB and off on
-   café (9.5 vs 13.6 vs 14.0 %) and rub (5.2 vs 7.0 vs 15.9 %); off was 1.5 to
-   3 points better for the partner, a smaller loss than the gains. Ordinary
+   other, the louder one is faded out over the next 6 dB. Cloth on a
+   port, a finger or wind make one port much louder. So does ordinary room
+   sound in single cells (the two ports hear different mixes of reflections):
+   on real clips the rule fires on 10 to 16 % of the loud cells, where it
+   simply takes the quieter mic. With the rule off, rubbing costs 11 points and the
+   far partner gains 2.5 (table above). Ordinary
    stereo files (music, a podcast with panned voices) are averaged as before,
    because this rule would drop a voice panned hard to one side.
 5. **Stationary noise reduction.** Per frequency bin, the noise is the 15th
-   percentile of power over a 4 s window (every 0.5 s, interpolated), lifted to
-   the mean; the gain is Wiener with a decision-directed a-priori SNR
+   percentile of power over a 4 s window (every 0.5 s, interpolated), times
+   1.875, which is still about 5 dB under the mean noise power (so
+   the gain is gentler than a textbook Wiener filter; the factor was tuned
+   on the bench, not derived); the gain is Wiener with a decision-directed a-priori SNR
    (α = 0.98), never below -12 dB. A gentle floor matters: the recogniser is
    trained on noisy speech and is hurt more by holes and musical noise than by
    noise.

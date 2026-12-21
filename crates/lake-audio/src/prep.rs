@@ -16,8 +16,8 @@
 //!    estimated every second), the pair is summed with weights from each
 //!    mic's own noise floor, and in any time-frequency cell where one mic
 //!    is more than 9 dB louder than the other (cloth rubbing a port, a
-//!    finger, wind: the two ports are 38 mm apart, so a real sound never
-//!    differs that much) the quieter mic is used.
+//!    finger, wind, and in single cells also plain room reflections: 10 to
+//!    16 % of the loud cells of real clips) the quieter mic is used.
 //! 5. **Stationary noise reduction**: a Wiener gain on the STFT with a
 //!    decision-directed SNR and a noise floor tracked as a low percentile
 //!    over a 4 s window. The gain never drops below -12 dB, so the
@@ -757,7 +757,9 @@ fn merge_two_mics(x1: &Spec, x2: &Spec) -> (Spec, MergeInfo) {
 const NOISE_WINDOW_S: f32 = 4.0;
 const NOISE_STEP_S: f32 = 0.5;
 const NOISE_PERCENTILE: f32 = 15.0;
-/// A low percentile sits under the mean noise power; this lifts it back.
+/// A low percentile sits far under the mean noise power (0.16 of it for the
+/// 15th percentile of a noise bin's power); this lifts it to 0.30 of the
+/// mean, about 5 dB under, so the gain is gentler than the textbook's.
 const NOISE_BIAS: f32 = 1.5 / (NOISE_PERCENTILE / 50.0 + 0.5);
 const DD_ALPHA: f32 = 0.98;
 
