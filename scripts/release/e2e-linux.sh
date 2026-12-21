@@ -23,7 +23,7 @@
 #
 #   scripts/release/e2e-linux.sh            (needs: pnpm install in apps/desktop,
 #                                            Tauri's apt packages, xvfb, xdotool,
-#                                            python-xlib)
+#                                            python-xlib, minisign)
 # Takes about 12 minutes the first time (two release builds), 3 after.
 set -euo pipefail
 
@@ -48,6 +48,9 @@ fail() { printf '\033[31mFAIL\033[0m %s\n' "$*"; [[ -f "$WORK/run.log" ]] && tai
 step() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 
 [[ -x "$TAURI" ]] || fail "run 'pnpm install' in apps/desktop first"
+for tool in minisign xdotool; do
+  command -v "$tool" >/dev/null || fail "$tool is not installed (sudo apt-get install $tool)"
+done
 mkdir -p "$WORK"
 echo "work folder: $WORK"
 

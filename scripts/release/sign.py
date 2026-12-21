@@ -31,6 +31,7 @@ import binascii
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -92,6 +93,8 @@ def verify(folder: Path, version: str, pubkey_b64: str, at_least: int = 1) -> in
         pub = base64.b64decode(pubkey_b64.strip(), validate=True)
     except (binascii.Error, ValueError) as e:
         raise FeedError(f"the public key is not base64: {e}") from None
+    if shutil.which("minisign") is None:
+        raise FeedError("the minisign program is not installed (apt-get install minisign, brew install minisign)")
     found = installers(folder)
     missing = [f.name for f in found if not f.with_name(f.name + ".sig").exists()]
     if missing:
