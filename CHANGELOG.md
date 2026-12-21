@@ -9,8 +9,10 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 - Lake tells a film or TV in the room from people talking. The TV's words are dimmed in the transcript and no longer become action items, people or the title.
 - Titles are the first thing you actually said. Humming, counting in and "Dr." no longer make a title, and a clip with no words is called "No speech".
-- A Droplet clip shows the time it was recorded, not the time it was imported.
 - Memories sorted by an older version of Lake are sorted again on their own. Labels and titles you set by hand stay.
+- Droplet clips are safer to sync. A clip is removed from the Droplet only after Lake has written it to the disk and read it back identical, a clip can no longer be mistaken for an earlier one with the same number, and no clip file is ever overwritten.
+- Memories from a Droplet show when they were recorded, not when they were synced (also the ones already in your library), and Lake sets the Droplet's clock at every sync.
+- Loud knocks and button clicks in Droplet clips are no longer clipped: the level is held just under full scale instead.
 - Lake updates itself. It can check once a day, downloads in the background, verifies every update against Lake's release key, and installs when you quit or click Restart to update. It never restarts on its own, or while it records, imports, downloads a model or syncs a Droplet.
 - Updates and speech models download on slow connections too: there is no time limit while data keeps arriving, and a model download that breaks off continues where it stopped.
 - Importing audio that is already in your library opens the memory you have instead of making a second one.

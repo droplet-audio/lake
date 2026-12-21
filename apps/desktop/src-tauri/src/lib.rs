@@ -1,5 +1,6 @@
 //! Lake desktop: a thin Tauri layer over lake-core. One worker thread runs
 //! the pipeline; the UI gets events, never blocks.
+mod clip_sync;
 mod device;
 
 use std::path::{Path, PathBuf};
@@ -1372,11 +1373,19 @@ fn startup_jobs(lib: &Library, index: &Index) -> Vec<Job> {
         .filter_map(|m| lib.find_dir(&m.id))
         .map(Job::Resume)
         .collect();
+    // where each Droplet clip already in the library was imported from
     let known: std::collections::HashSet<String> = index
         .list(100_000)
         .unwrap_or_default()
         .into_iter()
-        .filter_map(|m| m.source_name)
+        .filter(|m| {
+            m.source_name
+                .as_deref()
+                .is_some_and(|n| n.starts_with("Droplet "))
+        })
+        .filter_map(|m| lib.find_dir(&m.id))
+        .filter_map(|dir| Library::read_memory(&dir).ok())
+        .filter_map(|m| m.source.original_path)
         .collect();
     jobs.extend(
         device::unimported_clips(&lib.root, &known)
