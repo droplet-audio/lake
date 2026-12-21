@@ -11,6 +11,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -357,6 +358,21 @@ class Changelog(unittest.TestCase):
         with self.assertRaises(feed.FeedError):
             version.bump("0.3.0")  # Unreleased is empty now
 
+    def test_next_version(self):
+        def after(now: str, kind: str) -> str:
+            self.cargo.write_text(f'[workspace.package]\nversion = "{now}"\n')
+            return version.next_version(kind)
+        self.assertEqual([after("0.1.2", k) for k in ("patch", "minor", "major")], ["0.1.3", "0.2.0", "1.0.0"])
+        # a prerelease is followed by the release it was leading up to
+        self.assertEqual([after("0.3.0-beta.1", k) for k in ("patch", "minor", "major")], ["0.3.0", "0.3.0", "1.0.0"])
+        self.assertEqual([after("0.3.1-beta.1", k) for k in ("patch", "minor")], ["0.3.1", "0.4.0"])
+        self.assertEqual(after("1.0.0-rc.1", "major"), "1.0.0")
+        for now in ("0.1.2", "0.3.0-beta.1", "1.0.0-rc.1"):
+            for kind in ("patch", "minor", "major"):
+                self.assertGreater(feed.parse_version(after(now, kind)), feed.parse_version(now))
+        with self.assertRaises(feed.FeedError):
+            version.next_version("huge")
+
     def test_check_catches_a_wrong_tag(self):
         with self.assertRaises(feed.FeedError):
             version.check("v0.2.0")
@@ -543,6 +559,32 @@ elif a[0] == "api":
     path = next(x for x in a[1:] if x.startswith(("repos/", "user")))
     method = opt("-X") or "GET"
     if path == "user": print(42)
+    elif path.split("?")[0].split("/")[3:4] in (["keys"], ["rulesets"]) or path.count("/") == 2:
+        import json, subprocess
+        def load(n): return json.loads((S / n).read_text()) if (S / n).exists() else []
+        def out(v):
+            if opt("--jq"): sys.stdout.write(subprocess.run(["jq", "-r", opt("--jq")], input=json.dumps(v), capture_output=True, text=True, check=True).stdout)
+            else: print(json.dumps(v))
+        parts = path.split("?")[0].split("/")
+        f = dict(x.split("=", 1) for x in a if "=" in x and not x.startswith("repos/") and not x.startswith("."))
+        if len(parts) == 3: out({"permissions": {"admin": not (S / "not-admin").exists()}})
+        elif parts[3] == "keys":
+            keys = load("keys.json")
+            if method == "POST":
+                if (S / "no-deploy-keys").exists(): sys.exit(1)
+                keys.append({"id": 100 + len(lines("calls")), "title": f["title"], "key": f["key"], "read_only": f["read_only"] != "false"})
+            elif method == "DELETE": keys = [k for k in keys if str(k["id"]) != parts[4]]
+            else: out(keys)
+            (S / "keys.json").write_text(json.dumps(keys))
+        else:
+            sets = load("rulesets.json")
+            if method == "PUT":
+                new = json.loads(sys.stdin.read())
+                assert set(new) == {"name", "target", "enforcement", "conditions", "rules", "bypass_actors"}, sorted(new)
+                sets = [dict(new, id=r["id"]) if str(r["id"]) == parts[4] else r for r in sets]
+                (S / "rulesets.json").write_text(json.dumps(sets))
+            elif len(parts) == 5: out(next(r for r in sets if str(r["id"]) == parts[4]))
+            else: out(sets)
     elif path.endswith("/deployment-branch-policies"):
         if method == "POST":
             f = dict(x.split("=", 1) for x in a if "=" in x and not x.startswith("repos/"))
@@ -1005,6 +1047,287 @@ class MacInstaller(unittest.TestCase):
             self.assertIn(expect, r.stderr)
 
 
+class SetupCutRelease(unittest.TestCase):
+    """setup-cut-release.sh against the stand-in GitHub, with the real ssh-keygen."""
+
+    REVIEW, TAGS = "main: reviewed pull requests with green CI", "release tags: admins only"
+
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.d)
+        self.state = self.d / "github"
+        bin_ = self.d / "bin"
+        for p in (self.state, bin_, self.d / "home", self.d / "tmp"):
+            p.mkdir()
+        (bin_ / "gh").write_text(GH_STUB)
+        (bin_ / "gh").chmod(0o755)
+        self.env = {"PATH": f"{bin_}:{os.environ['PATH']}", "HOME": str(self.d / "home"), "TMPDIR": str(self.d / "tmp"),
+                    "GH_STATE": str(self.state), "LAKE_REPO": "someone/lake"}
+        admin = {"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}
+        self.put_rulesets([
+            {"id": 1, "name": "main: no force pushes, no deletion", "target": "branch", "enforcement": "active", "source": "someone/lake",
+             "conditions": {}, "rules": [{"type": "non_fast_forward"}], "bypass_actors": []},
+            {"id": 2, "name": self.REVIEW, "target": "branch", "enforcement": "active", "source": "someone/lake", "_links": {},
+             "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+             "rules": [{"type": "pull_request", "parameters": {"required_approving_review_count": 1}}], "bypass_actors": [admin]},
+            {"id": 3, "name": self.TAGS, "target": "tag", "enforcement": "active", "source": "someone/lake",
+             "conditions": {"ref_name": {"include": ["refs/tags/v*"], "exclude": []}}, "rules": [{"type": "creation"}], "bypass_actors": [admin]},
+        ])
+
+    def put_rulesets(self, sets):
+        (self.state / "rulesets.json").write_text(json.dumps(sets))
+
+    def rulesets(self) -> dict:
+        return {r["name"]: r for r in json.loads((self.state / "rulesets.json").read_text())}
+
+    def keys(self) -> list:
+        f = self.state / "keys.json"
+        return json.loads(f.read_text()) if f.exists() else []
+
+    def run_setup(self, *args):
+        return subprocess.run(["bash", str(HERE / "setup-cut-release.sh"), *args], env=self.env, capture_output=True, text=True)
+
+    def writes(self) -> list[str]:
+        f = self.state / "calls"
+        return [c for c in (f.read_text().splitlines() if f.exists() else [])
+                if c.split()[:2] == ["secret", "set"] or any(f"-X {m}" in c for m in ("POST", "PUT", "DELETE"))]
+
+    def test_first_run_sets_everything_and_keeps_no_key(self):
+        r = self.run_setup()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        (key,) = self.keys()
+        self.assertEqual((key["title"], key["read_only"]), ("Cut release workflow", False))
+        self.assertTrue(key["key"].startswith("ssh-ed25519 "))
+        private = (self.state / "secrets-env.CUT_RELEASE_DEPLOY_KEY").read_text()
+        self.assertIn("BEGIN OPENSSH PRIVATE KEY", private)
+        # the secret is the private half of the key GitHub was given
+        (self.d / "k").write_text(private)
+        (self.d / "k").chmod(0o600)
+        pub = subprocess.run(["ssh-keygen", "-y", "-f", str(self.d / "k")], capture_output=True, text=True, check=True).stdout.split()
+        self.assertEqual(pub[:2], key["key"].split()[:2])
+        self.assertEqual(self.state.joinpath("policies").read_text().splitlines(), ["branch:main"])
+        self.assertNotIn("reviewers", " ".join(self.writes()), "the trigger is the approval; signing keeps its own")
+        sets = self.rulesets()
+        deploy = {"actor_id": None, "actor_type": "DeployKey", "bypass_mode": "always"}
+        for name in (self.REVIEW, self.TAGS):
+            self.assertIn(deploy, sets[name]["bypass_actors"])
+            self.assertEqual(len(sets[name]["bypass_actors"]), 2, "the admins stay on the list")
+        self.assertEqual(sets[self.REVIEW]["rules"][0]["parameters"], {"required_approving_review_count": 1})
+        self.assertEqual(sets["main: no force pushes, no deletion"]["bypass_actors"], [], "nobody force-pushes main")
+        # nothing of the key is left on this computer, and it was never printed
+        self.assertEqual(list((self.d / "tmp").iterdir()), [])
+        self.assertNotIn("OPENSSH", r.stdout + r.stderr)
+
+    def test_running_it_again_changes_nothing(self):
+        self.assertEqual(self.run_setup().returncode, 0)
+        before = (self.keys(), self.rulesets(), (self.state / "secrets-env.CUT_RELEASE_DEPLOY_KEY").read_text())
+        (self.state / "calls").unlink()
+        r = self.run_setup()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        # the environment PUT sets a state; nothing else is written
+        self.assertEqual([c for c in self.writes() if "/environments/cut-release " not in c + " "], [])
+        self.assertEqual(before, (self.keys(), self.rulesets(), (self.state / "secrets-env.CUT_RELEASE_DEPLOY_KEY").read_text()))
+
+    def test_a_half_finished_run_and_new_key_replace_the_pair(self):
+        self.assertEqual(self.run_setup().returncode, 0)
+        first = self.keys()[0]["key"]
+        # the secret went missing: the key is useless, so both are made again
+        (self.state / "secrets-env").write_text("")
+        self.assertEqual(self.run_setup().returncode, 0)
+        (second,) = self.keys()
+        self.assertNotEqual(second["key"], first)
+        r = self.run_setup("--new-key")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        (third,) = self.keys()
+        self.assertNotEqual(third["key"], second["key"])
+
+    def test_refusals_change_nothing(self):
+        (self.state / "not-admin").touch()
+        r = self.run_setup()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("admin", r.stderr)
+        self.assertEqual(self.writes(), [])
+        (self.state / "not-admin").unlink()
+        # an environment that other branches may use would hand them the key
+        (self.state / "env").touch()
+        (self.state / "policies").write_text("branch:main\nbranch:*\n")
+        r = self.run_setup()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("branch:*", r.stderr)
+        self.assertEqual(self.keys(), [])
+
+    def test_deploy_keys_turned_off_in_the_organization(self):
+        (self.state / "no-deploy-keys").touch()
+        r = self.run_setup()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("deploy keys turned off", r.stderr)
+        self.assertFalse((self.state / "secrets-env.CUT_RELEASE_DEPLOY_KEY").exists())
+        self.assertNotIn("DeployKey", (self.state / "rulesets.json").read_text())
+
+    def test_without_rulesets_there_is_nothing_to_let_through(self):
+        self.put_rulesets([])
+        r = self.run_setup()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("nothing to change there", r.stdout)
+
+
+class CutRelease(unittest.TestCase):
+    """The scripts of cut-release.yml's plan and cut jobs, run against a repository made here."""
+
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.d)
+        self.origin = self.d / "origin.git"
+        self.git("init", "-q", "--bare", "-b", "main", str(self.origin), cwd=self.d)
+        seed = self.clone("seed")
+        (seed / "scripts/release").mkdir(parents=True)
+        for f in ("version.py", "feed.py"):
+            shutil.copy(HERE / f, seed / "scripts/release" / f)
+        (seed / "Cargo.toml").write_text('[workspace]\nmembers = []\n\n[workspace.package]\nversion = "0.1.2"\n')
+        (seed / "Cargo.lock").write_text('[[package]]\nname = "lake-core"\nversion = "0.1.2"\n')
+        (seed / "CHANGELOG.md").write_text("# Changelog\n\n## Unreleased\n\n- A new thing.\n\n## 0.1.2 (2026-12-21)\n\n- Before.\n")
+        (seed / "README.md").write_text("Lake\n")
+        self.commit(seed, "start")
+        self.git("push", "-q", "origin", "main", cwd=seed)
+        bin_ = self.d / "bin"
+        bin_.mkdir()
+        # `cargo metadata` rewrites the workspace crates' versions in Cargo.lock
+        (bin_ / "cargo").write_text("#!/bin/sh\nv=$(sed -n 's/^version = \"\\(.*\\)\"/\\1/p' Cargo.toml)\n"
+                                    "sed -i.bak \"s/^version = .*/version = \\\"$v\\\"/\" Cargo.lock && rm Cargo.lock.bak\n")
+        (bin_ / "cargo").chmod(0o755)
+        self.tmp = self.d / "runner-temp"
+        self.tmp.mkdir()
+        text = (ROOT / ".github/workflows/cut-release.yml").read_text()
+        self.files = re.search(r'(?m)^  RELEASE_FILES: "(.*)"$', text).group(1)
+        self.plan_script = self.script(text, "The release commit")
+        self.cut_script = self.script(text, "Push the release commit and its tag")
+
+    @staticmethod
+    def script(text: str, step: str) -> str:
+        body = text[text.index(f"- name: {step}\n"):]
+        body = body[body.index("        run: |\n") + len("        run: |\n"):]
+        lines = []
+        for line in body.splitlines():
+            if line.strip() and not line.startswith("          "):
+                break
+            lines.append(line[10:])
+        return "\n".join(lines)
+
+    def git(self, *args, cwd):
+        r = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", *args],
+                           cwd=cwd, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.strip()
+
+    def clone(self, name: str) -> Path:
+        self.git("clone", "-q", str(self.origin), name, cwd=self.d)
+        return self.d / name
+
+    def commit(self, repo: Path, message: str):
+        self.git("add", "-A", cwd=repo)
+        self.git("commit", "-q", "-m", message, cwd=repo)
+
+    def run_step(self, script: str, repo: Path, **env):
+        out = self.tmp / f"out-{len(list(self.tmp.iterdir()))}"
+        r = subprocess.run(["bash", "-eo", "pipefail", "-c", script], cwd=repo, capture_output=True, text=True, env={
+            "PATH": f"{self.d / 'bin'}:{os.environ['PATH']}", "HOME": str(self.d), "RUNNER_TEMP": str(self.tmp),
+            "GITHUB_OUTPUT": str(out), "GITHUB_STEP_SUMMARY": str(self.tmp / "summary"), "RELEASE_FILES": self.files,
+            "GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "commit.gpgsign", "GIT_CONFIG_VALUE_0": "false",
+            "GIT_CONFIG_KEY_1": "tag.gpgsign", "GIT_CONFIG_VALUE_1": "false", **env})
+        outputs = dict(l.split("=", 1) for l in out.read_text().splitlines()) if out.exists() else {}
+        return r, outputs
+
+    def plan(self, bump="patch", exact="", channel="stable"):
+        return self.run_step(self.plan_script, self.clone(f"plan-{len(list(self.d.iterdir()))}"), BUMP=bump, EXACT=exact, CHANNEL=channel)
+
+    def cut(self, outputs: dict):
+        return self.run_step(self.cut_script, self.clone(f"cut-{len(list(self.d.iterdir()))}"), VERSION=outputs["version"], BASE=outputs["base"])[0]
+
+    def remote(self, *args) -> str:
+        return self.git(*args, cwd=self.origin)
+
+    def test_a_patch_release_lands_on_main_with_its_tag(self):
+        start = self.remote("rev-parse", "main")
+        r, out = self.plan()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(out, {"version": "0.1.3", "base": start})
+        self.assertIn("- A new thing.", (self.tmp / "summary").read_text())
+        self.assertEqual(self.remote("rev-parse", "main"), start, "the plan job pushes nothing")
+        r = self.cut(out)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.remote("rev-parse", "main^"), start)
+        self.assertEqual(self.remote("log", "-1", "--format=%s", "main"), "chore: release 0.1.3")
+        self.assertEqual(self.remote("rev-parse", "v0.1.3^{commit}"), self.remote("rev-parse", "main"))
+        self.assertEqual(self.remote("cat-file", "-t", "v0.1.3"), "tag")
+        self.assertEqual(sorted(self.remote("diff", "--name-only", start, "main").split()), sorted(self.files.split()))
+        self.assertIn('version = "0.1.3"', self.remote("show", "main:Cargo.toml"))
+        self.assertIn('version = "0.1.3"', self.remote("show", "main:Cargo.lock"))
+        self.assertIn("## Unreleased\n\n## 0.1.3 (", self.remote("show", "main:CHANGELOG.md"))
+        # the same version cannot be cut twice
+        r, _ = self.plan(exact="0.1.3")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("exists already", r.stdout)
+
+    def test_minor_major_and_an_exact_beta(self):
+        self.assertEqual(self.plan("minor")[1]["version"], "0.2.0")
+        self.assertEqual(self.plan("major")[1]["version"], "1.0.0")
+        self.assertEqual(self.plan(exact="v0.3.0-beta.1", channel="beta")[1]["version"], "0.3.0-beta.1")
+
+    def test_refusals_push_nothing(self):
+        start = self.remote("rev-parse", "main")
+        for kw, expect in (
+            (dict(exact="0.3.0-beta.1"), "Stable gets releases only"),
+            (dict(exact="0.1.2"), "not newer"),
+            (dict(exact="1.0; rm -rf ."), "is not a version"),
+            (dict(exact="$(touch pwned)"), "is not a version"),
+        ):
+            r, out = self.plan(**kw)
+            self.assertNotEqual(r.returncode, 0, kw)
+            self.assertIn(expect, r.stdout + r.stderr)
+            self.assertEqual(out, {})
+        self.assertEqual(list(self.d.glob("*/pwned")), [])
+        # nothing noted under Unreleased: there is nothing to tell people
+        w = self.clone("w")
+        (w / "CHANGELOG.md").write_text("# Changelog\n\n## Unreleased\n\n## 0.1.2 (2026-12-21)\n\n- Before.\n")
+        self.commit(w, "no notes")
+        self.git("push", "-q", "origin", "main", cwd=w)
+        start = self.remote("rev-parse", "main")
+        r, out = self.plan()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("'## Unreleased' in CHANGELOG.md is empty", r.stderr)
+        self.assertEqual(self.remote("rev-parse", "main"), start)
+        self.assertEqual(self.remote("tag"), "")
+
+    def test_main_moving_under_a_release_stops_it(self):
+        _, out = self.plan()
+        w = self.clone("w")
+        (w / "README.md").write_text("Lake, changed\n")
+        self.commit(w, "a merge in between")
+        self.git("push", "-q", "origin", "main", cwd=w)
+        moved = self.remote("rev-parse", "main")
+        r = self.cut(out)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("main moved", r.stdout)
+        self.assertEqual(self.remote("rev-parse", "main"), moved)
+        self.assertEqual(self.remote("tag"), "")
+
+    def test_the_cut_job_pushes_a_release_commit_and_nothing_else(self):
+        # a plan job that was tampered with hands over a commit that also changes code
+        _, out = self.plan()
+        w = self.clone("w")
+        self.git("am", "-q", str(self.tmp / "release.patch"), cwd=w)
+        (w / "README.md").write_text("something else\n")
+        self.git("add", "-A", cwd=w)
+        self.git("commit", "-q", "--amend", "--no-edit", cwd=w)
+        (self.tmp / "release.patch").write_text(self.git("format-patch", "-1", "--stdout", cwd=w) + "\n")
+        start = self.remote("rev-parse", "main")
+        r = self.cut(out)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("is not one commit on main that changes", r.stdout)
+        self.assertEqual(self.remote("rev-parse", "main"), start)
+        self.assertEqual(self.remote("tag"), "")
+
+
 class Workflows(unittest.TestCase):
     """Rules the workflows must keep, read from their text."""
 
@@ -1025,7 +1348,7 @@ class Workflows(unittest.TestCase):
 
     def test_only_jobs_that_build_nothing_get_the_release_key(self):
         holders = []
-        for wf in ("release.yml", "feed.yml", "ci.yml"):
+        for wf in ("release.yml", "feed.yml", "ci.yml", "cut-release.yml", "retry-release.yml"):
             text = (ROOT / ".github/workflows" / wf).read_text()
             self.assertRegex(text, r"(?m)^permissions:\n  contents: read$", f"{wf}: read-only unless a job says otherwise")
             for job, body in self.jobs(wf).items():
@@ -1042,6 +1365,33 @@ class Workflows(unittest.TestCase):
                 if "build.sh" in body:
                     self.assertNotIn("contents: write", body, f"{wf} {job}: builds get a read-only token")
         self.assertEqual(holders, ["release.yml:sign", "feed.yml:rollback"])
+
+    def test_only_the_job_that_pushes_the_release_commit_gets_the_deploy_key(self):
+        holders = []
+        for wf in sorted((ROOT / ".github/workflows").glob("*.yml")):
+            for job, body in self.jobs(wf.name).items():
+                body = "\n".join(l for l in body.splitlines() if not l.lstrip().startswith("#"))
+                has_key = "secrets.CUT_RELEASE_DEPLOY_KEY" in body
+                self.assertEqual(has_key, "\n    environment: cut-release\n" in body,
+                                 f"{wf.name} {job}: the deploy key and the cut-release environment go together")
+                if has_key:
+                    holders.append(f"{wf.name}:{job}")
+                    # it can push to main: it runs git, and nothing that came from the repository
+                    for runs in ("python", "cargo ", "pnpm", "npm ", "scripts/", "build.sh"):
+                        self.assertNotIn(runs, body, f"{wf.name} {job} holds the deploy key and must only run git")
+        self.assertEqual(holders, ["cut-release.yml:cut"])
+
+    def test_a_release_is_built_only_by_the_workflows_that_check_the_tag(self):
+        # a pushed tag starts nothing: cut-release.yml calls release.yml itself, so one push cannot build twice
+        text = (ROOT / ".github/workflows/release.yml").read_text()
+        head = text[text.index("\non:\n"):text.index("\npermissions:\n")]
+        self.assertNotIn("push:", head)
+        self.assertIn("workflow_call:", head)
+        cut = self.jobs("cut-release.yml")
+        self.assertIn("uses: ./.github/workflows/release.yml", cut["release"])
+        for job in ("publish", "promote"):
+            self.assertIn("uses: ./.github/workflows/feed.yml", cut[job])
+        self.assertIn("needs: [plan, release]", cut["publish"], "nothing is published before it is signed")
 
     def test_no_expression_is_pasted_into_a_script(self):
         # ${{ }} inside `run:` is text substitution into a shell script; values go through env instead

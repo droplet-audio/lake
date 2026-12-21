@@ -187,5 +187,5 @@ $(say "Done.")
   Key and password:  $KEYDIR  (and your login Keychain)
   Also save the three files in your password manager now; GitHub cannot give them back.
   Feed URL compiled into Lake:  $feed_url
-  First release:  in a clone of $REPO on main, run   just release 0.1.0
+  Then run scripts/release/setup-cut-release.sh, and release with:  just release patch
 EOF

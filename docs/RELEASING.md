@@ -8,14 +8,16 @@ The plan behind it: [How Lake ships and updates](https://claude.ai/artifact/A9jA
 ```sh
 # once
 scripts/release/setup.sh                 # updater key, the "release" environment, variables
+scripts/release/setup-cut-release.sh     # lets the Cut release workflow push the release commit and tag
 scripts/release/setup-apple.sh …         # when the Apple Developer membership is approved
 
-# every release
-just release 0.3.0                       # version, changelog, tag, push -> draft release
-#   approve the signing job when GitHub asks (it waits for you)
-#   install the draft on each OS (checklist below)
-gh workflow run feed.yml -f action=publish -f version=0.3.0   # beta gets it
-gh workflow run feed.yml -f action=promote -f version=0.3.0   # stable gets it, days later
+# every release: Actions > Cut release > Run workflow, or
+just release patch                       # 0.1.2 -> 0.1.3, built, signed, published, on Stable
+#   approve the signing job when GitHub asks (it waits for you); the rest runs by itself
+
+# a release you want to try before everyone gets it
+just release minor beta                  # the same, but only Beta gets it
+gh workflow run feed.yml -f action=promote -f version=0.3.0   # stable gets it, when you say
 
 # when something is wrong
 gh workflow run feed.yml -f action=pull     -f version=0.3.0  # nobody new gets it
@@ -27,12 +29,45 @@ gh workflow run feed.yml -f action=rollback -f version=0.3.0  # and its users go
 | Piece | What it does |
 |---|---|
 | `CHANGELOG.md` | Notes under **Unreleased** become the release notes and Lake's "What's new". |
-| `just release X` (`scripts/release/release.sh`) | Sets the version in the workspace `Cargo.toml` (the only place it lives; `tauri.conf.json` has none), moves the notes, commits, tags `vX`, pushes commit and tag together. If anything fails, the clone is put back as it was and the command can be run again. |
-| `.github/workflows/release.yml` | On the tag (which must be a version, on `main`): **builds** macOS (Apple silicon and Intel), Windows x64 (NSIS, per-user) and Linux x64 (AppImage, .deb, .rpm, on Ubuntu 22.04 so it runs there) with `build.sh`, without the updater key; signs and notarizes macOS when Apple secrets exist. Then a separate **sign** job, which builds nothing, signs every installer with the updater key (`sign.py`), verifies each signature with `minisign` against the public key, and uploads to a **draft** release with `release.json` (this version's update manifest) and `SHA256SUMS.txt`. A published release is never rebuilt. |
+| `.github/workflows/cut-release.yml` | The whole release, from one button (below). Sets the version in the workspace `Cargo.toml` (the only place it lives; `tauri.conf.json` has none), moves the notes, commits, tags `vX`, pushes commit and tag to `main` together, then calls `release.yml` and `feed.yml`. |
+| `just release patch` (`scripts/release/release.sh`) | Presses that button from a terminal: `patch`, `minor`, `major` or an exact version, then `stable` (the default) or `beta`. Nothing in your clone changes. |
+| `.github/workflows/retry-release.yml` | Starts a release's failed jobs again when a build was cancelled because GitHub had no machine for it (macOS runners run short some days). At most three times, and never for a build that really failed. |
+| `.github/workflows/release.yml` | Called by `cut-release.yml` with the tag (which must be a version, on `main`); a pushed tag alone starts nothing. **Builds** macOS (Apple silicon and Intel), Windows x64 (NSIS, per-user) and Linux x64 (AppImage, .deb, .rpm, on Ubuntu 22.04 so it runs there) with `build.sh`, without the updater key; signs and notarizes macOS when Apple secrets exist. Then a separate **sign** job, which builds nothing, signs every installer with the updater key (`sign.py`), verifies each signature with `minisign` against the public key, and uploads to a **draft** release with `release.json` (this version's update manifest) and `SHA256SUMS.txt`. A published release is never rebuilt. |
 | `.github/workflows/feed.yml` | The only way the channels move: `publish`, `promote`, `pull`, `rollback`, `status`. Runs one at a time. `publish` downloads the draft and checks its checksums, signatures and manifest again before anyone can download it. Running an action twice changes nothing the second time. |
 | `scripts/release/feed.py`, `sign.py`, `build.sh`, `feed-sync.sh` | The rules behind the workflows, tested in `test_release.py` (which also runs `setup.sh` against a stand-in GitHub and checks the workflows' own rules: every action pinned to a commit, the key only in jobs that build nothing). |
 | The `feed` release | Files Lake reads: `stable.json`, `beta.json`, plus `channels.json` (history) and `release-X.json` for each published version. |
 | `apps/desktop/src-tauri/src/updates/` | The app side: when to check, what to accept, download, install. |
+
+## Cutting a release
+
+Actions > **Cut release** > Run workflow. Leave the branch on `main`: a release is what is on
+`main`, and any other branch is refused. Pick `patch`, `minor` or `major` (or type an exact
+version), and `stable` or `beta`.
+
+| Job | What happens | Waits for you |
+|---|---|---|
+| Version and notes | Works out the version, moves the **Unreleased** notes under it and shows them in the run's summary. Stops here, with nothing pushed, when Unreleased is empty or the version exists. | |
+| Commit and tag on main | Pushes the release commit (`chore: release X`) and the tag `vX`, both or neither. Stops if `main` moved meanwhile: run it again. | |
+| Build and sign | `release.yml`: four builds, then the sign job. | **Approve the sign job.** |
+| Publish | `feed.yml publish`: the draft is checked again and becomes public; Beta gets it. | |
+| Promote | `feed.yml promote`: Stable gets it. Skipped for `beta`. | |
+| The channel serves it | Asks the feed the way Lake does and fails unless it answers with the new version. | |
+
+A job that fails can be run again from the run's page (Re-run failed jobs): the commit and tag
+are not made twice, a draft's files are replaced, and feed actions change nothing the second
+time. With `stable` nobody tries the build before everyone gets it; for a release that needs
+the check below, cut it for `beta`, try it, then promote.
+
+**How a workflow gets to push to `main`.** `main` takes changes only through reviewed pull
+requests, and release tags only from admins; a workflow's own token is neither, and a tag it
+pushed would start no build. So `setup-cut-release.sh` makes a deploy key for this repository,
+puts "Deploy keys" on the bypass list of those two rulesets, and stores the key as a secret of
+the `cut-release` environment, which only `main` may use. Only the job that pushes names that
+environment. It runs git and nothing from the repository, and it refuses a commit that touches
+anything but `Cargo.toml`, `Cargo.lock` and `CHANGELOG.md` (`test_release.py` runs both jobs'
+scripts against a repository of its own, and fails if another job ever names the key).
+No one needs to approve that job: starting the workflow already takes write access, and the
+signing approval still stands between a build and anyone's computer.
 
 ## What Lake does
 
@@ -113,19 +148,20 @@ Rolling back a second bad version in a row carries the first one's users along.
 | Situation | Do |
 |---|---|
 | Bad release, few have it | `pull`: the channel falls back to the version before; nobody new gets it. |
-| Bad release, people have it, easy fix | Fix on `main`, `just release` the next patch, publish, promote. Everyone moves forward. |
+| Bad release, people have it, easy fix | Fix on `main`, `just release patch`. Everyone moves forward. |
 | Bad release that hurts its users now | `rollback`: as `pull`, and copies on the bad version install the previous one. |
 | A pulled version | Is never offered again, and cannot be published or promoted again. Ship a new number. |
 
-## Before you publish: the 10-minute check
+## Before everyone gets it: the 10-minute check
 
-On a Mac, a Windows PC or VM, and a Linux VM, from the draft's files:
+For a release cut for `beta`, before you promote it. On a Mac, a Windows PC or VM, and a
+Linux VM, from the release's files:
 
 1. **Fresh install.** Install, open, record 5 seconds (macOS: the microphone prompt appears and
    the waveform moves; a silent take means the entitlement is missing), import a file.
-2. **Update.** On a machine with the previous version, with checks on, publish to beta first
-   if you like testing it for real, then: Check now, see "Restart to update", click it,
-   confirm Settings shows the new version and your memories are still there.
+2. **Update.** On a machine with the previous version, on the Beta channel with checks on:
+   Check now, see "Restart to update", click it, confirm Settings shows the new version and
+   your memories are still there.
 3. **Quit path.** Same, but quit Lake instead of clicking Restart; the next launch is new.
 4. macOS, once Apple signing is set up: `spctl -a -vv /Applications/Lake.app` says
    `accepted, source=Notarized Developer ID`. Before that: `codesign --verify --deep --strict
@@ -143,6 +179,7 @@ a key made for that run, so a release is never the first time those steps run.
 | Key | Where | If lost | If leaked |
 |---|---|---|---|
 | Updater key (`tauri signer`) + password | the `release` environment on GitHub, `~/Lake-release-keys/`, login Keychain; also put the three files in your password manager | installed copies can never update again | with control of the feed, someone could push code to every copy: rotate (`setup.sh --rotate`) and ship a release telling people to reinstall |
+| Cut release deploy key (SSH) | the `cut-release` environment on GitHub, and nowhere else | run `setup-cut-release.sh --new-key` | it can push to `main` unreviewed and make release tags, but cannot sign an update: delete it under Settings > Deploy keys, then `--new-key` |
 | Apple Developer ID certificate (`.p12`) + password | the `release-apple` environment, password manager | make a new one; same Team ID, updates keep working | revoke it at developer.apple.com |
 | App Store Connect API key (`.p8`) | the `release-apple` environment, password manager | make a new one | revoke it in App Store Connect |
 

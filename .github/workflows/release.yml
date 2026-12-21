@@ -1,5 +1,6 @@
 # Builds a Lake release from a tag (v0.3.0, v0.3.0-beta.1) into a DRAFT GitHub
-# release: installers for macOS (Apple silicon and Intel), Windows and Linux,
+# release. cut-release.yml makes the tag and calls this; run it by hand only to
+# build a draft again (Actions > Release > Run workflow). The draft holds: installers for macOS (Apple silicon and Intel), Windows and Linux,
 # their updater signatures, release.json (the version's update manifest) and
 # SHA256SUMS.txt. Nobody gets a draft. Publishing it to a channel is
 # feed.yml's job, after you have installed it yourself (docs/RELEASING.md).
@@ -30,8 +31,12 @@
 name: Release
 
 on:
-  push:
-    tags: ["v*"]
+  workflow_call:
+    inputs:
+      tag:
+        description: "The release tag, e.g. v0.3.0"
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       tag:
@@ -42,12 +47,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  group: release-${{ inputs.tag }}
   cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
-  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+  TAG: ${{ inputs.tag }}
 
 jobs:
   prepare:
@@ -76,7 +81,7 @@ jobs:
         run: |
           git fetch -q origin main
           git merge-base --is-ancestor HEAD FETCH_HEAD \
-            || { echo "::error::$TAG is not on main. Releases are cut from main with 'just release'."; exit 1; }
+            || { echo "::error::$TAG is not on main. Releases are cut from main, with the Cut release workflow."; exit 1; }
       - name: Tag, Cargo.toml and CHANGELOG.md agree
         id: v
         run: |
@@ -102,7 +107,7 @@ jobs:
           if draft="$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null)"; then
             if [[ "$draft" != "true" ]]; then
               # its files are what the feed's signatures and people's downloads refer to
-              echo "::error::$TAG is published; its files never change. Fix forward with a new version (just release <next>)."
+              echo "::error::$TAG is published; its files never change. Fix forward with a new version (the Cut release workflow)."
               exit 1
             fi
             echo "Draft $TAG exists; its files will be replaced."
@@ -346,7 +351,7 @@ jobs:
           {
             echo "## Lake $VERSION is a draft"
             echo
-            echo "Nobody can download it yet. Install it on each OS (fresh install, and update from the previous version), then publish it to beta:"
+            echo "Nobody can download it yet. Started by Cut release, the next jobs publish it. Built by hand, publish it to beta yourself:"
             echo
             echo '```'
             echo "gh workflow run feed.yml -R $REPO -f action=publish -f version=$VERSION"

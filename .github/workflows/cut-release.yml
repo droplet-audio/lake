@@ -1,0 +1,238 @@
+# A whole Lake release from one button: Actions > Cut release > Run workflow
+# (or `just release patch`). Leave the branch on main.
+#
+#   plan     the next version, the release commit (version + changelog)   no secrets
+#   cut      pushes that commit and its tag to main                       environment "cut-release"
+#   release  release.yml: builds, then signs after your approval          (see release.yml)
+#   publish  feed.yml: the draft becomes public, Beta gets it
+#   promote  feed.yml: Stable gets it (skipped for channel "beta")
+#   served   the channel file Lake reads names the new version
+#
+# The one thing that waits for a person is the sign job inside "release":
+# it holds the key every installed Lake trusts (docs/RELEASING.md, "Keys").
+#
+# main takes changes only through reviewed pull requests, and release tags
+# only from admins, and a workflow's own token is neither. So the cut job
+# pushes with a deploy key that the rulesets let through. That key lives only
+# in the "cut-release" environment, which only main may use, and only the cut
+# job names it: a job that runs git and nothing else. The commit it pushes is
+# made by the plan job and may touch three files, which cut checks.
+#
+# Needs (scripts/release/setup-cut-release.sh sets all of it, once):
+#   environment "cut-release"   secret CUT_RELEASE_DEPLOY_KEY, limited to main
+#   a deploy key with write access, and "Deploy keys" on the bypass list of the
+#   rulesets for main and for release tags
+
+name: Cut release
+run-name: Cut release (${{ inputs.version || inputs.bump }}, ${{ inputs.channel }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "The next version: patch 0.1.2 > 0.1.3, minor > 0.2.0, major > 1.0.0"
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+      version:
+        description: "Or an exact version, e.g. 0.3.0-beta.1 (overrides the line above)"
+        required: false
+      channel:
+        description: "Who gets it: stable (everyone), or beta only (promote it later with Update feed)"
+        type: choice
+        options: [stable, beta]
+        default: stable
+
+permissions:
+  contents: read
+
+# one release at a time
+concurrency:
+  group: cut-release
+  cancel-in-progress: false
+
+env:
+  # the only files a release commit changes
+  RELEASE_FILES: "CHANGELOG.md Cargo.lock Cargo.toml"
+
+jobs:
+  plan:
+    name: Version and notes
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.commit.outputs.version }}
+      base: ${{ steps.commit.outputs.base }}
+    steps:
+      - name: Releases are cut from main
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          if [[ "$REF" != refs/heads/main ]]; then
+            echo "::error::A release is what is on main. Merge ${REF#refs/heads/} first, then run this with the branch set to main."
+            exit 1
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+          persist-credentials: false
+      - name: The release commit
+        id: commit
+        env:
+          BUMP: ${{ inputs.bump }}
+          EXACT: ${{ inputs.version }}
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          # nothing but the release files may change in this checkout
+          export PYTHONDONTWRITEBYTECODE=1
+          v="${EXACT#v}"
+          [[ -n "$v" ]] || v="$(python3 scripts/release/version.py next "$BUMP")"
+          # checked before the version is used for anything
+          if [[ ! "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$ ]]; then
+            echo "::error::'$v' is not a version like 0.3.0 or 0.3.0-beta.1"; exit 1
+          fi
+          if [[ "$v" == *-* && "$CHANNEL" == stable ]]; then
+            echo "::error::$v is a prerelease and Stable gets releases only. Run this again with the channel set to beta."; exit 1
+          fi
+          tags="$(git ls-remote --tags origin "refs/tags/v$v")"
+          if [[ -n "$tags" ]]; then
+            echo "::error::v$v exists already. To build it again: Actions > Release > Run workflow, tag v$v."; exit 1
+          fi
+
+          # fails, with the reason, when Unreleased is empty or the version is not newer
+          python3 scripts/release/version.py bump "$v"
+          # Cargo.lock carries the workspace crates' versions too
+          cargo metadata -q --format-version 1 >/dev/null
+          python3 scripts/release/version.py check "v$v"
+
+          changed="$(git status --porcelain | awk '{print $2}' | sort | xargs)"
+          if [[ "$changed" != "$RELEASE_FILES" ]]; then
+            echo "::error::the release commit would change '$changed', not '$RELEASE_FILES'"; exit 1
+          fi
+          base="$(git rev-parse HEAD)"
+          read -ra files <<<"$RELEASE_FILES"
+          git add -- "${files[@]}"
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "chore: release $v"
+          git format-patch -1 --stdout > "$RUNNER_TEMP/release.patch"
+
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          {
+            echo "## Lake $v, for $CHANNEL"
+            echo
+            python3 scripts/release/version.py notes "$v"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-commit
+          path: ${{ runner.temp }}/release.patch
+          if-no-files-found: error
+          retention-days: 7
+
+  cut:
+    name: Commit and tag on main
+    needs: plan
+    runs-on: ubuntu-24.04
+    # the key that may push to main and make release tags lives here and nowhere
+    # else; this job runs git and nothing from the repository
+    environment: cut-release
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      BASE: ${{ needs.plan.outputs.base }}
+    steps:
+      - name: The deploy key is set up
+        env:
+          HAVE_KEY: ${{ secrets.CUT_RELEASE_DEPLOY_KEY != '' }}
+        run: |
+          if [[ "$HAVE_KEY" != true ]]; then
+            echo "::error::The \"cut-release\" environment has no CUT_RELEASE_DEPLOY_KEY. Run setup-cut-release.sh once (docs/RELEASING.md, \"Cutting a release\")."
+            exit 1
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+          ssh-key: ${{ secrets.CUT_RELEASE_DEPLOY_KEY }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-commit
+          path: ${{ runner.temp }}
+      - name: Push the release commit and its tag
+        run: |
+          if [[ "$(git rev-parse HEAD)" != "$BASE" ]]; then
+            echo "::error::main moved while this ran. Nothing was released: run Cut release again."
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git am --quiet "$RUNNER_TEMP/release.patch"
+          changed="$(git diff --name-only "$BASE" HEAD | sort | xargs)"
+          if [[ "$(git rev-parse HEAD^)" != "$BASE" || "$changed" != "$RELEASE_FILES" ]]; then
+            echo "::error::the release commit is not one commit on main that changes '$RELEASE_FILES' (it changes '$changed')"
+            exit 1
+          fi
+          git tag -a "v$VERSION" -m "Lake $VERSION"
+          # both or neither: a tag without its commit on main (or the reverse) is not a release
+          git push --atomic origin HEAD:refs/heads/main "refs/tags/v$VERSION"
+          echo "Pushed $(git rev-parse --short HEAD) to main as v$VERSION." >> "$GITHUB_STEP_SUMMARY"
+
+  release:
+    name: Build and sign
+    needs: [plan, cut]
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: v${{ needs.plan.outputs.version }}
+
+  publish:
+    name: Publish
+    needs: [plan, release]
+    permissions:
+      contents: write
+    uses: ./.github/workflows/feed.yml
+    with:
+      action: publish
+      version: ${{ needs.plan.outputs.version }}
+
+  promote:
+    name: Promote
+    if: inputs.channel == 'stable'
+    needs: [plan, publish]
+    permissions:
+      contents: write
+    uses: ./.github/workflows/feed.yml
+    with:
+      action: promote
+      version: ${{ needs.plan.outputs.version }}
+
+  served:
+    name: The ${{ inputs.channel }} channel serves it
+    needs: [plan, publish, promote]
+    # promote is skipped for a beta release
+    if: ${{ !cancelled() && needs.publish.result == 'success' && (needs.promote.result == 'success' || needs.promote.result == 'skipped') }}
+    runs-on: ubuntu-24.04
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      CHANNEL: ${{ inputs.channel }}
+      URL: ${{ vars.LAKE_UPDATE_URL }}
+    steps:
+      - name: Ask the feed the way Lake does
+        run: |
+          # {channel} is Lake's placeholder; the {{...}} ones are filled by its updater
+          url="${URL//\{channel\}/$CHANNEL}"
+          url="${url//\{\{current_version\}\}/0.0.0}"
+          url="${url//\{\{target\}\}/linux}"
+          url="${url//\{\{arch\}\}/x86_64}"
+          url="${url//\{\{bundle_type\}\}/appimage}"
+          # a file host may serve the old channel file for a minute or two
+          for try in $(seq 1 20); do
+            got="$(curl -fsSL --retry 2 "$url" | jq -r '.version // empty' || true)"
+            if [[ "$got" == "$VERSION" ]]; then
+              echo "Lake $VERSION is out on $CHANNEL." | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "try $try: $CHANNEL serves '${got:-nothing}', not $VERSION yet"
+            sleep 15
+          done
+          echo "::error::after 5 minutes $url still does not serve $VERSION. The feed was written (see the job before this one): check Actions > Update feed > status."
+          exit 1

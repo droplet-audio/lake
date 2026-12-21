@@ -1,7 +1,7 @@
 # Changelog
 
 What changed in each Lake release, newest first. Add a line under **Unreleased**
-with every change people will notice; `just release <version>` moves those lines
+with every change people will notice; the Cut release workflow moves those lines
 under the new version. Lake shows them in Settings > Updates as "What's new", so
 write for the person using Lake: one plain sentence per line, starting with "- ".
 
