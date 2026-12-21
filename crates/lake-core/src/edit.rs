@@ -286,12 +286,14 @@ pub fn relabel_with_book(
             continue;
         }
         // ... or a voice that, after a correction, no longer sounds like this
+        // (judged as if it were the only voice known: a name once given does
+        // not go away because Lake has learned more people since)
         let still = s
             .voice_id
             .as_deref()
             .and_then(|id| book.get(id))
             .is_some_and(|v| {
-                cosine(&v.print, &s.print) >= match_threshold(s.print_seconds(), v.seconds())
+                cosine(&v.print, &s.print) >= match_threshold(s.print_seconds(), v.seconds(), 1)
             });
         if !still {
             s.voice_id = None;

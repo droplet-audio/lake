@@ -181,6 +181,12 @@ pub const MATCH_THRESHOLD: f32 = 0.55;
 /// The least `match_threshold` ever asks: under this, different people are
 /// no longer rare (about 1 pair in 100 on AMI, docs/SPEAKERS.md).
 pub const MATCH_FLOOR: f32 = 0.40;
+/// What the floor rises by each time the number of remembered voices
+/// doubles past two. Every remembered voice is one more chance for a
+/// stranger's few seconds to look like somebody: with 16 voices and the
+/// plain floor, 12 in 100 strangers with under 5 s of speech got a name on
+/// AMI, with this 6 (docs/SPEAKERS.md).
+pub const MATCH_FLOOR_PER_DOUBLING: f32 = 0.035;
 /// `match_threshold` as a share of how alike one person's two prints are
 /// expected to be.
 pub const MATCH_SHARE: f32 = 0.62;
@@ -188,8 +194,8 @@ pub const MATCH_SHARE: f32 = 0.62;
 pub const SUGGEST_THRESHOLD: f32 = 0.40;
 /// Seconds of speech at which a voice print is half way to settled: the
 /// cosine of two prints of one voice, made from `a` and `b` seconds, comes
-/// out near `sqrt(a / (a + 3.3) * b / (b + 3.3))` (medians on AMI: 0.34 for
-/// 1.5 s against 1.5 s, 0.66 for 3 s against 24 s, 0.85 for 24 s against
+/// out near `sqrt(a / (a + 3.3) * b / (b + 3.3))` (medians on AMI: 0.33 for
+/// 1.5 s against 1.5 s, 0.65 for 3 s against 24 s, 0.84 for 24 s against
 /// 24 s), while two different people stay under about 0.3 whatever the
 /// length. One fixed threshold therefore cannot serve both a five-minute
 /// talk and a five-second clip.
@@ -210,10 +216,20 @@ pub fn expected_alike(a_s: f32, b_s: f32) -> f32 {
     (reliability(a_s) * reliability(b_s)).sqrt()
 }
 
+/// The least likeness asked when `known_voices` voices are remembered:
+/// `MATCH_FLOOR` for one or two, more as the list grows, never more than
+/// `MATCH_THRESHOLD`.
+pub fn match_floor(known_voices: usize) -> f32 {
+    let doublings = (known_voices.max(2) as f32 / 2.0).log2();
+    (MATCH_FLOOR + MATCH_FLOOR_PER_DOUBLING * doublings).min(MATCH_THRESHOLD)
+}
+
 /// The cosine from which a speaker with a print of `speaker_s` seconds is
-/// taken to be a remembered voice known from `known_s` seconds.
-pub fn match_threshold(speaker_s: f32, known_s: f32) -> f32 {
-    (MATCH_SHARE * expected_alike(speaker_s, known_s)).clamp(MATCH_FLOOR, MATCH_THRESHOLD)
+/// taken to be a remembered voice known from `known_s` seconds, one of
+/// `known_voices` remembered voices.
+pub fn match_threshold(speaker_s: f32, known_s: f32, known_voices: usize) -> f32 {
+    (MATCH_SHARE * expected_alike(speaker_s, known_s))
+        .clamp(match_floor(known_voices), MATCH_THRESHOLD)
 }
 /// A voice must be at least this far ahead of the second-best match.
 pub const MATCH_MARGIN: f32 = 0.05;
@@ -697,8 +713,8 @@ pub fn recognise(book: &VoiceBook, print: &[f32], seconds: f32) -> Option<(usize
     sims.sort_by(|a, b| b.0.total_cmp(&a.0));
     let &(best, k) = sims.first()?;
     let second = sims.get(1).map(|x| x.0).unwrap_or(-1.0);
-    (best >= match_threshold(seconds, book.voices[k].seconds()) && best - second >= MATCH_MARGIN)
-        .then_some((k, best))
+    let need = match_threshold(seconds, book.voices[k].seconds(), book.voices.len());
+    (best >= need && best - second >= MATCH_MARGIN).then_some((k, best))
 }
 
 impl Speakers {
@@ -1142,15 +1158,22 @@ mod tests {
     #[test]
     fn a_few_seconds_of_speech_need_less_likeness_than_a_long_talk() {
         // what one person's two prints are expected to give (AMI medians)
-        assert!((expected_alike(1.5, 1.5) - 0.31).abs() < 0.04);
+        assert!((expected_alike(1.5, 1.5) - 0.33).abs() < 0.04);
         assert!((expected_alike(3.0, 24.0) - 0.65).abs() < 0.04);
-        assert!((expected_alike(24.0, 24.0) - 0.88).abs() < 0.04);
+        assert!((expected_alike(24.0, 24.0) - 0.84).abs() < 0.05);
         // plenty of speech on both sides: the old fixed bar
-        assert_eq!(match_threshold(30.0, 60.0), MATCH_THRESHOLD);
+        assert_eq!(match_threshold(30.0, 60.0, 1), MATCH_THRESHOLD);
         // three seconds against a well-known voice: lower, not below the floor
-        let t = match_threshold(3.0, 40.0);
+        let t = match_threshold(3.0, 40.0, 1);
         assert!(t > MATCH_FLOOR && t < 0.45, "{t}");
-        assert_eq!(match_threshold(1.0, 40.0), MATCH_FLOOR);
+        assert_eq!(match_threshold(1.0, 40.0, 1), MATCH_FLOOR);
+        // the more voices are remembered, the more a few seconds must show
+        assert_eq!(match_floor(0), MATCH_FLOOR);
+        assert_eq!(match_floor(2), MATCH_FLOOR);
+        assert!((match_floor(8) - 0.47).abs() < 1e-4);
+        assert!((match_threshold(1.0, 40.0, 16) - 0.505).abs() < 1e-4);
+        assert_eq!(match_floor(1000), MATCH_THRESHOLD);
+        assert_eq!(match_threshold(30.0, 60.0, 1000), MATCH_THRESHOLD);
 
         // a known voice (40 s) and a clip speaker 0.47 alike
         let mut book = VoiceBook::default();

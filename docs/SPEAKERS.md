@@ -38,7 +38,52 @@ sherpa-onnx already links (no Python, no PyTorch):
    clip hold two people: a 12 s clip has about five prints in all.
 4. **Reconstruction**: each window's local speakers are matched one-to-one to
    the clusters, windows are stacked, and each frame keeps as many speakers as
-   the segmentation counted.
+   the segmentation counted. A local speaker the one-to-one rule sends to a
+   cluster it is too unlike to be (under 0.55 of the likeness expected for
+   the speech in its print, see below) while its best cluster is more than
+   0.15 better goes to the best one: when one cluster holds several people
+   (the actors of a film on the television), the second of them in a window
+   was otherwise pushed onto whoever was left, and film lines carried the
+   wearer's name.
+5. **One person, one voice**: two voices of the clip whose prints are at
+   least 0.80 as alike as one person's two prints are expected to be are
+   joined, most alike first, and the clip is rebuilt. Then a voice left with
+   under a second of speech is folded into the one it is most like.
+
+## How alike one voice is to itself
+
+The cosine between two prints of the same voice depends on how much speech
+each is made from. Measured with `scripts/speakers-bench/prints.py` on the 16
+AMI test meetings (stretches of one person alone, cut from the reference
+turns; same person a minute or more apart or in another meeting; different
+people of one meeting):
+
+| Speech in the two prints | Same person: 5 % / median / 95 % | Different people: median / 95 % |
+|---|---|---|
+| 1.5 s and 1.5 s | 0.12 / 0.33 / 0.54 | 0.08 / 0.25 |
+| 3 s and 3 s | 0.29 / 0.50 / 0.67 | 0.10 / 0.29 |
+| 3 s and 24 s | 0.42 / 0.65 / 0.77 | 0.11 / 0.32 |
+| 6 s and 6 s | 0.40 / 0.64 / 0.78 | 0.10 / 0.32 |
+| 12 s and 12 s | 0.57 / 0.74 / 0.84 | 0.12 / 0.35 |
+| 24 s and 24 s | 0.70 / 0.84 / 0.90 | 0.12 / 0.37 |
+
+The same-person median follows `sqrt(a / (a + 3.3) · b / (b + 3.3))` for
+prints of `a` and `b` seconds (`speakers::expected_alike`), and the threshold
+at which a same-person pair is missed as often as a different pair is taken
+is about 0.55 of that at every length (0.19 for 1.5 s pairs, 0.46 for 24 s
+pairs). Different people stay where they are. So no fixed threshold serves
+both a five-minute talk and a five-second clip, and Lake judges every pair
+of prints by the seconds behind them: joining voices inside a clip (0.80 of
+the expected likeness), the forced matches of step 4 (0.55) and recognising
+remembered people (0.62, see below). `speakers.json` keeps `print_s`, the
+seconds of speech a speaker's print is made from, and `voices.json` keeps
+`seconds` for every print a person was taught.
+
+The first versions used 0.55 across recordings and 0.68 between the window
+prints of a clip whatever the length. On the first real Droplet clips
+(twelve bench tests, 2026-12-17 and 12-20) that split the wearer's voice in
+two inside short clips and recognised him, once named, in 2 of the 9 other
+clips he speaks in.
 
 The speaker stage hears exactly the track the recogniser hears
 (`pipeline::asr_input`, after the audio cleanup in AUDIO-PREP.md). Turns
@@ -51,17 +96,19 @@ Diarization error rate (pyannote.metrics, no collar, overlap scored), release
 build, 4 CPU cores, including process start. Reproduce with
 `scripts/speakers-bench/` (`prepare.py` builds the set from the
 diarizers-community AMI and VoxConverse parquet files, `score.py` runs
-`lake speakers --rttm` and scores it). Measured 2026-12-20:
+`lake speakers --rttm` and scores it). Measured 2026-12-21:
 
 | Set | Files | DER | Miss | False alarm | Confusion |
 |---|---|---|---|---|---|
-| AMI single distant mic, test: two 5 min windows of each of 16 meetings (far-field, 3 to 4 people, much overlap) | 30 | 20.85 % | 10.72 | 3.57 | 6.57 |
-| VoxConverse dev, files up to 8 min (broadcast), first 34 | 34 | 6.35 % | 2.01 | 1.89 | 2.46 |
-| **Both, 272 min** | 64 | **14.25 %** | | | |
+| AMI single distant mic, test: two 5 min windows of each of 16 meetings (far-field, 3 to 4 people, much overlap) | 30 | 20.39 % | 10.90 | 3.53 | 5.96 |
+| VoxConverse dev, files up to 8 min (broadcast), first 34 | 34 | 6.32 % | 2.10 | 1.86 | 2.36 |
+| **Both, 272 min** | 64 | **14.0 %** | | | |
 
-Speed: 10x real time with other jobs on the machine, 23x alone.
+Speed: 16x real time with other jobs on the machine, 23x alone.
 
-The first version of this page reported 9.45 % on 171 minutes; that set held
+Before voices were judged by their seconds of speech (2026-12-20) the same
+files gave 20.85 %, 6.35 % and 14.25 %. The first version of this page
+reported 9.45 % on 171 minutes; that set held
 six AMI meetings and proportionally more VoxConverse, and its script was not
 kept. The two agree per corpus (AMI windows 20 to 30 %, VoxConverse well
 under 10 %): the average depends on the mix. A chest-worn Droplet is much
@@ -69,18 +116,29 @@ closer to its wearer than AMI's table microphone, so expect the truth for
 Droplet clips between the two rows; there is no labelled Droplet recording
 yet to measure it on.
 
-**Short clips** (AMI windows in which at least two people talk for 2 s or
-more each; 103 of 12 s and 173 of 25 s):
+**Short clips** of the AMI meetings, 12 s and 25 s: `short`, in which at
+least two people talk for 2 s or more each (103 and 173 clips), and `solo`,
+in which one person talks for 3 s or more and nobody else for more than
+0.3 s in all (128 and 95 clips; a note to self, where a second voice found
+is one voice split in two):
 
-| | DER, 12 s | DER, 25 s | Wrong number of speakers |
-|---|---|---|---|
-| As first shipped | 50.9 % | 45.7 % | 273 of 276 |
-| With the cluster-size rule and slivers folded | 31.7 % | 30.7 % | 118 of 276 |
+| | solo 12 s | solo 25 s | short 12 s | short 25 s | Wrong number of speakers |
+|---|---|---|---|---|---|
+| As first shipped (short only) | | | 50.9 % | 45.7 % | 273 of 276 |
+| With the cluster-size rule and slivers folded (2026-12-20) | 9.26 % | 12.31 % | 31.65 % | 30.72 % | 21 of 223 solo, 118 of 276 short |
+| With voices judged by their seconds of speech (2026-12-21) | 7.82 % | 11.66 % | 31.85 % | 29.08 % | 7 of 223 solo, 122 of 276 short |
 
 As first shipped, a clip under about 20 s always came out as one speaker:
-a voice needed six prints to count and such a clip has fewer in total. Long
-recordings are all but unaffected by both fixes (272 min: 14.28 % before,
-14.25 % after).
+a voice needed six prints to count and such a clip has fewer in total. The
+fix for that let one voice come out as two, which the `short` set cannot
+show (every clip in it holds two people); `solo` was added for it. Joining
+voices by the speech behind their prints takes the split voices from 21 to
+7. Its cost is in the 12 s clips of two or more people: 11 more of the 103
+lose a person who says little (wrong number of speakers 39 to 50), against 7
+fewer of the 173 at 25 s (79 to 72). A stricter `--same-voice 0.9` gave
+about the same on the solo sets and lost a person in fewer short clips in
+the Python prototype of this step, but leaves split the two real Droplet
+clips that showed the problem (one man, heard as two); 0.80 joins them.
 Short far-field clips remain hard: a third of the speech time is still
 wrong, mostly overlap that is missed.
 
@@ -148,16 +206,45 @@ taught, and does not recognise a voice by its own earlier print), and a
 correction takes a print back exactly: rename a speaker and the old name
 loses that print, clear the name and the voice is forgotten if this was its
 only recording. Memories that had merely recognised a voice are checked again
-after every correction. A speaker is
-recognised when the cosine to a known print is at least 0.55 and at least
-0.05 better than the next person; matches are one-to-one per memory. Between
-0.40 and 0.55 the name is only offered as a suggestion in **Who is this?**.
+after every correction.
 
-Calibration on the same 44 files (108 clustered voices, 5,593 pairs of
-different people): false matches 1.39 % at 0.40, 0.29 % at 0.50, **0.25 % at
-0.55**, 0.21 % at 0.70. Only 4 same-person pairs across recordings exist in
-this set (all at about 0.93), so the recognition rate needs real recordings
-of the same people on different days before the threshold is final.
+A speaker is recognised when the cosine to the most alike known print is at
+least `match_threshold` and at least 0.05 better than the next person. The
+threshold follows the speech both prints are made from (the section "How
+alike one voice is to itself"): 0.62 of the likeness expected of one voice,
+never above 0.55 and never under a floor. The floor is 0.40 while Lake knows
+one or two voices and rises by 0.035 each time that number doubles (0.435 at
+four, 0.47 at eight, 0.505 at sixteen), because every known voice is one more
+chance for a stranger's few seconds to look like somebody. Speakers of one
+memory recognised as the same person become one speaker. A name once
+recognised is kept while the pair still passes the threshold of a single
+known voice, so learning more people does not take names away.
+
+Measured with `scripts/speakers-bench/recognise.py` (16 AMI meetings: the
+people of two five-minute windows are the known voices, 16 of them, and the
+speakers of the 12 s and 25 s clips cut elsewhere in other meetings' rooms
+are named; each is also tried with their own entry removed, as a stranger):
+
+| speech in the clip | rule       | named right | named wrong | strangers named |
+|--------------------|------------|-------------|-------------|-----------------|
+| under 2.5 s        | fixed 0.55 | 29.7 %      | 2.7 %       | 2.7 %           |
+|                    | by seconds | 41.4 %      | 6.3 %       | 8.1 %           |
+| 2.5 to 5 s         | fixed 0.55 | 70.9 %      | 1.6 %       | 2.4 %           |
+|                    | by seconds | 75.6 %      | 1.6 %       | 4.7 %           |
+| 5 to 10 s          | fixed 0.55 | 89.4 %      | 1.6 %       | 2.1 %           |
+|                    | by seconds | 91.5 %      | 1.6 %       | 3.7 %           |
+| 10 s and more      | fixed 0.55 | 99.0 %      | 0.0 %       | 2.1 %           |
+|                    | by seconds | 99.0 %      | 0.0 %       | 2.4 %           |
+| all (715)          | fixed 0.55 | 80.7 %      | 1.1 %       | 2.2 %           |
+|                    | by seconds | 83.9 %      | 1.7 %       | 4.1 %           |
+
+Sixteen known voices is the hard case. With one or two (a new library), the
+same clips under 5 s give 72 % named right against 52 % with the fixed rule,
+and under 3 in 100 strangers named; without the rising floor, sixteen voices
+gave 12 in 100 strangers under 5 s a name. These two figures come from a
+Python copy of the rule over the same prints, not from the script above. The
+set is meeting-room speech from one corpus: the rule needs checking again
+on real Droplet recordings of the same people on different days.
 
 Naming rules: a name that matches a known person (any case) reuses them; a new
 name makes a new person; **Rename everywhere** renames the person in every

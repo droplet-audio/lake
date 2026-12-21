@@ -23,14 +23,16 @@ LIB, SET = os.path.join(BENCH, "library"), os.path.join(BENCH, "set")
 WINDOWS = ((300, 600), (900, 1200))
 # crates/lake-core/src/speakers.rs
 PRINT_HALF_S, MATCH_SHARE, MATCH_FLOOR, MATCH_THRESHOLD, MATCH_MARGIN = 3.3, 0.62, 0.40, 0.55, 0.05
+MATCH_FLOOR_PER_DOUBLING = 0.035
 
 
 def reliability(s):
     return s / (s + PRINT_HALF_S)
 
 
-def match_threshold(a, b):
-    return min(max(MATCH_SHARE * math.sqrt(reliability(a) * reliability(b)), MATCH_FLOOR), MATCH_THRESHOLD)
+def match_threshold(a, b, known):
+    floor = min(MATCH_FLOOR + MATCH_FLOOR_PER_DOUBLING * math.log2(max(known, 2) / 2), MATCH_THRESHOLD)
+    return min(max(MATCH_SHARE * math.sqrt(reliability(a) * reliability(b)), floor), MATCH_THRESHOLD)
 
 
 def dot(a, b):
@@ -99,7 +101,7 @@ def name(clip, people, fixed):
         return None
     best, who, s = sims[0]
     second = sims[1][0] if len(sims) > 1 else -1.0
-    need = MATCH_THRESHOLD if fixed else match_threshold(clip["seconds"], s)
+    need = MATCH_THRESHOLD if fixed else match_threshold(clip["seconds"], s, len(people))
     return who if best >= need and best - second >= MATCH_MARGIN else None
 
 
@@ -121,6 +123,6 @@ for lo, hi in ((0, 2.5), (2.5, 5), (5, 10), (10, 1e9), (0, 1e9)):
             if rest:
                 strangers += 1
                 named += name(c, rest, fixed) is not None
-        span = "all" if hi - lo > 1e8 else f"{lo} to {hi} s" if hi < 1e8 else f"{lo} s and more"
+        span = "all" if lo == 0 and hi > 1e8 else f"{lo} to {hi} s" if hi < 1e8 else f"{lo} s and more"
         rule = "fixed 0.55" if fixed else "by seconds"
         print(f"{span:14s} {rule:10s} {known:4d} known: {100 * right / max(known, 1):5.1f} % right {100 * wrong / max(known, 1):4.1f} % wrong {100 * unnamed / max(known, 1):5.1f} % unnamed | {strangers:4d} strangers: {100 * named / max(strangers, 1):4.1f} % named")
