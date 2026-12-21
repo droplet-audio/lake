@@ -42,6 +42,10 @@ enum Job {
     Import(PathBuf),
     /// A file Lake made itself (a recording); removed after a good import.
     ImportOwned(PathBuf),
+    /// A Droplet clip Lake copied on its own (a sync, a copy left from the
+    /// last run). Imported like any file, but if it is in the library
+    /// already nothing is said: the person did not ask for this import.
+    ImportClip(PathBuf),
     Resume(PathBuf),
     /// Sort an older memory that was transcribed before the router's model
     /// was installed. Needs no speech model.
@@ -172,7 +176,11 @@ type Inflight = Arc<Mutex<std::collections::HashSet<PathBuf>>>;
 
 fn job_key(job: &Job) -> Option<&PathBuf> {
     match job {
-        Job::Import(p) | Job::ImportOwned(p) | Job::Resume(p) | Job::Route(p) => Some(p),
+        Job::Import(p)
+        | Job::ImportOwned(p)
+        | Job::ImportClip(p)
+        | Job::Resume(p)
+        | Job::Route(p) => Some(p),
         Job::Retry | Job::Backfill => None,
     }
 }
@@ -418,6 +426,7 @@ fn queue_imports(
     queued: &Arc<Mutex<usize>>,
     status: &Arc<Mutex<Status>>,
     files: Vec<PathBuf>,
+    job: fn(PathBuf) -> Job,
 ) -> Result<(), std::sync::mpsc::SendError<Job>> {
     let n = files.len();
     if n == 0 {
@@ -437,7 +446,7 @@ fn queue_imports(
         },
     );
     for f in files {
-        jobs.send(Job::Import(f))?;
+        jobs.send(job(f))?;
     }
     Ok(())
 }
@@ -461,17 +470,28 @@ fn import_paths(app: AppHandle, state: State<AppState>, paths: Vec<String>) -> C
             files.push(p);
         }
     }
+    // What the caller hears is how many audio files it handed over. One that
+    // is queued already (a second drop of the same file) counts: it was
+    // found, it is just not queued twice.
+    let n = files.len();
     {
         // the same file twice in one drop, or again while it is still queued
         let mut inflight = state.inflight.lock().unwrap();
         files.retain(|f| inflight.insert(std::fs::canonicalize(f).unwrap_or_else(|_| f.clone())));
     }
-    let n = files.len();
     let files: Vec<PathBuf> = files
         .into_iter()
         .map(|f| std::fs::canonicalize(&f).unwrap_or(f))
         .collect();
-    queue_imports(&app, &state.jobs, &state.queued, &state.status, files).map_err(err)?;
+    queue_imports(
+        &app,
+        &state.jobs,
+        &state.queued,
+        &state.status,
+        files,
+        Job::Import,
+    )
+    .map_err(err)?;
     Ok(n)
 }
 
@@ -559,7 +579,14 @@ fn stop_recording(app: AppHandle, state: State<AppState>) -> CmdResult<Recording
                 imported: false,
             })
         }
-        RecSlot::Idle => return Err("Nothing is being recorded".into()),
+        // a second Stop (a double click, the key and the button together):
+        // the take was handled by the first one
+        RecSlot::Idle => {
+            return Ok(RecordingResult {
+                duration_ms: 0,
+                imported: false,
+            })
+        }
     };
     let rec = active.recorder.stop().map_err(err)?;
     if rec.duration_ms < MIN_RECORDING_MS {
@@ -865,9 +892,12 @@ fn reveal(path: String) -> CmdResult<()> {
 /// Why Lake must not restart right now, in words for the person; `None` when
 /// it is idle. Restarting mid-way would lose a recording, an import or a
 /// model download.
-fn busy_reason(state: &AppState) -> Option<&'static str> {
+fn busy_reason(state: &AppState, sync: &device::SyncState) -> Option<&'static str> {
     if !matches!(*state.recording.lock().unwrap(), RecSlot::Idle) {
         return Some("Lake will update after you stop recording.");
+    }
+    if sync.running() {
+        return Some("Lake will update when the Droplet has finished syncing.");
     }
     if *state.queued.lock().unwrap() > 0
         || matches!(*state.status.lock().unwrap(), Status::Working { .. })
@@ -909,9 +939,10 @@ fn update_set_prefs(
 fn update_restart(
     app: AppHandle,
     state: State<AppState>,
+    sync: State<device::SyncState>,
     updates: State<Arc<Updates>>,
 ) -> CmdResult<()> {
-    if let Some(why) = busy_reason(&state) {
+    if let Some(why) = busy_reason(&state, &sync) {
         return Err(why.into());
     }
     updates.install_and_restart(&app)
@@ -946,6 +977,13 @@ fn worker(
             return;
         }
     };
+    // Memories from before Lake kept a hash of each source get one now, so
+    // importing one of those files again is recognised (reads each once).
+    match lake_core::pipeline::backfill_source_hashes(&index) {
+        Ok(0) => {}
+        Ok(n) => tracing::info!("recorded the source hash of {n} older memories"),
+        Err(e) => tracing::warn!("source hashes: {e:#}"),
+    }
     let mut transcriber: Option<Box<dyn Transcriber>> = None;
     let mut diarizer: Option<Box<dyn lake_core::speakers::Diarizer>> = None;
     // the speaker models are fetched once per run, quietly, when missing
@@ -1004,9 +1042,12 @@ fn worker(
         }
         if matches!(job, Job::Retry) {
             transcriber = None;
+            // Each of these left the count when it was set aside; back they
+            // come. (Adding, not setting: files dropped meanwhile are counted
+            // already and still wait in the channel.)
+            *queued.lock().unwrap() += pending.len();
             diarizer = None;
             backlog.extend(pending.drain(..));
-            *queued.lock().unwrap() = backlog.len();
             catch_up(&mut backlog);
             // not counted: it only queues the memories it finds
             if !backfilled {
@@ -1038,10 +1079,13 @@ fn worker(
                     // (it shows in the timeline as waiting) and transcribe later.
                     let mut quiet = |_: lake_core::pipeline::Progress| {};
                     let key = job_key(&job).cloned();
-                    match ingest_job(&app, &lib, &index, job, &mut quiet) {
+                    let mut duplicate = None;
+                    match ingest_job(&app, &lib, &index, job, &mut quiet, &mut duplicate) {
                         Ok(dir) => {
-                            inflight.lock().unwrap().insert(dir.clone());
-                            pending.push(Job::Resume(dir));
+                            // once: the same audio dropped again is the same memory
+                            if inflight.lock().unwrap().insert(dir.clone()) {
+                                pending.push(Job::Resume(dir));
+                            }
                         }
                         Err(err) => tracing::warn!("import failed: {err:#}"),
                     }
@@ -1060,6 +1104,7 @@ fn worker(
                             action: Some("download-model".into()),
                         },
                     );
+                    announce_duplicate(&app, duplicate);
                     continue;
                 }
             }
@@ -1109,7 +1154,8 @@ fn worker(
             let _ = app2.emit("lake://progress", serde_json::json!({ "memory_id": p.memory_id, "stage": p.stage, "fraction": p.fraction, "message": p.message }));
         };
         let key = job_key(&job).cloned();
-        let result = ingest_job(&app, &lib, &index, job, &mut on).and_then(|dir| {
+        let mut duplicate = None;
+        let result = ingest_job(&app, &lib, &index, job, &mut on, &mut duplicate).and_then(|dir| {
             lake_core::pipeline::process(&lib, &index, &mut engines, &dir, &mut on)
         });
         {
@@ -1156,6 +1202,16 @@ fn worker(
                 set_status(&app, &status, Status::Ready);
             }
         }
+        announce_duplicate(&app, duplicate);
+    }
+}
+
+/// Tell the UI that an imported file was in the library already, so it can
+/// show that memory. Sent after the status settles: the UI clears passing
+/// notices when work ends, and this one should outlast that.
+fn announce_duplicate(app: &AppHandle, duplicate: Option<serde_json::Value>) {
+    if let Some(d) = duplicate {
+        let _ = app.emit("lake://import-duplicate", d);
     }
 }
 
@@ -1168,19 +1224,31 @@ fn ingest_job(
     index: &Index,
     job: Job,
     on: lake_core::pipeline::OnProgress,
+    duplicate: &mut Option<serde_json::Value>,
 ) -> anyhow::Result<PathBuf> {
-    let (path, owned) = match job {
+    let (path, owned, asked) = match job {
         Job::Resume(dir) | Job::Route(dir) => return Ok(dir),
-        Job::Import(p) => (p, false),
-        Job::ImportOwned(p) => (p, true),
+        Job::Import(p) => (p, false, true),
+        Job::ImportOwned(p) => (p, true, true),
+        Job::ImportClip(p) => (p, false, false),
         Job::Retry | Job::Backfill => anyhow::bail!("not an import"),
     };
-    let dir = lake_core::pipeline::ingest(lib, index, &path, on)?;
+    let ingested = lake_core::pipeline::ingest(lib, index, &path, on)?;
+    let dir = ingested.dir;
     if owned {
         let _ = std::fs::remove_file(&path);
     }
     device::note_imported(&path);
     if let Ok(id) = Library::id_from_dir(&dir) {
+        if ingested.duplicate && asked {
+            // the same audio is in the library already: show that memory
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            tracing::info!("{name} is already in the library as {id}");
+            *duplicate = Some(serde_json::json!({ "id": id, "name": name }));
+        }
         let _ = app.emit("lake://memory-updated", &id);
     }
     Ok(dir)
@@ -1309,7 +1377,7 @@ fn startup_jobs(lib: &Library, index: &Index) -> Vec<Job> {
     jobs.extend(
         device::unimported_clips(&lib.root, &known)
             .into_iter()
-            .map(Job::Import),
+            .map(Job::ImportClip),
     );
     jobs
 }

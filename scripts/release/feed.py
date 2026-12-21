@@ -201,6 +201,8 @@ class Feed:
         if is_prerelease(v) and not allow_prerelease:
             raise FeedError(f"{v} is a prerelease; stable gets releases only")
         cur = self.current("stable")
+        if cur == v:
+            return []  # already there (the command was run twice): nothing to move
         if cur and not newer(v, cur):
             raise FeedError(
                 f"stable is on {cur}, which is not older than {v}. Use 'pull' or 'rollback' to go back."
@@ -233,13 +235,28 @@ class Feed:
             ch["current"] = prev
             if prev:
                 ch["history"].append(prev)
+            # a rollback that sent people to the version now pulled is void
+            if (ch.get("rollback") or {}).get("to") == bad:
+                ch["rollback"] = None
             moved[c] = prev
         return moved
 
     def rollback(self, bad: str, signer, days: int, now: dt.datetime) -> dict[str, str | None]:
         bad = norm(bad)
+        # A rollback statement can be replayed by whoever controls the feed
+        # until it expires, so it never lives long.
+        if not 1 <= days <= MAX_ROLLBACK_DAYS:
+            raise FeedError(f"a rollback is valid for 1 to {MAX_ROLLBACK_DAYS} days, not {days}")
+        before = {c: self.state[c].get("rollback") or {} for c in CHANNELS}
         moved = self.pull(bad)
         if not moved:
+            covered = [
+                c for c in CHANNELS
+                if bad in (self.state[c].get("rollback") or {}).get("from", [])
+                and _parse_time(self.state[c]["rollback"]["expires"]) > now
+            ]
+            if covered:
+                return {}  # rolled back already (the command was run twice)
             raise FeedError(f"no channel serves {bad}; nothing to roll back")
         expires = (now + dt.timedelta(days=days)).replace(microsecond=0)
         for c, prev in moved.items():
@@ -247,10 +264,14 @@ class Feed:
                 raise FeedError(
                     f"{c} has no earlier version to go back to; {bad} is pulled but cannot be rolled back"
                 )
-            old = self.state[c].get("rollback") or {}
-            # still-valid bad versions from an earlier rollback to the same target stay covered
-            sources = set(old.get("from", [])) if old.get("to") == prev else set()
+            old = before[c]
+            # Versions an earlier rollback sent away stay covered: when that
+            # rollback had the same target, and when its target is the version
+            # going bad now (0.3.0 went back to 0.2.4, and now 0.2.4 is bad
+            # too: people still on 0.3.0 must not be left there).
+            sources = set(old.get("from", [])) if old.get("to") in (prev, bad) else set()
             sources.add(bad)
+            sources = {s for s in sources if parse_version(s) > parse_version(prev)}
             st = {
                 "channel": c,
                 "to": prev,
@@ -293,6 +314,13 @@ class Feed:
         pub = self.published()
         lines.append(f"published {', '.join(pub) if pub else '(none)'}")
         return "\n".join(lines)
+
+
+MAX_ROLLBACK_DAYS = 30
+
+
+def _parse_time(s: str) -> dt.datetime:
+    return dt.datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc)
 
 
 def statement_message(st: dict) -> str:
@@ -386,7 +414,7 @@ def main(argv: list[str] | None = None) -> int:
         if name == "verify-rollbacks":
             p.add_argument("--pubkey-file", required=True, type=Path, help="a minisign .pub file")
         if name == "rollback":
-            p.add_argument("--days", type=int, default=14, help="how long the rollback stays valid (default 14)")
+            p.add_argument("--days", type=int, default=14, help="how long the rollback stays valid (default 14, at most 30)")
             p.add_argument(
                 "--sign-cmd",
                 default=os.environ.get("LAKE_SIGN_CMD", "pnpm -s -C apps/desktop exec tauri signer sign"),
@@ -413,7 +441,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"published {norm(json.loads(a.manifest.read_text())['version'])}; moved: {', '.join(moved) or 'nothing'}")
         elif a.cmd == "promote":
             moved = feed.promote(a.version, a.allow_prerelease)
-            print(f"{', '.join(moved)} now on {norm(a.version)}")
+            if moved:
+                print(f"{', '.join(moved)} now on {norm(a.version)}")
+            else:
+                print(f"stable is already on {norm(a.version)}; nothing to do")
         elif a.cmd == "pull":
             moved = feed.pull(a.version)
             for c, v in moved.items():
@@ -425,6 +456,8 @@ def main(argv: list[str] | None = None) -> int:
             moved = feed.rollback(a.version, tauri_signer(a.sign_cmd), a.days, now)
             for c, v in moved.items():
                 print(f"{c} back on {v}; Lake {norm(a.version)} on {c} will go back to it")
+            if not moved:
+                print(f"{norm(a.version)} is rolled back already; nothing to do")
         if a.cmd != "status":
             feed.render()
         print(feed.status())

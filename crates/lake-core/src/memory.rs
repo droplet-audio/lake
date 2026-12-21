@@ -87,6 +87,10 @@ pub struct Source {
     pub clip_start_unix: Option<u32>,
     #[serde(default)]
     pub flags: Vec<String>,
+    /// SHA-256 of the source audio as it was imported. Importing the same
+    /// bytes again finds this memory instead of making a second one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
 }
 
 impl Source {

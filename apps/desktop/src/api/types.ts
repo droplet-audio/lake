@@ -422,6 +422,8 @@ export interface LakeApi {
   onProgress(cb: (progress: ProgressEvent) => void): Promise<Unlisten>;
   onRecording(cb: (status: RecordingStatus) => void): Promise<Unlisten>;
   onMemoryUpdated(cb: (id: string) => void): Promise<Unlisten>;
+  /** A file that was imported is in the library already, as memory `id`; nothing was added. */
+  onImportDuplicate(cb: (e: { id: string; name: string }) => void): Promise<Unlisten>;
   onDeviceSync(cb: (e: SyncEvent) => void): Promise<Unlisten>;
   onModelProgress(cb: (progress: ModelProgressEvent) => void): Promise<Unlisten>;
   onModelsChanged(cb: (payload: void) => void): Promise<Unlisten>;

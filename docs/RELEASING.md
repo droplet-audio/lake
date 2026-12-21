@@ -7,11 +7,12 @@ The plan behind it: [How Lake ships and updates](https://claude.ai/artifact/A9jA
 
 ```sh
 # once
-scripts/release/setup.sh                 # updater key, GitHub secrets and variables
+scripts/release/setup.sh                 # updater key, the "release" environment, variables
 scripts/release/setup-apple.sh …         # when the Apple Developer membership is approved
 
 # every release
 just release 0.3.0                       # version, changelog, tag, push -> draft release
+#   approve the signing job when GitHub asks (it waits for you)
 #   install the draft on each OS (checklist below)
 gh workflow run feed.yml -f action=publish -f version=0.3.0   # beta gets it
 gh workflow run feed.yml -f action=promote -f version=0.3.0   # stable gets it, days later
@@ -26,10 +27,10 @@ gh workflow run feed.yml -f action=rollback -f version=0.3.0  # and its users go
 | Piece | What it does |
 |---|---|
 | `CHANGELOG.md` | Notes under **Unreleased** become the release notes and Lake's "What's new". |
-| `just release X` (`scripts/release/release.sh`) | Sets the version in the workspace `Cargo.toml` (the only place it lives; `tauri.conf.json` has none), moves the notes, commits, tags `vX`, pushes. |
-| `.github/workflows/release.yml` | On the tag: builds macOS (Apple silicon and Intel), Windows x64 (NSIS, per-user) and Linux x64 (AppImage, .deb, .rpm, on Ubuntu 22.04 so it runs there); signs every installer with the updater key; signs and notarizes macOS when Apple secrets exist; uploads to a **draft** release with `release.json` (this version's update manifest) and `SHA256SUMS.txt`. Verifies every signature with `minisign` against the public key before it is done. |
-| `.github/workflows/feed.yml` | The only way the channels move: `publish`, `promote`, `pull`, `rollback`, `status`. Runs one at a time. |
-| `scripts/release/feed.py` | The rules behind feed.yml, tested in `test_release.py`. |
+| `just release X` (`scripts/release/release.sh`) | Sets the version in the workspace `Cargo.toml` (the only place it lives; `tauri.conf.json` has none), moves the notes, commits, tags `vX`, pushes commit and tag together. If anything fails, the clone is put back as it was and the command can be run again. |
+| `.github/workflows/release.yml` | On the tag (which must be a version, on `main`): **builds** macOS (Apple silicon and Intel), Windows x64 (NSIS, per-user) and Linux x64 (AppImage, .deb, .rpm, on Ubuntu 22.04 so it runs there) with `build.sh`, without the updater key; signs and notarizes macOS when Apple secrets exist. Then a separate **sign** job, which builds nothing, signs every installer with the updater key (`sign.py`), verifies each signature with `minisign` against the public key, and uploads to a **draft** release with `release.json` (this version's update manifest) and `SHA256SUMS.txt`. A published release is never rebuilt. |
+| `.github/workflows/feed.yml` | The only way the channels move: `publish`, `promote`, `pull`, `rollback`, `status`. Runs one at a time. `publish` downloads the draft and checks its checksums, signatures and manifest again before anyone can download it. Running an action twice changes nothing the second time. |
+| `scripts/release/feed.py`, `sign.py`, `build.sh`, `feed-sync.sh` | The rules behind the workflows, tested in `test_release.py` (which also runs `setup.sh` against a stand-in GitHub and checks the workflows' own rules: every action pinned to a commit, the key only in jobs that build nothing). |
 | The `feed` release | Files Lake reads: `stable.json`, `beta.json`, plus `channels.json` (history) and `release-X.json` for each published version. |
 | `apps/desktop/src-tauri/src/updates/` | The app side: when to check, what to accept, download, install. |
 
@@ -43,11 +44,17 @@ gh workflow run feed.yml -f action=rollback -f version=0.3.0  # and its users go
   its URL carries Lake's version, OS, CPU and installer kind, nothing else (`docs/NETWORK.md`).
 - **Downloading.** In the background, at once. The file must carry a valid signature by the
   release key **and** that signature must name the version the feed announced
-  (`requireSignedVersion`), so a feed cannot relabel an old build as new.
+  (`requireSignedVersion`), so a feed cannot relabel an old build as new. There is no limit on
+  how long a download may take, so it finishes on a slow connection; it is given up when
+  nothing arrives for 30 seconds, or when the file passes 512 MB. A file that fails its
+  signature is tried again a day later, not every hour.
 - **Installing.** Never on its own while Lake is open. When the download is verified a quiet
   "Restart to update" button appears beside the status pill; the update also installs
-  whenever Lake quits. The button is disabled while Lake records, imports, transcribes or
-  downloads a model (and the backend refuses too).
+  whenever Lake quits, where that needs no password. Where it would (a `.deb` or `.rpm`
+  install, or a `Lake.app` in a folder you cannot write to), quitting just quits and the
+  button stays for next time: a password prompt from an app that is closing is nobody's idea
+  of quiet. The button is disabled while Lake records, imports, transcribes, downloads a
+  model or syncs a Droplet (and the backend refuses too). Clicking it twice is one install.
 - **Per OS.** macOS replaces `Lake.app` (it must sit somewhere writable, normally
   Applications); Windows reruns the per-user NSIS installer with a progress bar and no
   questions; the Linux AppImage replaces itself; `.deb` and `.rpm` installs ask for the
@@ -61,8 +68,9 @@ The feed itself is not signed; only installers are. A tampered feed can therefor
 anything Lake did not build, and cannot relabel builds, but it could offer an *older* genuine
 build. So Lake installs an older version only when the channel file carries a **rollback
 statement signed by the release key**: the channel, the version to go back to, the bad
-versions it applies to, and an expiry (default 14 days). feed.yml's `rollback` writes and signs
-it, then checks it with `minisign`; Lake checks it again before downloading.
+versions it applies to, and an expiry (default 14 days, at most 30). feed.yml's `rollback`
+writes and signs it, then checks it with `minisign`; Lake checks it again before downloading.
+Rolling back a second bad version in a row carries the first one's users along.
 
 | Situation | Do |
 |---|---|
@@ -83,19 +91,45 @@ On a Mac, a Windows PC or VM, and a Linux VM, from the draft's files:
 3. **Quit path.** Same, but quit Lake instead of clicking Restart; the next launch is new.
 4. macOS: `spctl -a -vv /Applications/Lake.app` says `accepted, source=Notarized Developer ID`.
 
-`scripts/release/e2e-linux.sh` automates steps 2 and 3 for the Linux AppImage, plus the
-refusals (no rollback, a relabelled build, a wrong signature); CI runs it on every change.
+`scripts/release/e2e-linux.sh` automates steps 2 and 3 for the Linux AppImage, built and
+signed by the release's own scripts, plus the refusals (no rollback, a relabelled build, a
+wrong signature, a file signed by a key Lake was not built to trust), a slow download that
+must finish and a stalled one that must be given up; CI runs it on every change. CI also
+builds the installers for all three systems with `build.sh` and runs the signing steps with
+a key made for that run, so a release is never the first time those steps run.
 
 ## Keys and where they live
 
 | Key | Where | If lost | If leaked |
 |---|---|---|---|
-| Updater key (`tauri signer`) + password | GitHub secrets, `~/Lake-release-keys/`, login Keychain; also put both in your password manager | installed copies can never update again | with control of the feed, someone could push code to every copy: rotate (`setup.sh --rotate`) and ship a release telling people to reinstall |
-| Apple Developer ID certificate (`.p12`) + password | GitHub secrets, password manager | make a new one; same Team ID, updates keep working | revoke it at developer.apple.com |
-| App Store Connect API key (`.p8`) | GitHub secret, password manager | make a new one | revoke it in App Store Connect |
+| Updater key (`tauri signer`) + password | the `release` environment on GitHub, `~/Lake-release-keys/`, login Keychain; also put the three files in your password manager | installed copies can never update again | with control of the feed, someone could push code to every copy: rotate (`setup.sh --rotate`) and ship a release telling people to reinstall |
+| Apple Developer ID certificate (`.p12`) + password | the `release-apple` environment, password manager | make a new one; same Team ID, updates keep working | revoke it at developer.apple.com |
+| App Store Connect API key (`.p8`) | the `release-apple` environment, password manager | make a new one | revoke it in App Store Connect |
 
 The public half of the updater key is the `LAKE_UPDATER_PUBKEY` variable and is compiled into
 every build; release.yml refuses to finish if any installer does not verify against it.
+
+**Who can read the updater key.** A build runs the build scripts of several hundred
+third-party packages, and anything a job can read, they can read. So:
+
+- The key is a secret of the `release` environment and of nothing else. Only release tags and
+  `main` may use that environment, and each run that asks for it waits for your approval.
+- Only two jobs name that environment: release.yml's `sign` and feed.yml's `rollback`. Neither
+  compiles anything; they install the locked Tauri CLI without running any package's install
+  script, and sign. `test_release.py` fails if a job that builds ever names the key.
+- Build jobs get a read-only token and no secret (macOS: the Apple ones only). Tauri wants a
+  key at build time to write the macOS update archive, so `build.sh` makes one that lives for
+  the length of the build and deletes its signatures; Lake never trusts it.
+- Every third-party action is pinned to a commit, and release builds use no caches.
+
+What this does not do: the sign job signs what the build jobs made. A build machine that was
+tampered with could still produce a bad installer for that one release. It could not take the
+key away with it, which is the difference between one bad release you can pull and every
+installed copy being someone else's.
+
+`setup.sh` can be run again at any time: with the same key on the Mac it repairs GitHub's
+side and changes no key. It refuses to make a second key, or to act when it cannot read what
+GitHub holds.
 
 ## Apple signing (once membership is approved)
 
@@ -110,8 +144,9 @@ every build; release.yml refuses to finish if any installer does not verify agai
 5. `scripts/release/setup-apple.sh ~/Downloads/Certificates.p12 ~/Downloads/AuthKey_XXXXXXXXXX.p8 <issuer-id>`
 
 The next release build signs with the Hardened Runtime, keeps the microphone entitlement
-(`Entitlements.plist`, checked by the build) and notarizes. To sign a version already tagged,
-`gh workflow run release.yml -f tag=vX` rebuilds it.
+(`Entitlements.plist`, checked by the build) and notarizes. A version that is still a draft
+can be built again, signed this time: `gh workflow run release.yml -f tag=vX`. A published
+version's files never change (the feed carries their signatures); the next version is signed.
 
 ## Settings the builds read
 
@@ -121,7 +156,6 @@ The next release build signs with the Hardened Runtime, keeps the microphone ent
 | `LAKE_UPDATE_URL` | the `feed` release of this repository | the feed, with `{channel}`. Compiled into Lake, so changing host later needs one release that points at the new one. Anything that serves the two files works: a public repository, Cloudflare R2, a Worker route on dropletaudio.com |
 | `LAKE_UPDATE_CONSENT` | `opt-in` | `opt-in` or `ask` (first-launch question) |
 | `LAKE_DOWNLOAD_BASE` | this repository's releases | where the manifests say installers are, if a proxy serves them |
-| `LAKE_RELEASE_ENVIRONMENT` | `release` when the plan allows it | the protected environment holding the secrets |
 
 The repository is public, so its release files and the `feed` release are what every installed
 Lake downloads, with no account. Moving the feed to another host (a dropletaudio.com route, R2)

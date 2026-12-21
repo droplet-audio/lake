@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
 
+# every job only reads the repository; nothing here holds a secret
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -17,9 +21,9 @@ jobs:
       matrix:
         os: [ubuntu-22.04, macos-latest, windows-latest]
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # sherpa-onnx-sys unpacks its prebuilt library here, outside what the
           # cache keeps by default; a restored build-script result without it
@@ -55,7 +59,7 @@ jobs:
         run: |
           ./target/release/lake --library ./.lake-ci doctor
           ./target/release/lake --library ./.lake-ci models list
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: lake-cli-${{ matrix.os }}
           path: |
@@ -67,11 +71,11 @@ jobs:
     name: UI
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
         with:
           version: 10
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: pnpm
@@ -87,11 +91,11 @@ jobs:
     name: Release scripts
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
         with:
           version: 10
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: pnpm
@@ -111,16 +115,16 @@ jobs:
     needs: [rust, ui]
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: update-e2e
           workspaces: ". -> target/e2e"
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
         with:
           version: 10
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: pnpm
@@ -129,29 +133,54 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf libasound2-dev libbz2-dev xvfb xdotool python3-xlib
+      - name: minisign (Ubuntu 22.04 has no package; the upstream release, by checksum)
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/minisign.tar.gz" https://github.com/jedisct1/minisign/releases/download/0.12/minisign-0.12-linux.tar.gz
+          echo "9a599b48ba6eb7b1e80f12f36b94ceca7c00b7a5173c95c3efc88d9822957e73  $RUNNER_TEMP/minisign.tar.gz" | sha256sum --check --strict
+          tar -xzf "$RUNNER_TEMP/minisign.tar.gz" -C "$RUNNER_TEMP" minisign-linux/x86_64/minisign
+          sudo install -m 755 "$RUNNER_TEMP/minisign-linux/x86_64/minisign" /usr/local/bin/minisign
+          minisign -v
       - run: pnpm install --frozen-lockfile
         working-directory: apps/desktop
       - name: Build two versions and update one to the other
         run: scripts/release/e2e-linux.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()
         with:
           name: update-e2e-logs
           path: /tmp/lake-e2e.*/*.log
 
   desktop:
-    name: Desktop bundle (${{ matrix.os }}, unsigned)
+    # The release's own build on every OS: the steps of release.yml (build.sh
+    # without a signing key, then collect.py), so a release is never the first
+    # time they run.
+    name: Desktop installers (${{ matrix.os }})
     needs: [rust, ui]
-    if: github.event_name == 'push'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, macos-latest, windows-latest]
+        include:
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            bundles: appimage,deb,rpm
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            bundles: app,dmg
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            bundles: nsis
+    env:
+      TARGET: ${{ matrix.target }}
+      BUNDLES: ${{ matrix.bundles }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: desktop-${{ matrix.target }}
       - name: Drop a partial sherpa-onnx prebuilt cache
         # sherpa-onnx-sys reuses target/sherpa-onnx-prebuilt/<archive>/lib if the
         # folder exists; a restored cache can hold the folder without the
@@ -163,47 +192,80 @@ jobs:
             [ -d "$d" ] || continue
             ls "$d"lib/*sherpa-onnx-c-api* >/dev/null 2>&1 || { echo "removing $d"; rm -rf "$d"; }
           done
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
         with:
           version: 10
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: pnpm
           cache-dependency-path: apps/desktop/pnpm-lock.yaml
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
       - name: Linux prerequisites (Tauri)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf libasound2-dev libbz2-dev
+          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf libasound2-dev libbz2-dev rpm
       - run: pnpm install --frozen-lockfile
         working-directory: apps/desktop
-      - name: Bundle (unsigned)
-        run: pnpm tauri build
-        working-directory: apps/desktop
+      - name: Build as a release does (without a signing key; this copy never checks for updates)
+        shell: bash
+        run: scripts/release/build.sh --target "$TARGET" --bundles "$BUNDLES" --updater-off
+      - name: Collect under the release's file names
+        shell: bash
+        run: python scripts/release/collect.py --version "$(python scripts/release/version.py current)" --target "$TARGET" --out dist
       - name: Install silently to measure (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $exe = Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          $exe = Get-ChildItem dist/*-setup.exe | Select-Object -First 1
           Start-Process -Wait -FilePath $exe.FullName -ArgumentList '/S', '/D=C:\lake-size'
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
       - name: Sizes (download, installed, models)
         shell: bash
         run: |
           extra=()
           if [ "$RUNNER_OS" = Windows ]; then extra=(--installed-dir 'C:\lake-size'); fi
-          python scripts/release/sizes.py target/release/bundle "${extra[@]}" --summary "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+          python scripts/release/sizes.py "target/$TARGET/release/bundle" "${extra[@]}" --summary "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: lake-desktop-${{ matrix.os }}
-          path: |
-            target/release/bundle/**/*.dmg
-            target/release/bundle/**/*.msi
-            target/release/bundle/**/*.exe
-            target/release/bundle/**/*.AppImage
-            target/release/bundle/**/*.deb
-            target/release/bundle/**/*.rpm
-          if-no-files-found: warn
+          name: installers-${{ matrix.target }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+
+  sign-dry-run:
+    # release.yml's sign job, with a key made for this run instead of the release key
+    name: Sign and manifest (dry run)
+    needs: desktop
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+        with:
+          version: 10
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: The signer (the locked Tauri CLI; no package's install script runs)
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts --dir apps/desktop
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq minisign
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: installers-*
+          path: dist
+          merge-multiple: true
+      - name: Sign, verify, manifest
+        run: |
+          v="$(python3 scripts/release/version.py current)"
+          (cd apps/desktop && pnpm -s exec tauri signer generate --ci -p "" -w "$RUNNER_TEMP/ci.key" >/dev/null)
+          TAURI_SIGNING_PRIVATE_KEY="$(cat "$RUNNER_TEMP/ci.key")" TAURI_SIGNING_PRIVATE_KEY_PASSWORD="" \
+            python3 scripts/release/sign.py sign --dir dist --version "$v"
+          python3 scripts/release/feed.py manifest --version "$v" --dir dist --base-url "https://updates.invalid/v$v" --out dist/release.json
+          # one macOS archive here (a release has two), the Windows installer, AppImage, deb and rpm
+          python3 scripts/release/sign.py verify --dir dist --version "$v" --pubkey "$(cat "$RUNNER_TEMP/ci.key.pub")" \
+            --at-least 5 --manifest dist/release.json
+          ls -l dist

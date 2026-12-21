@@ -35,6 +35,21 @@ if git rev-parse -q --verify "refs/tags/v$v" >/dev/null; then
   exit 1
 fi
 
+# From here until the push lands, a failure puts the clone back exactly as it
+# was (it was clean and equal to origin/main), so the same command can be run again.
+start="$(git rev-parse HEAD)"
+undo() {
+  code=$?
+  trap - EXIT
+  if (( code )); then
+    git tag -d "v$v" >/dev/null 2>&1 || true
+    git reset -q --hard "$start"
+    echo "error: nothing was released; your clone is back where it was. Fix the problem above and run this again." >&2
+  fi
+  exit "$code"
+}
+trap undo EXIT
+
 python3 scripts/release/version.py bump "$v"
 # Cargo.lock carries the workspace crates' versions too
 cargo metadata --format-version 1 >/dev/null
@@ -48,7 +63,9 @@ echo
 git add Cargo.toml Cargo.lock CHANGELOG.md
 git commit -q -m "Release $v"
 git tag -a "v$v" -m "Lake $v"
-git push -q origin main "v$v"
+# both or neither: a tag without its commit on main (or the reverse) is not a release
+git push -q --atomic origin main "v$v"
+trap - EXIT
 
 repo="$(git remote get-url origin | sed -E 's#(git@github.com:|https://github.com/)##; s#\.git$##')"
 echo "Pushed v$v. The release build runs at https://github.com/$repo/actions/workflows/release.yml"

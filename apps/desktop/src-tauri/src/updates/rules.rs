@@ -238,11 +238,98 @@ pub fn verify(pubkey_b64: &str, data: &[u8], signature_b64: &str) -> Result<(), 
         .map_err(|e| format!("does not match: {e}"))
 }
 
-/// Turn an updater error into one sentence a person can act on.
+/// What the person reads when a download fails the signature check.
+pub const SIGNATURE_REFUSED: &str =
+    "The update did not pass Lake's signature check, so it was not installed.";
+const UNREACHABLE: &str = "Couldn't reach the update server. Lake will try again later.";
+
+/// How soon a failed check is worth repeating.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FailureKind {
+    /// Offline, a server error, a download that stalled: try again within
+    /// the hour (`RETRY_INTERVAL`).
+    Unreachable,
+    /// The feed answered and what it offered was refused (signature, signed
+    /// version, size, no build for this installation). The same answer would
+    /// be refused again, so the next try is the daily check.
+    Refused,
+}
+
+/// A failed check or download.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failure {
+    pub kind: FailureKind,
+    /// One sentence for the person.
+    pub message: String,
+    /// The underlying error, for the log.
+    pub detail: String,
+}
+
+impl Failure {
+    pub fn unreachable(detail: impl Into<String>) -> Failure {
+        Failure {
+            kind: FailureKind::Unreachable,
+            message: UNREACHABLE.into(),
+            detail: detail.into(),
+        }
+    }
+
+    pub fn refused(message: impl Into<String>, detail: impl Into<String>) -> Failure {
+        Failure {
+            kind: FailureKind::Refused,
+            message: message.into(),
+            detail: detail.into(),
+        }
+    }
+
+    /// Anything unforeseen: shown as it is, retried within the hour.
+    pub fn other(detail: impl Into<String>) -> Failure {
+        let detail = detail.into();
+        Failure {
+            kind: FailureKind::Unreachable,
+            message: format!("The update failed: {detail}"),
+            detail,
+        }
+    }
+}
+
+/// `Lake.app` for an executable at `Lake.app/Contents/MacOS/<name>`.
+pub fn app_bundle_of(exe: &Path) -> Option<std::path::PathBuf> {
+    let macos = exe.parent()?;
+    let contents = macos.parent()?;
+    let app = contents.parent()?;
+    let shaped = macos.file_name()? == "MacOS"
+        && contents.file_name()? == "Contents"
+        && app.extension()? == "app";
+    shaped.then(|| app.to_path_buf())
+}
+
+/// Can this process create entries in `dir`? Asked by trying: permission
+/// bits alone miss ACLs, read-only volumes and App Translocation.
+pub fn dir_is_writable(dir: &Path) -> bool {
+    let probe = dir.join(format!(".lake-write-test-{}", std::process::id()));
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)
+    {
+        Ok(_) => {
+            let _ = std::fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// Turn an install error into one sentence a person can act on.
 pub fn explain(err: &str) -> String {
     let e = err.to_ascii_lowercase();
-    if e.contains("signature") || e.contains("signed version") || e.contains("minisign") {
-        "The update did not pass Lake's signature check, so it was not installed.".into()
+    if e.contains("signature")
+        || e.contains("signed for")
+        || e.contains("signed version")
+        || e.contains("minisign")
+    {
+        SIGNATURE_REFUSED.into()
     } else if e.contains("permission denied")
         || e.contains("read-only")
         || e.contains("os error 13")
@@ -260,7 +347,7 @@ pub fn explain(err: &str) -> String {
         || e.contains("request")
         || e.contains("status code")
     {
-        "Couldn't reach the update server. Lake will try again later.".into()
+        UNREACHABLE.into()
     } else if e.contains("target") && e.contains("not found") {
         "There is no update for this kind of installation yet.".into()
     } else {
@@ -587,7 +674,64 @@ mod tests {
     }
 
     #[test]
+    fn a_refusal_waits_for_the_daily_check_and_an_outage_for_the_hourly_one() {
+        assert_eq!(Failure::unreachable("dns").kind, FailureKind::Unreachable);
+        assert_eq!(Failure::other("odd").kind, FailureKind::Unreachable);
+        assert_eq!(
+            Failure::refused(SIGNATURE_REFUSED, "minisign").kind,
+            FailureKind::Refused
+        );
+        assert!(Failure::unreachable("dns")
+            .message
+            .contains("Couldn't reach"));
+        assert_eq!(
+            Failure::other("odd").message,
+            "The update failed: odd",
+            "an unforeseen error is shown, not hidden"
+        );
+    }
+
+    #[test]
+    fn the_app_bundle_is_found_from_its_executable() {
+        assert_eq!(
+            app_bundle_of(Path::new(
+                "/Applications/Lake.app/Contents/MacOS/lake-desktop"
+            )),
+            Some("/Applications/Lake.app".into())
+        );
+        // a bare binary (cargo run) is not in a bundle
+        assert_eq!(
+            app_bundle_of(Path::new("/src/target/debug/lake-desktop")),
+            None
+        );
+        assert_eq!(
+            app_bundle_of(Path::new("/x/Contents/MacOS/lake-desktop")),
+            None
+        );
+    }
+
+    #[test]
+    fn a_folder_is_writable_only_when_a_file_can_be_made_in_it() {
+        let dir = std::env::temp_dir().join(format!("lake-writable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(dir_is_writable(&dir));
+        assert_eq!(
+            std::fs::read_dir(&dir).unwrap().count(),
+            0,
+            "the probe file is removed"
+        );
+        assert!(!dir_is_writable(&dir.join("missing")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn errors_read_as_sentences() {
+        // the updater's own wording for a relabelled build
+        assert_eq!(
+            explain("The update was signed for version 9.0.1 but the update endpoint announced version 9.0.2."),
+            SIGNATURE_REFUSED
+        );
         assert!(explain("error sending request for url").contains("Couldn't reach"));
         assert!(explain("minisign: signature mismatch").contains("signature check"));
         let denied = explain("Permission denied (os error 13)");
