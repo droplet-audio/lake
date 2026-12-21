@@ -1,0 +1,262 @@
+# Builds a Lake release from a tag (v0.3.0, v0.3.0-beta.1) into a DRAFT GitHub
+# release: installers for macOS (Apple silicon and Intel), Windows and Linux,
+# their updater signatures, release.json (the version's update manifest) and
+# SHA256SUMS.txt. Nobody gets a draft. Publishing it to a channel is
+# feed.yml's job, after you have installed it yourself (docs/RELEASING.md).
+#
+# Needs (scripts/release/setup.sh sets all of them):
+#   secrets   TAURI_SIGNING_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+#   variables LAKE_UPDATER_PUBKEY, LAKE_UPDATE_URL
+#             LAKE_UPDATE_CONSENT (optional: opt-in, the default, or ask)
+#             LAKE_DOWNLOAD_BASE (optional: where installers are downloaded
+#               from, default this repo's releases; set it when a proxy or
+#               another host serves them)
+#             LAKE_RELEASE_ENVIRONMENT (optional: "release" when the
+#               repository can use a protected environment for the secrets)
+# Optional, signs and notarizes macOS (scripts/release/setup-apple.sh):
+#   secrets   APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY,
+#             APPLE_API_ISSUER, APPLE_API_KEY, APPLE_API_KEY_P8
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to (re)build, e.g. v0.3.0"
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  prepare:
+    name: Check the tag and open a draft
+    runs-on: ubuntu-24.04
+    environment: ${{ vars.LAKE_RELEASE_ENVIRONMENT }}
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      prerelease: ${{ steps.v.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - name: Tag, Cargo.toml and CHANGELOG.md agree
+        id: v
+        run: |
+          python3 scripts/release/version.py check "$TAG"
+          v="${TAG#v}"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          if [[ "$v" == *-* ]]; then echo "prerelease=true" >> "$GITHUB_OUTPUT"; else echo "prerelease=false" >> "$GITHUB_OUTPUT"; fi
+      - name: Release settings are in place
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          PUBKEY: ${{ vars.LAKE_UPDATER_PUBKEY }}
+          URL: ${{ vars.LAKE_UPDATE_URL }}
+        run: |
+          missing=()
+          [[ -n "$KEY" ]] || missing+=("secret TAURI_SIGNING_PRIVATE_KEY")
+          [[ -n "$PUBKEY" ]] || missing+=("variable LAKE_UPDATER_PUBKEY")
+          [[ -n "$URL" ]] || missing+=("variable LAKE_UPDATE_URL")
+          if (( ${#missing[@]} )); then
+            echo "::error::Missing ${missing[*]}. Run scripts/release/setup.sh once (docs/RELEASING.md)."
+            exit 1
+          fi
+          [[ "$URL" == https://* ]] || { echo "::error::LAKE_UPDATE_URL must be https"; exit 1; }
+          [[ "$URL" == *"{channel}"* ]] || { echo "::error::LAKE_UPDATE_URL needs {channel} in it"; exit 1; }
+      - name: Draft release
+        run: |
+          python3 scripts/release/version.py notes "$TAG" > notes.md
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG exists; its files will be replaced."
+            gh release edit "$TAG" --notes-file notes.md
+          else
+            flags=(--draft --verify-tag --title "Lake ${TAG#v}" --notes-file notes.md)
+            [[ "${{ steps.v.outputs.prerelease }}" == "true" ]] && flags+=(--prerelease)
+            gh release create "$TAG" "${flags[@]}"
+          fi
+
+  build:
+    name: Build (${{ matrix.name }})
+    needs: prepare
+    environment: ${{ vars.LAKE_RELEASE_ENVIRONMENT }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS Apple silicon
+            os: macos-latest
+            target: aarch64-apple-darwin
+            bundles: app,dmg
+          - name: macOS Intel
+            os: macos-latest
+            target: x86_64-apple-darwin
+            bundles: app,dmg
+          - name: Windows x64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            bundles: nsis
+          - name: Linux x64
+            # the oldest supported Ubuntu, so the AppImage runs on 22.04 and later
+            os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            bundles: appimage,deb,rpm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: apps/desktop/pnpm-lock.yaml
+      - name: Linux prerequisites (Tauri)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf libasound2-dev libbz2-dev rpm
+      - run: pnpm install --frozen-lockfile
+        working-directory: apps/desktop
+
+      - name: Apple signing and notarization (when set up)
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          # Only set variables that have values: Tauri treats a present-but-empty
+          # APPLE_CERTIFICATE as a certificate to import.
+          if [[ -z "$APPLE_CERTIFICATE" ]]; then
+            echo "::warning::macOS build is not signed or notarized (no APPLE_CERTIFICATE yet). macOS will refuse to open it until it is."
+            exit 0
+          fi
+          {
+            echo "APPLE_CERTIFICATE=$APPLE_CERTIFICATE"
+            echo "APPLE_CERTIFICATE_PASSWORD=$APPLE_CERTIFICATE_PASSWORD"
+            echo "APPLE_SIGNING_IDENTITY=$APPLE_SIGNING_IDENTITY"
+          } >> "$GITHUB_ENV"
+          if [[ -n "$APPLE_API_KEY_P8" ]]; then
+            p8="$RUNNER_TEMP/AuthKey_${APPLE_API_KEY}.p8"
+            printf '%s' "$APPLE_API_KEY_P8" > "$p8"
+            {
+              echo "APPLE_API_ISSUER=$APPLE_API_ISSUER"
+              echo "APPLE_API_KEY=$APPLE_API_KEY"
+              echo "APPLE_API_KEY_PATH=$p8"
+            } >> "$GITHUB_ENV"
+          else
+            echo "::warning::macOS build is signed but not notarized (no APPLE_API_KEY_P8)."
+          fi
+
+      - name: Build and sign
+        working-directory: apps/desktop
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          LAKE_UPDATER_PUBKEY: ${{ vars.LAKE_UPDATER_PUBKEY }}
+          LAKE_UPDATE_URL: ${{ vars.LAKE_UPDATE_URL }}
+          LAKE_UPDATE_CONSENT: ${{ vars.LAKE_UPDATE_CONSENT }}
+        # the bundler signs each installer and checks the key pair against the public key in the config
+        run: >
+          pnpm tauri build
+          --target ${{ matrix.target }}
+          --bundles ${{ matrix.bundles }}
+          --config "{\"bundle\":{\"createUpdaterArtifacts\":true},\"plugins\":{\"updater\":{\"pubkey\":\"$LAKE_UPDATER_PUBKEY\"}}}"
+
+      - name: Microphone entitlement is in the signed app
+        if: runner.os == 'macOS' && env.APPLE_CERTIFICATE != ''
+        run: |
+          app="target/${{ matrix.target }}/release/bundle/macos/Lake.app"
+          codesign --display --entitlements - --xml "$app" | grep -q "com.apple.security.device.audio-input" \
+            || { echo "::error::the signed app lacks the microphone entitlement; it would record silence"; exit 1; }
+          codesign --verify --deep --strict --verbose=2 "$app"
+
+      - name: Collect and upload
+        shell: bash
+        run: |
+          python3 scripts/release/collect.py --version "${{ needs.prepare.outputs.version }}" --target ${{ matrix.target }} --out dist
+          gh release upload "$TAG" dist/* --clobber
+
+  manifest:
+    name: Update manifest and checksums
+    needs: [prepare, build]
+    runs-on: ubuntu-24.04
+    environment: ${{ vars.LAKE_RELEASE_ENVIRONMENT }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - name: Download the draft's files
+        run: |
+          mkdir dist
+          gh release download "$TAG" --dir dist --pattern 'Lake_*'
+          ls -l dist
+      - name: Every signature matches the release key
+        env:
+          PUBKEY: ${{ vars.LAKE_UPDATER_PUBKEY }}
+        run: |
+          sudo apt-get install -y -qq minisign
+          echo "$PUBKEY" | base64 -d > lake.pub
+          n=0
+          for sig in dist/*.sig; do
+            base64 -d "$sig" > "$RUNNER_TEMP/check.sig"
+            minisign -Vq -p lake.pub -m "${sig%.sig}" -x "$RUNNER_TEMP/check.sig"
+            grep -q "version:${{ needs.prepare.outputs.version }}" "$RUNNER_TEMP/check.sig" \
+              || { echo "::error::$(basename "$sig") is not bound to version ${{ needs.prepare.outputs.version }}"; exit 1; }
+            n=$((n+1))
+          done
+          (( n >= 6 )) || { echo "::error::expected at least 6 signed installers, found $n"; exit 1; }
+          echo "$n signatures verified against LAKE_UPDATER_PUBKEY"
+      - name: release.json and SHA256SUMS.txt
+        env:
+          BASE: ${{ vars.LAKE_DOWNLOAD_BASE || format('https://github.com/{0}/releases/download', github.repository) }}
+        run: |
+          python3 scripts/release/version.py notes "$TAG" > notes.md
+          python3 scripts/release/feed.py manifest \
+            --version "${{ needs.prepare.outputs.version }}" \
+            --dir dist \
+            --base-url "${BASE%/}/$TAG" \
+            --notes-file notes.md \
+            --out dist/release.json
+          (cd dist && sha256sum Lake_* release.json > SHA256SUMS.txt)
+          gh release upload "$TAG" dist/release.json dist/SHA256SUMS.txt --clobber
+      - name: Summary
+        run: |
+          {
+            echo "## Lake ${{ needs.prepare.outputs.version }} is a draft"
+            echo
+            echo "Nobody can download it yet. Install it on each OS (fresh install, and update from the previous version), then publish it to beta:"
+            echo
+            echo '```'
+            echo "gh workflow run feed.yml -R ${{ github.repository }} -f action=publish -f version=${{ needs.prepare.outputs.version }}"
+            echo '```'
+            echo
+            echo "Platforms in release.json:"
+            python3 -c "import json;print('\n'.join('- '+k for k in sorted(json.load(open('dist/release.json'))['platforms'])))"
+          } >> "$GITHUB_STEP_SUMMARY"

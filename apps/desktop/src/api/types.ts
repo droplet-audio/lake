@@ -309,6 +309,33 @@ export interface DeviceState {
 }
 
 /** Everything the UI needs from the host, implemented by `tauri.ts` and `mock.ts`. */
+export type UpdateChannel = "stable" | "beta";
+
+export type UpdatePhase =
+  | { state: "idle" }
+  | { state: "checking" }
+  | { state: "up-to-date" }
+  | { state: "downloading"; version: string; done: number; total: number | null }
+  | { state: "ready"; version: string; notes: string; rollback: boolean }
+  | { state: "installing"; version: string }
+  | { state: "error"; message: string };
+
+/** Everything about updates, sent whole on every change (`lake://update`). */
+export interface UpdateInfo {
+  /** False for builds that cannot update themselves (developer builds); `reason` says why. */
+  supported: boolean;
+  reason: string | null;
+  current: string;
+  channel: UpdateChannel;
+  /** null until the person has chosen. */
+  auto: boolean | null;
+  /** "ask": the first launch asks; "opt-in": checks stay off until turned on in Settings. */
+  consent: "ask" | "opt-in";
+  feed_host: string | null;
+  last_checked: string | null; // RFC 3339
+  phase: UpdatePhase;
+}
+
 export interface LakeApi {
   // Commands
   libraryInfo(): Promise<LibraryInfo>;
@@ -335,6 +362,12 @@ export interface LakeApi {
   exportAll(): Promise<number>;
   reindex(): Promise<number>;
   reveal(path: string): Promise<void>;
+  updateInfo(): Promise<UpdateInfo>;
+  /** Check now; resolves when the check (and any download) is done. */
+  updateCheck(): Promise<UpdateInfo>;
+  updateSetPrefs(prefs: { auto?: boolean; channel?: UpdateChannel }): Promise<UpdateInfo>;
+  /** Install the downloaded update and reopen Lake; rejects with the reason while Lake is busy. */
+  updateRestart(): Promise<void>;
   /** The Droplet on USB, if any. Never throws for "not plugged in". */
   deviceState(): Promise<DeviceState>;
   /** Stores the map on the Droplet and returns what it now holds. */
@@ -357,6 +390,7 @@ export interface LakeApi {
   onModelProgress(cb: (progress: ModelProgressEvent) => void): Promise<Unlisten>;
   onModelsChanged(cb: (payload: void) => void): Promise<Unlisten>;
   onDragDrop(cb: (event: DragDropEvent) => void): Promise<Unlisten>;
+  onUpdate(cb: (info: UpdateInfo) => void): Promise<Unlisten>;
 
   // Host helpers
   audioUrl(path: string): string;

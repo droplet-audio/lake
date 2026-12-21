@@ -20,6 +20,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          # sherpa-onnx-sys unpacks its prebuilt library here, outside what the
+          # cache keeps by default; a restored build-script result without it
+          # fails to link ("could not find native static library sherpa-onnx-c-api")
+          key: sherpa-prebuilt
+          cache-directories: target/sherpa-onnx-prebuilt
       - name: Drop a partial sherpa-onnx prebuilt cache
         # sherpa-onnx-sys reuses target/sherpa-onnx-prebuilt/<archive>/lib if the
         # folder exists; a restored cache can hold the folder without the
@@ -77,6 +83,62 @@ jobs:
       - run: pnpm build
         working-directory: apps/desktop
 
+  release-scripts:
+    name: Release scripts
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: apps/desktop/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+        working-directory: apps/desktop
+      - run: sudo apt-get install -y -qq minisign shellcheck
+      - name: feed.py, version.py, collect.py (signing checked with the real Tauri signer and minisign)
+        run: python3 scripts/release/test_release.py
+      - name: Shell scripts
+        run: shellcheck scripts/release/*.sh
+      - name: CHANGELOG.md has an Unreleased section
+        run: grep -q '^## Unreleased' CHANGELOG.md
+
+  update-e2e:
+    name: Update end to end (Linux AppImage)
+    needs: [rust, ui]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: update-e2e
+          workspaces: ". -> target/e2e"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: apps/desktop/pnpm-lock.yaml
+      - name: Linux prerequisites (Tauri, a virtual display)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf libasound2-dev libbz2-dev xvfb xdotool python3-xlib
+      - run: pnpm install --frozen-lockfile
+        working-directory: apps/desktop
+      - name: Build two versions and update one to the other
+        run: scripts/release/e2e-linux.sh
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: update-e2e-logs
+          path: /tmp/lake-e2e.*/*.log
+
   desktop:
     name: Desktop bundle (${{ matrix.os }}, unsigned)
     needs: [rust, ui]
@@ -119,6 +181,21 @@ jobs:
       - name: Bundle (unsigned)
         run: pnpm tauri build
         working-directory: apps/desktop
+      - name: Install silently to measure (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          Start-Process -Wait -FilePath $exe.FullName -ArgumentList '/S', '/D=C:\lake-size'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Sizes (download, installed, models)
+        shell: bash
+        run: |
+          extra=()
+          if [ "$RUNNER_OS" = Windows ]; then extra=(--installed-dir 'C:\lake-size'); fi
+          python scripts/release/sizes.py target/release/bundle "${extra[@]}" --summary "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: lake-desktop-${{ matrix.os }}

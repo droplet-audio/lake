@@ -94,5 +94,9 @@ a bare dev binary inherits the permission of the terminal that launched it.
 ## Releases
 
 CI (`.github/workflows/ci.yml`) builds and tests on Linux, macOS and Windows and, on pushes
-to `main`, produces unsigned installers as workflow artifacts. Signing and notarization are
-added later (docs/PHASE0.md §5.12).
+to `main`, produces unsigned installers as workflow artifacts. Releases (`just release X`),
+signing, the update feed and rollbacks are in [RELEASING.md](RELEASING.md).
+
+Developer builds cannot update themselves: the updater's key and feed are compiled in only by
+the release workflow. To try the updater locally, `scripts/release/e2e-linux.sh` builds two
+signed AppImages and updates one to the other.

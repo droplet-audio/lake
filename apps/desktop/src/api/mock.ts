@@ -28,6 +28,8 @@ import type {
   Transcript,
   Unlisten,
   Word,
+  UpdateInfo,
+  UpdatePhase,
 } from "./types";
 
 // ---------- tiny event bus ----------
@@ -604,6 +606,65 @@ export function createMockApi(): LakeApi {
   let nextId = 11;
   let queued = 0;
 
+  // Updates. `?update=ask` asks on first launch, `ready` has 0.1.1 downloaded,
+  // `rollback` has a rollback downloaded, `offline` fails every check,
+  // `dev` is a build that cannot update itself.
+  const updateMode = params.get("update") ?? "";
+  let update: UpdateInfo = {
+    supported: updateMode !== "dev",
+    reason: updateMode === "dev" ? "This is a developer build of Lake, so it doesn't update itself." : null,
+    current: "0.1.0",
+    channel: "stable",
+    auto: updateMode === "ask" ? null : updateMode === "" ? null : true,
+    consent: updateMode === "ask" ? "ask" : "opt-in",
+    feed_host: "dropletaudio.com",
+    last_checked: updateMode === "ready" || updateMode === "rollback" ? new Date(Date.now() - 3_600_000).toISOString() : null,
+    phase:
+      updateMode === "ready"
+        ? { state: "ready", version: "0.1.1", notes: "- Recordings start faster.\n- Fixed a crash when a file name had an emoji.", rollback: false }
+        : updateMode === "rollback"
+          ? { state: "ready", version: "0.0.9", notes: "", rollback: true }
+          : { state: "idle" },
+  };
+  const setUpdate = (patch: Partial<UpdateInfo>) => {
+    update = { ...update, ...patch };
+    bus.emit("lake://update", update);
+  };
+  const setPhase = (phase: UpdatePhase) => setUpdate({ phase });
+  let checking: Promise<UpdateInfo> | null = null;
+  const runCheck = async (): Promise<UpdateInfo> => {
+    if (!update.supported) {
+      setPhase({ state: "error", message: update.reason ?? "" });
+      return update;
+    }
+    setPhase({ state: "checking" });
+    await sleep(700);
+    if (updateMode === "offline") {
+      setPhase({ state: "error", message: "Couldn't reach the update server. Lake will try again later." });
+      return update;
+    }
+    const next = update.channel === "beta" ? "0.2.0-beta.1" : "0.1.1";
+    update.last_checked = new Date().toISOString();
+    if (update.phase.state === "ready" && update.phase.version === next) {
+      setPhase(update.phase);
+      return update;
+    }
+    const total = 24_800_000;
+    for (let done = 0; done < total; done += 1_900_000) {
+      setPhase({ state: "downloading", version: next, done, total });
+      await sleep(90);
+    }
+    setPhase({ state: "ready", version: next, notes: "- Recordings start faster.\n- Fixed a crash when a file name had an emoji.", rollback: false });
+    return update;
+  };
+
+  const check = () => {
+    checking ??= runCheck().finally(() => {
+      checking = null;
+    });
+    return checking;
+  };
+
   let status: Status = installed.has(config.models.transcriber)
     ? { state: "ready" }
     : { state: "attention", message: "The speech model is not installed yet.", action: "download-model" };
@@ -936,6 +997,25 @@ export function createMockApi(): LakeApi {
     reveal: async (path) => {
       console.info(`[mock] reveal ${path}`);
     },
+    updateInfo: async () => update,
+    updateCheck: () => check(),
+    updateSetPrefs: async ({ auto, channel }) => {
+      const switched = channel !== undefined && channel !== update.channel;
+      setUpdate({
+        auto: auto ?? update.auto,
+        channel: channel ?? update.channel,
+        ...(switched ? { phase: { state: "idle" } as UpdatePhase, last_checked: null } : {}),
+      });
+      if ((auto || switched) && update.auto) void check();
+      return update;
+    },
+    updateRestart: async () => {
+      if (status.state === "working") throw "Lake will update when the import finishes.";
+      if (update.phase.state !== "ready") throw "There is no update ready to install.";
+      setPhase({ state: "installing", version: update.phase.version });
+      await sleep(1200);
+      window.location.reload();
+    },
 
     onStatus: async (cb) => bus.on<Status>("lake://status", cb),
     onProgress: async (cb) => bus.on<ProgressEvent>("lake://progress", cb),
@@ -945,6 +1025,7 @@ export function createMockApi(): LakeApi {
     onModelProgress: async (cb) => bus.on<ModelProgressEvent>("lake://model-progress", cb),
     onModelsChanged: async (cb) => bus.on<undefined>("lake://models-changed", () => cb()),
     onDragDrop: async (cb) => dragHandlers(cb),
+    onUpdate: async (cb) => bus.on<UpdateInfo>("lake://update", cb),
 
     audioUrl: (path) => audioUrls.get(path) ?? path,
     pickAudioFiles: async () => {
