@@ -151,9 +151,17 @@ run_until() {
   WEBKIT_DISABLE_COMPOSITING_MODE=1 RUST_LOG="${E2E_RUST_LOG:-info}" \
     "$APP" >"$WORK/run.log" 2>&1 &
   local pid=$!
-  local t=0 began=$SECONDS
+  local t=0 began=$SECONDS timer=""
+  if [[ -n "${E2E_TRACE:-}" ]]; then   # every line Lake prints, with the time it arrived
+    ( tail -n +1 -F "$WORK/run.log" 2>/dev/null | while IFS= read -r l; do printf '%s %s\n' "$(date -u +%T)" "$l"; done > "$WORK/run.timed" ) &
+    timer=$!
+  fi
   until grep -Eq "$pattern" "$WORK/run.log"; do
     sleep 1; t=$((t + 1))
+    if [[ -n "${E2E_TRACE:-}" ]] && (( t == 12 )); then   # still starting after 12 s: what is it waiting for?
+      echo "    --- processes at 12 s"; pstree -ap "$pid" 2>/dev/null | cut -c1-160 | head -30 | sed 's/^/    /' || true
+      echo "    --- system calls for 3 s"; sudo -n timeout 3 strace -f -tt -p "$pid" 2>&1 | cut -c1-200 | head -60 | sed 's/^/    /' || true
+    fi
     kill -0 "$pid" 2>/dev/null || fail "Lake exited before logging /$pattern/"
     (( t < 120 )) || { kill "$pid"; fail "no /$pattern/ within 120 s"; }
   done
@@ -169,7 +177,8 @@ run_until() {
   echo "  (run $runs: $((logged - began)) s to the log line, $((SECONDS - logged)) s to quit)"
   if [[ -n "${E2E_TRACE:-}" ]]; then   # Lake's own log lines, with their times
     echo "    launched $(date -u -d "@$(( $(date +%s) - SECONDS + began ))" +%T)"
-    sed 's/\x1b\[[0-9;]*m//g' "$WORK/run.log" | grep -E '^20[0-9]{2}-' | cut -c12-220 | head -80 | sed 's/^/    /'
+    sleep 1; pkill -P "$timer" tail 2>/dev/null || true; kill "$timer" 2>/dev/null || true
+    sed 's/\x1b\[[0-9;]*m//g' "$WORK/run.timed" | cut -c1-220 | head -80 | sed 's/^/    /'
   fi
 }
 installed_is() { [[ "$(sha "$APP")" == "$1" ]]; }
