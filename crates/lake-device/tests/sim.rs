@@ -106,3 +106,36 @@ fn clips_list_read_delete_on_the_firmware_handler() {
     assert_eq!(after.len(), 4);
     assert!(after.iter().all(|k| k.id != first.id));
 }
+
+#[test]
+fn stamps_boot_clock_and_set_time_on_the_firmware_handler() {
+    let Some(mut c) = sim() else {
+        eprintln!("DROPLET_SIM not set: skipped");
+        return;
+    };
+    let st = c.status().unwrap();
+    // offload_sim: boot 9, the boot clock reads 7 200 000 ms plus its run time
+    assert_eq!(st.boot_id, Some(9));
+    assert!(st.boot_ms.unwrap() >= 7_200_000 && st.boot_ms.unwrap() < 7_260_000);
+    let clips = c.clips().unwrap();
+    let boots: Vec<u32> = clips
+        .iter()
+        .map(|k| {
+            c.clip_stamp(k)
+                .unwrap()
+                .expect("every clip has a stamp")
+                .boot_id
+        })
+        .collect();
+    assert_eq!(boots, [7, 7, 7, 8, 9]);
+    let s4 = c.clip_stamp(&clips[3]).unwrap().unwrap();
+    assert_eq!(s4.boot_ms, 3_600_000);
+    assert!(clips[3].time_approx);
+    // the stamp is the head of the clip itself
+    let data = c.read_clip(&clips[3], |_| {}).unwrap();
+    assert_eq!(lake_device::split_records(&data).meta, Some(s4));
+    c.set_time(1_800_000_000).unwrap();
+    let st = c.status().unwrap();
+    assert!(st.unix_now >= 1_800_000_000 && st.unix_now < 1_800_000_010);
+    assert!(!st.time_approx);
+}

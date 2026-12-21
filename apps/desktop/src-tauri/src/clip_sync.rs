@@ -1,0 +1,905 @@
+//! Copying clips from a Droplet into the library, with one rule above all:
+//! a clip is never lost. Nothing here knows about USB or the app; it works
+//! on a [`ClipSource`], so the tests run it against a model of the device.
+//!
+//! A clip is removed from the Droplet only after all of this holds:
+//!   1. every byte arrived (each chunk CRC-checked by the device client) and
+//!      the stream parses to its last byte;
+//!   2. the device's own bytes are in `raw/`, flushed to the disk, and read
+//!      back from it with the same SHA-256;
+//!   3. the FLAC is written, flushed, and read back sample for sample;
+//!   4. the clip is in the ledger (`synced.txt`), flushed.
+//!
+//! No file is ever overwritten with different content. The device numbers
+//! clips from what it holds, so after a sync that empties it the next clip
+//! is "clip 1" again; a clip is therefore told apart by its stamp (boot count
+//! and boot clock, which only move forward), not by its number.
+use std::collections::HashSet;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use lake_core::clip_note::ClipNote;
+use lake_core::library::sha256_bytes;
+use lake_device::clips::{parse_meta, FLAG_DAMAGED, META_MAX};
+use lake_device::{ClipInfo, ClipMeta, DeviceStatus};
+
+/// What the sync needs from a Droplet.
+pub trait ClipSource {
+    fn serial(&mut self) -> Result<Option<String>, String>;
+    fn status(&mut self) -> Result<DeviceStatus, String>;
+    fn clips(&mut self) -> Result<Vec<ClipInfo>, String>;
+    fn stamp(&mut self, c: &ClipInfo) -> Result<Option<ClipMeta>, String>;
+    fn read(&mut self, c: &ClipInfo, progress: &mut dyn FnMut(u32)) -> Result<Vec<u8>, String>;
+    fn delete(&mut self, c: &ClipInfo) -> Result<(), String>;
+    fn set_time(&mut self, unix_s: u32) -> Result<(), String>;
+}
+
+/// A Droplet over any transport, without the caching the app adds.
+impl<T: lake_device::Transport> ClipSource for lake_device::Client<T> {
+    fn serial(&mut self) -> Result<Option<String>, String> {
+        Ok(lake_device::Client::serial(self))
+    }
+    fn status(&mut self) -> Result<DeviceStatus, String> {
+        lake_device::Client::status(self).map_err(|e| e.to_string())
+    }
+    fn clips(&mut self) -> Result<Vec<ClipInfo>, String> {
+        lake_device::Client::clips(self).map_err(|e| e.to_string())
+    }
+    fn stamp(&mut self, c: &ClipInfo) -> Result<Option<ClipMeta>, String> {
+        self.clip_stamp(c).map_err(|e| e.to_string())
+    }
+    fn read(&mut self, c: &ClipInfo, progress: &mut dyn FnMut(u32)) -> Result<Vec<u8>, String> {
+        self.read_clip(c, progress).map_err(|e| e.to_string())
+    }
+    fn delete(&mut self, c: &ClipInfo) -> Result<(), String> {
+        self.delete_clip(c).map_err(|e| e.to_string())
+    }
+    fn set_time(&mut self, unix_s: u32) -> Result<(), String> {
+        lake_device::Client::set_time(self, unix_s).map_err(|e| e.to_string())
+    }
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Summary {
+    pub imported: usize,
+    pub deleted: usize,
+    /// Copied but left on the device (deleting was off, or the copy was not whole).
+    pub kept: usize,
+    pub errors: Vec<String>,
+    /// False when the Droplet could not be listed at all (worth another try).
+    pub reached: bool,
+}
+
+pub fn droplet_dir(root: &Path) -> PathBuf {
+    root.join("droplet")
+}
+
+/// `<library>/droplet/<serial>/`: one folder per Droplet.
+pub fn clip_dir(root: &Path, serial: Option<&str>) -> PathBuf {
+    let s: String = serial
+        .unwrap_or("")
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect();
+    droplet_dir(root).join(if s.is_empty() { "unknown".into() } else { s })
+}
+
+pub fn read_lines(path: &Path) -> HashSet<String> {
+    std::fs::read_to_string(path)
+        .map(|t| {
+            t.lines()
+                .map(|l| l.trim().to_string())
+                .filter(|l| !l.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Adds a line and flushes it to the disk.
+pub fn append_line(path: &Path, line: &str) -> std::io::Result<()> {
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
+    writeln!(f, "{line}")?;
+    f.sync_all()?;
+    if let Some(dir) = path.parent() {
+        lake_audio::droplet::sync_dir(dir)?;
+    }
+    Ok(())
+}
+
+/// The clips Lake already holds, from `synced.txt` in the Droplet's folder
+/// (and `<library>/droplet/synced.txt` from before clips were kept per Droplet).
+pub struct Ledger {
+    lines: HashSet<String>,
+    /// Folders whose `raw/` may hold a clip named the old way.
+    raw_dirs: Vec<PathBuf>,
+}
+
+fn stamp_key(stamp: Option<&ClipMeta>) -> String {
+    match stamp {
+        Some(m) => format!("{} {}", m.boot_id, m.boot_ms),
+        None => "- -".into(),
+    }
+}
+
+/// A ledger line: the clip's address on the device, its size and its stamp.
+fn ledger_key(c: &ClipInfo, stamp: Option<&ClipMeta>) -> String {
+    format!("v2 {} {} {} {}", c.start, c.id, c.bytes, stamp_key(stamp))
+}
+
+impl Ledger {
+    pub fn load(root: &Path, dir: &Path) -> Ledger {
+        let mut lines = read_lines(&dir.join("synced.txt"));
+        lines.extend(read_lines(&droplet_dir(root).join("synced.txt")));
+        Ledger {
+            lines,
+            raw_dirs: vec![dir.join("raw"), droplet_dir(root).join("raw")],
+        }
+    }
+
+    /// Whether Lake holds this very clip. A line written before clips were
+    /// told apart by their stamp ("start id") counts only if the raw copy it
+    /// stands for is there, as long as the clip, and carries the same stamp:
+    /// the same number and time can come round again for a different clip.
+    pub fn has(&self, c: &ClipInfo, stamp: Option<&ClipMeta>) -> bool {
+        if self.lines.contains(&ledger_key(c, stamp)) {
+            return true;
+        }
+        if !self.lines.contains(&format!("{} {}", c.start, c.id)) {
+            return false;
+        }
+        self.raw_dirs.iter().any(|d| {
+            let p = d.join(format!("{}_{}.drp", c.start, c.id));
+            let Ok(len) = std::fs::metadata(&p).map(|m| m.len()) else {
+                return false;
+            };
+            if len != c.bytes as u64 {
+                return false;
+            }
+            let mut head = vec![0u8; META_MAX.min(len as usize)];
+            let read = std::fs::File::open(&p)
+                .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head))
+                .is_ok();
+            read && stamp_key(parse_meta(&head).as_ref()) == stamp_key(stamp)
+        })
+    }
+}
+
+/// When the clip started and whether that is a guess. A clip stamped before
+/// the clock was set carries the device's estimate; if the device has not
+/// restarted since, its boot clock places the clip exactly on this
+/// computer's clock (as droplet_sync.py does).
+pub fn clip_start(
+    c: &ClipInfo,
+    stamp: Option<&ClipMeta>,
+    status: Option<&DeviceStatus>,
+    now_unix: u32,
+) -> (u32, bool) {
+    if !c.time_approx {
+        return (c.start, false);
+    }
+    if let (Some(m), Some(st)) = (stamp, status) {
+        if let (Some(boot_id), Some(boot_ms)) = (st.boot_id, st.boot_ms) {
+            if boot_id == m.boot_id && boot_ms >= m.boot_ms {
+                let ago = ((boot_ms - m.boot_ms) / 1000).min(now_unix as u64) as u32;
+                return (now_unix - ago, false);
+            }
+        }
+    }
+    (c.start, true)
+}
+
+pub fn clip_name(start: u32, estimated: bool, id: u32) -> String {
+    if start < 1_000_000_000 {
+        return format!("Droplet clip {id}");
+    }
+    let t = jiff::Timestamp::from_second(start as i64)
+        .map(|t| {
+            t.to_zoned(jiff::tz::TimeZone::system())
+                .strftime("%Y-%m-%d %H.%M.%S")
+                .to_string()
+        })
+        .unwrap_or_else(|_| start.to_string());
+    format!("Droplet {}{t}", if estimated { "~" } else { "" })
+}
+
+/// Writes `data` to `path` through a temporary file, flushed to the disk,
+/// then reads it back from the disk and checks it is what was written.
+fn write_durable(path: &Path, data: &[u8]) -> Result<(), String> {
+    let tmp = path.with_extension("tmp");
+    let io = |e: std::io::Error| format!("{}: {e}", path.display());
+    {
+        let mut f = std::fs::File::create(&tmp).map_err(io)?;
+        f.write_all(data).and_then(|_| f.sync_all()).map_err(io)?;
+    }
+    std::fs::rename(&tmp, path).map_err(io)?;
+    if let Some(dir) = path.parent() {
+        lake_audio::droplet::sync_dir(dir).map_err(io)?;
+    }
+    let back = std::fs::read(path).map_err(io)?;
+    if back != data {
+        return Err(format!(
+            "{}: what the disk holds differs from what was written",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
+/// Stores the device's bytes under `raw/`. A file of that name with other
+/// content is left alone and the clip gets a name of its own.
+fn store_raw(raw_dir: &Path, stem: &str, data: &[u8], sha: &str) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(raw_dir).map_err(|e| format!("{}: {e}", raw_dir.display()))?;
+    for name in [format!("{stem}.drp"), format!("{stem}_{}.drp", &sha[..12])] {
+        let p = raw_dir.join(&name);
+        match std::fs::read(&p) {
+            Ok(have) if have == data => return Ok(p),
+            Ok(_) => continue,
+            Err(_) => {
+                write_durable(&p, data)?;
+                return Ok(p);
+            }
+        }
+    }
+    Err(format!(
+        "{stem}: a different clip is stored under both of its names"
+    ))
+}
+
+/// The FLAC path for a clip: its name, or "name (2)", "name (3)"... if that
+/// is another clip's. A file whose note names this clip's bytes is this clip
+/// from an earlier, unfinished sync, and is written again in place.
+fn free_flac(dir: &Path, name: &str, sha: &str) -> PathBuf {
+    for n in 1u32.. {
+        let p = dir.join(if n == 1 {
+            format!("{name}.flac")
+        } else {
+            format!("{name} ({n}).flac")
+        });
+        let note = ClipNote::read(&p);
+        let taken = p.exists() || ClipNote::path_for(&p).exists();
+        if !taken || note.is_some_and(|k| k.raw_sha256 == sha) {
+            return p;
+        }
+    }
+    unreachable!()
+}
+
+struct Copied {
+    flac: PathBuf,
+    /// Verified end to end: safe to remove from the device.
+    whole: bool,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn copy_clip(
+    src: &mut dyn ClipSource,
+    dir: &Path,
+    serial: Option<&str>,
+    c: &ClipInfo,
+    stamp: Option<&ClipMeta>,
+    status: Option<&DeviceStatus>,
+    now_unix: u32,
+    on_bytes: &mut dyn FnMut(u32),
+) -> Result<Copied, String> {
+    let (start, estimated) = clip_start(c, stamp, status, now_unix);
+    let name = clip_name(start, estimated, c.id);
+    let data = src.read(c, on_bytes).map_err(|e| format!("{name}: {e}"))?;
+    if data.len() != c.bytes as usize {
+        return Err(format!("{name}: got {} of {} bytes", data.len(), c.bytes));
+    }
+    let audio = lake_device::split_records(&data);
+    // the clip that was read must be the clip that was listed
+    if stamp_key(audio.meta.as_ref()) != stamp_key(stamp) {
+        return Err(format!(
+            "{name}: the clip changed on the Droplet while it was copied"
+        ));
+    }
+    let sha = sha256_bytes(&data);
+    // the device's own bytes first: whatever happens next, the clip is safe
+    let stem = match stamp {
+        Some(m) => format!("{}_{}_{}_{}", c.start, c.id, m.boot_id, m.boot_ms),
+        None => format!("{}_{}_{}", c.start, c.id, &sha[..12]),
+    };
+    let raw = store_raw(&dir.join("raw"), &stem, &data, &sha)?;
+    if audio.left.is_empty() {
+        return Err(format!(
+            "{name}: no audio in the clip (its bytes are kept in raw/)"
+        ));
+    }
+    let flac = free_flac(dir, &name, &sha);
+    lake_audio::droplet::write_clip(&flac, &audio.left, &audio.right)
+        .map_err(|e| format!("{name}: {e:#}"))?;
+    let note = ClipNote {
+        serial: serial.map(str::to_string),
+        clip_id: c.id,
+        start_unix: start,
+        start_estimated: estimated,
+        duration_ms: (audio.left.len() as u32).saturating_mul(20),
+        press_ms: audio.meta.as_ref().and_then(|m| m.press_ms),
+        boot_id: stamp.map(|m| m.boot_id),
+        boot_ms: stamp.map(|m| m.boot_ms),
+        raw: format!(
+            "raw/{}",
+            raw.file_name().and_then(|n| n.to_str()).unwrap_or_default()
+        ),
+        raw_sha256: sha,
+    };
+    let json = serde_json::to_vec_pretty(&note).map_err(|e| e.to_string())?;
+    write_durable(&ClipNote::path_for(&flac), &json)?;
+    Ok(Copied {
+        flac,
+        whole: audio.used == data.len() && c.flags & FLAG_DAMAGED == 0,
+    })
+}
+
+/// Which of the listed clips Lake already holds (same order). Open clips
+/// (being recorded) are never held.
+pub fn held(
+    src: &mut dyn ClipSource,
+    root: &Path,
+    serial: Option<&str>,
+    clips: &[ClipInfo],
+) -> Vec<bool> {
+    let ledger = Ledger::load(root, &clip_dir(root, serial));
+    clips
+        .iter()
+        .map(|c| !c.open && matches!(src.stamp(c), Ok(s) if ledger.has(c, s.as_ref())))
+        .collect()
+}
+
+/// Copies every finished clip Lake does not hold into
+/// `<root>/droplet/<serial>/`, hands each FLAC to `queue` for import, and with
+/// `delete` removes a clip from the Droplet once its copy is verified.
+/// `progress(index, total, bytes, clip_bytes)` reports the copy under way.
+pub fn sync_clips(
+    src: &mut dyn ClipSource,
+    root: &Path,
+    delete: bool,
+    now_unix: u32,
+    progress: &mut dyn FnMut(usize, usize, u32, u32),
+    queue: &mut dyn FnMut(PathBuf) -> Result<(), String>,
+) -> Summary {
+    let mut sum = Summary::default();
+    let (serial, list) = match src.serial().and_then(|s| Ok((s, src.clips()?))) {
+        Ok(v) => v,
+        Err(e) => {
+            sum.errors.push(e);
+            return sum;
+        }
+    };
+    sum.reached = true;
+    let status = src.status().ok();
+    let dir = clip_dir(root, serial.as_deref());
+    let ledger = Ledger::load(root, &dir);
+    let mut todo = Vec::new();
+    for c in list.into_iter().filter(|c| !c.open) {
+        match src.stamp(&c) {
+            Ok(stamp) if ledger.has(&c, stamp.as_ref()) => {}
+            Ok(stamp) => todo.push((c, stamp)),
+            Err(e) => sum.errors.push(format!("clip {}: {e}", c.id)),
+        }
+    }
+    let total = todo.len();
+    for (i, (c, stamp)) in todo.iter().enumerate() {
+        progress(i + 1, total, 0, c.bytes);
+        let mut last = 0u32;
+        let mut on = |n: u32| {
+            if n.saturating_sub(last) >= 256 * 1024 || n == c.bytes {
+                last = n;
+                progress(i + 1, total, n, c.bytes);
+            }
+        };
+        let copied = std::fs::create_dir_all(&dir)
+            .map_err(|e| format!("{}: {e}", dir.display()))
+            .and_then(|_| {
+                copy_clip(
+                    src,
+                    &dir,
+                    serial.as_deref(),
+                    c,
+                    stamp.as_ref(),
+                    status.as_ref(),
+                    now_unix,
+                    &mut on,
+                )
+            });
+        let copied = match copied {
+            Ok(k) => k,
+            Err(e) => {
+                sum.errors.push(e);
+                continue;
+            }
+        };
+        let name = copied
+            .flac
+            .file_stem()
+            .and_then(|n| n.to_str())
+            .unwrap_or("clip")
+            .to_string();
+        // in the ledger before anything else happens to it: from here on the
+        // copy is found again (and imported at the next start if need be)
+        if let Err(e) = append_line(&dir.join("synced.txt"), &ledger_key(c, stamp.as_ref())) {
+            sum.errors
+                .push(format!("{name}: copied, but not noted in synced.txt: {e}"));
+            sum.kept += 1;
+            continue;
+        }
+        sum.imported += 1;
+        if let Err(e) = queue(copied.flac) {
+            sum.errors.push(format!(
+                "{name}: copied; it will be imported when Lake next starts ({e})"
+            ));
+        }
+        if !delete {
+            sum.kept += 1;
+        } else if !copied.whole {
+            sum.errors.push(format!(
+                "{name}: part of the clip is damaged on the Droplet, so it was left there"
+            ));
+            sum.kept += 1;
+        } else {
+            match src.delete(c) {
+                Ok(()) => sum.deleted += 1,
+                Err(e) => {
+                    sum.errors.push(format!(
+                        "{name}: copied, but not removed from the Droplet: {e}"
+                    ));
+                    sum.kept += 1;
+                }
+            }
+        }
+    }
+    // Last, so the clips above were placed by the clock they were stamped
+    // with: give the Droplet this computer's time, so later clips are exact.
+    if let Some(st) = &status {
+        if st.time_approx || st.unix_now.abs_diff(now_unix) > 2 {
+            let _ = src.set_time(now_unix);
+        }
+    }
+    sum
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A Droplet as the firmware behaves: clips are numbered from what is
+    /// stored (so numbers repeat once clips are deleted), the boot clock
+    /// only runs forward.
+    struct Fake {
+        clips: Vec<(ClipInfo, Vec<u8>)>,
+        boot_id: u32,
+        boot_ms: u64,
+        unix: u32,
+        approx: bool,
+        fail_delete: bool,
+        set_time: Option<u32>,
+    }
+
+    fn opus_pair(enc: &mut opus::Encoder, amp: f32, k: usize) -> Vec<u8> {
+        let pcm: Vec<i16> = (0..320)
+            .map(|i| (((k * 320 + i) as f32 * 0.17).sin() * amp) as i16)
+            .collect();
+        let l = enc.encode_vec(&pcm, 400).unwrap();
+        let mut v = Vec::new();
+        v.extend_from_slice(&(l.len() as u16).to_le_bytes());
+        v.extend_from_slice(&(l.len() as u16).to_le_bytes());
+        v.extend_from_slice(&l);
+        v.extend_from_slice(&l);
+        v
+    }
+
+    impl Fake {
+        fn new() -> Fake {
+            Fake {
+                clips: Vec::new(),
+                boot_id: 7,
+                boot_ms: 60_000,
+                unix: 1_797_767_000,
+                approx: false,
+                fail_delete: false,
+                set_time: None,
+            }
+        }
+
+        /// Records a clip of `frames` x 20 ms.
+        fn record(&mut self, frames: usize, amp: f32) -> ClipInfo {
+            let id = self.clips.iter().map(|c| c.0.id).max().unwrap_or(0) + 1;
+            let mut s = vec![0, 0, 32, 0];
+            for x in [
+                0x314D_4344u32,
+                self.boot_id,
+                self.boot_ms as u32,
+                (self.boot_ms >> 32) as u32,
+                0,
+                0,
+                0,
+                1_500,
+            ] {
+                s.extend_from_slice(&x.to_le_bytes());
+            }
+            let mut enc =
+                opus::Encoder::new(16_000, opus::Channels::Mono, opus::Application::Voip).unwrap();
+            for k in 0..frames {
+                s.extend(opus_pair(&mut enc, amp, k));
+            }
+            let info = ClipInfo {
+                id,
+                start: self.unix,
+                duration_ms: frames as u32 * 20,
+                bytes: s.len() as u32,
+                flags: if self.approx { 0x08 } else { 0 },
+                open: false,
+                time_approx: self.approx,
+            };
+            self.clips.push((info.clone(), s));
+            self.boot_ms += frames as u64 * 20 + 5_000;
+            info
+        }
+
+        /// Power off and on: clip numbers start again from what is stored.
+        fn cold_boot(&mut self) {
+            self.boot_id += 1;
+            self.boot_ms = 0;
+        }
+
+        fn find(&self, c: &ClipInfo) -> Result<&(ClipInfo, Vec<u8>), String> {
+            self.clips
+                .iter()
+                .find(|k| k.0.id == c.id && k.0.start == c.start)
+                .ok_or_else(|| "the Droplet refused it (status -2)".to_string())
+        }
+    }
+
+    impl ClipSource for Fake {
+        fn serial(&mut self) -> Result<Option<String>, String> {
+            Ok(Some("AB12".into()))
+        }
+        fn status(&mut self) -> Result<DeviceStatus, String> {
+            Ok(DeviceStatus {
+                recording: false,
+                error: false,
+                preroll_on: true,
+                usb_power: true,
+                charging: false,
+                battery_mv: None,
+                battery_color: None,
+                preroll_s: None,
+                preroll_min_s: None,
+                preroll_max_s: None,
+                led_pct: None,
+                free_s: None,
+                time_approx: self.approx,
+                unix_now: self.unix,
+                boot_id: Some(self.boot_id),
+                boot_ms: Some(self.boot_ms),
+            })
+        }
+        fn clips(&mut self) -> Result<Vec<ClipInfo>, String> {
+            Ok(self.clips.iter().map(|c| c.0.clone()).collect())
+        }
+        fn stamp(&mut self, c: &ClipInfo) -> Result<Option<ClipMeta>, String> {
+            let d = &self.find(c)?.1;
+            Ok(parse_meta(&d[..META_MAX.min(d.len())]))
+        }
+        fn read(&mut self, c: &ClipInfo, p: &mut dyn FnMut(u32)) -> Result<Vec<u8>, String> {
+            let d = self.find(c)?.1.clone();
+            p(d.len() as u32);
+            Ok(d)
+        }
+        fn delete(&mut self, c: &ClipInfo) -> Result<(), String> {
+            if self.fail_delete {
+                return Err("the Droplet did not answer in time".into());
+            }
+            self.find(c)?;
+            self.clips
+                .retain(|k| !(k.0.id == c.id && k.0.start == c.start));
+            Ok(())
+        }
+        fn set_time(&mut self, t: u32) -> Result<(), String> {
+            self.set_time = Some(t);
+            self.unix = t;
+            self.approx = false;
+            Ok(())
+        }
+    }
+
+    fn run(f: &mut Fake, root: &Path, delete: bool) -> (Summary, Vec<PathBuf>) {
+        let mut queued = Vec::new();
+        let now = f.unix + 1;
+        let s = sync_clips(f, root, delete, now, &mut |_, _, _, _| {}, &mut |p| {
+            queued.push(p);
+            Ok(())
+        });
+        (s, queued)
+    }
+
+    fn flacs(root: &Path) -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(clip_dir(root, Some("AB12")))
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".flac"))
+            .collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn copies_verifies_then_deletes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut f = Fake::new();
+        f.record(50, 3000.0);
+        f.unix += 100;
+        f.record(60, 3000.0);
+        let (s, queued) = run(&mut f, tmp.path(), true);
+        assert_eq!((s.imported, s.deleted, s.kept), (2, 2, 0), "{:?}", s.errors);
+        assert!(s.errors.is_empty() && s.reached);
+        assert!(f.clips.is_empty());
+        assert_eq!(queued.len(), 2);
+        let dir = clip_dir(tmp.path(), Some("AB12"));
+        for q in &queued {
+            let note = ClipNote::read(q).unwrap();
+            let raw = std::fs::read(dir.join(&note.raw)).unwrap();
+            assert_eq!(sha256_bytes(&raw), note.raw_sha256);
+            assert_eq!(note.serial.as_deref(), Some("AB12"));
+            assert_eq!(note.press_ms, Some(1_500));
+            assert!(!note.start_estimated);
+        }
+        // nothing left to do
+        let (s2, q2) = run(&mut f, tmp.path(), true);
+        assert_eq!((s2.imported, q2.len()), (0, 0));
+    }
+
+    /// The case the first version lost: the device is emptied by a sync,
+    /// restarts, and numbers its next clip 1 again, at a clock reading the
+    /// same second as before.
+    #[test]
+    fn a_reused_clip_number_is_a_new_clip() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut f = Fake::new();
+        let first = f.record(50, 3000.0);
+        let (s, q) = run(&mut f, tmp.path(), true);
+        assert_eq!(s.deleted, 1);
+        let first_flac = std::fs::read(&q[0]).unwrap();
+        f.cold_boot();
+        let second = f.record(80, 9000.0);
+        assert_eq!((first.id, first.start), (second.id, second.start));
+        let before = held(
+            &mut f,
+            tmp.path(),
+            Some("AB12"),
+            std::slice::from_ref(&second),
+        );
+        assert_eq!(before, [false]);
+        let (s, q2) = run(&mut f, tmp.path(), true);
+        assert_eq!((s.imported, s.deleted), (1, 1), "{:?}", s.errors);
+        // both clips are in the library, each under a name of its own
+        assert_ne!(q[0], q2[0]);
+        assert_eq!(std::fs::read(&q[0]).unwrap(), first_flac);
+        assert_eq!(flacs(tmp.path()).len(), 2);
+        assert_eq!(
+            std::fs::read_dir(clip_dir(tmp.path(), Some("AB12")).join("raw"))
+                .unwrap()
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn an_old_ledger_line_counts_only_with_its_raw_copy() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = clip_dir(tmp.path(), Some("AB12"));
+        let mut f = Fake::new();
+        let c = f.record(50, 3000.0);
+        // as Lake wrote it before: "start id" and raw/<start>_<id>.drp
+        std::fs::create_dir_all(dir.join("raw")).unwrap();
+        std::fs::write(dir.join("synced.txt"), format!("{} {}\n", c.start, c.id)).unwrap();
+        std::fs::write(
+            dir.join("raw").join(format!("{}_{}.drp", c.start, c.id)),
+            &f.clips[0].1,
+        )
+        .unwrap();
+        assert_eq!(
+            held(&mut f, tmp.path(), Some("AB12"), std::slice::from_ref(&c)),
+            [true]
+        );
+        // the same number and second, another clip: not held, copied, and the
+        // old raw file is not overwritten
+        f.clips.clear();
+        f.cold_boot();
+        let c2 = f.record(70, 5000.0);
+        assert_eq!((c.id, c.start), (c2.id, c2.start));
+        assert_eq!(
+            held(&mut f, tmp.path(), Some("AB12"), std::slice::from_ref(&c2)),
+            [false]
+        );
+        let old_raw = std::fs::read(dir.join("raw").join(format!("{}_{}.drp", c.start, c.id)));
+        let (s, _) = run(&mut f, tmp.path(), true);
+        assert_eq!((s.imported, s.deleted), (1, 1), "{:?}", s.errors);
+        assert_eq!(
+            std::fs::read(dir.join("raw").join(format!("{}_{}.drp", c.start, c.id))).unwrap(),
+            old_raw.unwrap()
+        );
+    }
+
+    #[test]
+    fn a_failed_delete_keeps_the_clip_and_is_not_copied_twice() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut f = Fake::new();
+        f.record(50, 3000.0);
+        f.fail_delete = true;
+        let (s, _) = run(&mut f, tmp.path(), true);
+        assert_eq!((s.imported, s.deleted, s.kept), (1, 0, 1));
+        assert_eq!(f.clips.len(), 1);
+        f.fail_delete = false;
+        let (s, q) = run(&mut f, tmp.path(), true);
+        assert_eq!((s.imported, q.len()), (0, 0));
+        assert_eq!(flacs(tmp.path()).len(), 1);
+    }
+
+    #[test]
+    fn a_clip_that_does_not_parse_to_its_end_stays_on_the_droplet() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut f = Fake::new();
+        f.record(50, 3000.0);
+        // a torn tail: three bytes that are no record
+        f.clips[0].1.extend_from_slice(&[9, 0, 9]);
+        f.clips[0].0.bytes += 3;
+        let (s, _) = run(&mut f, tmp.path(), true);
+        assert_eq!((s.deleted, s.kept), (0, 1), "{:?}", s.errors);
+        assert_eq!(f.clips.len(), 1);
+        assert_eq!(s.errors.len(), 1);
+    }
+
+    #[test]
+    fn an_interrupted_sync_resumes_without_a_second_copy() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut f = Fake::new();
+        f.record(50, 3000.0);
+        // copied, then Lake died before the ledger line: files, no line
+        let (_, q) = run(&mut f, tmp.path(), false);
+        let dir = clip_dir(tmp.path(), Some("AB12"));
+        std::fs::remove_file(dir.join("synced.txt")).unwrap();
+        let (s, q2) = run(&mut f, tmp.path(), true);
+        assert_eq!((s.imported, s.deleted), (1, 1), "{:?}", s.errors);
+        assert_eq!(q, q2);
+        assert_eq!(flacs(tmp.path()).len(), 1);
+    }
+
+    #[test]
+    fn an_unset_clock_is_corrected_by_the_boot_clock_and_then_set() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut f = Fake::new();
+        f.approx = true;
+        f.unix = 1_700_000_000; // the device's stale guess
+        let c = f.record(50, 3000.0); // 6 s of boot clock pass after its start
+        let now = 1_797_767_000;
+        let mut queued = Vec::new();
+        let s = sync_clips(
+            &mut f,
+            tmp.path(),
+            false,
+            now,
+            &mut |_, _, _, _| {},
+            &mut |p| {
+                queued.push(p);
+                Ok(())
+            },
+        );
+        assert_eq!(s.imported, 1, "{:?}", s.errors);
+        let note = ClipNote::read(&queued[0]).unwrap();
+        assert_eq!(note.start_unix, now - 6);
+        assert!(!note.start_estimated);
+        assert_eq!(f.set_time, Some(now));
+        // after a restart the boot clock no longer reaches the clip: the
+        // device's guess is kept and marked as one
+        let st = DeviceStatus {
+            boot_id: Some(99),
+            ..f.status().unwrap()
+        };
+        let stamp = parse_meta(&f.clips[0].1[..36]);
+        assert_eq!(
+            clip_start(&c, stamp.as_ref(), Some(&st), now),
+            (c.start, true)
+        );
+        assert!(clip_name(c.start, true, 1).starts_with("Droplet ~"));
+    }
+
+    #[test]
+    fn clips_are_kept_per_droplet() {
+        let root = Path::new("/lib");
+        assert_eq!(
+            clip_dir(root, Some("2CE413F1A9BF090D")),
+            Path::new("/lib/droplet/2CE413F1A9BF090D")
+        );
+        assert_eq!(clip_dir(root, Some("../x")), Path::new("/lib/droplet/x"));
+        assert_eq!(clip_dir(root, None), Path::new("/lib/droplet/unknown"));
+    }
+
+    /// The whole path against the firmware's own request handler and clip
+    /// store (droplet-device `offload_sim`; set DROPLET_SIM to its path).
+    #[test]
+    fn sync_against_the_firmware_handler() {
+        let Ok(sim) = std::env::var("DROPLET_SIM") else {
+            eprintln!("DROPLET_SIM not set: skipped");
+            return;
+        };
+        let connect = |args: &[&str]| {
+            lake_device::Client::new(lake_device::PipeTransport::spawn(&sim, args).unwrap())
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let now = 1_797_767_000;
+        let mut queued = Vec::new();
+        let mut c = connect(&[]);
+        let listed = lake_device::Client::clips(&mut c).unwrap();
+        let s = sync_clips(
+            &mut c,
+            tmp.path(),
+            true,
+            now,
+            &mut |_, _, _, _| {},
+            &mut |p| {
+                queued.push(p);
+                Ok(())
+            },
+        );
+        assert!(s.errors.is_empty(), "{:?}", s.errors);
+        // four finished clips copied and removed; the one being recorded stays
+        assert_eq!((s.imported, s.deleted, s.kept), (4, 4, 0));
+        let left = lake_device::Client::clips(&mut c).unwrap();
+        assert_eq!(left.len(), 1);
+        assert!(left[0].open);
+        // the clock was an estimate: it is this computer's now
+        let st = lake_device::Client::status(&mut c).unwrap();
+        assert!(!st.time_approx);
+        assert!(st.unix_now.abs_diff(now) <= 2);
+        let dir = clip_dir(tmp.path(), None);
+        for (q, info) in queued.iter().zip(&listed) {
+            let note = ClipNote::read(q).unwrap();
+            assert_eq!(note.clip_id, info.id);
+            assert!(note.boot_id.is_some());
+            let raw = std::fs::read(dir.join(&note.raw)).unwrap();
+            assert_eq!(raw.len() as u32, info.bytes);
+            let a = lake_audio::decode::decode_file(q).unwrap();
+            assert_eq!(a.channels.len(), 2);
+            assert!((a.duration_ms() as i64 + 80 - info.duration_ms as i64).abs() <= 40);
+        }
+        // the approximate clip is from an earlier boot: its time stays a guess
+        let approx: Vec<bool> = queued
+            .iter()
+            .map(|q| ClipNote::read(q).unwrap().start_estimated)
+            .collect();
+        assert_eq!(approx, [false, false, false, true]);
+        // the same device again with everything still on it (as if the
+        // deletes had never happened): all four are known, nothing is copied
+        let mut again = connect(&[]);
+        let s2 = sync_clips(
+            &mut again,
+            tmp.path(),
+            true,
+            now,
+            &mut |_, _, _, _| {},
+            &mut |_| panic!("copied a clip Lake already holds"),
+        );
+        assert_eq!((s2.imported, s2.errors.len()), (0, 0));
+        // a clip the device cannot deliver whole is not copied and not deleted
+        let tmp2 = tempfile::tempdir().unwrap();
+        let mut bad = connect(&["--read-limit", &format!("{}:{}", listed[1].id, 4096)]);
+        let s3 = sync_clips(
+            &mut bad,
+            tmp2.path(),
+            true,
+            now,
+            &mut |_, _, _, _| {},
+            &mut |_| Ok(()),
+        );
+        assert_eq!((s3.imported, s3.deleted), (3, 3), "{:?}", s3.errors);
+        assert_eq!(s3.errors.len(), 1);
+        let left = lake_device::Client::clips(&mut bad).unwrap();
+        assert!(left.iter().any(|k| k.id == listed[1].id));
+    }
+}
