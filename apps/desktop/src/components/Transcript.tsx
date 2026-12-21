@@ -1,5 +1,5 @@
 import { memo } from "react";
-import type { Segment, SpeakerInfo, Transcript as TranscriptData } from "../api/types";
+import type { Segment, SpeakerInfo, TimeRange, Transcript as TranscriptData } from "../api/types";
 import { formatDuration } from "../lib/format";
 import { strings } from "../strings";
 
@@ -11,10 +11,19 @@ interface Props {
   speakers?: SpeakerInfo[];
   colors?: Map<string, string>;
   onSpeaker?: (speaker: SpeakerInfo, anchor: HTMLElement) => void;
+  /** Parts Lake heard as TV, radio or a podcast; their words are shown dimmed. */
+  media?: TimeRange[];
+}
+
+const NO_MEDIA: TimeRange[] = [];
+
+function inMedia(media: TimeRange[], ms: number): boolean {
+  return media.some((r) => ms >= r.start_ms && ms < r.end_ms);
 }
 
 interface SegmentProps {
   segment: Segment;
+  media: TimeRange[];
   current: boolean;
   activeWord: number;
   onSeek: (ms: number) => void;
@@ -28,6 +37,7 @@ interface SegmentProps {
 
 const SegmentView = memo(function SegmentView({
   segment,
+  media,
   current,
   activeWord,
   onSeek,
@@ -38,6 +48,10 @@ const SegmentView = memo(function SegmentView({
 }: SegmentProps) {
   const time = formatDuration(segment.start_ms);
   const turn = speaker !== null || plainSpeaker !== null;
+  const wordClass = (i: number, startMs: number) =>
+    `word${i === activeWord ? " word--active" : ""}${inMedia(media, startMs) ? " word--media" : ""}`;
+  // Without word times the segment is judged by where it starts.
+  const allMedia = segment.words.length === 0 && inMedia(media, segment.start_ms);
   return (
     <div
       className={`seg${current ? " seg--current" : ""}${turn ? " seg--turn" : ""}`}
@@ -69,10 +83,17 @@ const SegmentView = memo(function SegmentView({
           {segment.words.length > 0
             ? segment.words.map((w, i) => (
                 <span key={i}>
-                  <span className={`word${i === activeWord ? " word--active" : ""}`}>{w.text}</span>{" "}
+                  <span
+                    className={wordClass(i, w.start_ms)}
+                    title={inMedia(media, w.start_ms) ? strings.detail.mediaWords : undefined}
+                  >
+                    {w.text}
+                  </span>{" "}
                 </span>
               ))
-            : segment.text}
+            : allMedia
+              ? <span className="word--media" title={strings.detail.mediaWords}>{segment.text}</span>
+              : segment.text}
         </p>
       </div>
     </div>
@@ -110,7 +131,15 @@ function turnStarts(segments: Segment[]): boolean[] {
 }
 
 /** The transcript as a conversation: a speaker's name opens each of their turns. */
-export function Transcript({ transcript, currentMs, onSeek, speakers = [], colors, onSpeaker }: Props) {
+export function Transcript({
+  transcript,
+  currentMs,
+  onSeek,
+  speakers = [],
+  colors,
+  onSpeaker,
+  media = NO_MEDIA,
+}: Props) {
   const active = locate(transcript, currentMs);
   const byId = new Map(speakers.map((s) => [s.id, s]));
   const opensTurn = turnStarts(transcript.segments);
@@ -123,6 +152,7 @@ export function Transcript({ transcript, currentMs, onSeek, speakers = [], color
           <SegmentView
             key={i}
             segment={seg}
+            media={media}
             current={i === active.segment}
             activeWord={i === active.segment ? active.word : -1}
             onSeek={onSeek}

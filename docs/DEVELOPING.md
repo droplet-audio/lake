@@ -55,6 +55,7 @@ from a terminal (or by an agent) and the UI alone can be checked in a browser:
 | Detail pane | `lake show ID`, `lake where ID` |
 | Label toggles, Let Lake decide | `lake label ID LABEL on\|off\|auto` |
 | Sort again (after a model download) | `lake route ID… \| --all` |
+| Your clips and labels as a test set | `lake dataset FILE [--checked]` |
 | Title edit | `lake title ID TEXT` |
 | Delete | `lake delete ID` |
 | Try again | `lake resume ID` |

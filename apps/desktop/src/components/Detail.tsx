@@ -402,6 +402,7 @@ export function Detail({ detail, summary, labels, models, audioUrl, player, onSe
             speakers={speakers}
             colors={colors}
             onSpeaker={openSpeaker}
+            media={memory.labels.includes("media") ? memory.media_parts : undefined}
           />
         </section>
       )}

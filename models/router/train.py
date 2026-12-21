@@ -51,67 +51,112 @@ CHUNK_WORDS = 64
 MAX_TOKENS = 128
 
 
-def sentences(text: str) -> list[str]:
+# A full stop after one of these does not end a sentence ("Dr. Halloran", "z.B. morgen").
+# Lower case, without the final stop. router.rs holds the same list.
+ABBREVIATIONS = set("mr mrs ms dr prof st mt jr sr vs lt col gen sgt capt e.g i.e bzw z.b ca nr pl kb".split())
+
+
+def line_sentences(line: str) -> list[str]:
     out = []
-    for line in text.splitlines():
-        for s in SENT_END.split(line.strip()):
-            s = s.strip()
-            if s:
-                out.append(s)
+    held = ""
+    for s in SENT_END.split(line.strip()):
+        s = s.strip()
+        if not s:
+            continue
+        s = f"{held} {s}" if held else s
+        last = s.split()[-1]
+        if last.endswith(".") and last[:-1].lower() in ABBREVIATIONS:
+            held = s
+            continue
+        held = ""
+        out.append(s)
+    if held:
+        out.append(held)
     return out
 
 
-def spans(text: str) -> list[str]:
-    """Sentence-sized pieces: what a reminder or a list item fits in."""
-    out: list[str] = []
-    carry = ""
+def sentences(text: str) -> list[str]:
+    return [s for line in text.splitlines() for s in line_sentences(line)]
+
+
+def spans_at(text: str) -> list[tuple[str, int]]:
+    """Sentence-sized pieces: what a reminder or a list item fits in. With each, the index
+    of its first word among the clip's words (the words of its sentences, in order)."""
+    out: list[tuple[str, int]] = []
+    carry, carry_at = "", 0
+    at = 0
     for s in sentences(text):
         words = s.split()
+        here, at = at, at + len(words)
         if len(words) > LONG_RUN:
             if carry:
-                out.append(carry)
+                out.append((carry, carry_at))
                 carry = ""
             for i in range(0, max(1, len(words) - RUN_WIN + RUN_STEP), RUN_STEP):
-                out.append(" ".join(words[i : i + RUN_WIN]))
+                out.append((" ".join(words[i : i + RUN_WIN]), here + i))
             continue
-        s = f"{carry} {s}".strip() if carry else s
+        if carry:
+            s = f"{carry} {s}".strip()
+        else:
+            carry_at = here
         if len(s.split()) < MIN_WORDS:
             carry = s
             continue
         carry = ""
-        out.append(s)
+        out.append((s, carry_at))
     if carry:
-        if out and len(out[-1].split()) <= LONG_RUN:
-            out[-1] = f"{out[-1]} {carry}"
+        if out and len(out[-1][0].split()) <= LONG_RUN:
+            out[-1] = (f"{out[-1][0]} {carry}", out[-1][1])
         else:
-            out.append(carry)
+            out.append((carry, carry_at))
+    return out
+
+
+def spans(text: str) -> list[str]:
+    return [s for s, _ in spans_at(text)]
+
+
+def chunks_at(text: str) -> list[tuple[str, int, int, int]]:
+    """Passage-sized pieces: enough turns to tell a conversation from a monologue. With
+    each, the range of the clip's words it covers (first, one past the last) and the number
+    of its line.
+
+    A line break is a pause in the recording (Lake starts a line after five seconds of
+    silence) and no passage runs across one: what the wearer said before the film started
+    is not part of the film."""
+    out: list[tuple[str, int, int, int]] = []
+    at = 0  # words before the sentence being read
+    for ln, line in enumerate(text.splitlines()):
+        first = len(out)  # this line's passages start here
+        cur: list[str] = []
+        n = 0
+        for s in line_sentences(line):
+            w = len(s.split())
+            if cur and n + w > CHUNK_WORDS:
+                out.append((" ".join(cur), at - n, at, ln))
+                cur, n = [], 0
+            if w > CHUNK_WORDS:
+                words = s.split()
+                for i in range(0, len(words), CHUNK_WORDS):
+                    part = words[i : i + CHUNK_WORDS]
+                    out.append((" ".join(part), at + i, at + i + len(part), ln))
+                at += w
+                continue
+            cur.append(s)
+            n += w
+            at += w
+        if cur:
+            # a short tail joins the line's previous passage rather than standing alone
+            if len(out) > first and n < CHUNK_WORDS // 4:
+                last = out[-1]
+                out[-1] = (f"{last[0]} {' '.join(cur)}", last[1], at, ln)
+            else:
+                out.append((" ".join(cur), at - n, at, ln))
     return out
 
 
 def chunks(text: str) -> list[str]:
-    """Passage-sized pieces: enough turns to tell a conversation from a monologue."""
-    out: list[str] = []
-    cur: list[str] = []
-    n = 0
-    for s in sentences(text):
-        w = len(s.split())
-        if cur and n + w > CHUNK_WORDS:
-            out.append(" ".join(cur))
-            cur, n = [], 0
-        if w > CHUNK_WORDS:
-            words = s.split()
-            for i in range(0, len(words), CHUNK_WORDS):
-                out.append(" ".join(words[i : i + CHUNK_WORDS]))
-            continue
-        cur.append(s)
-        n += w
-    if cur:
-        # a short tail joins the previous chunk rather than standing alone
-        if out and n < CHUNK_WORDS // 4:
-            out[-1] = f"{out[-1]} {' '.join(cur)}"
-        else:
-            out.append(" ".join(cur))
-    return out
+    return [c[0] for c in chunks_at(text)]
 
 
 # ---------------------------------------------------------------- passage shape (mirrors router.rs)
@@ -160,6 +205,21 @@ class Embedder:
         self.prefix = prefix
         self.pooling = pooling
         self.cache: dict[str, np.ndarray] = {}
+        self.disk: Path | None = None
+
+    def load_cache(self, path: Path) -> None:
+        """Keep vectors between runs (--cache FILE): a retrain then takes seconds."""
+        import pickle
+
+        self.disk = path
+        if path.exists():
+            self.cache = pickle.loads(path.read_bytes())
+
+    def save_cache(self) -> None:
+        import pickle
+
+        if self.disk:
+            self.disk.write_bytes(pickle.dumps(self.cache))
 
     def embed(self, texts: list[str], batch: int = 32) -> np.ndarray:
         todo = [t for t in dict.fromkeys(texts) if t not in self.cache]
@@ -291,43 +351,78 @@ def variants(text: str) -> list[str]:
     return list(dict.fromkeys([text, asr_style(text)]))
 
 
+# Sentences taken from the real windows as "not a reminder, idea, research or list".
+SPAN_NEG = 600
+# Share of each class's weight that goes to the real-corpus rows, when a head has both
+# kinds. Lake's own rows are few and say what the labels mean (a remark alone is not a
+# conversation, a weather forecast is media); the real rows are many and say what real
+# speech looks like. Without a fixed share the many would outvote the few.
+EXT_SHARE = {"passage": 0.5, "span": 0.25}
+
+
+def is_external(group: str) -> bool:
+    return group.startswith("x:")
+
+
+def row_weights(y, groups, share: float):
+    """Class-balanced weights, the real-corpus rows holding `share` of each class."""
+    y = np.asarray(y)
+    ext = np.array([is_external(g) for g in groups])
+    w = np.zeros(len(y))
+    for cls in (0, 1):
+        c = y == cls
+        a, b = c & ext, c & ~ext
+        if a.any() and b.any():
+            w[a] = share / a.sum()
+            w[b] = (1 - share) / b.sum()
+        elif c.any():
+            w[c] = 1.0 / c.sum()
+    return w * len(y) / w.sum()
+
+
 def build_training(segments, dialogues, massive, external=()):
-    """Rows of (text, {label: 0/1} for the labels the row speaks to)."""
-    span_rows: list[tuple[str, dict[str, int]]] = []
-    passage_rows: list[tuple[str, dict[str, int]]] = []
-    # Real conversations (external.py): the conversation head only. Nobody labelled their
-    # spans, and as media negatives they teach the media head that TV drama (which reads
-    # like any conversation) is not media: recall on media fell from 0.79 to 0.58 that way.
-    for text in external:
+    """Rows of (text, {label: 0/1} for the labels the row speaks to, group). Rows of one
+    group (one film, one evening) stay on one side of every cross-validation fold."""
+    span_rows: list[tuple[str, dict[str, int], str]] = []
+    passage_rows: list[tuple[str, dict[str, int], str]] = []
+    # Real conversations and film dialogue (external.py). They say what a conversation and
+    # a film are. Their sentences are also what a reminder, an idea, a research request and
+    # a list are not: people at dinner say "what if" and "I'll get it" all evening, and
+    # without these the span heads called a quarter of real conversations an idea.
+    pool = []
+    for i, (text, labels) in enumerate(external):
         for c in chunks(text):
-            passage_rows.append((c, {"conversation": 1}))
+            passage_rows.append((c, dict(labels), f"x:{i}"))
+        pool += [(s, f"x:{i}") for s in spans(text) if len(s.split()) >= MIN_WORDS]
+    for s_, g in random.Random(5).sample(pool, min(len(pool), SPAN_NEG)):
+        span_rows.append((s_, {l: 0 for l in SPAN_LABELS}, g))
     for text, labels in segments:
         for t in variants(text):
-            span_rows.append((t, {l: int(l in labels) for l in SPAN_LABELS}))
+            span_rows.append((t, {l: int(l in labels) for l in SPAN_LABELS}, text))
             # a single remark is neither a conversation nor (unless marked) media
-            passage_rows.append((t, {l: int(l in labels) for l in PASSAGE_LABELS}))
+            passage_rows.append((t, {l: int(l in labels) for l in PASSAGE_LABELS}, text))
     for b in dialogues:
         for variant in variants(b["text"]):
             for c in chunks(variant):
-                passage_rows.append((c, {l: int(l in b["labels"]) for l in PASSAGE_LABELS}))
+                passage_rows.append((c, {l: int(l in b["labels"]) for l in PASSAGE_LABELS}, b["id"]))
             for s in spans(variant):
                 # A block's span labels are known only where the block has none of them;
                 # a block marked "reminder" has one reminder sentence among many.
                 y = {l: 0 for l in SPAN_LABELS if l not in b["labels"]}
                 if y:
-                    span_rows.append((s, y))
+                    span_rows.append((s, y, b["id"]))
     # Monologues: two to four remarks by one speaker in a row. Neither a conversation nor
     # media, whatever they are about. Without these the passage heads learn that any
     # several sentences are a conversation.
     rng = random.Random(3)
     solo = [(t, l) for t, l in segments if not (l & set(PASSAGE_LABELS))]
-    for _ in range(len(solo)):
+    for i in range(len(solo)):
         k = rng.randint(2, 4)
         picked = rng.sample(solo, k)
         text = " ".join(t for t, _ in picked)
-        passage_rows.append((text, {"conversation": 0, "media": 0}))
+        passage_rows.append((text, {"conversation": 0, "media": 0}, f"solo{i}"))
     for text, labels, _ in massive:
-        span_rows.append((text, {l: int(l in labels) for l in SPAN_LABELS}))
+        span_rows.append((text, {l: int(l in labels) for l in SPAN_LABELS}, text))
     return span_rows, passage_rows
 
 
@@ -337,7 +432,7 @@ HIDDEN = 0  # 0 = logistic heads; >0 = one hidden layer of this many ReLU units
 class Head:
     """A label's scorer: logistic regression, or a one-hidden-layer MLP."""
 
-    def __init__(self, X, y, C):
+    def __init__(self, X, y, C, weight=None):
         self.mu = X.mean(0)
         self.sd = X.std(0) + 1e-6
         if HIDDEN:
@@ -354,7 +449,7 @@ class Head:
             m.fit(Z[rep], y[rep])
             self.mlp = m
         else:
-            self.w, self.b = fit_logreg(X, y, C)
+            self.w, self.b = fit_logreg(X, y, C, weight)
 
     def __call__(self, X):
         if HIDDEN:
@@ -362,11 +457,11 @@ class Head:
         return sigmoid(X @ self.w + self.b)
 
 
-def fit_logreg(X, y, C):
+def fit_logreg(X, y, C, weight=None):
     from sklearn.linear_model import LogisticRegression
 
-    m = LogisticRegression(C=C, max_iter=2000, class_weight="balanced")
-    m.fit(X, y)
+    m = LogisticRegression(C=C, max_iter=5000, class_weight=None if weight is not None else "balanced")
+    m.fit(X, y, sample_weight=weight)
     return m.coef_[0].astype(np.float32), float(m.intercept_[0])
 
 
@@ -398,61 +493,122 @@ def featurize(emb: Embedder, texts: list[str], passage: bool) -> np.ndarray:
 USE_SHAPE = True
 
 
-def train_heads(emb: Embedder, span_rows, passage_rows, C: float, folds: int = 5, seed: int = 7, borrowed=frozenset()):
-    """`borrowed` texts (external.py) are trained on but left out of the out-of-fold scores
-    that pick thresholds, so the thresholds stay set by Lake's own kind of clip."""
+# The passage heads have thousands of real rows and want a loose fit (film against real
+# talk, out of fold: 3.6% false alarms at 95% recall with C=4, 1.4% with C=30); the span
+# heads have a few hundred rows of their own and keep the tighter one.
+PASSAGE_C = 30.0
+
+
+def train_heads(emb: Embedder, span_rows, passage_rows, C: float, folds: int = 5, seed: int = 7):
+    """The heads, and each label's out-of-fold predictions (which pick its threshold).
+    A group's rows share a fold: a film is never scored by a head that saw its other scenes."""
     heads = {}
     oof = {}
     for label in LABELS:
         rows = span_rows if label in SPAN_LABELS else passage_rows
-        rows = [(t, y[label]) for t, y in rows if label in y]
-        X = featurize(emb, [t for t, _ in rows], label in PASSAGE_LABELS)
-        y = np.array([v for _, v in rows])
-        idx = list(range(len(rows)))
-        random.Random(seed).shuffle(idx)
+        rows = [(t, y[label], g) for t, y, g in rows if label in y]
+        X = featurize(emb, [t for t, _, _ in rows], label in PASSAGE_LABELS)
+        y = np.array([v for _, v, _ in rows])
+        groups = sorted({g for _, _, g in rows})
+        random.Random(seed).shuffle(groups)
+        fold_of = {g: i % folds for i, g in enumerate(groups)}
+        fold = np.array([fold_of[g] for _, _, g in rows])
+        w = row_weights(y, [g for _, _, g in rows], EXT_SHARE["span" if label in SPAN_LABELS else "passage"])
+        c = C if label in SPAN_LABELS else PASSAGE_C
         pred = np.zeros(len(rows), np.float32)
         for k in range(folds):
-            test = idx[k::folds]
-            train = [i for j, i in enumerate(idx) if j % folds != k]
-            pred[test] = Head(X[train], y[train], C)(X[test])
-        heads[label] = Head(X, y, C)
-        own = np.array([t not in borrowed for t, _ in rows])
-        oof[label] = (pred[own], y[own])
+            pred[fold == k] = Head(X[fold != k], y[fold != k], c, w[fold != k])(X[fold == k])
+        heads[label] = Head(X, y, c, w)
+        oof[label] = (pred, y)
     return heads, oof
 
 
-def best_threshold(pred, y):
+def best_threshold(pred, y, beta: float = 1.0):
+    """The threshold with the best F-beta over the out-of-fold predictions. beta below 1
+    counts a false alarm for more than a miss."""
     best = (0.5, -1.0)
+    b2 = beta * beta
     for t in np.arange(0.2, 0.95, 0.01):
         p = pred >= t
         tp = float((p & (y == 1)).sum())
         fp = float((p & (y == 0)).sum())
         fn = float((~p & (y == 1)).sum())
-        f1 = 2 * tp / max(2 * tp + fp + fn, 1)
-        if f1 > best[1] + 1e-9:
-            best = (float(t), f1)
+        f = (1 + b2) * tp / max((1 + b2) * tp + b2 * fn + fp, 1)
+        if f > best[1] + 1e-9:
+            best = (float(t), f)
     return best
+
+
+# Media set by mistake hides the wearer's own words from every other label, so its
+# threshold is chosen with a false alarm counting four times a miss (F0.5).
+BETA = {"media": 0.5}
 
 
 # ---------------------------------------------------------------- scoring a clip
 
+# Media is on when the most media-like fifth of the clip is media: a film that plays for
+# one minute of five counts, one odd passage in a long evening of talk does not.
+MEDIA_SHARE = 0.2
+# Whether words are a conversation or a film cannot be told from a handful of them: a mic
+# test ("Hello, test, test, test") is neither, and "remind me to call mum", said while the
+# TV is on, is not the TV. A passage needs this many words to be either.
+MIN_PASSAGE_WORDS = 12
 
-def score_clip(emb: Embedder, heads, text: str):
-    sp = spans(text) or [text]
-    ch = chunks(text) or [text]
-    Es = emb.embed(sp)
-    Ec = featurize(emb, ch, True)
-    out = {}
+
+def media_score(pm, weights) -> float:
+    """Mean media score of the passages that score highest, up to MEDIA_SHARE of the words."""
+    need = MEDIA_SHARE * float(weights.sum())
+    got = total = 0.0
+    for i in np.argsort(-pm, kind="stable"):
+        w = min(float(weights[i]), need - got)
+        total += float(pm[i]) * w
+        got += w
+        if got >= need - 1e-6:
+            break
+    return total / max(got, 1e-6)
+
+
+def score_clip(emb: Embedder, heads, text: str, thresholds=None):
+    """Scores per label and the evidence for the span labels.
+
+    Media is judged first, passage by passage. When the clip is media, every passage at or
+    over the media threshold is someone else's programme: it is set aside, and every other
+    label is read from what is left. So a film in the room is media and not a conversation,
+    a line of its script is never the wearer's reminder, and a clip that is half film, half
+    the people in the room is both. With no thresholds (fixtures of raw scores) nothing is
+    set aside.
+    """
+    sp = spans_at(text) or [(text, 0)]
+    ch = chunks_at(text) or [(text, 0, len(text.split()), 0)]
+    Es = emb.embed([s for s, _ in sp])
+    Ec = featurize(emb, [c[0] for c in ch], True)
+    weights = np.array([c[2] - c[1] for c in ch], np.float32).clip(1)
+    pm = heads["media"](Ec)
+    pc = heads["conversation"](Ec)
+    if thresholds is not None:
+        long_enough = weights >= MIN_PASSAGE_WORDS
+        pm, pc = pm * long_enough, pc * long_enough
+    out = {"media": media_score(pm, weights)}
+    own = np.ones(len(ch), bool)
+    if thresholds is not None and out["media"] >= thresholds["media"]:
+        own = pm < thresholds["media"]
+        # A film does not stop for a passage and go on: in a stretch of speech without a
+        # pause (a line) that is two thirds media, the rest is the same film, misheard.
+        lines = np.array([c[3] for c in ch])
+        for ln in set(lines.tolist()):
+            here = lines == ln
+            if weights[here & ~own].sum() * 3 >= weights[here].sum() * 2:
+                own[here] = False
     evidence = {}
+    out["conversation"] = float((pc * weights)[own].sum() / weights[own].sum()) if own.any() else 0.0
+    quiet = [(c[1], c[2]) for c, keep in zip(ch, own) if not keep]
+    mine = np.array([not any(a <= at < b for a, b in quiet) for _, at in sp])
     for label in SPAN_LABELS:
-        p = heads[label](Es)
+        p = np.where(mine, heads[label](Es), 0.0)
         i = int(p.argmax())
         out[label] = float(p[i])
-        evidence[label] = sp[i]
-    weights = np.array([len(c.split()) for c in ch], np.float32)
-    for label in PASSAGE_LABELS:
-        p = heads[label](Ec)
-        out[label] = float((p * weights).sum() / weights.sum())
+        evidence[label] = sp[i][0] if mine[i] else ""
+    out["_media_words"] = quiet
     return out, evidence
 
 
@@ -470,8 +626,9 @@ def evaluate(emb, heads, thresholds, clips, title, show_errors=False):
     times = []
     for c in clips:
         t0 = time.perf_counter()
-        emb.cache.clear() if hasattr(emb, "cache") else None
-        scores, ev = score_clip(emb, heads, c["text"])
+        if emb.disk is None:
+            emb.cache.clear()  # so the time is what a clip costs, not a cache hit
+        scores, ev = score_clip(emb, heads, c["text"], thresholds)
         times.append(time.perf_counter() - t0)
         only = c.get("only")
         maybe = c.get("maybe", set()) | ({l for l in LABELS if l not in only} if only else set())
@@ -487,7 +644,7 @@ def evaluate(emb, heads, thresholds, clips, title, show_errors=False):
         if got == want:
             exact += 1
         else:
-            errors.append((c["id"], sorted(want), sorted(got), {k: round(v, 2) for k, v in scores.items()}, c["note"]))
+            errors.append((c["id"], sorted(want), sorted(got), {k: round(scores[k], 2) for k in LABELS}, c["note"]))
     res = {"title": title, "n": len(clips), "exact": exact / max(len(clips), 1), "labels": {}}
     tps = fps = fns = 0
     for l, (tp, fp, fn) in stats.items():
@@ -544,6 +701,7 @@ def main():
     ap.add_argument("--fixtures", action="store_true", help="write fixtures/ for the Rust tests")
     ap.add_argument("--hidden", type=int, default=0)
     ap.add_argument("--chunk-vectors", action="store_true", help="embed passages whole (slower)")
+    ap.add_argument("--cache", type=Path, help="keep the embedder's vectors in this file between runs (timings then mean nothing)")
     ap.add_argument("--external", type=Path, help="corpora fetched by external.py: evaluate on them")
     ap.add_argument("--external-train", type=int, default=0, help="and train on up to N windows of each corpus's training half")
     a = ap.parse_args()
@@ -553,6 +711,8 @@ def main():
     USE_SHAPE = not a.no_shape
 
     emb = Embedder(a.embedder, a.prefix, a.pooling)
+    if a.cache:
+        emb.load_cache(a.cache)
     segments = load_segments(HERE / "data" / "train-segments.tsv")
     dialogues = load_blocks(HERE / "data" / "train-dialogues.txt")
     massive_train = massive_rows(a.massive, "en-US", "train") if a.massive else []
@@ -570,14 +730,13 @@ def main():
     print(f"training rows: {len(span_rows)} span, {len(passage_rows)} passage ({len(massive_train)} from MASSIVE)")
 
     t0 = time.time()
-    borrowed = frozenset(c for t in ext_train for c in chunks(t))
-    heads, oof = train_heads(emb, span_rows, passage_rows, a.C, borrowed=borrowed)
+    heads, oof = train_heads(emb, span_rows, passage_rows, a.C)
     thresholds = {}
     print("\nout-of-fold (training data, used to pick thresholds):")
     for l in LABELS:
-        t, f1 = best_threshold(*oof[l])
+        t, f1 = best_threshold(*oof[l], BETA.get(l, 1.0))
         thresholds[l] = round(t, 2)
-        print(f"   {l:13s} threshold {t:.2f}  OOF F1 {f1:.3f}")
+        print(f"   {l:13s} threshold {t:.2f}  OOF F{BETA.get(l, 1.0):g} {f1:.3f}")
     print(f"trained in {time.time() - t0:.1f} s")
 
     clips = load_blocks(HERE / "data" / "eval-clips.txt")
@@ -592,11 +751,14 @@ def main():
     indep = load_blocks(HERE / "data" / "eval-independent.txt")
     report["eval_independent"] = evaluate(emb, heads, thresholds, indep, "independent clips (not written for the router)", a.errors)
     if a.external:
-        for name, texts in external.evaluation(a.external).items():
-            clips_x = [{"id": f"{name}{i}", "labels": {"conversation"}, "only": {"conversation", "media"}, "note": "", "text": t}
-                       for i, t in enumerate(texts)]
-            report[f"eval_{name}"] = evaluate(emb, heads, thresholds, clips_x, f"{name}: real conversations (conversation and media only)", False)
+        for name, rows in external.evaluation(a.external).items():
+            # Conversations: nobody labelled their sentences, so only the two passage labels
+            # are scored. Films: every label is scored, since nothing in a film is the wearer's.
+            only = None if name == "films" else {"conversation", "media"}
+            clips_x = [{"id": f"{name}{i}", "labels": set(l), "only": only, "note": "", "text": t} for i, (t, l) in enumerate(rows)]
+            report[f"eval_{name}"] = evaluate(emb, heads, thresholds, clips_x, f"{name}: real speech", False)
     if a.dev_only:
+        emb.save_cache()
         print(json.dumps({"dev_micro": round(report["eval_dev"]["micro_f1"], 3), "dev_exact": round(report["eval_dev"]["exact"], 3)}))
         return
     report["eval_test"] = evaluate(emb, heads, thresholds, test, "held-out clips, test half (English)", a.errors)
@@ -624,24 +786,29 @@ def main():
         texts = [t for t, _ in segments] + [b["text"] for b in dialogues] + [c["text"] for c in clips]
         texts += [asr_style(t) for t in texts[:200]]
         texts += ["", "   ", "Okay.", "Hi. Ok. Yes.", "one two three four five " * 20, "Line one.\nLine two!  Three?"]
+        # pauses: a remark, then a film (what a line break is for)
+        film = next(c["text"] for c in clips if "tv drama" in c["note"])
+        texts += [f"Remind me to call the dentist tomorrow.\n{film}", f"{film}\nOkay.\nYes. No.\n{film}\nBye."]
         rows = [{"text": t, "spans": spans(t), "chunks": chunks(t), "shapes": [shape(c) for c in chunks(t)]} for t in texts]
         (fx / "text.json").write_text(json.dumps(rows, ensure_ascii=False) + "\n")
         sc = []
         for c in clips:
-            s_, _ = score_clip(emb, heads, c["text"])
-            sc.append({"id": c["id"], "text": c["text"], "scores": {k: round(v, 6) for k, v in s_.items()}})
+            s_, _ = score_clip(emb, heads, c["text"], thresholds)
+            sc.append({"id": c["id"], "text": c["text"], "scores": {k: round(v, 6) for k, v in s_.items() if k in LABELS},
+                       "media_words": s_["_media_words"]})
         (fx / "scores.json").write_text(json.dumps(sc, ensure_ascii=False) + "\n")
         print(f"wrote {fx}/text.json ({len(rows)} texts) and scores.json ({len(sc)} clips)")
     if a.out:
         data = {
-            "version": 1,
+            "version": 2,
             "embedder": a.embedder_id,
             "prefix": a.prefix,
             "pooling": a.pooling,
             "dims": int(emb.embed(["x"]).shape[1]),
             "shape_dims": SHAPE_DIMS if USE_SHAPE else 0,
             "span": {"long_run": LONG_RUN, "run_win": RUN_WIN, "run_step": RUN_STEP, "min_words": MIN_WORDS,
-                     "chunk_words": CHUNK_WORDS, "max_tokens": MAX_TOKENS},
+                     "chunk_words": CHUNK_WORDS, "max_tokens": MAX_TOKENS, "media_share": MEDIA_SHARE,
+                     "min_passage_words": MIN_PASSAGE_WORDS},
             "labels": [
                 {
                     "id": l,
@@ -655,6 +822,7 @@ def main():
         }
         a.out.write_text(json.dumps(data, separators=(",", ":")) + "\n")
         print(f"\nwrote {a.out}")
+    emb.save_cache()
     if a.report:
         a.report.write_text(json.dumps(report, indent=1, default=list))
 

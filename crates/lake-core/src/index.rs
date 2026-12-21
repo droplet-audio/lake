@@ -282,6 +282,15 @@ impl Index {
         Ok(())
     }
 
+    /// Whether the user ever corrected `field` of this memory.
+    pub fn has_correction(&self, memory_id: &str, field: &str) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM corrections WHERE memory_id = ?1 AND field = ?2)",
+            params![memory_id, field],
+            |r| r.get::<_, bool>(0),
+        )?)
+    }
+
     /// The corrections recorded for a memory, oldest first.
     pub fn corrections_for(&self, memory_id: &str) -> Result<Vec<Correction>> {
         let mut st = self
