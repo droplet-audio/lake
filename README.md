@@ -15,6 +15,7 @@ titles and summaries are heuristics until the local language-model tier lands.
 - [docs/PHASE0.md](docs/PHASE0.md): the research and the architecture this repository follows.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): the crates, the pipeline and the library format as built.
 - Licence: Apache-2.0.
+- [CONTRIBUTING.md](CONTRIBUTING.md): how to propose a change. [SECURITY.md](SECURITY.md): how to report a vulnerability.
 
 ## Install
 
