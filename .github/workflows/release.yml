@@ -19,7 +19,7 @@
 # Needs (scripts/release/setup.sh sets all of them):
 #   environment "release"        secrets TAURI_SIGNING_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD
 #   variables   LAKE_UPDATER_PUBKEY, LAKE_UPDATE_URL
-#               LAKE_UPDATE_CONSENT (optional: opt-in, the default, or ask)
+#               LAKE_UPDATE_CONSENT (optional: on, the default, opt-in or ask)
 #               LAKE_DOWNLOAD_BASE (optional: where installers are downloaded
 #                 from, default this repo's releases; set it when a proxy or
 #                 another host serves them)

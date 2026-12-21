@@ -690,8 +690,8 @@ export function createMockApi(): LakeApi {
     reason: updateMode === "dev" ? "This is a developer build of Lake, so it doesn't update itself." : null,
     current: "0.1.0",
     channel: "stable",
-    auto: updateMode === "ask" ? null : updateMode === "" ? null : true,
-    consent: updateMode === "ask" ? "ask" : "opt-in",
+    auto: updateMode === "ask" ? null : true,
+    consent: updateMode === "ask" ? "ask" : "on",
     feed_host: "dropletaudio.com",
     last_checked: updateMode === "ready" || updateMode === "rollback" ? new Date(Date.now() - 3_600_000).toISOString() : null,
     phase:

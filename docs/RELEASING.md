@@ -36,8 +36,9 @@ gh workflow run feed.yml -f action=rollback -f version=0.3.0  # and its users go
 
 ## What Lake does
 
-- **Asking.** Builds made with `LAKE_UPDATE_CONSENT=opt-in` (the default) start with checks off;
-  Settings > Updates turns them on. With `ask`, the first launch asks once, "Check
+- **Asking.** Released builds check for updates unless the person turns that off in
+  Settings > Updates (`LAKE_UPDATE_CONSENT=on`, the default). With `opt-in`, checks start off
+  and the same switch turns them on. With `ask`, the first launch asks once, "Check
   automatically" being the default button. Developer builds (no key compiled in) never check.
 - **Checking.** At launch (after 5 s) and once a day when checks are on; after a failed check,
   again an hour later. Check now works any time. The request is one GET of the channel file;
@@ -191,7 +192,7 @@ version's files never change (the feed carries their signatures); the next versi
 |---|---|---|
 | `LAKE_UPDATER_PUBKEY` | (set by setup.sh) | public key compiled into Lake |
 | `LAKE_UPDATE_URL` | the `feed` release of this repository | the feed, with `{channel}`. Compiled into Lake, so changing host later needs one release that points at the new one. Anything that serves the two files works: a public repository, Cloudflare R2, a Worker route on dropletaudio.com |
-| `LAKE_UPDATE_CONSENT` | `opt-in` | `opt-in` or `ask` (first-launch question) |
+| `LAKE_UPDATE_CONSENT` | `on` | `on` (checks on until turned off), `opt-in` (off until turned on) or `ask` (first-launch question) |
 | `LAKE_DOWNLOAD_BASE` | this repository's releases | where the manifests say installers are, if a proxy serves them |
 
 The repository is public, so its release files and the `feed` release are what every installed
