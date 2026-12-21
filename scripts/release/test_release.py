@@ -707,6 +707,304 @@ class Setup(unittest.TestCase):
         self.assertIn(f'TAURI_CLI="@tauri-apps/cli@{locked}"', (HERE / "setup.sh").read_text())
 
 
+MAC_STUBS = {
+    # install-macos.sh off a Mac: the same script, with stand-ins for what only macOS has
+    "uname": '#!/bin/sh\ncase "$1" in -m) echo "${FAKE_ARCH:-arm64}";; *) echo Darwin;; esac\n',
+    "defaults": r"""#!/usr/bin/env python3
+import os, re, sys
+from pathlib import Path
+a = sys.argv[1:]; S = Path(os.environ["MAC_STATE"])
+if a[:3] == ["read", "com.apple.dock", "persistent-apps"]:
+    print((S / "dock").read_text() if (S / "dock").exists() else "(\n)")
+elif a[:3] == ["write", "com.apple.dock", "persistent-apps"]:
+    with (S / "dock").open("a") as f: f.write(a[4] + "\n")
+elif a[0] == "read":
+    m = re.search(r"<key>%s</key>\s*<string>([^<]*)</string>" % re.escape(a[2]), Path(a[1]).read_text())
+    if not m: sys.exit(1)
+    print(m.group(1))
+else: sys.exit(f"defaults stub: unexpected {a}")
+""",
+    "open": '#!/bin/sh\necho "$1" >> "$MAC_STATE/opened"\n',
+    "killall": '#!/bin/sh\necho "$1" >> "$MAC_STATE/killed"\n',
+    "xattr": "#!/bin/sh\nexit 0\n",
+}
+
+
+def fake_lake_app(folder: Path, version: str, identifier: str = "audio.droplet.lake", executable: str = "Lake") -> Path:
+    """A Lake.app with what the installer looks at; its program prints its version."""
+    app = folder / "Lake.app"
+    (app / "Contents" / "MacOS").mkdir(parents=True)
+    (app / "Contents" / "Info.plist").write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+        '<plist version="1.0"><dict>\n'
+        f"<key>CFBundleIdentifier</key><string>{identifier}</string>\n"
+        f"<key>CFBundleShortVersionString</key><string>{version}</string>\n"
+        f"<key>CFBundleExecutable</key><string>{executable}</string>\n"
+        "</dict></plist>\n"
+    )
+    exe = app / "Contents" / "MacOS" / executable
+    exe.write_text(f"#!/bin/sh\necho {version}\n")
+    exe.chmod(0o755)
+    return app
+
+
+class MacInstaller(unittest.TestCase):
+    """install-macos.sh against a feed written by feed.py and served from this computer.
+
+    On a Mac it runs with the system's own tools; elsewhere with stand-ins for
+    the few that only macOS has. Applications, the home folder and the Dock
+    are folders of the test either way.
+    """
+
+    SCRIPT = ROOT / "scripts" / "install-macos.sh"
+
+    def setUp(self):
+        import functools
+        import http.server
+        import threading
+
+        self.d = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.d, True)
+        self.site, self.home, self.apps, self.state = (self.d / n for n in ("site", "home", "Applications", "state"))
+        for p in (self.site / "feed", self.home, self.apps, self.state):
+            p.mkdir(parents=True)
+        self.mac = sys.platform == "darwin"
+        self.arch = {"arm64": "aarch64", "x86_64": "x64"}[os.uname().machine] if self.mac else "aarch64"
+        path = os.environ["PATH"]
+        if not self.mac:
+            bin_ = self.d / "bin"
+            bin_.mkdir()
+            for name, text in MAC_STUBS.items():
+                (bin_ / name).write_text(text)
+                (bin_ / name).chmod(0o755)
+            path = f"{bin_}:{path}"
+
+        class Quiet(http.server.SimpleHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=str(self.site)))
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        self.addCleanup(self.httpd.server_close)
+        self.addCleanup(self.httpd.shutdown)
+        self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+        self.env = {
+            "PATH": path, "HOME": str(self.home), "MAC_STATE": str(self.state), "TMPDIR": str(self.d),
+            "LAKE_FEED_BASE": f"{self.base}/feed",
+        }
+
+    # -- a release, as release.yml and feed.yml leave it --
+
+    def release(self, v: str, channels=("beta", "stable"), **app):
+        folder = self.site / f"v{v}"
+        folder.mkdir()
+        build = self.d / f"build-{v}"
+        fake_lake_app(build, v, **app)
+        for arch in ("aarch64", "x64"):
+            name = f"Lake_{v}_{arch}.app.tar.gz"
+            subprocess.run(["tar", "-czf", str(folder / name), "-C", str(build), "Lake.app"], check=True)
+            (folder / (name + ".sig")).write_text("signature\n")
+        m = feed.build_manifest(v, folder, f"{self.base}/v{v}", f'Notes with "version": "9.9.9" in them', "2026-12-21T00:00:00Z")
+        sums = subprocess.run("shasum -a 256 Lake_*.tar.gz", shell=True, cwd=folder, capture_output=True, text=True, check=True).stdout
+        (folder / "SHA256SUMS.txt").write_text(sums)
+        f = feed.Feed(self.site / "feed")
+        f.publish(m)
+        if "stable" in channels:
+            f.promote(v)
+        f.render()
+        return folder
+
+    def install(self, *args, **env):
+        return subprocess.run(
+            ["bash", str(self.SCRIPT), "--to", str(self.apps), "--no-open", *args],
+            env={**self.env, **env}, capture_output=True, text=True,
+        )
+
+    def installed(self):
+        exe = self.apps / "Lake.app" / "Contents" / "MacOS" / "Lake"
+        return subprocess.run([str(exe)], capture_output=True, text=True).stdout.strip() if exe.exists() else None
+
+    def leftovers(self):
+        return sorted(p.name for p in self.apps.iterdir() if p.name != "Lake.app")
+
+    # -- tests --
+
+    def test_installs_the_stable_version_and_runs_again_without_downloading(self):
+        self.release("0.1.0")
+        self.release("0.2.0-beta.1", channels=("beta",))
+        r = self.install()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.installed(), "0.1.0")
+        self.assertEqual(self.leftovers(), [])
+        self.assertIn("Lake 0.1.0", r.stdout)
+        # nothing it was not asked for
+        self.assertFalse((self.home / "Library").exists())
+        shutil.rmtree(self.site / "v0.1.0")  # a second run needs no download
+        r = self.install()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("already", r.stdout)
+        self.assertEqual(self.installed(), "0.1.0")
+
+    def test_beta_channel_and_intel(self):
+        self.release("0.1.0")
+        self.release("0.2.0-beta.1", channels=("beta",))
+        r = self.install("--channel", "beta")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.installed(), "0.2.0-beta.1")
+        if not self.mac:
+            shutil.rmtree(self.apps / "Lake.app")
+            r = self.install(FAKE_ARCH="x86_64")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("_x64.app.tar.gz", (self.site / "feed" / "stable.json").read_text())
+            self.assertEqual(self.installed(), "0.1.0")
+
+    def test_replaces_an_older_copy_and_never_a_newer_one(self):
+        self.release("0.1.0")
+        self.assertEqual(self.install().returncode, 0)
+        self.release("0.2.0")
+        r = self.install()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.installed(), "0.2.0")
+        self.assertIn("0.1.0 was replaced by 0.2.0", r.stdout)
+        self.assertEqual(self.leftovers(), [])
+        # a copy from the beta channel stays when stable is behind it
+        shutil.rmtree(self.apps / "Lake.app")
+        fake_lake_app(self.apps, "0.10.0-beta.1")
+        r = self.install()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.installed(), "0.10.0-beta.1")
+        self.assertIn("Leaving it", r.stdout)
+
+    def test_a_copy_with_the_old_program_name_is_replaced(self):
+        self.release("0.1.0")
+        fake_lake_app(self.apps, "0.1.0", executable="lake-desktop")
+        r = self.install()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.installed(), "0.1.0")
+        self.assertFalse((self.apps / "Lake.app" / "Contents" / "MacOS" / "lake-desktop").exists())
+
+    def test_a_bad_download_installs_nothing_and_keeps_the_copy_you_had(self):
+        self.release("0.1.0")
+        self.assertEqual(self.install().returncode, 0)
+        folder = self.release("0.2.0")
+        name = f"Lake_0.2.0_{self.arch}.app.tar.gz"
+        good = (folder / name).read_bytes()
+        cases = {
+            "checksum": lambda: (folder / name).write_bytes(good + b"x"),
+            "does not list": lambda: (folder / "SHA256SUMS.txt").write_text("0" * 64 + "  other.tar.gz\n"),
+            "checksums": lambda: (folder / "SHA256SUMS.txt").unlink(),
+            "download failed": lambda: (folder / name).unlink(),
+        }
+        sums = (folder / "SHA256SUMS.txt").read_text()
+        for expect, breakage in cases.items():
+            (folder / name).write_bytes(good)
+            (folder / "SHA256SUMS.txt").write_text(sums)
+            breakage()
+            r = self.install()
+            self.assertNotEqual(r.returncode, 0, expect)
+            self.assertIn(expect, r.stderr)
+            self.assertEqual(self.installed(), "0.1.0", expect)
+            self.assertEqual(self.leftovers(), [], expect)
+
+    def test_refuses_an_archive_that_is_not_the_lake_it_announced(self):
+        self.release("0.1.0")
+        self.assertEqual(self.install().returncode, 0)
+        for v, app, expect in [
+            ("0.2.0", {"identifier": "com.example.other"}, "is not Lake"),
+            ("0.3.0", {"executable": "lake-desktop"}, "no program inside"),
+        ]:
+            self.release(v, **app)
+            r = self.install()
+            self.assertNotEqual(r.returncode, 0, expect)
+            self.assertIn(expect, r.stderr)
+            self.assertEqual(self.installed(), "0.1.0")
+            self.assertEqual(self.leftovers(), [])
+        # the archive is another version than the feed says
+        folder = self.release("0.4.0")
+        other = self.d / "other"
+        fake_lake_app(other, "0.3.9")
+        name = f"Lake_0.4.0_{self.arch}.app.tar.gz"
+        subprocess.run(["tar", "-czf", str(folder / name), "-C", str(other), "Lake.app"], check=True)
+        sums = subprocess.run("shasum -a 256 Lake_*.tar.gz", shell=True, cwd=folder, capture_output=True, text=True, check=True).stdout
+        (folder / "SHA256SUMS.txt").write_text(sums)
+        r = self.install()
+        self.assertIn("is Lake 0.3.9, not 0.4.0", r.stderr)
+        self.assertEqual(self.installed(), "0.1.0")
+
+    def test_an_empty_channel_and_a_feed_that_points_elsewhere(self):
+        r = self.install()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("no Lake release on the stable channel yet", r.stderr)
+        self.assertEqual(self.leftovers(), [])
+        self.release("0.1.0")
+        stable = self.site / "feed" / "stable.json"
+        doc = json.loads(stable.read_text())
+        for key in doc["platforms"]:
+            doc["platforms"][key]["url"] = "ftp://elsewhere.test/Lake_0.1.0_aarch64.app.tar.gz"
+        stable.write_text(json.dumps(doc, indent=2) + "\n")
+        r = self.install()
+        self.assertIn("not an https address", r.stderr)
+        r = self.install(LAKE_FEED_BASE="http://elsewhere.test/feed")
+        self.assertIn("must be an https address", r.stderr)
+        self.assertIsNone(self.installed())
+
+    def test_refuses_while_lake_is_open(self):
+        self.release("0.1.0")
+        running = self.d / "Lake"
+        shutil.copy(shutil.which("sleep"), running)
+        p = subprocess.Popen([str(running), "60"])
+        try:
+            r = self.install()
+        finally:
+            p.kill(); p.wait()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("Lake is open", r.stderr)
+        self.assertIsNone(self.installed())
+
+    def test_options_set_what_lakes_own_switches_set(self):
+        self.release("0.1.0")
+        r = self.install("--auto-update", "--open-at-login")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        prefs = json.loads((self.home / "Library" / "Application Support" / "audio.droplet.lake" / "updates.json").read_text())
+        self.assertEqual(prefs, {"auto": True, "channel": "stable"})
+        agent = (self.home / "Library" / "LaunchAgents" / "audio.droplet.lake.plist").read_text()
+        exe = self.apps / "Lake.app" / "Contents" / "MacOS" / "Lake"
+        self.assertIn(f"<string>{exe}</string>", agent)
+        # the names Lake's own code uses, so its switch reads and rewrites this same file
+        rust = (ROOT / "apps/desktop/src-tauri/src/login_item.rs").read_text()
+        self.assertIn('MACOS_LABEL: &str = "audio.droplet.lake"', rust)
+        self.assertIn("<key>AbandonProcessGroup</key>", rust)
+        for needle in ("<key>Label</key>\n  <string>audio.droplet.lake</string>", "<key>RunAtLoad</key>\n  <true/>",
+                       "<key>AbandonProcessGroup</key>\n  <true/>", "<array><string>audio.droplet.lake</string></array>"):
+            self.assertIn(needle, agent)
+        self.assertIn('"mainBinaryName": "Lake"', (ROOT / "apps/desktop/src-tauri/tauri.macos.conf.json").read_text())
+        self.assertIn('"identifier": "audio.droplet.lake"', (ROOT / "apps/desktop/src-tauri/tauri.conf.json").read_text())
+        if self.mac:
+            subprocess.run(["plutil", "-lint", str(self.home / "Library" / "LaunchAgents" / "audio.droplet.lake.plist")], check=True, capture_output=True)
+
+    @unittest.skipIf(sys.platform == "darwin", "the Dock is the real one on a Mac; ci.yml does not touch it")
+    def test_dock_is_added_once_and_lake_is_opened(self):
+        self.release("0.1.0")
+        r = subprocess.run(["bash", str(self.SCRIPT), "--to", str(self.apps), "--dock"], env=self.env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        app = str(self.apps / "Lake.app")
+        self.assertEqual((self.state / "opened").read_text().split(), [app])
+        self.assertEqual((self.state / "dock").read_text().count(f"<string>{app}</string>"), 1)
+        self.assertEqual((self.state / "killed").read_text().split(), ["Dock"])
+        r = subprocess.run(["bash", str(self.SCRIPT), "--to", str(self.apps), "--dock", "--no-open"], env=self.env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("in the Dock already", r.stdout)
+        self.assertEqual((self.state / "dock").read_text().count("Lake.app"), 1)
+        self.assertEqual((self.state / "killed").read_text().split(), ["Dock"])
+
+    def test_bad_arguments(self):
+        for args, expect in [(["--channel", "nightly"], "stable or beta"), (["--frobnicate"], "unknown option"), (["--channel"], "needs")]:
+            r = self.install(*args)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn(expect, r.stderr)
+
+
 class Workflows(unittest.TestCase):
     """Rules the workflows must keep, read from their text."""
 

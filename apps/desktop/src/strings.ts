@@ -344,6 +344,14 @@ export const strings = {
   settings: {
     title: "Settings",
     saved: "Saved",
+    general: {
+      title: "General",
+      openAtLogin: {
+        macos: "Open Lake at login",
+        windows: "Open Lake when you sign in",
+        linux: "Open Lake at login",
+      },
+    },
     appearance: {
       title: "Appearance",
       theme: "Theme",

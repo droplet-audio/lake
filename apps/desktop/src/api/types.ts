@@ -359,6 +359,13 @@ export type UpdatePhase =
   | { state: "installing"; version: string }
   | { state: "error"; message: string };
 
+/** Whether Lake opens when the person logs in. The operating system keeps the answer. */
+export interface LoginItem {
+  /** False for a copy that was not installed (a developer build): the switch is not shown. */
+  supported: boolean;
+  enabled: boolean;
+}
+
 /** Everything about updates, sent whole on every change (`lake://update`). */
 export interface UpdateInfo {
   /** False for builds that cannot update themselves (developer builds); `reason` says why. */
@@ -413,6 +420,9 @@ export interface LakeApi {
   updateSetPrefs(prefs: { auto?: boolean; channel?: UpdateChannel }): Promise<UpdateInfo>;
   /** Install the downloaded update and reopen Lake; rejects with the reason while Lake is busy. */
   updateRestart(): Promise<void>;
+  loginItem(): Promise<LoginItem>;
+  /** Resolves with what the system now holds; rejects with a sentence for the person. */
+  setLoginItem(enabled: boolean): Promise<LoginItem>;
   /** The Droplet on USB, if any. Never throws for "not plugged in". */
   deviceState(): Promise<DeviceState>;
   /** Stores the map on the Droplet and returns what it now holds. */

@@ -694,9 +694,7 @@ mod tests {
     #[test]
     fn the_app_bundle_is_found_from_its_executable() {
         assert_eq!(
-            app_bundle_of(Path::new(
-                "/Applications/Lake.app/Contents/MacOS/lake-desktop"
-            )),
+            app_bundle_of(Path::new("/Applications/Lake.app/Contents/MacOS/Lake")),
             Some("/Applications/Lake.app".into())
         );
         // a bare binary (cargo run) is not in a bundle
@@ -704,10 +702,7 @@ mod tests {
             app_bundle_of(Path::new("/src/target/debug/lake-desktop")),
             None
         );
-        assert_eq!(
-            app_bundle_of(Path::new("/x/Contents/MacOS/lake-desktop")),
-            None
-        );
+        assert_eq!(app_bundle_of(Path::new("/x/Contents/MacOS/Lake")), None);
     }
 
     #[test]

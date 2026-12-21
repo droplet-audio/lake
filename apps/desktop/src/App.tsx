@@ -13,6 +13,7 @@ import type {
   RecordingStatus,
   SearchHit,
   Status,
+  LoginItem,
   UpdateChannel,
   UpdateInfo,
 } from "./api/types";
@@ -71,6 +72,7 @@ function Shell({ api }: { api: LakeApi }) {
   const [recordLevels, setRecordLevels] = useState<number[]>([]);
   const [recordBusy, setRecordBusy] = useState(false);
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
+  const [loginItem, setLoginItem] = useState<LoginItem | null>(null);
   const [dropletConnected, setDropletConnected] = useState<boolean | null>(null);
 
   const searchRef = useRef<HTMLInputElement>(null);
@@ -111,6 +113,7 @@ function Shell({ api }: { api: LakeApi }) {
     loadModels();
     api.recordingState().then(setRecording).catch(fail);
     api.updateInfo().then(setUpdate).catch(fail);
+    api.loginItem().then(setLoginItem).catch(fail);
     return () => window.clearTimeout(refreshTimer.current);
   }, [api, refresh, loadModels, fail]);
 
@@ -513,6 +516,19 @@ function Shell({ api }: { api: LakeApi }) {
     [api, fail],
   );
 
+  const changeLoginItem = useCallback(
+    async (enabled: boolean) => {
+      try {
+        setLoginItem(await api.setLoginItem(enabled));
+      } catch (e) {
+        fail(e);
+        // show what the system really holds, not what was asked for
+        api.loginItem().then(setLoginItem).catch(() => {});
+      }
+    },
+    [api, fail],
+  );
+
   const updateRestart = useCallback(() => {
     api.updateRestart().catch(fail);
   }, [api, fail]);
@@ -628,6 +644,8 @@ function Shell({ api }: { api: LakeApi }) {
           onUpdateCheck={updateCheck}
           onUpdatePrefs={updatePrefs}
           onUpdateRestart={updateRestart}
+          loginItem={loginItem}
+          onLoginItem={changeLoginItem}
           voices={voices}
           onForgetVoice={forgetVoice}
         />

@@ -7,6 +7,9 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+- Settings has an "Open Lake at login" switch.
+- On a Mac, one line in Terminal installs Lake or replaces the copy you have, and can turn on automatic updates, opening at login and the Dock icon: see "Install" in the README.
+- The program is called Lake everywhere on a Mac and on Windows, also in Activity Monitor and Task Manager (it was "lake-desktop").
 - Transcripts no longer lose whole sentences: the recogniser now hears half a second around each stretch of speech, which it needs to start cleanly.
 - Speaker names are remembered more carefully: labelling a memory again no longer counts a voice twice, and renaming a speaker takes the voice back from the old name.
 - Short clips can show more than one speaker.

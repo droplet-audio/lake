@@ -62,6 +62,41 @@ gh workflow run feed.yml -f action=rollback -f version=0.3.0  # and its users go
 - **Channels.** Stable or Beta in Settings. Beta always serves the newest published version.
   Moving from Beta to Stable keeps your version until Stable passes it (no downgrade).
 
+## Installing on a Mac
+
+```sh
+bash <(curl -fsSL https://raw.githubusercontent.com/droplet-audio/lake/main/scripts/install-macos.sh) --auto-update --open-at-login --dock
+```
+
+`scripts/install-macos.sh` reads the channel file Lake itself reads (`--channel beta` for
+Beta), downloads the app it names, checks it against the release's `SHA256SUMS.txt`, and puts
+`Lake.app` in Applications. A copy that is there is replaced only when the new one is whole,
+and never by an older version; a running Lake is never replaced. The three options set what
+Lake's own switches set (Settings > Updates, Settings > General) and add the Dock icon. It
+can be run again at any time. `test_release.py` runs it against a feed written by `feed.py`;
+on macOS CI runs it with the app that was just built, opens that app and checks its name,
+signature and login entry (`scripts/release/e2e-macos.sh`).
+
+"Open Lake at login" is a launch agent (`~/Library/LaunchAgents/audio.droplet.lake.plist`),
+not `SMAppService`: it works for a copy without a Developer ID signature. Lake rewrites the
+entry at every launch, so it points at the copy that is running.
+
+### Until Apple signing is set up
+
+Mac builds are signed ad hoc: a valid signature that names no developer. What that means:
+
+- **Opening.** The script above and Lake's own updates download without the quarantine mark
+  browsers set, so Lake opens like any app. A `.dmg` downloaded with a browser is stopped by
+  Gatekeeper the first time: System Settings > Privacy & Security > Open Anyway.
+- **Updating.** Not affected. An update is trusted because it carries the release key's
+  signature, which Lake checks itself; Apple's signature plays no part in it.
+- **Permissions.** macOS ties the microphone permission to the developer who signed the app.
+  An ad hoc signature names none, so every update is a new app to macOS and it asks for the
+  microphone again. If a recording stays silent after an update, run
+  `tccutil reset Microphone audio.droplet.lake` and open Lake again.
+
+All three go away with the first release built after `setup-apple.sh`.
+
 ## Rollback, and why it is signed
 
 The feed itself is not signed; only installers are. A tampered feed can therefore not install
@@ -89,7 +124,9 @@ On a Mac, a Windows PC or VM, and a Linux VM, from the draft's files:
    if you like testing it for real, then: Check now, see "Restart to update", click it,
    confirm Settings shows the new version and your memories are still there.
 3. **Quit path.** Same, but quit Lake instead of clicking Restart; the next launch is new.
-4. macOS: `spctl -a -vv /Applications/Lake.app` says `accepted, source=Notarized Developer ID`.
+4. macOS, once Apple signing is set up: `spctl -a -vv /Applications/Lake.app` says
+   `accepted, source=Notarized Developer ID`. Before that: `codesign --verify --deep --strict
+   /Applications/Lake.app` says nothing (the ad hoc signature holds).
 
 `scripts/release/e2e-linux.sh` automates steps 2 and 3 for the Linux AppImage, built and
 signed by the release's own scripts, plus the refusals (no rollback, a relabelled build, a

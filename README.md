@@ -16,6 +16,21 @@ titles and summaries are heuristics until the local language-model tier lands.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): the crates, the pipeline and the library format as built.
 - Licence: Apache-2.0.
 
+## Install
+
+On a Mac, in Terminal:
+
+```sh
+bash <(curl -fsSL https://raw.githubusercontent.com/droplet-audio/lake/main/scripts/install-macos.sh) --auto-update --open-at-login --dock
+```
+
+It installs the newest Stable version into Applications (or replaces the copy that is there),
+turns on automatic updates and "Open Lake at login", and keeps Lake in the Dock. Leave an
+option out and that part is left alone; `--help` lists them. Windows and Linux installers are
+on the [releases page](https://github.com/droplet-audio/lake/releases). Until Lake is signed
+with an Apple Developer ID, a copy downloaded with a browser has to be allowed once in System
+Settings > Privacy & Security; the line above avoids that ([docs/RELEASING.md](docs/RELEASING.md)).
+
 ## Layout
 
 ```

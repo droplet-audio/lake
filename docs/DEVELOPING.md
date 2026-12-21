@@ -22,6 +22,15 @@ cd apps/desktop && pnpm install && pnpm tauri dev   # the desktop app
 cd apps/desktop && pnpm dev                 # the UI alone in a browser, against a mock backend
 ```
 
+The app's program is called `Lake` on macOS and Windows (`mainBinaryName` in
+`tauri.macos.conf.json` and `tauri.windows.conf.json`) and `lake-desktop` on Linux, where
+`lake` is the command line. Cargo still builds `lake-desktop` everywhere and `tauri build`
+renames it, so `pnpm tauri dev` runs under the name `lake-desktop`. On a Mac or on Windows,
+where file names ignore case, a `tauri build` therefore replaces a CLI built into the same
+folder (`target/release/lake`); `cargo build -p lake-cli` or `cargo run -p lake-cli` puts it
+back. macOS builds are signed ad hoc (`"signingIdentity": "-"`) unless
+`APPLE_SIGNING_IDENTITY` names a certificate.
+
 Models are not in git. The first `lake import` (or the app's first run) asks for the speech
 model; `lake models pull parakeet-tdt-0.6b-v3-int8` and `lake models pull silero-vad` fetch
 them into `<library>/models/`. The library is `~/Lake` or `$LAKE_LIBRARY` or `--library DIR`.
