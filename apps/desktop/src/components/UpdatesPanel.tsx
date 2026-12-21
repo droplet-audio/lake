@@ -7,12 +7,13 @@ interface Props {
   update: UpdateInfo;
   busyReason: string | null;
   onCheck: () => Promise<void>;
+  onDownload: () => Promise<void>;
   onSetPrefs: (prefs: { auto?: boolean; channel?: UpdateChannel }) => Promise<void>;
   onRestart: () => void;
 }
 
 /** Settings > Updates: the version, the two choices, and what the updater is doing. */
-export function UpdatesPanel({ update, busyReason, onCheck, onSetPrefs, onRestart }: Props) {
+export function UpdatesPanel({ update, busyReason, onCheck, onDownload, onSetPrefs, onRestart }: Props) {
   const s = strings.settings.updates;
   const [showNotes, setShowNotes] = useState(false);
   const phase = update.phase;
@@ -49,6 +50,9 @@ export function UpdatesPanel({ update, busyReason, onCheck, onSetPrefs, onRestar
       );
       break;
     }
+    case "available":
+      line = phase.rollback ? s.availableRollback(phase.version) : s.available(phase.version);
+      break;
     case "ready":
       line = phase.rollback ? s.readyRollback(phase.version) : s.ready(phase.version);
       break;
@@ -80,6 +84,10 @@ export function UpdatesPanel({ update, busyReason, onCheck, onSetPrefs, onRestar
                 {s.restart}
               </button>
             </span>
+          ) : phase.state === "available" ? (
+            <button type="button" className="btn btn--primary btn--small" onClick={() => void onDownload()}>
+              {s.install}
+            </button>
           ) : (
             <button
               type="button"
@@ -92,7 +100,7 @@ export function UpdatesPanel({ update, busyReason, onCheck, onSetPrefs, onRestar
           )}
         </div>
       </div>
-      {phase.state === "ready" && phase.notes.trim() !== "" && (
+      {(phase.state === "ready" || phase.state === "available") && phase.notes.trim() !== "" && (
         <div className="field field--stacked">
           <button
             type="button"

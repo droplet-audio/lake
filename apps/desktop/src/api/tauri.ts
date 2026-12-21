@@ -61,6 +61,7 @@ export const tauriApi: LakeApi = {
   reveal: (path) => invoke<void>("reveal", { path }),
   updateInfo: () => invoke<UpdateInfo>("update_info"),
   updateCheck: () => invoke<UpdateInfo>("update_check"),
+  updateDownload: () => invoke<UpdateInfo>("update_download"),
   updateSetPrefs: ({ auto, channel }) => invoke<UpdateInfo>("update_set_prefs", { auto, channel }),
   updateRestart: () => invoke<void>("update_restart"),
   loginItem: () => invoke<LoginItem>("login_item"),

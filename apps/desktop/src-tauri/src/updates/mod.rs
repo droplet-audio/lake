@@ -73,6 +73,13 @@ pub enum Phase {
     Idle,
     Checking,
     UpToDate,
+    /// Check now found this version and has not downloaded it: the person
+    /// decides (Install update). A background check never stops here.
+    Available {
+        version: String,
+        notes: String,
+        rollback: bool,
+    },
     Downloading {
         version: String,
         done: u64,
@@ -107,6 +114,17 @@ pub struct UpdateInfo {
     pub feed_host: Option<String>,
     pub last_checked: Option<Timestamp>,
     pub phase: Phase,
+}
+
+/// Why the feed is being asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ask {
+    /// The schedule: download what is offered, quietly.
+    Background,
+    /// Check now: say what is offered and stop there.
+    Look,
+    /// Install update, pressed after a look: download what is offered.
+    Fetch,
 }
 
 struct Downloaded {
@@ -216,14 +234,19 @@ impl Updates {
         let me = self.clone();
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(FIRST_CHECK_DELAY).await;
+            // the first pass is Lake opening; after that the daily schedule
+            let mut opening = true;
             loop {
                 let due = {
                     let p = me.prefs.lock().unwrap();
+                    let now = Timestamp::now();
                     p.auto_enabled(Consent::parse(option_env!("LAKE_UPDATE_CONSENT")))
-                        && rules::check_due(&p, Timestamp::now())
+                        && (rules::check_due(&p, now)
+                            || (opening && rules::launch_check_due(&p, now)))
                 };
+                opening = false;
                 if due {
-                    me.check(&app, false).await;
+                    me.check(&app, Ask::Background).await;
                 }
                 tokio::select! {
                     _ = me.wake.notified() => {}
@@ -233,9 +256,10 @@ impl Updates {
         });
     }
 
-    /// Ask the feed, and download what it offers. A second call while one
-    /// runs returns at once; the running one reports through events.
-    pub async fn check(self: &Arc<Self>, app: &AppHandle, manual: bool) -> UpdateInfo {
+    /// Ask the feed, and (unless this is only a look) download what it
+    /// offers. A second call while one runs returns at once; the running one
+    /// reports through events.
+    pub async fn check(self: &Arc<Self>, app: &AppHandle, ask: Ask) -> UpdateInfo {
         if let Some(reason) = &self.unsupported {
             self.set_phase(
                 app,
@@ -263,13 +287,16 @@ impl Updates {
             .as_ref()
             .map(|r| r.update.version.clone());
         let before = self.phase.lock().unwrap().clone();
-        // a background check never hides a finished download behind a spinner
-        if manual || ready_version.is_none() {
+        // a background check never hides a finished download behind a spinner,
+        // and Install update goes from "available" straight to the download
+        if ask == Ask::Look || (ask == Ask::Background && ready_version.is_none()) {
             self.set_phase(app, Phase::Checking);
         }
         let started = Timestamp::now();
         let channel = self.prefs.lock().unwrap().channel;
-        let outcome = self.check_inner(app, ready_version.as_deref()).await;
+        let outcome = self
+            .check_inner(app, ready_version.as_deref(), ask == Ask::Look)
+            .await;
         if self.prefs.lock().unwrap().channel != channel {
             // the person switched channel meanwhile: this answer is for the old
             // one, so ask again (the scheduler holds the wake-up until it waits)
@@ -316,10 +343,12 @@ impl Updates {
     }
 
     /// `Ok(Some(phase))`: a new phase to show; `Ok(None)`: nothing new.
+    /// With `look_only` an offer is reported as `Available` and not downloaded.
     async fn check_inner(
         &self,
         app: &AppHandle,
         ready_version: Option<&str>,
+        look_only: bool,
     ) -> Result<Option<Phase>, Failure> {
         let channel = self.prefs.lock().unwrap().channel;
         // registered before anything else, so a channel switch at any later
@@ -382,6 +411,14 @@ impl Updates {
         }
         let version = update.version.clone();
         let notes = update.body.clone().unwrap_or_default();
+        if look_only {
+            tracing::info!("update {version} is available; waiting for Install update");
+            return Ok(Some(Phase::Available {
+                version,
+                notes,
+                rollback,
+            }));
+        }
         self.set_phase(
             app,
             Phase::Downloading {

@@ -23,6 +23,7 @@ interface Props {
   update: UpdateInfo | null;
   updateBusyReason: string | null;
   onUpdateCheck: () => Promise<void>;
+  onUpdateDownload: () => Promise<void>;
   onUpdatePrefs: (prefs: { auto?: boolean; channel?: UpdateChannel }) => Promise<void>;
   onUpdateRestart: () => void;
   /** `null` until the system has answered. */
@@ -49,6 +50,7 @@ export function Settings({
   update,
   updateBusyReason,
   onUpdateCheck,
+  onUpdateDownload,
   onUpdatePrefs,
   onUpdateRestart,
   loginItem,
@@ -146,6 +148,7 @@ export function Settings({
           update={update}
           busyReason={updateBusyReason}
           onCheck={onUpdateCheck}
+          onDownload={onUpdateDownload}
           onSetPrefs={onUpdatePrefs}
           onRestart={onUpdateRestart}
         />
