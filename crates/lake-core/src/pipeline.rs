@@ -8,7 +8,7 @@ use anyhow::{Context, Result};
 use lake_audio::{decode_file, normalize_rms, Audio, PrepOptions, Prepared};
 
 use crate::config::Config;
-use crate::engines::{Engines, RouteInput};
+use crate::engines::{Engines, EnrichInput, RouteInput, Routed};
 use crate::export::export_memory;
 use crate::hooks;
 use crate::index::Index;
@@ -138,6 +138,7 @@ pub fn ingest(lib: &Library, index: &Index, path: &Path, on: OnProgress) -> Resu
         .and_then(|n| n.to_str())
         .unwrap_or("Memory")
         .to_string();
+    m.infer_start(&jiff::tz::TimeZone::system());
     for s in STAGES {
         m.mark(s, "pending", None);
     }
@@ -229,6 +230,10 @@ pub fn process(
     let cfg = lib.config()?;
     let mut m = Library::read_memory(dir)?;
     let id = m.id.clone();
+    // memories from before Lake read a Droplet clip's time from its name
+    if m.infer_start(&jiff::tz::TimeZone::system()) {
+        Library::write_memory(dir, &m)?;
+    }
     let mut audio: Option<Audio> = None;
     // the prepared 16 kHz track, kept so the speaker stage hears exactly
     // what the recogniser heard
@@ -347,6 +352,14 @@ pub fn process(
     }
 
     // route: what the memory is (conversation, reminder, idea, ...)
+    let mut rerouted = false;
+    if let Some(router) = engines.router {
+        if m.stage_done("route") && !sorted_by(&m, router.id()) {
+            // sorted by an older router: this one's verdict replaces it
+            // (labels set by hand stay, as always)
+            m.stages.remove("route");
+        }
+    }
     if !m.stage_done("route") {
         match engines.router {
             Some(router) => {
@@ -359,7 +372,7 @@ pub fn process(
                 let started = Instant::now();
                 let routed = if t.word_count() == 0 {
                     // Nothing was said: no label fits, and none is guessed.
-                    Ok(Vec::new())
+                    Ok(Routed::default())
                 } else {
                     router.route(&RouteInput {
                         transcript: &t,
@@ -367,20 +380,27 @@ pub fn process(
                     })
                 };
                 match routed {
-                    Ok(scores) => {
-                        m.routing = scores;
+                    Ok(routed) => {
+                        m.routing = routed.scores;
+                        m.media_parts = routed.media;
                         m.settle_labels();
                         m.provenance.router = Some(router.id().to_string());
                         m.provenance.route_ms = Some(started.elapsed().as_secs_f32() * 1000.0);
+                        // the one category of the old classifier ends here
+                        m.category = None;
+                        m.category_confidence = None;
+                        m.category_source = None;
+                        m.provenance.classifier = None;
                         if m.stage_done("enrich") {
-                            quiet_media(&mut m);
+                            // An older memory sorted after the fact. Its title,
+                            // summary and action items depend on which parts
+                            // are media, so they are worked out again.
+                            m.stages.remove("enrich");
+                            m.stages.remove("write");
+                            rerouted = true;
                         }
                         m.mark("route", "done", None);
                         Library::write_memory(dir, &m)?;
-                        if m.stage_done("write") {
-                            // an older memory routed after the fact
-                            refresh_outputs(lib, index, dir, &mut m, Some(&t))?;
-                        }
                     }
                     // Not fatal, and not "failed": the memory is complete without
                     // labels, and the stage runs again next time.
@@ -405,14 +425,30 @@ pub fn process(
             message: "Labelling".into(),
         });
         let words = t.word_count();
+        // a title typed by hand stays (older memories: the correction log knows)
+        if m.title_by.is_none() && index.has_correction(&id, "title")? {
+            m.title_by = Some("user".into());
+        }
+        let own_title = m.title_by.as_deref() == Some("user");
         if words == 0 {
             m.summary = None;
             m.actions.clear();
+            m.people.clear();
+            if !own_title && m.source.is_droplet() {
+                // "Droplet 2026-12-20 11.19.23" says nothing the date beside it
+                // does not; a file the user named keeps its name.
+                m.title = NO_SPEECH_TITLE.into();
+            }
         }
-        match engines.enricher.enrich(&t, m.duration_ms) {
+        let quiet = m.quiet_parts();
+        match engines.enricher.enrich(&EnrichInput {
+            transcript: &t,
+            duration_ms: m.duration_ms,
+            media: &quiet,
+        }) {
             Ok(_) if words == 0 => {}
             Ok(e) => {
-                if !e.title.trim().is_empty() && !m.title_by_user {
+                if !own_title && !e.title.trim().is_empty() {
                     m.title = e.title.trim().to_string();
                 }
                 m.summary = e.summary;
@@ -436,6 +472,10 @@ pub fn process(
     if !m.stage_done("write") {
         write_note(dir, &m, Some(&t))?;
         m.mark("write", "done", None);
+        if rerouted {
+            // also the exported copy, if there is one
+            refresh_outputs(lib, index, dir, &mut m, Some(&t))?;
+        }
         Library::write_memory(dir, &m)?;
         index.upsert(dir, &m, Some(&t))?;
     }
@@ -495,15 +535,22 @@ pub fn process(
     Ok(m)
 }
 
-/// Words from a TV, a radio or a podcast are not the user's. With media on, the
-/// names in the transcript are mostly the programme's (the heuristic enricher
-/// would list a film's characters), so they are dropped unless the user said by
-/// hand that it was a conversation: from text alone, TV drama also reads as a
-/// conversation, so Lake's own "conversation and media" is no proof of real
-/// people. Action items go only when the clip is media alone.
+/// Whether the memory's labels are the work of the router `id`.
+pub fn sorted_by(m: &Memory, id: &str) -> bool {
+    m.provenance.router.as_deref() == Some(id)
+}
+
+/// Title of a Droplet clip in which nothing was said.
+pub const NO_SPEECH_TITLE: &str = "No speech";
+
+/// Media the router did not mark part by part: the user said "media" by hand
+/// (or an older router sorted the clip). All of it is then someone else's
+/// words, so its names go, unless the user also said it was a conversation,
+/// and its action items go unless it is a conversation too. Where the router
+/// marked the media parts, the enricher has already left them out.
 pub fn quiet_media(m: &mut Memory) {
     let media = m.labels.iter().any(|l| l == "media");
-    if !media {
+    if !media || !m.media_parts.is_empty() {
         return;
     }
     let talk = m.labels.iter().any(|l| l == "conversation");

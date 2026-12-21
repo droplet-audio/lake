@@ -4,7 +4,8 @@ use std::path::Path;
 
 use anyhow::Result;
 use lake_core::engines::{
-    Engines, Enricher, Enrichment, Evidence, LabelScore, RouteInput, Router, Transcriber,
+    Engines, EnrichInput, Enricher, Enrichment, Evidence, LabelScore, RouteInput, Routed, Router,
+    TimeRange, Transcriber,
 };
 use lake_core::speakers::{Diarization, Diarizer, Turn, Voice};
 use lake_core::transcript::{Segment, Transcript, Word};
@@ -89,24 +90,29 @@ impl Diarizer for FakeDiarizer {
 
 /// Says what it is told; records what it is taught.
 struct FixedRouter {
+    id: &'static str,
     on: Vec<&'static str>,
+    /// The parts it calls media.
+    media: Vec<TimeRange>,
     taught: std::sync::Mutex<Vec<(String, String, Option<bool>)>>,
 }
 impl FixedRouter {
     fn new(on: &[&'static str]) -> Self {
         FixedRouter {
+            id: "fixed-router",
             on: on.to_vec(),
+            media: Vec::new(),
             taught: Default::default(),
         }
     }
 }
 impl Router for FixedRouter {
     fn id(&self) -> &str {
-        "fixed-router"
+        self.id
     }
-    fn route(&self, input: &RouteInput) -> Result<Vec<LabelScore>> {
+    fn route(&self, input: &RouteInput) -> Result<Routed> {
         assert!(!input.transcript.text().is_empty());
-        Ok(lake_core::labels::LABELS
+        let scores = lake_core::labels::LABELS
             .iter()
             .map(|l| {
                 let on = self.on.contains(&l.id);
@@ -120,7 +126,11 @@ impl Router for FixedRouter {
                     }),
                 }
             })
-            .collect())
+            .collect();
+        Ok(Routed {
+            scores,
+            media: self.media.clone(),
+        })
     }
     fn teach(&self, key: &str, _input: &RouteInput, label: &str, on: Option<bool>) -> Result<()> {
         self.taught
@@ -139,7 +149,8 @@ impl Enricher for FixedEnricher {
     fn id(&self) -> &str {
         "fixed"
     }
-    fn enrich(&self, t: &Transcript, _duration_ms: u64) -> Result<Enrichment> {
+    fn enrich(&self, input: &EnrichInput) -> Result<Enrichment> {
+        let t = input.transcript;
         Ok(Enrichment {
             title: t.text().split('.').next().unwrap_or("").to_string(),
             summary: Some("A short memo.".into()),
@@ -639,7 +650,7 @@ fn a_typed_title_survives_transcribing_again() -> Result<()> {
     // Lake's own title is Lake's to improve
     assert_eq!(again(&dir)?.title, lakes_title);
     lake_core::edit::set_title(&lib, &index, &m.id, "Call with the board maker")?;
-    assert!(index.was_corrected(&m.id, "title")?);
+    assert!(index.has_correction(&m.id, "title")?);
     let m = again(&dir)?;
     assert_eq!(m.title, "Call with the board maker");
     assert!(std::fs::read_to_string(dir.join("memory.md"))?.contains("Call with the board maker"));
@@ -810,6 +821,107 @@ fn ingest_lists_the_memory_before_any_model() -> Result<()> {
     assert_eq!(m.status(), "done");
     assert_eq!(m.labels, ["reminder"]);
     assert_eq!(index.list(10)?[0].status, "done");
+    Ok(())
+}
+
+/// Titles the clip by how much of it is its wearer's own.
+struct PartsEnricher;
+impl Enricher for PartsEnricher {
+    fn id(&self) -> &str {
+        "parts"
+    }
+    fn enrich(&self, input: &EnrichInput) -> Result<Enrichment> {
+        Ok(Enrichment {
+            title: format!("{} media parts", input.media.len()),
+            summary: None,
+            actions: if input.media.is_empty() {
+                vec!["call Anna".into()]
+            } else {
+                Vec::new()
+            },
+            tags: Vec::new(),
+            people: Vec::new(),
+        })
+    }
+}
+
+/// A memory sorted by an older router is sorted again by the new one, and its
+/// title and action items are worked out again from the parts that are not
+/// media. A title typed by hand stays. A Droplet clip's time comes from its name.
+#[test]
+fn a_new_router_sorts_again_and_retitles() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let lib = Library::open_or_create(tmp.path().join("Lake"))?;
+    let index = Index::open(&lib)?;
+    let wav = tmp.path().join("Droplet 2026-12-20 12.00.00.wav");
+    write_wav(&wav);
+    let named = tmp.path().join("Droplet 2026-12-20 12.05.00.wav");
+    write_wav_hz(&named, 523.0);
+
+    let old = FixedRouter::new(&["conversation"]);
+    let run = |router: &FixedRouter, dir: &Path| {
+        let mut engines = Engines {
+            transcriber: &FakeTranscriber,
+            router: Some(router),
+            enricher: &PartsEnricher,
+            diarizer: None,
+        };
+        let mut on = |_p: lake_core::pipeline::Progress| {};
+        lake_core::pipeline::process(&lib, &index, &mut engines, dir, &mut on)
+    };
+    let mut on = |_p: lake_core::pipeline::Progress| {};
+    let dir = lake_core::pipeline::ingest(&lib, &index, &wav, &mut on)?.dir;
+    let m = run(&old, &dir)?;
+    assert_eq!(m.title, "0 media parts");
+    assert_eq!(m.labels, ["conversation"]);
+    assert_eq!(m.actions, ["call Anna"]);
+    let started = m.started_at.clone().expect("the clip's own time");
+    let local = started
+        .parse::<jiff::Timestamp>()?
+        .to_zoned(jiff::tz::TimeZone::system());
+    assert_eq!(
+        (local.hour(), local.minute(), local.day()),
+        (12, 0, 20),
+        "{started}"
+    );
+
+    let dir2 = lake_core::pipeline::ingest(&lib, &index, &named, &mut on)?.dir;
+    let m2 = run(&old, &dir2)?;
+    lake_core::edit::set_title(&lib, &index, &m2.id, "Film night")?;
+
+    // the same router again: nothing to do
+    let again = run(&old, &dir)?;
+    assert_eq!(serde_json::to_string(&again)?, serde_json::to_string(&m)?);
+
+    let mut new = FixedRouter::new(&["media"]);
+    new.id = "fixed-router-2";
+    new.media = vec![TimeRange {
+        start_ms: 0,
+        end_ms: 1500,
+    }];
+    let m = run(&new, &dir)?;
+    assert_eq!(m.provenance.router.as_deref(), Some("fixed-router-2"));
+    assert_eq!(m.labels, ["media"]);
+    assert_eq!(m.media_parts, new.media);
+    assert_eq!(m.title, "1 media parts");
+    assert!(m.actions.is_empty(), "{:?}", m.actions);
+    // (speakers wait for their models, which this test does not have)
+    for s in lake_core::pipeline::STAGES
+        .iter()
+        .filter(|s| **s != "speakers")
+    {
+        assert!(m.stage_done(s), "stage {s} not done: {:?}", m.stages);
+    }
+    let note = std::fs::read_to_string(dir.join("memory.md"))?;
+    assert!(
+        note.contains("1 media parts") && note.contains("labels: [media]"),
+        "{note}"
+    );
+    assert_eq!(index.search("media parts", 10)?.len(), 1);
+
+    let m2 = run(&new, &dir2)?;
+    assert_eq!(m2.labels, ["media"]);
+    assert_eq!(m2.title, "Film night", "a title typed by hand stays");
     Ok(())
 }
 

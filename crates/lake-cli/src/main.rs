@@ -148,6 +148,17 @@ enum Cmd {
         #[arg(long)]
         text: Option<String>,
     },
+    /// Write every transcribed memory as one JSON line: its text as the router
+    /// reads it, its labels, which of them you set by hand, and where its audio
+    /// is. For testing or retraining the router on your own clips. The file
+    /// holds what you said: it is written where you ask and goes nowhere else.
+    Dataset {
+        /// The file to write (JSON Lines)
+        file: PathBuf,
+        /// Only memories with a label set by hand
+        #[arg(long)]
+        checked: bool,
+    },
     /// Set the title of a memory
     Title { id: String, title: String },
     /// Delete a memory (it moves to <library>/trash)
@@ -190,6 +201,34 @@ enum ModelsCmd {
     List,
     Pull { id: String },
     Remove { id: String },
+}
+
+/// One line of `lake dataset`. `set_by_hand` holds the labels the user turned
+/// on or off themselves (also when they agreed with Lake): those are checked
+/// answers. `lake` is what the router said on its own.
+fn dataset_row(
+    dir: &std::path::Path,
+    m: &lake_core::Memory,
+    t: &lake_core::transcript::Transcript,
+) -> serde_json::Value {
+    serde_json::json!({
+        "id": m.id,
+        "when": m.when(),
+        "duration_ms": m.duration_ms,
+        "droplet": m.source.is_droplet(),
+        "language": t.language,
+        "text": lake_ml::router::routing_text(t),
+        "labels": m.labels,
+        "set_by_hand": m.label_overrides,
+        "lake": m.routing.iter().map(|s| (s.label.clone(), s.score)).collect::<std::collections::BTreeMap<_, _>>(),
+        "router": m.provenance.router,
+        "transcriber": m.provenance.transcriber,
+        "media_parts": m.media_parts,
+        "title": m.title,
+        "title_by_hand": m.title_by.as_deref() == Some("user"),
+        "audio": Library::source_file(dir, m),
+        "transcript": dir.join(lake_core::library::TRANSCRIPT_JSON),
+    })
 }
 
 fn open(cli: &Cli) -> Result<(Library, Index)> {
@@ -394,6 +433,31 @@ fn main() -> Result<()> {
         .init();
     let cli = Cli::parse();
     match &cli.cmd {
+        Cmd::Dataset { file, checked } => {
+            let (lib, _index) = open(&cli)?;
+            let mut out = String::new();
+            let (mut n, mut by_hand) = (0usize, 0usize);
+            for dir in lib.memory_dirs() {
+                let Ok(m) = Library::read_memory(&dir) else {
+                    continue;
+                };
+                let Some(t) = Library::read_transcript(&dir)? else {
+                    continue;
+                };
+                if *checked && m.label_overrides.is_empty() {
+                    continue;
+                }
+                out.push_str(&serde_json::to_string(&dataset_row(&dir, &m, &t))?);
+                out.push('\n');
+                n += 1;
+                by_hand += usize::from(!m.label_overrides.is_empty());
+            }
+            lake_core::library::write_atomic(file, out.as_bytes())?;
+            eprintln!(
+                "{n} memories, {by_hand} with labels set by hand, written to {}",
+                file.display()
+            );
+        }
         Cmd::Where { id: None } => {
             let (lib, _index) = open(&cli)?;
             println!("{}", lib.root.display());
@@ -596,10 +660,6 @@ fn main() -> Result<()> {
                 let mut m = Library::read_memory(&dir)?;
                 for stage in ["transcribe", "route", "enrich", "write"] {
                     m.stages.remove(stage);
-                }
-                // a title typed before Lake kept track of that is still the user's
-                if index.was_corrected(id, "title")? {
-                    m.title_by_user = true;
                 }
                 Library::write_memory(&dir, &m)?;
                 let mut on =

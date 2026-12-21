@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::engines::LabelScore;
+use crate::engines::{LabelScore, TimeRange};
 
 /// One memory (`memory.json`): the record of an imported clip after Lake has
 /// worked on it. Files are the truth; the SQLite index is derived from them.
@@ -23,10 +23,10 @@ pub struct Memory {
     pub duration_ms: u64,
     #[serde(default)]
     pub title: String,
-    /// The user typed this title: Lake never replaces it, also when the
-    /// memory is transcribed again.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub title_by_user: bool,
+    /// "user" once the title was typed by hand: Lake never replaces it, also
+    /// when it transcribes or sorts the memory again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title_by: Option<String>,
     /// What the memory is: label ids from `labels::LABELS`, in that order.
     /// The router's verdict with the user's overrides applied.
     #[serde(default)]
@@ -34,6 +34,10 @@ pub struct Memory {
     /// The router's last verdict on every label, with the evidence.
     #[serde(default)]
     pub routing: Vec<LabelScore>,
+    /// The parts of the recording the router heard as a film, the radio or
+    /// another programme. Set with `routing`; empty unless media is on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub media_parts: Vec<TimeRange>,
     /// Labels the user turned on (true) or off (false) by hand. Lake never
     /// overrides these, also when it routes the memory again.
     #[serde(default)]
@@ -117,6 +121,25 @@ impl Source {
     }
 }
 
+/// When a Droplet clip was recorded, read from the name Lake's sync gave its
+/// file: `Droplet 2026-12-20 11.44.34.flac`, the wall-clock time where it was
+/// synced, with a `~` before the date when the necklace's clock was only
+/// roughly set. Returns the instant and whether it is approximate.
+pub fn droplet_clip_start(name: &str, tz: &jiff::tz::TimeZone) -> Option<(jiff::Timestamp, bool)> {
+    let rest = name.strip_prefix("Droplet ")?;
+    let (rest, approx) = match rest.strip_prefix('~') {
+        Some(r) => (r, true),
+        None => (rest, false),
+    };
+    let stamp = rest.get(..19)?;
+    if !matches!(rest[19..].chars().next(), None | Some('.' | ' ')) {
+        return None;
+    }
+    let at = jiff::civil::DateTime::strptime("%Y-%m-%d %H.%M.%S", stamp).ok()?;
+    let at = tz.to_ambiguous_zoned(at).compatible().ok()?.timestamp();
+    Some((at, approx))
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Consent {
@@ -145,7 +168,7 @@ pub struct Provenance {
     pub transcriber_model: Option<String>,
     #[serde(default)]
     pub classifier: Option<String>,
-    /// The router that set `routing`, e.g. "e5-router-v1".
+    /// The router that set `routing`, e.g. "e5-router-v2".
     #[serde(default)]
     pub router: Option<String>,
     #[serde(default)]
@@ -184,9 +207,10 @@ impl Memory {
             start_estimated: false,
             duration_ms: 0,
             title: String::new(),
-            title_by_user: false,
+            title_by: None,
             labels: Vec::new(),
             routing: Vec::new(),
+            media_parts: Vec::new(),
             label_overrides: BTreeMap::new(),
             hook_labels: Vec::new(),
             category: None,
@@ -206,6 +230,25 @@ impl Memory {
             exports: Vec::new(),
             extra: BTreeMap::new(),
         }
+    }
+
+    /// Fill in when the recording started, if the source says so and nothing
+    /// better is known. True if it changed anything.
+    pub fn infer_start(&mut self, tz: &jiff::tz::TimeZone) -> bool {
+        if self.started_at.is_some() {
+            return false;
+        }
+        let Some((at, approx)) = self
+            .source
+            .original_name
+            .as_deref()
+            .and_then(|n| droplet_clip_start(n, tz))
+        else {
+            return false;
+        };
+        self.started_at = Some(at.strftime("%Y-%m-%dT%H:%M:%SZ").to_string());
+        self.start_estimated = approx;
+        true
     }
 
     pub fn stage_done(&self, stage: &str) -> bool {
@@ -258,6 +301,22 @@ impl Memory {
         }
     }
 
+    /// The parts whose words are not the user's, as things stand: none unless
+    /// the memory is media; the router's parts when it found them; the whole
+    /// clip when the user said "media" about a clip the router heard as theirs.
+    pub fn quiet_parts(&self) -> Vec<TimeRange> {
+        if !self.labels.iter().any(|l| l == "media") {
+            return Vec::new();
+        }
+        if self.media_parts.is_empty() {
+            return vec![TimeRange {
+                start_ms: 0,
+                end_ms: u32::MAX,
+            }];
+        }
+        self.media_parts.clone()
+    }
+
     /// The best time to show for the memory: the recording start if known,
     /// else the import time.
     pub fn when(&self) -> &str {
@@ -282,5 +341,65 @@ impl Memory {
             return "labelling";
         }
         "done"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_droplet_clip_knows_when_it_was_recorded() {
+        let la = jiff::tz::TimeZone::get("America/Los_Angeles").unwrap();
+        let (at, approx) = droplet_clip_start("Droplet 2026-12-17 15.41.48.flac", &la).unwrap();
+        assert_eq!(at.to_string(), "2026-12-17T23:41:48Z");
+        assert!(!approx);
+        let (at, approx) = droplet_clip_start("Droplet ~2026-07-01 09.00.00", &la).unwrap();
+        assert_eq!(at.to_string(), "2026-07-01T16:00:00Z");
+        assert!(approx);
+        for other in [
+            "Droplet clip 7.flac",
+            "Droplet 2026-12-17.flac",
+            "Droplet 2026-13-40 99.99.99.flac",
+            "Droplet 2026-12-17 15.41.48b.flac",
+            "interview 2026-12-17 15.41.48.flac",
+        ] {
+            assert!(droplet_clip_start(other, &la).is_none(), "{other}");
+        }
+
+        let mut m = Memory::new(
+            "x".into(),
+            Source {
+                kind: "file".into(),
+                original_name: Some("Droplet 2026-12-20 11.44.34.flac".into()),
+                ..Default::default()
+            },
+        );
+        assert!(m.infer_start(&la));
+        assert_eq!(m.started_at.as_deref(), Some("2026-12-20T19:44:34Z"));
+        assert_eq!(m.when(), "2026-12-20T19:44:34Z");
+        // a start that is already known is never replaced
+        m.started_at = Some("2026-01-01T00:00:00Z".into());
+        assert!(!m.infer_start(&la));
+    }
+
+    #[test]
+    fn quiet_parts_follow_the_media_label() {
+        let mut m = Memory::new("x".into(), Source::default());
+        m.media_parts = vec![TimeRange {
+            start_ms: 5000,
+            end_ms: 9000,
+        }];
+        assert!(
+            m.quiet_parts().is_empty(),
+            "not media: nothing is set aside"
+        );
+        m.labels = vec!["media".into()];
+        assert_eq!(m.quiet_parts(), m.media_parts);
+        m.media_parts.clear();
+        assert!(
+            m.quiet_parts()[0].holds(123_456),
+            "media by hand: all of it"
+        );
     }
 }

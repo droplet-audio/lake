@@ -49,14 +49,37 @@ pub struct LabelScore {
     pub evidence: Option<Evidence>,
 }
 
+/// A stretch of the recording, in milliseconds from its start.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TimeRange {
+    pub start_ms: u32,
+    pub end_ms: u32,
+}
+
+impl TimeRange {
+    pub fn holds(&self, ms: u32) -> bool {
+        self.start_ms <= ms && ms < self.end_ms
+    }
+}
+
+/// The router's verdict on a clip.
+#[derive(Debug, Clone, Default)]
+pub struct Routed {
+    /// One score per known label, in `LABELS` order.
+    pub scores: Vec<LabelScore>,
+    /// The parts that came from a screen or a speaker (a film, the radio), in
+    /// order. Their words are someone else's: no other label, no action item
+    /// and no name is read from them. Empty unless media is on.
+    pub media: Vec<TimeRange>,
+}
+
 /// Sorts a memory into labels (see `labels::LABELS`), several at once. Shared
 /// between the pipeline and the app's commands, so it takes `&self` throughout
 /// and keeps its own lock around what it learns.
 pub trait Router: Send + Sync {
-    /// Engine id, e.g. "e5-router-v1".
+    /// Engine id, e.g. "e5-router-v2".
     fn id(&self) -> &str;
-    /// One score per known label, in `LABELS` order.
-    fn route(&self, input: &RouteInput) -> Result<Vec<LabelScore>>;
+    fn route(&self, input: &RouteInput) -> Result<Routed>;
     /// The user said `label` is (`Some(true)`) or is not (`Some(false)`) on the
     /// memory `key`, or took back what they said before (`None`).
     fn teach(&self, key: &str, input: &RouteInput, label: &str, on: Option<bool>) -> Result<()>;
@@ -72,9 +95,21 @@ pub struct Enrichment {
     pub people: Vec<String>,
 }
 
+/// What the enricher reads.
+#[derive(Debug, Clone, Copy)]
+pub struct EnrichInput<'a> {
+    pub transcript: &'a Transcript,
+    pub duration_ms: u64,
+    /// Parts of the clip that are a film, the radio or another programme
+    /// (`Routed::media`, or the whole clip when the user said it is media).
+    /// The title may quote them when nothing else was said; action items and
+    /// names never come from them.
+    pub media: &'a [TimeRange],
+}
+
 pub trait Enricher: Send + Sync {
     fn id(&self) -> &str;
-    fn enrich(&self, transcript: &Transcript, duration_ms: u64) -> Result<Enrichment>;
+    fn enrich(&self, input: &EnrichInput) -> Result<Enrichment>;
 }
 
 pub struct Engines<'a> {
