@@ -7,6 +7,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+- Click any word in a transcript to play from that word.
+
 ## 0.1.1 (2026-12-21)
 
 - A voice you have named is recognised in short clips too. A few seconds of speech used to be too little, so the same person was "Speaker 1" in one clip and their name in the next.

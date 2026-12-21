@@ -86,6 +86,10 @@ const SegmentView = memo(function SegmentView({
                   <span
                     className={wordClass(i, w.start_ms)}
                     title={inMedia(media, w.start_ms) ? strings.detail.mediaWords : undefined}
+                    onClick={() => {
+                      // dragging over words selects them; only a plain click plays from the word
+                      if (!window.getSelection()?.toString()) onSeek(w.start_ms);
+                    }}
                   >
                     {w.text}
                   </span>{" "}

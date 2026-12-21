@@ -1372,10 +1372,16 @@ button.seg__speaker:hover {
 
 .word {
   border-radius: 3px;
+  cursor: pointer;
   transition: background-color var(--dur) var(--ease);
 }
 
-.word--active {
+.word:hover {
+  background: var(--accent-soft);
+}
+
+.word--active,
+.word--active:hover {
   background: var(--accent-soft-strong);
 }
 
