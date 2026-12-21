@@ -67,7 +67,9 @@ jobs:
     env:
       # 'true' when this change can affect a crate (scripts/ci/changes.py)
       RUN: ${{ needs.changes.outputs.rust }}
-    runs-on: ${{ matrix.os }}
+    # with nothing to do, report from a Linux machine: a Mac one can take
+    # minutes to become free, and the check would wait for it
+    runs-on: ${{ needs.changes.outputs.rust == 'true' && matrix.os || 'ubuntu-24.04' }}
     strategy:
       fail-fast: false
       matrix:
