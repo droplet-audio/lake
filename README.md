@@ -52,3 +52,5 @@ cd apps/desktop && pnpm install && pnpm tauri dev   # the desktop app (needs the
 ```
 
 See [docs/DEVELOPING.md](docs/DEVELOPING.md).
+
+<!-- ci test -->
