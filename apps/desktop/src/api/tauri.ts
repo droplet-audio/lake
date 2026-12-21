@@ -24,6 +24,7 @@ import type {
   RecordingStatus,
   SearchHit,
   Status,
+  LoginItem,
   UpdateInfo,
 } from "./types";
 
@@ -61,6 +62,8 @@ export const tauriApi: LakeApi = {
   updateCheck: () => invoke<UpdateInfo>("update_check"),
   updateSetPrefs: ({ auto, channel }) => invoke<UpdateInfo>("update_set_prefs", { auto, channel }),
   updateRestart: () => invoke<void>("update_restart"),
+  loginItem: () => invoke<LoginItem>("login_item"),
+  setLoginItem: (enabled) => invoke<LoginItem>("set_login_item", { enabled }),
   deviceState: () => invoke<DeviceState>("device_state"),
   setGestures: (powerOffTenths: number, rules: GestureRule[]) =>
     invoke<GestureMap>("device_set_gestures", { powerOffTenths, rules }),

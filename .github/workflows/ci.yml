@@ -106,7 +106,7 @@ jobs:
       - name: feed.py, version.py, collect.py (signing checked with the real Tauri signer and minisign)
         run: python3 scripts/release/test_release.py
       - name: Shell scripts
-        run: shellcheck scripts/release/*.sh
+        run: shellcheck scripts/release/*.sh scripts/install-macos.sh
       - name: CHANGELOG.md has an Unreleased section
         run: grep -q '^## Unreleased' CHANGELOG.md
 
@@ -216,12 +216,18 @@ jobs:
       - name: Collect under the release's file names
         shell: bash
         run: python scripts/release/collect.py --version "$(python scripts/release/version.py current)" --target "$TARGET" --out dist
+      - name: Install with the installer script, open Lake, check its name and login entry (macOS)
+        if: runner.os == 'macOS'
+        run: scripts/release/e2e-macos.sh dist
       - name: Install silently to measure (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $exe = Get-ChildItem dist/*-setup.exe | Select-Object -First 1
           Start-Process -Wait -FilePath $exe.FullName -ArgumentList '/S', '/D=C:\lake-size'
+          # what the installer put there is Lake.exe, the name Task Manager and the Start menu show
+          if (-not (Test-Path 'C:\lake-size\Lake.exe')) { Get-ChildItem 'C:\lake-size'; throw 'the installed program is not Lake.exe' }
+          if (Test-Path 'C:\lake-size\lake-desktop.exe') { throw 'lake-desktop.exe was installed too' }
       - name: Sizes (download, installed, models)
         shell: bash
         run: |

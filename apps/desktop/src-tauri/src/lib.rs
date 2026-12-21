@@ -19,6 +19,7 @@ use lake_ml::{E5Router, HeuristicEnricher, ModelManager};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
+mod login_item;
 mod updates;
 use updates::Updates;
 
@@ -953,6 +954,17 @@ fn update_restart(
     updates.install_and_restart(&app)
 }
 
+/// Whether Lake opens when the person logs in to this computer.
+#[tauri::command]
+fn login_item() -> login_item::LoginItemInfo {
+    login_item::info()
+}
+
+#[tauri::command]
+fn set_login_item(enabled: bool) -> CmdResult<login_item::LoginItemInfo> {
+    login_item::set(enabled)
+}
+
 /// The worker: loads the engines once, then processes jobs forever.
 fn worker(
     app: AppHandle,
@@ -1491,6 +1503,7 @@ pub fn run() {
             updates.spawn_scheduler(app.handle().clone());
             app.manage(updates);
             device::watch(app.handle().clone());
+            std::thread::spawn(login_item::refresh);
             let lib2 = app.state::<AppState>().lib.clone();
             std::thread::spawn(move || seek_tables(&lib2));
             Ok(())
@@ -1525,6 +1538,8 @@ pub fn run() {
             update_check,
             update_set_prefs,
             update_restart,
+            login_item,
+            set_login_item,
             device::device_state,
             device::device_set_gestures,
             device::device_set_preroll,

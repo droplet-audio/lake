@@ -222,7 +222,8 @@ jobs:
           # Only set variables that have values: Tauri treats a present-but-empty
           # APPLE_CERTIFICATE as a certificate to import.
           if [[ -z "$APPLE_CERTIFICATE" ]]; then
-            echo "::warning::macOS build is not signed or notarized (no APPLE_CERTIFICATE yet). macOS will refuse to open it until it is."
+            # tauri.macos.conf.json signs ad hoc ("-") when no identity is given
+            echo "::warning::macOS build has no Developer ID signature and is not notarized (no APPLE_CERTIFICATE yet): signed ad hoc. A copy downloaded with a browser must be allowed once in Privacy & Security; scripts/install-macos.sh and Lake's own updates are not affected."
             echo "signed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -251,13 +252,17 @@ jobs:
           LAKE_UPDATE_CONSENT: ${{ vars.LAKE_UPDATE_CONSENT }}
         run: scripts/release/build.sh --target "$TARGET" --bundles app,dmg
 
-      - name: Microphone entitlement is in the signed app
-        if: steps.apple.outputs.signed == 'true'
+      - name: The app is signed (Developer ID, or ad hoc until then) with the microphone entitlement
+        env:
+          SIGNED: ${{ steps.apple.outputs.signed }}
         run: |
           app="target/$TARGET/release/bundle/macos/Lake.app"
           codesign --display --entitlements - --xml "$app" | grep -q "com.apple.security.device.audio-input" \
             || { echo "::error::the signed app lacks the microphone entitlement; it would record silence"; exit 1; }
           codesign --verify --deep --strict --verbose=2 "$app"
+          if [[ "$SIGNED" == "true" ]] && codesign --display --verbose=2 "$app" 2>&1 | grep -q '^Signature=adhoc'; then
+            echo "::error::a certificate was given but the app is signed ad hoc"; exit 1
+          fi
 
       - name: Collect
         run: python3 scripts/release/collect.py --version "$VERSION" --target "$TARGET" --out dist

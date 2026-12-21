@@ -33,7 +33,7 @@ cli *ARGS:
 # build a debug .app bundle and launch it against the scratch library
 app:
     cd apps/desktop && pnpm tauri build --debug --bundles app
-    LAKE_LIBRARY="$PWD/.lake-dev" target/debug/bundle/macos/Lake.app/Contents/MacOS/lake-desktop > .lake-dev/app.log 2>&1 &
+    LAKE_LIBRARY="$PWD/.lake-dev" target/debug/bundle/macos/Lake.app/Contents/MacOS/Lake > .lake-dev/app.log 2>&1 &
 
 # cut a release: bump the version, move the changelog notes, tag and push (docs/RELEASING.md)
 release VERSION:

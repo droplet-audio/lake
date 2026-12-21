@@ -30,6 +30,7 @@ import type {
   Transcript,
   Unlisten,
   Word,
+  LoginItem,
   UpdateInfo,
   UpdatePhase,
 } from "./types";
@@ -674,6 +675,9 @@ export function createMockApi(): LakeApi {
   // Updates. `?update=ask` asks on first launch, `ready` has 0.1.1 downloaded,
   // `rollback` has a rollback downloaded, `offline` fails every check,
   // `dev` is a build that cannot update itself.
+  // ?login=on starts with the switch on, ?login=dev hides it (a developer build), ?login=fail refuses a change
+  const loginMode = params.get("login") ?? "";
+  let loginItem: LoginItem = { supported: loginMode !== "dev", enabled: loginMode === "on" };
   const updateMode = params.get("update") ?? "";
   let update: UpdateInfo = {
     supported: updateMode !== "dev",
@@ -1144,6 +1148,14 @@ export function createMockApi(): LakeApi {
       setPhase({ state: "installing", version: update.phase.version });
       await sleep(1200);
       window.location.reload();
+    },
+
+    loginItem: async () => loginItem,
+    setLoginItem: async (enabled) => {
+      await sleep(120);
+      if (loginMode === "fail") throw "Lake could not add itself to the programs that open at login.";
+      loginItem = { ...loginItem, enabled };
+      return loginItem;
     },
 
     onStatus: async (cb) => bus.on<Status>("lake://status", cb),

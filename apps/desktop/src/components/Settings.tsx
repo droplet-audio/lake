@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import type { Config, ExportTemplate, KnownVoice, LabelInfo, ModelProgressEvent, ModelStatus, UpdateChannel, UpdateInfo } from "../api/types";
+import type { Config, ExportTemplate, KnownVoice, LabelInfo, LoginItem, ModelProgressEvent, ModelStatus, UpdateChannel, UpdateInfo } from "../api/types";
 import { formatMB, formatPercent } from "../lib/format";
+import { currentPlatform } from "../lib/platform";
 import { applyTheme, loadTheme, type Theme } from "../lib/theme";
 import { strings } from "../strings";
 import { UpdatesPanel } from "./UpdatesPanel";
@@ -24,6 +25,9 @@ interface Props {
   onUpdateCheck: () => Promise<void>;
   onUpdatePrefs: (prefs: { auto?: boolean; channel?: UpdateChannel }) => Promise<void>;
   onUpdateRestart: () => void;
+  /** `null` until the system has answered. */
+  loginItem: LoginItem | null;
+  onLoginItem: (enabled: boolean) => Promise<void>;
   voices: KnownVoice[];
   onForgetVoice: (voice: string) => Promise<void>;
 }
@@ -47,6 +51,8 @@ export function Settings({
   onUpdateCheck,
   onUpdatePrefs,
   onUpdateRestart,
+  loginItem,
+  onLoginItem,
   voices,
   onForgetVoice,
 }: Props) {
@@ -100,6 +106,7 @@ export function Settings({
 
   const downloadingId = modelProgress && !modelProgress.finished && !modelProgress.error ? modelProgress.id : null;
   const s = strings.settings;
+  const platform = currentPlatform();
 
   return (
     <div className="settings">
@@ -142,6 +149,25 @@ export function Settings({
           onSetPrefs={onUpdatePrefs}
           onRestart={onUpdateRestart}
         />
+      )}
+
+      {loginItem?.supported && (
+        <section className="panel" aria-label={s.general.title}>
+          <h2 className="panel__title">{s.general.title}</h2>
+          <label className="field">
+            <span className="field__label">{s.general.openAtLogin[platform]}</span>
+            <input
+              type="checkbox"
+              className="switch"
+              checked={loginItem.enabled}
+              disabled={busy === "login"}
+              onChange={(e) => {
+                const on = e.target.checked;
+                void run("login", () => onLoginItem(on));
+              }}
+            />
+          </label>
+        </section>
       )}
 
       <section className="panel" aria-label={s.appearance.title}>
