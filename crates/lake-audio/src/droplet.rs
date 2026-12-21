@@ -114,11 +114,6 @@ pub fn gain_limited(channels: &[Vec<f32>], gain_db: f32) -> Vec<Vec<i16>> {
     out
 }
 
-/// Flushes a file's data to the disk itself, not just the system's cache.
-pub fn sync_file(path: &Path) -> std::io::Result<()> {
-    std::fs::File::open(path)?.sync_all()
-}
-
 /// Flushes a directory, so a new or renamed file in it survives a power cut.
 pub fn sync_dir(dir: &Path) -> std::io::Result<()> {
     // Windows cannot open a directory this way; the rename is journalled there
