@@ -55,7 +55,6 @@ pub fn set_label(
         }
     }
     m.settle_labels();
-    let now = m.labels.iter().any(|l| l == label);
     index.record_correction(
         id,
         &format!("label:{label}"),
@@ -77,9 +76,6 @@ pub fn set_label(
         let teach = on.filter(|v| *v != lake_said || m.routing.is_empty());
         router.teach(id, &input, label, teach)?;
         router.save()?;
-    }
-    if was != now {
-        crate::pipeline::quiet_media(&mut m);
     }
     after_edit(lib, index, &dir, &mut m)?;
     Ok(m)

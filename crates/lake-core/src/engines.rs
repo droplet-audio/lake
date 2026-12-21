@@ -69,15 +69,36 @@ pub struct Routed {
     pub scores: Vec<LabelScore>,
     /// The parts that came from a screen or a speaker (a film, the radio), in
     /// order. Their words are someone else's: no other label, no action item
-    /// and no name is read from them. Empty unless media is on.
+    /// and no name is read from them.
     pub media: Vec<TimeRange>,
 }
 
-/// Sorts a memory into labels (see `labels::LABELS`), several at once. Shared
+impl Routed {
+    /// A clip in which nothing was said: a memory, and nothing more specific.
+    pub fn nothing_said() -> Routed {
+        Routed {
+            scores: crate::labels::LABELS
+                .iter()
+                .map(|l| {
+                    let memory = l.id == crate::labels::MEMORY;
+                    LabelScore {
+                        label: l.id.to_string(),
+                        score: if memory { 1.0 } else { 0.0 },
+                        on: memory,
+                        evidence: None,
+                    }
+                })
+                .collect(),
+            media: Vec::new(),
+        }
+    }
+}
+
+/// Sorts a memory into labels (see `labels::LABELS`), at least one, several where they fit. Shared
 /// between the pipeline and the app's commands, so it takes `&self` throughout
 /// and keeps its own lock around what it learns.
 pub trait Router: Send + Sync {
-    /// Engine id, e.g. "e5-router-v2".
+    /// Engine id, e.g. "e5-router-v3".
     fn id(&self) -> &str;
     fn route(&self, input: &RouteInput) -> Result<Routed>;
     /// The user said `label` is (`Some(true)`) or is not (`Some(false)`) on the
@@ -101,7 +122,7 @@ pub struct EnrichInput<'a> {
     pub transcript: &'a Transcript,
     pub duration_ms: u64,
     /// Parts of the clip that are a film, the radio or another programme
-    /// (`Routed::media`, or the whole clip when the user said it is media).
+    /// (`Routed::media`).
     /// The title may quote them when nothing else was said; action items and
     /// names never come from them.
     pub media: &'a [TimeRange],

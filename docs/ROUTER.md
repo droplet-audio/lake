@@ -1,20 +1,24 @@
 # The label router
 
-Lake gives every memory each of six labels that fits. A memory can have several, or none.
+Lake gives every memory at least one of four labels.
 
 | Label | Means | Scope |
 |---|---|---|
+| memory | Something you said or heard that is none of the others: a thought, a note, a moment. | what is left |
 | conversation | You and other people talking, in person or on a call. | your own parts of the clip |
 | reminder | Something you told yourself to do: a to-do, an appointment, a deadline. | one sentence is enough |
-| idea | A thought, plan or idea you worked out aloud. | one sentence is enough |
 | research | Something you want looked up or found out later. | one sentence is enough |
-| list | Things to add to a list: shopping, books, films, gifts, packing. | one sentence is enough |
-| media | TV, radio, a podcast or an announcement, not the people around you. | part by part |
 
-They replace the eight single-choice categories and the bag-of-words classifier, which put
-nearly everything under "Call". They are the first five routes of the ecosystem plan
-(conversation, reminder to self, thought or idea, research request, list addition) plus media,
-so that a TV in the room stops turning into people and action items.
+Conversation, reminder and research are found by the router and can come together (a chat
+that ends with "remind me to bring wine" is a conversation and a reminder). **Memory is what a
+clip is when it is none of them**, so no memory is left without a label: a thought said
+aloud, "testing, testing", humming, a clip with no words, a film playing in the room.
+
+Until Lake 0.1.1 there were six labels (conversation, reminder, idea, research, list, media)
+and a memory could have none. On the first real Droplet library that left 9 of 12 clips
+unlabelled: they were short things said alone, and no label meant that. Idea and list are
+now memories. Media is no longer a label, but TV and film are still found and set aside
+(below), so a film's script is not read as your conversation or your reminder.
 
 ## How it works
 
@@ -27,35 +31,40 @@ so that a TV in the room stops turning into people and action items.
    about 100 languages, run with candle on the CPU, Accelerate on macOS). A passage is the mean
    of its spans' vectors plus seven numbers about how it is spoken (questions, short replies,
    "you", pace).
-3. **Media is judged first, passage by passage.** A passage of 12 words or more that scores as
-   media is set aside, and so is a whole line once two thirds of it is. The memory gets the
-   media label when the most media-like fifth of its words scores over the threshold, so a
-   film that plays for one minute of five counts and one odd passage in an evening does not.
-   The parts set aside are stored with the memory as `media_parts` (times).
-4. **Every other label reads only what is left**, the wearer's own passages: conversation is
-   their mean, reminder, idea, research and list take the best span, which is shown as the
-   reason under **Why**. A film's "I'll see you around" is therefore nobody's reminder.
-   Passages under 12 words are neither conversation nor media: "Hello test test test" is
-   just a short note.
-5. Six logistic heads (`models/router/heads.json`, 44 KB, in the binary) turn vectors into
-   scores; each label has its own threshold. The media threshold is picked for precision
-   (F0.5): calling your own talk media hides it, which is worse than missing a film.
-6. Corrections: clicking a label on a memory stores that memory's vector with the answer in
-   `<library>/learned/router.json`. A later memory within cosine 0.88 of a correction is pulled
-   towards it, harder the closer it is; everything else is untouched. A label set by hand always
-   wins over Lake, and "Let Lake decide" hands it back.
+3. **Media is judged first, passage by passage**, by a head of its own. A passage of 12 words
+   or more that scores as media is set aside, and so is a whole line once two thirds of it is.
+   That happens only when the most media-like fifth of the clip's words scores over the
+   threshold, so a film that plays for one minute of five counts and one odd passage in an
+   evening does not. The parts set aside are stored with the memory as `media_parts` (times)
+   and shown dimmed in the transcript.
+4. **The labels read only what is left**, the wearer's own passages: conversation is their
+   mean, reminder and research take the best span, which is shown as the reason under **Why**.
+   A film's "I'll see you around" is therefore nobody's reminder. Passages under 12 words are
+   not a conversation: "Hello test test test" is a memory.
+5. Four logistic heads (`models/router/heads.json`, 30 KB, in the binary) turn vectors into
+   scores: conversation, reminder, research and media, each with its own threshold. The media
+   threshold is picked for precision (F0.5): setting your own talk aside hides it, which is
+   worse than missing a film.
+6. **Memory** has no head. Its score is one minus the highest of the other three, and it is on
+   when none of them is. The rule is applied again after your own changes
+   (`Memory::settle_labels`): turn Conversation off on a clip and it becomes a Memory, turn
+   Conversation on on a Memory and it is a Conversation. Memory can also be set by hand beside
+   another label, or turned off.
+7. Corrections: clicking Conversation, Reminder or Research on a memory stores that memory's
+   vector with the answer in `<library>/learned/router.json`. A later memory within cosine
+   0.88 of a correction is pulled towards it, harder the closer it is; everything else is
+   untouched. A label set by hand always wins over Lake, and "Let Lake decide" hands it back.
 
 Routing is a pipeline stage between `transcribe` and `enrich`. Without its model the stage
 waits and the memory is otherwise finished; once the model arrives, older memories are sorted in
 the background. A memory sorted by an older router (`provenance.router` is not this one's id,
-`e5-router-v2`) is sorted again, and its title, summary, action items and people are then worked
-out again, because they depend on which parts are media. A title typed by hand stays.
+`e5-router-v3`) is sorted again, and its title, summary, action items and people are then worked
+out again, because they depend on which parts are media. A title typed by hand stays, and so
+does every label set by hand that still exists.
 
 The title, the summary, the action items and the people come only from the parts that are not
 media (`crates/lake-ml/src/enrich.rs`). Humming and counting-in ("Da ba da da") are not a
-title; a clip with no words at all is titled "No speech". In the app the media parts of a
-transcript are shown dimmed. Where you set media by hand, or an older router did, there are no
-parts: the names go unless you also said conversation, the action items unless it is one.
+title; a clip with no words at all is titled "No speech" and is a memory.
 
 ## Data
 
@@ -71,8 +80,12 @@ parts: the names go unless you also said conversation, the action items unless i
   model's download. It is fetched at training time and what remains of it is six rows of
   numbers in `heads.json`. If that is not acceptable for a release, train without it and
   expect film recall to fall to where it was (below).
+- The data files still carry the six old labels. `train.py` reads idea and list as plain
+  memories, with one exception: nobody has decided whether "add milk to the shopping list" is
+  a reminder, so on a row marked list and not reminder the reminder head is neither trained
+  nor scored.
 - The passage heads learn conversation and media from those windows; 600 of their sentences
-  also serve as examples of what is not a reminder, an idea, a research request or a list.
+  also serve as examples of what is not a reminder or a research request.
   Real rows are weighted to half of the passage heads' training and a quarter of the span
   heads', classes balanced, and cross-validation folds never split a meeting, dialogue,
   evening or film.
@@ -81,72 +94,87 @@ parts: the names go unless you also said conversation, the action items unless i
 
 ## Results
 
-All numbers from the command under Retraining. "Before" is the first router
-(`e5-router-v1`, lake PR 8), retrained from its own recipe (which reproduced its heads byte
-for byte) and scored on the same held-out windows.
+All numbers from the commands under Retraining, router `e5-router-v3`. "Exactly right" means
+the clip got its labels and no other; media is not a label and is reported apart.
 
-Real speech, never trained on:
+### Bag of words against the embedder
 
-| Set | Clips | Before | Now |
+Before choosing, the same heads were trained twice on the same rows: on a bag of words
+(TF-IDF over words and word pairs, 8,192 features, `--features bow`) and on the embedder's
+vectors. Same spans, same passages, same media rule, thresholds picked the same way.
+
+| Set | Clips | Bag of words | Embedder (shipped) |
 |---|---|---|---|
-| Film dialogue (Cornell, 123 held-out films): called media | 150 | 52% | 99% |
-| Film dialogue: also called a conversation | 150 | 97% | 3% |
-| Film dialogue: a research request heard in it | 150 | 35% | 0.7% |
-| Friends at dinner (CHiME-6, 2 held-out evenings): called a conversation | 150 | n/a | 94% |
-| Friends at dinner: wrongly called media | 150 | n/a | 8% |
-| AMI meetings, test meetings: exactly right | 60 | 100% (conversation only) | 98.3% |
-| Taskmaster phone dialogues, held out: exactly right | 150 | 94.7% | 96.0% |
-| Talk then a film, or a film then talk, in one clip: both found | 60 | n/a | 88.3% |
+| The first real Droplet library (12 clips, 11 with words): exactly right | 11 | 10 | 11 |
+| Lake's written clips, English (`eval-clips.txt`): exactly right | 152 | 68.4% | 82.9% |
+| Lake's written clips, English: micro F1 | 152 | 0.723 | 0.849 |
+| Lake's written clips, Hungarian and German: exactly right | 8 | 3 | 6 |
+| Independent clips (`eval-independent.txt`): exactly right | 8 | 4 | 5 |
+| AMI meetings, test meetings: a conversation | 60 | 100% | 100% |
+| Taskmaster phone dialogues, held out: a conversation | 150 | 99.3% | 98.0% |
+| Friends at dinner (CHiME-6, 2 held-out evenings): a conversation | 150 | 96.7% | 94.0% |
+| Film dialogue (Cornell, 123 held-out films): a memory, nothing else | 150 | 96.7% | 96.7% |
+| Talk then a film, or a film then talk: a conversation | 60 | 90.0% | 90.0% |
+| Single spoken commands, English (MASSIVE test): reminder F1 / research F1 | 2,292 | 0.79 / 0.60 | 0.79 / 0.67 |
+| Single spoken commands, German: reminder F1 / research F1 | 2,292 | 0.04 / 0.11 | 0.58 / 0.70 |
+| Single spoken commands, Hungarian: reminder F1 / research F1 | 2,292 | 0.00 / 0.03 | 0.77 / 0.62 |
 
-Lake's own written clips:
+Reading it: telling a conversation from a film or from one person is mostly a matter of
+which words are there, and a bag of words does that as well as the embedder, a little better
+on dinner-table talk (those windows come from corpora it also trained on, though from other
+meetings, evenings and films). Reminder and research depend on what a sentence means, and
+there the embedder is ahead everywhere: 83% against 68% of the written clips exactly right,
+research found with no false alarm against 6. The bag of words knows no word of any language
+it was not trained in. The embedder is what ships. The bag of words stays in `train.py` as
+the baseline to beat.
 
-| Set | Clips | Micro F1 before | Micro F1 now | Exactly right now |
-|---|---|---|---|---|
-| Held-out clips, English (`eval-clips.txt`) | 152 | 0.897 | 0.865 | 76.3% |
-| Held-out clips, Hungarian and German | 8 | 0.933 | 0.875 | 75.0% |
-| Independent clips (`eval-independent.txt`) | 8 | 0.714 | 0.714 | 50% |
+The real Droplet clips are all things said alone, or a film: every one is a memory, and
+two of them hold a film that is set aside. The bag of words called one of them research.
+Their text is not in this repository.
 
-The written set got worse and that is the honest price: its conversations and its media were
-written by the people who wrote the training data, and a router that has seen real films finds
-some of those written dialogues scripted (4 of its 128 clips that are not media are now
-called media: two long family dialogues, a catch-up and a read-out fact).
-On real talk the same router is far better, and real talk is what a Droplet records.
+### The shipped router, per label
 
-Per label on the 152 English clips:
+Lake's written clips, English, 152:
 
 | Label | Precision | Recall | F1 |
 |---|---|---|---|
+| memory | 0.77 | 0.92 | 0.84 |
 | conversation | 0.83 | 0.81 | 0.82 |
-| reminder | 0.93 | 0.84 | 0.89 |
-| idea | 1.00 | 1.00 | 1.00 |
+| reminder | 0.90 | 0.88 | 0.89 |
 | research | 1.00 | 0.78 | 0.88 |
-| list | 0.88 | 0.81 | 0.85 |
-| media | 0.82 | 0.75 | 0.78 |
 
-Single assistant-style commands (MASSIVE test, which is a different task: one short command,
-no context) give F1 reminder 0.81, research 0.67, list 0.45 in English; German 0.60 / 0.70 /
-0.63; Hungarian 0.77 / 0.62 / 0.72. Most list false positives there are "what is on my list"
-and "remove X from my list", which MASSIVE does not count as adding to a list.
+Most of what is wrongly called a memory is a missed label: a conversation set aside as
+media, a research request or a reminder said too much in passing. Media parts on the same
+set: precision 0.82, recall 0.75 (24 clips hold media). On the real corpora media is found
+in 149 of 150 film windows, and wrongly in 12 of 150 dinner windows, 6 of 150 phone
+dialogues and 1 of 60 meetings.
+
+The written set is harder than real talk and that is the honest price of training on real
+corpora: its conversations and its media were written by the people who wrote the training
+data, and a router that has seen real films finds some of those written dialogues scripted.
 
 Speed, measured with the shipped candle build on a 4-core Linux container: 50 to 250 ms for
 clips under a minute, about 2 s for a five-minute clip (every sentence is embedded once), plus
 1.5 to 2 s to load the model once. The model is a 573 MB download (its weights in 16 bits, which loses nothing:
 every value of the original 32-bit file is an exact 16-bit number), verified by SHA-256.
+A bag of words would need no download and a few milliseconds; that was weighed and the
+labels were judged worth it.
 
-Measured and rejected: a trimmed vocabulary (the word list for 100 languages is 70% of the
-model; keeping the 60,000 or 30,000 most common of 250,000 tokens gave English micro F1 0.835
-and 0.799), multilingual-e5-small with the final recipe (235 MB, 0.823), five smaller embedders (multilingual-e5-small 0.855 dev F1,
-bge-small 0.847, granite-107m 0.791, MiniLM 0.775, multilingual MiniLM 0.758, against 0.92 for
-e5-base) and a local LLM (Qwen3-1.7B, 4-bit, zero-shot): micro F1 0.44 at about 4 s per clip.
+Measured and rejected for the six-label router (lake PR 8 and 13), not repeated here: a
+trimmed vocabulary, multilingual-e5-small, five smaller embedders and a local LLM
+(Qwen3-1.7B, 4-bit, zero-shot: micro F1 0.44 at about 4 s per clip).
 
 ## Known limits
 
-- Someone talking to themselves at length ("this thing is so cool, let's see if it works")
-  reads as a conversation. Text cannot tell one voice from two. Speaker labels
+- Someone talking to themselves at length can read as a conversation. Text cannot tell one voice from two. Speaker labels
   (`docs/SPEAKERS.md`) are not used for sorting yet: on the first real Droplet clips they heard
   two voices in 38 seconds of one person and one voice in a film scene with several actors.
-- About 1 in 12 stretches of real dinner-table talk is called media, and then its reminders
-  are not read. The label is one click to turn off, and the correction is remembered.
+- About 1 in 12 stretches of real dinner-table talk is set aside as media. The memory is
+  then called a memory, not a conversation, and its reminders are not read. Conversation can
+  be turned on by hand; the dimming cannot be turned off yet (media used to be a label with
+  a switch, and is not one any more).
+- Whether adding to a list is a reminder is undecided (see Data): such clips come out as a
+  reminder or as a memory, whichever the reminder head makes of the sentence.
 - You talking over a TV in the same breath (no 5-second pause) is judged passage by passage
   from words alone. Telling the wearer's voice from a loudspeaker needs audio (wearer
   detection); on the bench recordings so far the two-mic delay did not separate them.
@@ -169,6 +197,9 @@ lake dataset ~/droplet-labels.jsonl            # every transcribed memory
 lake dataset ~/droplet-labels.jsonl --checked  # only those with a label set by hand
 ```
 
+`python3 models/router/train.py ... --dataset ~/droplet-labels.jsonl --errors` scores the
+router (or, with `--features bow`, the baseline) against that file.
+
 One JSON object per line: `id`, `when`, `duration_ms`, `droplet`, `text` (as the router reads
 it, with line breaks at pauses), `labels`, `set_by_hand`, `lake` (the router's own scores),
 `media_parts`, `title`, `title_by_hand`, and the paths of the audio and the transcript. The
@@ -186,6 +217,9 @@ python3 models/router/train.py --embedder DIR \
   --cache ~/router-data/vectors.pkl --out models/router/heads.json --fixtures
 LAKE_ROUTER_MODEL=<library>/models/multilingual-e5-base cargo test -p lake-ml router
 ```
+
+The bag-of-words baseline is the same command with `--features bow` and without `--out` and
+`--fixtures` (it writes nothing).
 
 Training is deterministic (same heads byte for byte on every run). The last command checks that
 Rust cuts 868 texts into the same spans and passages as Python, sets aside the same media

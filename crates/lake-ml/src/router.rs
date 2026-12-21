@@ -1,19 +1,20 @@
-//! The memory router: sorts a transcript into labels (conversation, reminder,
-//! idea, research, list, media), several at once.
+//! The memory router: gives every transcript at least one label. Conversation,
+//! reminder and research are found by trained heads and can come together;
+//! memory is what a clip is when it is none of them.
 //!
 //! How: the transcript is cut into sentence-sized spans and into passages of
 //! about 64 words; each span is embedded with multilingual-e5-base (run here
 //! with candle). A passage is the mean of its spans' vectors plus seven
 //! numbers about how it is spoken (questions, short replies, "you"...).
 //!
-//! Media is judged first, passage by passage. When the clip is media, every
-//! passage at or over the media threshold is someone else's programme and is
-//! set aside; every other label is read from what is left. So a film in the
-//! room is media and not a conversation, a line of its script is never the
-//! wearer's reminder, and a clip that is half film, half the people in the
-//! room is both. The span labels (reminder, idea, research, list) take their
-//! best span among the wearer's own, so one "remind me to bring wine" at the
-//! end of a long chat is enough.
+//! Media (a film, the radio) is not a label, but it is judged first, passage
+//! by passage, by a head of its own. When the clip holds media, every passage
+//! at or over the media threshold is someone else's programme and is set
+//! aside; the labels are read from what is left. So a film in the room is not
+//! a conversation, and a line of its script is never the wearer's reminder.
+//! The span labels (reminder, research) take their best span among the
+//! wearer's own, so one "remind me to bring wine" at the end of a long chat
+//! is enough.
 //!
 //! Each label is a logistic head trained by models/router/train.py, which also
 //! holds the evaluation. The rules here must stay identical to train.py; the
@@ -37,6 +38,9 @@ use lake_core::transcript::Transcript;
 use serde::{Deserialize, Serialize};
 use tokenizers::Tokenizer;
 
+/// The head that finds media. Not a label: its passages are set aside.
+pub const MEDIA: &str = "media";
+
 /// The trained heads, written by models/router/train.py.
 pub const HEADS_JSON: &str = include_str!("../../../models/router/heads.json");
 
@@ -46,7 +50,7 @@ pub const HEADS_JSON: &str = include_str!("../../../models/router/heads.json");
 pub const NEAR: f32 = 0.88;
 /// Written into each memory's provenance. A memory sorted by another router
 /// is sorted again when the app next looks (see `needs_route`).
-pub const ROUTER_ID: &str = "e5-router-v2";
+pub const ROUTER_ID: &str = "e5-router-v3";
 /// How many spans go through the encoder at once.
 const BATCH: usize = 16;
 
@@ -108,7 +112,7 @@ impl Heads {
                     l.weights.len()
                 );
             }
-            if lake_core::labels::def(&l.id).is_none() {
+            if l.id != MEDIA && lake_core::labels::def(&l.id).is_none() {
                 bail!("router head {} is not a known label", l.id);
             }
         }
@@ -878,17 +882,13 @@ impl E5Router {
         };
 
         // media first: its passages are set aside before anything else is read
-        let pm = passage("media");
-        let media = self.personal(
-            "media",
-            media_score(&pm, &s.weights, r.media_share),
-            &[&s.clip_vec],
-        );
-        let media_on = media >= threshold("media");
+        let pm = passage(MEDIA);
+        let media = media_score(&pm, &s.weights, r.media_share);
+        let media_on = media >= threshold(MEDIA);
         let mut own = vec![true; n];
         if media_on {
             for (o, p) in own.iter_mut().zip(&pm) {
-                *o = *p < threshold("media");
+                *o = *p < threshold(MEDIA);
             }
             // A film does not stop for a passage and go on: in a stretch of
             // speech without a pause that is two thirds media, the rest is the
@@ -924,9 +924,10 @@ impl E5Router {
 
         let mut out = Vec::new();
         for h in &self.heads.labels {
-            let (p, evidence) = if h.id == "media" {
-                (media, None)
-            } else if h.scope == "passage" {
+            if h.id == MEDIA {
+                continue;
+            }
+            let (p, evidence) = if h.scope == "passage" {
                 // over the wearer's own passages only
                 let pc = passage(&h.id);
                 let (mut total, mut words) = (0f32, 0f32);
@@ -968,6 +969,23 @@ impl E5Router {
                 evidence: if on { evidence } else { None },
             });
         }
+        // Memory is what is left: on when no other label is, and the higher
+        // the further every other label is from fitting.
+        let specific = out.iter().map(|s| s.score).fold(0f32, f32::max);
+        let none = out.iter().all(|s| !s.on);
+        out.push(LabelScore {
+            label: lake_core::labels::MEMORY.to_string(),
+            score: 1.0 - specific,
+            on: none,
+            evidence: None,
+        });
+        let order = |id: &str| {
+            lake_core::labels::LABELS
+                .iter()
+                .position(|l| l.id == id)
+                .unwrap_or(usize::MAX)
+        };
+        out.sort_by_key(|s| order(&s.label));
         Ok((out, quiet))
     }
 }
@@ -1077,7 +1095,17 @@ impl Router for E5Router {
             .examples
             .retain(|e| !(e.key == key && e.label == label));
         let Some(on) = on else { return Ok(()) };
-        let Some(h) = self.heads.labels.iter().find(|h| h.id == label) else {
+        if label == lake_core::labels::MEMORY {
+            // Memory has no head to teach. What does teach is the other side
+            // of the same click: turning conversation off on this clip.
+            return Ok(());
+        }
+        let Some(h) = self
+            .heads
+            .labels
+            .iter()
+            .find(|h| h.id == label && h.id != MEDIA)
+        else {
             bail!("unknown label {label}");
         };
         let text = routing_text(input.transcript);
@@ -1360,9 +1388,14 @@ mod tests {
         assert_eq!(h.embedder, "multilingual-e5-base");
         let ids: Vec<&str> = h.labels.iter().map(|l| l.id.as_str()).collect();
         let known: Vec<&str> = lake_core::labels::LABELS.iter().map(|l| l.id).collect();
+        // a head for every label but memory (which is what is left), and media
         for id in &ids {
-            assert!(known.contains(id));
+            assert!(*id == MEDIA || known.contains(id));
         }
+        for id in &known {
+            assert!(*id == lake_core::labels::MEMORY || ids.contains(id));
+        }
+        assert!(ids.contains(&MEDIA));
     }
 
     /// With the model installed (LAKE_ROUTER_MODEL=<dir with the three files>):
@@ -1410,10 +1443,10 @@ mod tests {
     }
 
     /// With the model installed: what real clips have shown. A film in the
-    /// room is media and nothing else; the wearer's own words before it keep
-    /// their labels; a mic test is nothing at all.
+    /// room is a memory and nothing else, and all of it is set aside; the
+    /// wearer's own words before it keep their labels; a mic test is a memory.
     #[test]
-    fn a_film_is_media_and_its_lines_are_nobodys_reminder() {
+    fn every_clip_has_a_label_and_a_films_lines_are_nobodys_reminder() {
         let Ok(dir) = std::env::var("LAKE_ROUTER_MODEL") else {
             return;
         };
@@ -1434,14 +1467,15 @@ mod tests {
             Remind me to send flowers to your widow. Tomorrow morning you will go to the docks, you will find Dmitri, \
             and you will tell him the deal is off. And if he asks why, you tell him to look in the freezer. \
             Is that a threat? No, darling. That is a promise. Get him out of my sight. With pleasure, boss.";
-        assert_eq!(on(film), ["media"], "a film scene");
+        assert_eq!(on(film), ["memory"], "a film scene");
+        assert!(!r.route_inner(film, None).unwrap().1.is_empty());
         let note = "Note to self. Remind me to call the dentist tomorrow morning about the crown.";
         assert_eq!(on(note), ["reminder"]);
         // a pause between them, as there is when a film starts after a note
         let both = format!("{note}\n{film}");
         assert_eq!(
             on(&both),
-            ["reminder", "media"],
+            ["reminder"],
             "the wearer's reminder, then the film"
         );
         for test in [
@@ -1449,8 +1483,13 @@ mod tests {
             "Testing. Testing",
             "One, two, three, four. Five. Okay.",
         ] {
-            assert!(on(test).is_empty(), "{test:?} is nothing: {:?}", on(test));
+            assert_eq!(on(test), ["memory"], "{test:?}");
         }
+        // a thought said alone is a memory too
+        assert_eq!(
+            on("I think the hallway would feel warmer in green. Maybe a darker one by the stairs."),
+            ["memory"]
+        );
         // the film's own "remind me" is not the evidence for anything
         let (scores, quiet) = r.route_inner(&both, None).unwrap();
         assert!(!quiet.is_empty());
@@ -1485,11 +1524,12 @@ mod tests {
                 .find(|s| s.label == l)
                 .unwrap()
         };
-        // This user keeps a running "garage" list; Lake does not see a list in it.
+        // This user means "to do" by a bare list for the garage; Lake does not
+        // see a reminder in it.
         let taught = "Garage on Thursday: winter tyres, wiper blades, and the oil.";
         let similar = "Garage Thursday, winter tyres, new wipers and an oil change.";
         let unrelated = "We should paint the hallway green, it would feel warmer.";
-        let label = "list";
+        let label = "reminder";
         let before_similar = score(&r, similar, label).score;
         let before_unrelated = score(&r, unrelated, label).score;
         let t = seg(taught);
@@ -1502,7 +1542,10 @@ mod tests {
         let after_similar = score(&r, similar, label).score;
         let after_unrelated = score(&r, unrelated, label).score;
         eprintln!("similar {before_similar:.3} -> {after_similar:.3}, unrelated {before_unrelated:.3} -> {after_unrelated:.3}");
-        assert!(after_taught.on, "the corrected clip itself is now a list");
+        assert!(
+            after_taught.on,
+            "the corrected clip itself is now a reminder"
+        );
         assert!(
             after_similar > before_similar + 0.2,
             "{before_similar} -> {after_similar}"
@@ -1517,6 +1560,9 @@ mod tests {
         // taking it back restores the original
         r.teach("m1", &input, label, None).unwrap();
         assert!((score(&r, similar, label).score - before_similar).abs() < 1e-6);
+        // memory has no head: saying so by hand is kept by the memory, not here
+        r.teach("m1", &input, "memory", Some(true)).unwrap();
+        assert!(r.teach("m1", &input, "media", Some(true)).is_err());
         r.save().unwrap();
         let _ = std::fs::remove_dir_all(tmp);
     }

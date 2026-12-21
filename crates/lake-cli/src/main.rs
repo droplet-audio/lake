@@ -128,8 +128,7 @@ enum Cmd {
     /// Full-text search
     Search { query: String },
     /// Turn a label on or off on a memory (Lake learns from it), or `auto` to
-    /// hand it back to Lake. Labels: conversation, reminder, idea, research,
-    /// list, media
+    /// hand it back to Lake. Labels: memory, conversation, reminder, research
     Label {
         id: String,
         label: String,

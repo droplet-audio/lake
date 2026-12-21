@@ -73,7 +73,7 @@ sha256 = ""
 size = 573193982
 license = "MIT"
 languages = ["multilingual"]
-notes = "Sorts memories (conversation, reminder, idea, research, list, media). About 100 languages; Lake's router was trained in English and checked in Hungarian and German. 573 MB on disk."
+notes = "Tells conversations, reminders and research apart from your other memories, and finds TV and film in a clip. About 100 languages; Lake's router was trained in English and checked in Hungarian and German. 573 MB on disk."
 [model.files]
 config = "config.json"
 tokenizer = "tokenizer.json"

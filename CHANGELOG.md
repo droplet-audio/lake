@@ -7,6 +7,9 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+- Every memory now has a label. The labels are Memory, Conversation, Reminder and Research: a conversation, a reminder or something to look up is labelled as that (more than one if it fits), and everything else is a Memory. Before, most short clips had no label at all.
+- Idea, List and Media are no longer labels. TV and film in a clip are still found and dimmed in the transcript. Your memories are sorted again on their own; labels you set by hand stay.
+
 ## 0.1.0 (2026-12-20)
 
 - Settings has an "Open Lake at login" switch.
