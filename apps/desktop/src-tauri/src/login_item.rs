@@ -49,8 +49,18 @@ fn launch_path(appimage: Option<PathBuf>, exe: Option<PathBuf>) -> Option<PathBu
     appimage.filter(|p| p.is_absolute()).or(exe)
 }
 
+/// An installed copy: on macOS a program inside an `.app` (Tauri reports every
+/// macOS build as bundled, also one run from `target/`); elsewhere a program
+/// that a Lake installer or AppImage carries.
 fn installed() -> bool {
-    tauri::utils::platform::bundle_type().is_some()
+    if cfg!(target_os = "macos") {
+        tauri::utils::platform::current_exe()
+            .ok()
+            .and_then(|exe| crate::updates::rules::app_bundle_of(&exe))
+            .is_some()
+    } else {
+        tauri::utils::platform::bundle_type().is_some()
+    }
 }
 
 fn entry() -> Result<AutoLaunch, String> {
@@ -135,6 +145,8 @@ pub fn refresh() {
 mod tests {
     use super::*;
 
+    // the paths below are absolute only where a path starts with "/"
+    #[cfg(unix)]
     #[test]
     fn an_appimage_is_started_by_its_file_not_by_the_binary_in_its_mount() {
         assert_eq!(
@@ -146,6 +158,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn everything_else_is_started_by_its_executable() {
         assert_eq!(
