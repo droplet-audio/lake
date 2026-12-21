@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import type { Config, ExportTemplate, ModelProgressEvent, ModelStatus } from "../api/types";
+import type { Config, ExportTemplate, ModelProgressEvent, ModelStatus, UpdateChannel, UpdateInfo } from "../api/types";
 import { formatMB, formatPercent } from "../lib/format";
 import { applyTheme, loadTheme, type Theme } from "../lib/theme";
 import { strings } from "../strings";
+import { UpdatesPanel } from "./UpdatesPanel";
 
 interface Props {
   config: Config;
@@ -17,6 +18,11 @@ interface Props {
   onExportAll: () => Promise<number>;
   onPullModel: (id: string) => Promise<void>;
   onReindex: () => Promise<number>;
+  update: UpdateInfo | null;
+  updateBusyReason: string | null;
+  onUpdateCheck: () => Promise<void>;
+  onUpdatePrefs: (prefs: { auto?: boolean; channel?: UpdateChannel }) => Promise<void>;
+  onUpdateRestart: () => void;
 }
 
 export function Settings({
@@ -32,6 +38,11 @@ export function Settings({
   onExportAll,
   onPullModel,
   onReindex,
+  update,
+  updateBusyReason,
+  onUpdateCheck,
+  onUpdatePrefs,
+  onUpdateRestart,
 }: Props) {
   const [draft, setDraft] = useState<Config>(config);
   const [saved, setSaved] = useState(false);
@@ -114,10 +125,22 @@ export function Settings({
             </button>
           </div>
         </div>
-        <div className="field">
-          <span className="field__hint">{s.library.version(version)}</span>
-        </div>
+        {!update && (
+          <div className="field">
+            <span className="field__hint">{s.library.version(version)}</span>
+          </div>
+        )}
       </section>
+
+      {update && (
+        <UpdatesPanel
+          update={update}
+          busyReason={updateBusyReason}
+          onCheck={onUpdateCheck}
+          onSetPrefs={onUpdatePrefs}
+          onRestart={onUpdateRestart}
+        />
+      )}
 
       <section className="panel" aria-label={s.appearance.title}>
         <h2 className="panel__title">{s.appearance.title}</h2>
