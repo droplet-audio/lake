@@ -25,13 +25,13 @@ interface NavItemProps {
   active: boolean;
   /** A label's colour dot before the name. */
   labelDot?: string;
-  /** A status dot after the count (the Droplet's connection). */
-  dot?: { on: boolean; title: string };
+  /** A dot and a word after the name (whether the Droplet is plugged in). */
+  state?: { on: boolean; text: string };
   title?: string;
   onClick: () => void;
 }
 
-function NavItem({ label, count, active, labelDot, dot, title, onClick }: NavItemProps) {
+function NavItem({ label, count, active, labelDot, state, title, onClick }: NavItemProps) {
   return (
     <li>
       <button
@@ -44,7 +44,12 @@ function NavItem({ label, count, active, labelDot, dot, title, onClick }: NavIte
         {labelDot && <span className={`label-dot label-dot--${labelDot}`} aria-hidden="true" />}
         <span className="nav__label">{label}</span>
         {count !== undefined && <span className="nav__count">{count}</span>}
-        {dot && <span className={`nav__dot${dot.on ? " nav__dot--on" : ""}`} title={dot.title} aria-label={dot.title} />}
+        {state && (
+          <span className={`nav__state${state.on ? " nav__state--on" : ""}`}>
+            <span className="nav__dot" aria-hidden="true" />
+            {state.text}
+          </span>
+        )}
       </button>
     </li>
   );
@@ -67,10 +72,10 @@ export function Sidebar({ view, total, labels, libraryPath, dropletConnected, on
             label={strings.droplet.nav}
             active={isActive(view, { kind: "droplet" })}
             onClick={() => onSelect({ kind: "droplet" })}
-            dot={
+            state={
               dropletConnected === null
                 ? undefined
-                : { on: dropletConnected, title: dropletConnected ? strings.droplet.connected : strings.droplet.notConnected }
+                : { on: dropletConnected, text: dropletConnected ? strings.droplet.connected : strings.droplet.notConnected }
             }
           />
         </ul>

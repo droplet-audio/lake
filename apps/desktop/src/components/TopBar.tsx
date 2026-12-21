@@ -87,9 +87,8 @@ export function RecordButton({
   return (
     <button
       type="button"
-      className="iconbtn iconbtn--record"
+      className="topbtn topbtn--record"
       title={strings.topbar.recordHint}
-      aria-label={strings.topbar.record}
       aria-pressed="false"
       disabled={busy}
       onClick={onToggle}
@@ -97,6 +96,7 @@ export function RecordButton({
       onFocus={onPrime}
     >
       <MicIcon />
+      <span className="topbtn__label">{strings.topbar.record}</span>
     </button>
   );
 }
@@ -121,48 +121,51 @@ export function TopBar({
 }: Props) {
   return (
     <header className="topbar">
-      <div className="topbar__status">
-        <StatusPill status={status} busy={actionBusy} onAction={onStatusAction} />
-        <UpdateChip update={update} busyReason={updateBusyReason} onRestart={onUpdateRestart} />
+      <div className="topbar__brand">
+        <span className="wordmark">{strings.appName}</span>
+      </div>
+      <div className="search">
+        <SearchIcon />
+        <input
+          ref={searchRef}
+          className="input search__input"
+          type="search"
+          value={query}
+          placeholder={strings.topbar.searchPlaceholder}
+          aria-label={strings.topbar.searchLabel}
+          spellCheck={false}
+          autoComplete="off"
+          onChange={(e) => onQueryChange(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              onQueryChange("");
+              e.currentTarget.blur();
+            }
+          }}
+        />
+        {query ? (
+          <button
+            type="button"
+            className="search__clear"
+            aria-label={strings.topbar.clearSearch}
+            onClick={() => {
+              onQueryChange("");
+              searchRef.current?.focus();
+            }}
+          >
+            <CloseIcon />
+          </button>
+        ) : (
+          <span className="search__hint" aria-hidden="true">
+            {platform === "macos" ? strings.topbar.shortcutMac : strings.topbar.shortcutOther}
+          </span>
+        )}
       </div>
       <div className="topbar__right">
-        <div className="search">
-          <SearchIcon />
-          <input
-            ref={searchRef}
-            className="input search__input"
-            type="search"
-            value={query}
-            placeholder={strings.topbar.searchPlaceholder}
-            aria-label={strings.topbar.searchLabel}
-            spellCheck={false}
-            autoComplete="off"
-            onChange={(e) => onQueryChange(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") {
-                e.preventDefault();
-                onQueryChange("");
-                e.currentTarget.blur();
-              }
-            }}
-          />
-          {query ? (
-            <button
-              type="button"
-              className="search__clear"
-              aria-label={strings.topbar.clearSearch}
-              onClick={() => {
-                onQueryChange("");
-                searchRef.current?.focus();
-              }}
-            >
-              <CloseIcon />
-            </button>
-          ) : (
-            <span className="search__hint" aria-hidden="true">
-              {platform === "macos" ? strings.topbar.shortcutMac : strings.topbar.shortcutOther}
-            </span>
-          )}
+        <div className="topbar__status">
+          <StatusPill status={status} busy={actionBusy} onAction={onStatusAction} />
+          <UpdateChip update={update} busyReason={updateBusyReason} onRestart={onUpdateRestart} />
         </div>
         <RecordButton
           recording={recording}
@@ -171,14 +174,9 @@ export function TopBar({
           onToggle={onToggleRecord}
           onPrime={onPrimeRecord}
         />
-        <button
-          type="button"
-          className="iconbtn"
-          title={strings.topbar.importHint}
-          aria-label={strings.topbar.importButton}
-          onClick={onImport}
-        >
+        <button type="button" className="topbtn" title={strings.topbar.importHint} onClick={onImport}>
           <ImportIcon />
+          <span className="topbtn__label">{strings.topbar.importLabel}</span>
         </button>
       </div>
     </header>

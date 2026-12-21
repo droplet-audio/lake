@@ -9,6 +9,10 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 - Every memory now has a label. The labels are Memory, Conversation, Reminder and Research: a conversation, a reminder or something to look up is labelled as that (more than one if it fits), and everything else is a Memory. Before, most short clips had no label at all.
 - Idea, List and Media are no longer labels. TV and film in a clip are still found and dimmed in the transcript. Your memories are sorted again on their own; labels you set by hand stay.
+- The top bar says Lake. The "Ready" pill is gone: Lake only tells you what it is doing when it is importing or needs something.
+- The sidebar shows whether your Droplet is connected, next to the Droplet tab, without opening the tab.
+- Search is wider and lines up with the list, and Record and Import are named, not just icons.
+- The Droplet tab and the Updates section of Settings have their proper look again (a slip in the stylesheet had stripped it in 0.1.0).
 
 ## 0.1.0 (2026-12-20)
 

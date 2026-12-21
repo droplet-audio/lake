@@ -263,25 +263,115 @@ p {
   position: relative;
 }
 
+/* The bar follows the columns below it: the name over the sidebar, search
+   starting where the list starts, what Lake is doing and the two actions at
+   the right. */
 .topbar {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: var(--sidebar-w) minmax(160px, 1fr) auto;
   align-items: center;
-  gap: var(--sp-3);
-  padding: 0 var(--sp-3) 0 calc(var(--sp-3) + var(--titlebar-inset));
+  padding: 0 var(--sp-3) 0 var(--titlebar-inset);
   border-bottom: 1px solid var(--hairline);
   background: var(--bg-sunken);
 }
 
+.topbar__brand {
+  display: flex;
+  align-items: center;
+  /* lines up with the sidebar's row labels */
+  padding-left: calc(var(--sp-2) * 2);
+}
+
+.wordmark {
+  font-family: var(--font-display);
+  font-size: 26px;
+  line-height: 1;
+  letter-spacing: 0.005em;
+  color: var(--text);
+  /* the face sits high in its box */
+  transform: translateY(1px);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
 .topbar__status {
   display: flex;
+  flex: 0 1 auto;
   min-width: 0;
+}
+
+/* what Lake is doing gives way before the search field or the actions do */
+.topbar__status .pill {
+  min-width: 0;
+  max-width: 420px;
+  flex: 0 1 auto;
+}
+
+.topbar__status .pill__action,
+.topbar__status .update-chip__wrap,
+.topbar__status .update-chip {
+  flex: none;
 }
 
 .topbar__right {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: var(--sp-1);
+  min-width: 0;
+  padding-left: var(--sp-3);
+}
+
+/* the bar's two actions: an icon and a word */
+.topbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-2);
+  white-space: nowrap;
+  flex: none;
+  transition: background-color var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+
+.topbtn:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.topbtn:disabled {
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+.topbtn--record .icon {
+  color: var(--danger);
+}
+
+.topbtn--record:hover {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+}
+
+/* a narrow window keeps the icons and drops the words */
+@media (max-width: 960px) {
+  .topbtn {
+    width: 28px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .topbtn__label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 
 /* icon-only buttons: the quiet controls in the top bar and the sidebar */
@@ -322,14 +412,6 @@ p {
   color: var(--accent);
 }
 
-.iconbtn--record {
-  color: var(--danger);
-}
-
-.iconbtn--record:hover {
-  background: color-mix(in srgb, var(--danger) 12%, transparent);
-  color: var(--danger);
-}
 
 /* ---------- record ---------- */
 
@@ -463,8 +545,10 @@ p {
   position: relative;
   display: flex;
   align-items: center;
-  width: 200px;
-  margin-right: var(--sp-1);
+  /* starts where the list's text starts */
+  margin-left: var(--sp-3);
+  min-width: 0;
+  max-width: 440px;
 }
 
 .search .icon {
@@ -533,6 +617,11 @@ p {
   box-shadow: var(--shadow);
   overflow: hidden;
   transition: border-color var(--dur) var(--ease);
+}
+
+/* nothing to say: no pill, and the live region stays for the next change */
+.pill--idle {
+  display: none;
 }
 
 .pill__dot {
@@ -1668,6 +1757,7 @@ button.why__row:hover {
 
 .label-list__count {
   color: var(--text-3);
+}
 
 /* ---------- updates ---------- */
 
@@ -1806,8 +1896,28 @@ button.why__row:hover {
 }
 
 .droplet__pill--on .droplet__dot,
-.nav__dot--on {
+.nav__state--on .nav__dot {
   background: var(--success);
+}
+
+/* whether the Droplet is plugged in, on its row in the sidebar */
+.nav__state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  font-size: var(--fs-sm);
+  font-weight: 400;
+  color: var(--text-3);
+}
+
+.nav__state--on {
+  color: var(--text-2);
+}
+
+.nav__item--active .nav__state {
+  color: inherit;
+  opacity: 0.8;
 }
 
 .droplet__plug {

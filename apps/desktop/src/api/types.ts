@@ -435,6 +435,8 @@ export interface LakeApi {
   deviceSync(deleteAfter: boolean): Promise<void>;
   /** Lets go of the USB interface (the tab closed), so other tools can use it. */
   deviceRelease(): Promise<void>;
+  /** Whether a Droplet is plugged in. Looks at the USB bus only: nothing is opened or claimed. */
+  devicePresent(): Promise<boolean>;
 
   // Events
   onStatus(cb: (status: Status) => void): Promise<Unlisten>;
@@ -444,6 +446,8 @@ export interface LakeApi {
   /** A file that was imported is in the library already, as memory `id`; nothing was added. */
   onImportDuplicate(cb: (e: { id: string; name: string }) => void): Promise<Unlisten>;
   onDeviceSync(cb: (e: SyncEvent) => void): Promise<Unlisten>;
+  /** A Droplet was plugged in (true) or unplugged (false). */
+  onDevicePresent(cb: (present: boolean) => void): Promise<Unlisten>;
   onModelProgress(cb: (progress: ModelProgressEvent) => void): Promise<Unlisten>;
   onModelsChanged(cb: (payload: void) => void): Promise<Unlisten>;
   onDragDrop(cb: (event: DragDropEvent) => void): Promise<Unlisten>;

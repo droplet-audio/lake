@@ -7,6 +7,8 @@
 
   /* Type */
   --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  /* the wordmark only; the same face as the name on dropletaudio.com */
+  --font-display: "Instrument Serif", "Iowan Old Style", Palatino, Georgia, serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
   --fs-xs: 11px;
   --fs-sm: 12px;
