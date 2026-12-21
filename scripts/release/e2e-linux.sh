@@ -43,6 +43,7 @@ if [[ -z "${DISPLAY:-}" ]]; then
 fi
 
 pass=0
+runs=0
 ok() { pass=$((pass + 1)); printf '\033[32mPASS\033[0m %s\n' "$*"; }
 fail() { printf '\033[31mFAIL\033[0m %s\n' "$*"; [[ -f "$WORK/run.log" ]] && tail -40 "$WORK/run.log"; exit 1; }
 step() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
@@ -139,18 +140,22 @@ run_until() {
   WEBKIT_DISABLE_COMPOSITING_MODE=1 RUST_LOG=info \
     "$APP" >"$WORK/run.log" 2>&1 &
   local pid=$!
-  local t=0
+  local t=0 began=$SECONDS
   until grep -Eq "$pattern" "$WORK/run.log"; do
     sleep 1; t=$((t + 1))
     kill -0 "$pid" 2>/dev/null || fail "Lake exited before logging /$pattern/"
     (( t < 120 )) || { kill "$pid"; fail "no /$pattern/ within 120 s"; }
   done
+  local logged=$SECONDS
   python3 "$HERE/e2e_close.py" Lake >/dev/null || { kill "$pid"; fail "could not close Lake's window"; }
   t=0
   while kill -0 "$pid" 2>/dev/null; do
     sleep 1; t=$((t + 1))
     (( t < 60 )) || { kill "$pid"; fail "Lake did not quit within 60 s of closing its window"; }
   done
+  # where a run's time went, and its log kept for a failed job's artifact
+  runs=$((runs + 1)); cp "$WORK/run.log" "$WORK/run-$runs.log"
+  echo "  (run $runs: $((logged - began)) s to the log line, $((SECONDS - logged)) s to quit)"
 }
 installed_is() { [[ "$(sha "$APP")" == "$1" ]]; }
 
