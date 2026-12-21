@@ -176,11 +176,12 @@ pub fn name_speaker(
     }
     if let Some(v) = &voice_id {
         let print = sp.speakers[i].print.clone();
-        let learned = book.learn(
+        let learned = book.learn_from(
             if v.is_empty() { None } else { Some(v.as_str()) },
             &label,
             &from,
             &print,
+            sp.speakers[i].print_seconds(),
         );
         // only one Me per recording
         if learned == ME {
@@ -277,7 +278,7 @@ pub fn relabel_with_book(
     dir: &Path,
     book: &crate::speakers::VoiceBook,
 ) -> Result<bool> {
-    use crate::speakers::{cosine, MATCH_MARGIN, MATCH_THRESHOLD, ME};
+    use crate::speakers::{cosine, match_threshold, recognise, ME};
     let Some(mut sp) = crate::speakers::Speakers::read(dir)? else {
         return Ok(false);
     };
@@ -293,7 +294,9 @@ pub fn relabel_with_book(
             .voice_id
             .as_deref()
             .and_then(|id| book.get(id))
-            .is_some_and(|v| cosine(&v.print, &s.print) >= MATCH_THRESHOLD);
+            .is_some_and(|v| {
+                cosine(&v.print, &s.print) >= match_threshold(s.print_seconds(), v.seconds())
+            });
         if !still {
             s.voice_id = None;
             s.source = String::new();
@@ -311,50 +314,35 @@ pub fn relabel_with_book(
             }
         }
     }
-    // newly known voices, best match first, one speaker per voice
-    let mut pairs: Vec<(f32, usize, usize)> = Vec::new();
-    for (i, s) in sp.speakers.iter().enumerate() {
-        if s.voice_id.is_some() || s.print.is_empty() {
+    // newly known voices
+    for s in sp.speakers.iter_mut() {
+        if s.voice_id.is_some() {
             continue;
         }
-        let mut sims: Vec<(f32, usize)> = book
-            .voices
-            .iter()
-            .enumerate()
-            .map(|(k, v)| (cosine(&v.print, &s.print), k))
-            .collect();
-        sims.sort_by(|a, b| b.0.total_cmp(&a.0));
-        if let Some(&(best, k)) = sims.first() {
-            let second = sims.get(1).map(|x| x.0).unwrap_or(-1.0);
-            if best >= MATCH_THRESHOLD && best - second >= MATCH_MARGIN {
-                pairs.push((best, i, k));
-            }
+        if let Some((k, sim)) = recognise(book, &s.print, s.print_seconds()) {
+            let v = &book.voices[k];
+            s.voice_id = Some(v.id.clone());
+            s.label = if v.id == ME {
+                "Me".into()
+            } else {
+                v.name.clone()
+            };
+            s.source = "voice".into();
+            s.confidence = Some(sim);
+            touched = true;
         }
     }
-    pairs.sort_by(|a, b| b.0.total_cmp(&a.0));
-    for (sim, i, k) in pairs {
-        let v = &book.voices[k];
-        if sp
-            .speakers
-            .iter()
-            .any(|s| s.voice_id.as_deref() == Some(v.id.as_str()))
-        {
-            continue;
-        }
-        let s = &mut sp.speakers[i];
-        s.voice_id = Some(v.id.clone());
-        s.label = if v.id == ME {
-            "Me".into()
-        } else {
-            v.name.clone()
-        };
-        s.source = "voice".into();
-        s.confidence = Some(sim);
-        touched = true;
-    }
+    // two speakers that are now the same person become one
+    let folded = sp.merge_same_voice();
     if touched {
         renumber(&mut sp);
         let mut m = Library::read_memory(dir)?;
+        if !folded.is_empty() {
+            if let Some(mut t) = Library::read_transcript(dir)? {
+                crate::speakers::rename_speaker_ids(&mut t, &folded);
+                Library::write_transcript(dir, &t)?;
+            }
+        }
         save_speakers(lib, index, dir, &mut m, &sp)?;
     }
     Ok(touched)

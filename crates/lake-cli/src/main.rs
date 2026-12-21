@@ -79,6 +79,11 @@ enum Cmd {
         /// Clustering threshold (default 0.80)
         #[arg(long)]
         threshold: Option<f32>,
+        /// How alike two voices of a clip must be to count as one person,
+        /// as a share of what one person's prints would be (default 0.80,
+        /// 0 never joins)
+        #[arg(long)]
+        same_voice: Option<f32>,
         /// Threads (default: all cores, at most 8)
         #[arg(long, default_value_t = 0)]
         threads: usize,
@@ -674,6 +679,7 @@ fn main() -> Result<()> {
             rttm,
             every,
             threshold,
+            same_voice,
             threads,
         } => {
             let (lib, index) = open(&cli)?;
@@ -699,7 +705,15 @@ fn main() -> Result<()> {
                     }
                 }
                 speakers_cmd(
-                    &lib, &index, t, *rttm, *every, *threshold, *threads, cli.json,
+                    &lib,
+                    &index,
+                    t,
+                    *rttm,
+                    *every,
+                    *threshold,
+                    *same_voice,
+                    *threads,
+                    cli.json,
                 )?;
             }
         }
@@ -1177,6 +1191,7 @@ fn speakers_cmd(
     rttm: bool,
     every: Option<usize>,
     threshold: Option<f32>,
+    same_voice: Option<f32>,
     threads: usize,
     json: bool,
 ) -> Result<()> {
@@ -1189,6 +1204,9 @@ fn speakers_cmd(
         }
         if let Some(t) = threshold {
             d.options.threshold = t;
+        }
+        if let Some(s) = same_voice {
+            d.options.merge = s;
         }
         let path = Path::new(target);
         if path.exists() {
@@ -1220,7 +1238,7 @@ fn speakers_cmd(
                 &dz,
                 cues.as_deref(),
                 &book,
-                "lake-pyannote",
+                lake_core::speakers::Diarizer::id(&d),
                 lake_core::speakers::Diarizer::model(&d),
             );
             let audio_s = pcm.len() as f32 / 16_000.0;
@@ -1290,7 +1308,9 @@ fn speakers_cmd(
     }
     #[cfg(not(feature = "sherpa"))]
     {
-        let _ = (lib, index, target, rttm, every, threshold, threads, json);
+        let _ = (
+            lib, index, target, rttm, every, threshold, same_voice, threads, json,
+        );
         bail!("this build has no speaker engine (feature `sherpa` is off)")
     }
 }

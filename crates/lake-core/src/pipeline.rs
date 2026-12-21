@@ -314,6 +314,14 @@ pub fn process(
     let mut t: Transcript = transcript.unwrap_or_default();
 
     // speakers: who said what (waits, pending, until the models are there)
+    if let Some(diarizer) = engines.diarizer {
+        if m.stage_done("speakers") && !labelled_by(dir, diarizer.id()) {
+            // labelled by an older diarizer: this one's verdict replaces it
+            // (names given by hand stay, see `keep_user_names`)
+            m.stages.remove("speakers");
+        }
+    }
+    let mut book_changed = false;
     if !m.stage_done("speakers") {
         if let Some(diarizer) = engines.diarizer {
             on(Progress {
@@ -331,7 +339,8 @@ pub fn process(
                 None => asr_input(&a, &m, &cfg).pcm_16k,
             };
             match speakers_stage(lib, dir, &m, &a, &pcm, &mut t, diarizer, on) {
-                Ok(sp) => {
+                Ok((sp, taught)) => {
+                    book_changed = taught;
                     m.provenance.diarizer = Some(diarizer.model().to_string());
                     m.provenance.diarize_seconds = Some(sp.seconds);
                     m.mark("speakers", "done", None);
@@ -348,6 +357,19 @@ pub fn process(
             }
             Library::write_memory(dir, &m)?;
             index.upsert(dir, &m, Some(&t))?;
+        }
+    }
+    if book_changed {
+        // What this memory taught (the wearer's voice from the microphones,
+        // a named speaker heard afresh) changes who the others hear.
+        let _lock = speakers::book_lock();
+        let book = VoiceBook::load(&lib.root)?;
+        for other in lib.memory_dirs() {
+            if other != dir {
+                if let Err(e) = crate::edit::relabel_with_book(lib, index, &other, &book) {
+                    tracing::warn!("speaker names in {}: {e:#}", other.display());
+                }
+            }
         }
     }
 
@@ -535,6 +557,15 @@ pub fn process(
     Ok(m)
 }
 
+/// Whether the memory's speaker labels are the work of the diarizer `id`
+/// (true as well when it has none yet: nothing to redo).
+pub fn labelled_by(dir: &Path, id: &str) -> bool {
+    match Speakers::read(dir) {
+        Ok(Some(sp)) => sp.engine == id,
+        _ => true,
+    }
+}
+
 /// Whether the memory's labels are the work of the router `id`.
 pub fn sorted_by(m: &Memory, id: &str) -> bool {
     m.provenance.router.as_deref() == Some(id)
@@ -597,7 +628,7 @@ fn speakers_stage(
     t: &mut Transcript,
     diarizer: &dyn speakers::Diarizer,
     on: OnProgress,
-) -> Result<Speakers> {
+) -> Result<(Speakers, bool)> {
     let started = Instant::now();
     let id = m.id.clone();
     let mut report = |f: f32| {
@@ -647,7 +678,7 @@ fn speakers_stage(
             _ => false,
         };
         if teach {
-            book.learn(Some(voice), &s.label, &from, &s.print);
+            book.learn_from(Some(voice), &s.label, &from, &s.print, s.print_seconds());
             learned = true;
         }
     }
@@ -658,8 +689,15 @@ fn speakers_stage(
     speakers::apply(t, &sp);
     sp.write(dir)?;
     Library::write_transcript(dir, t)?;
-    Ok(sp)
+    Ok((sp, learned))
 }
+
+/// How alike a speaker's prints from two runs over the same audio must be
+/// for a name given by hand to carry over. Two runs differ in which frames
+/// each voice gets and, between Lake versions, in how the print is made
+/// (0.85 for the mean-of-windows print against the whole-speech one on a
+/// real clip); different people in one clip stay far below.
+const SAME_SPEAKER_AGAIN: f32 = 0.6;
 
 /// After a re-run, a speaker the user had named keeps its name when the new
 /// voice is the same one (same voice print).
@@ -670,12 +708,20 @@ fn keep_user_names(sp: &mut Speakers, prev: &Speakers) {
             .iter_mut()
             .filter(|s| s.source != "user")
             .map(|s| (speakers::cosine(&s.print, &old.print), s))
-            .filter(|(c, _)| *c >= 0.8)
+            .filter(|(c, _)| *c >= SAME_SPEAKER_AGAIN)
             .max_by(|a, b| a.0.total_cmp(&b.0));
         if let Some((_, s)) = best {
             s.label = old.label.clone();
             s.voice_id = old.voice_id.clone();
             s.source = "user".into();
+        }
+    }
+    // the unnamed count from 1 among themselves
+    let mut n = 0;
+    for s in sp.speakers.iter_mut() {
+        if s.voice_id.is_none() {
+            n += 1;
+            s.label = format!("Speaker {n}");
         }
     }
 }

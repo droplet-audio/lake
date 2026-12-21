@@ -7,6 +7,11 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+- A voice you have named is recognised in short clips too. A few seconds of speech used to be too little, so the same person was "Speaker 1" in one clip and their name in the next.
+- One person is no longer split into two speakers in a short clip (a shout or a hummed tune used to count as someone else), and pieces of a person Lake knows are joined under their name.
+- Lines from a film or TV in the room no longer show up under your name in the middle of the film.
+- Memories whose speakers an older version of Lake labelled are labelled again on their own. Names you gave stay.
+
 ## 0.1.0 (2026-12-20)
 
 - Settings has an "Open Lake at login" switch.
