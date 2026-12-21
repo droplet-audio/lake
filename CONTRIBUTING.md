@@ -5,7 +5,10 @@ change saves you work: say what you want to change and why, and wait for a yes.
 
 ## How a change gets in
 
-1. Fork the repository and make a branch. Changes reach `main` through pull requests.
+1. Fork the repository and make a branch named `<type>/<short-description>`, where the type is
+   `feat`, `fix`, `docs`, `refactor`, `perf`, `test`, `ci` or `chore`. Changes reach `main`
+   through pull requests titled `<type>: <what changes>`. Coding agents follow
+   [AGENTS.md](AGENTS.md) as well.
 2. Build and test as in [docs/DEVELOPING.md](docs/DEVELOPING.md). Before you push:
    ```sh
    cargo fmt --all --check

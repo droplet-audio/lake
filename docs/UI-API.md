@@ -121,4 +121,4 @@ interface ModelSpec { id: string; kind: string; name: string; url: string; sha25
 Audio playback: `convertFileSrc(audio_path)` from `@tauri-apps/api/core` gives a URL the
 webview's `<audio>` can play (asset protocol). Platform note: WKWebView on macOS before
 15.4 and WebKitGTK without GStreamer plugins may not play Ogg/Opus; native playback in Rust
-is the planned fix (docs/PHASE0.md §5.5).
+is the planned fix.
