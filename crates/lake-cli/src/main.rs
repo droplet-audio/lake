@@ -595,6 +595,10 @@ fn main() -> Result<()> {
                 for stage in ["transcribe", "route", "enrich", "write"] {
                     m.stages.remove(stage);
                 }
+                // a title typed before Lake kept track of that is still the user's
+                if index.was_corrected(id, "title")? {
+                    m.title_by_user = true;
+                }
                 Library::write_memory(&dir, &m)?;
                 let mut on =
                     |p: lake_core::pipeline::Progress| eprintln!("  {} {}", p.stage, p.message);
@@ -1272,7 +1276,7 @@ fn prep_summary(r: &lake_audio::PrepReport) -> String {
     }
     if r.two_mic {
         parts.push(format!(
-            "two mics merged (delay {:.1} samples, mic 2 {:+.1} dB, one-mic cells {:.1} %)",
+            "two mics merged (delay {:.1} samples, mic 2 gain {:+.1} dB, one-mic cells {:.1} %)",
             r.mic_delay_samples.unwrap_or(0.0),
             r.mic_gain_db.unwrap_or(0.0),
             100.0 * r.one_mic_share.unwrap_or(0.0)

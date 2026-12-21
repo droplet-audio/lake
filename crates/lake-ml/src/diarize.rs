@@ -292,8 +292,11 @@ impl PyannoteDiarizer {
             progress(1.0);
             return Ok((Diarization::default(), [t_seg, t_emb, 0.0]));
         }
-        let min_size = (12 / every).max(2);
-        let labels = cluster(&prints, self.options.threshold, min_size);
+        let labels = cluster(
+            &prints,
+            self.options.threshold,
+            min_cluster_size(every, prints.len()),
+        );
         let keys: Vec<(usize, usize)> = jobs.iter().map(|(c, k, _)| (*c, *k)).collect();
         let d = reconstruct(
             &starts,
@@ -374,6 +377,17 @@ impl Diarizer for PyannoteDiarizer {
     fn print(&self, pcm: &[f32]) -> Result<Vec<f32>> {
         self.embed(pcm)
     }
+}
+
+/// Fewest prints a cluster needs to count as a voice of its own: 12 windows'
+/// worth (as pyannote), but never more than a tenth of all the prints (also
+/// as pyannote), so a short clip, which has only a handful of prints, can
+/// still hold two people. Without the second rule every clip under about
+/// 20 s came out as one speaker.
+fn min_cluster_size(print_every: usize, prints: usize) -> usize {
+    let by_windows = (12 / print_every.max(1)).max(2);
+    let by_share = ((prints as f32 * 0.1).round() as usize).max(1);
+    by_windows.min(by_share)
 }
 
 fn dist2(a: &[f32], b: &[f32]) -> f32 {
@@ -698,6 +712,27 @@ mod tests {
         assert_eq!(s.first(), Some(&0));
         assert_eq!(*s.last().unwrap() + WIN, 200_000);
         assert!(s.windows(2).all(|w| w[1] - w[0] <= HOP));
+    }
+
+    #[test]
+    fn a_short_clip_can_hold_two_voices() {
+        // 12 s: three printed windows, one or two prints each
+        assert_eq!(min_cluster_size(2, 5), 1);
+        let x = vec![
+            unit(vec![1.0, 0.0, 0.1]),
+            unit(vec![0.0, 1.0, 0.1]),
+            unit(vec![1.0, 0.1, 0.0]),
+            unit(vec![0.1, 1.0, 0.0]),
+            unit(vec![1.0, 0.0, 0.0]),
+        ];
+        assert_eq!(
+            cluster(&x, CLUSTER_THRESHOLD, min_cluster_size(2, x.len())),
+            [0, 1, 0, 1, 0]
+        );
+        // a long recording keeps pyannote's floor
+        assert_eq!(min_cluster_size(2, 400), 6);
+        assert_eq!(min_cluster_size(1, 400), 12);
+        assert_eq!(min_cluster_size(2, 30), 3);
     }
 
     #[test]

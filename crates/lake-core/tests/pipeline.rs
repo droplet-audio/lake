@@ -609,6 +609,135 @@ fn speakers_are_labelled_named_and_remembered() -> Result<()> {
     Ok(())
 }
 
+/// Transcribing a memory again keeps the title the user typed.
+#[test]
+fn a_typed_title_survives_transcribing_again() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let lib = Library::open_or_create(tmp.path().join("Lake"))?;
+    let index = Index::open(&lib)?;
+    let wav = tmp.path().join("clip.wav");
+    write_wav(&wav);
+    let m = import(&lib, &index, None, &wav)?;
+    let lakes_title = m.title.clone();
+    let dir = lib.find_dir(&m.id).unwrap();
+    let again = |dir: &Path| -> Result<lake_core::Memory> {
+        let mut m = Library::read_memory(dir)?;
+        for stage in ["transcribe", "route", "enrich", "write"] {
+            m.stages.remove(stage);
+        }
+        Library::write_memory(dir, &m)?;
+        let mut engines = Engines {
+            transcriber: &FakeTranscriber,
+            router: None,
+            enricher: &FixedEnricher,
+            diarizer: None,
+        };
+        let mut on = |_: lake_core::pipeline::Progress| {};
+        lake_core::pipeline::process(&lib, &index, &mut engines, dir, &mut on)
+    };
+    // Lake's own title is Lake's to improve
+    assert_eq!(again(&dir)?.title, lakes_title);
+    lake_core::edit::set_title(&lib, &index, &m.id, "Call with the board maker")?;
+    assert!(index.was_corrected(&m.id, "title")?);
+    let m = again(&dir)?;
+    assert_eq!(m.title, "Call with the board maker");
+    assert!(std::fs::read_to_string(dir.join("memory.md"))?.contains("Call with the board maker"));
+    Ok(())
+}
+
+/// What a memory teaches Lake about a voice is counted once however often
+/// its speaker stage runs, and is taken back when the user changes the name.
+#[test]
+fn a_voice_is_taught_once_and_corrections_take_it_back() -> Result<()> {
+    use lake_core::edit::name_speaker;
+    use lake_core::speakers::{Speakers, VoiceBook, ME};
+    let tmp = tempfile::tempdir()?;
+    let lib = Library::open_or_create(tmp.path().join("Lake"))?;
+    let index = Index::open(&lib)?;
+    let run = |dir: Option<&Path>| -> Result<std::path::PathBuf> {
+        let mut engines = Engines {
+            transcriber: &FakeTranscriber,
+            router: None,
+            enricher: &FixedEnricher,
+            diarizer: Some(&FakeDiarizer),
+        };
+        let mut on = |_: lake_core::pipeline::Progress| {};
+        match dir {
+            // `lake speakers <id>`: the speaker stage alone, again
+            Some(dir) => {
+                let mut m = Library::read_memory(dir)?;
+                m.stages.remove("speakers");
+                Library::write_memory(dir, &m)?;
+                lake_core::pipeline::process(&lib, &index, &mut engines, dir, &mut on)?;
+                Ok(dir.to_path_buf())
+            }
+            None => {
+                let wav = tmp.path().join("clip.wav");
+                write_wav(&wav);
+                let m =
+                    lake_core::pipeline::import_file(&lib, &index, &mut engines, &wav, &mut on)?;
+                Ok(lib.find_dir(&m.id).unwrap())
+            }
+        }
+    };
+    let book = || VoiceBook::load(&lib.root);
+    let names = |b: &VoiceBook| -> Vec<(String, u32)> {
+        b.voices
+            .iter()
+            .map(|v| (v.name.clone(), v.samples))
+            .collect()
+    };
+    let label = |dir: &Path, i: usize| -> Result<(String, String)> {
+        let s = Speakers::read(dir)?.unwrap().speakers.swap_remove(i);
+        Ok((s.label, s.source))
+    };
+
+    let one = run(None)?;
+    name_speaker(&lib, &index, &one, "S1", "Anna")?;
+    let print = book()?.voices[0].print.clone();
+    // the same name again, and the speaker stage again, three times
+    name_speaker(&lib, &index, &one, "S1", "Anna")?;
+    for _ in 0..3 {
+        run(Some(&one))?;
+    }
+    let b = book()?;
+    assert_eq!(names(&b), [("Anna".to_string(), 1)]);
+    assert_eq!(b.voices[0].print, print);
+    assert_eq!(label(&one, 0)?, ("Anna".into(), "user".into()));
+
+    // it was Bea, not Anna: Anna is not left behind with Bea's voice
+    let two = run(None)?;
+    assert_eq!(label(&two, 0)?, ("Anna".into(), "voice".into()));
+    name_speaker(&lib, &index, &one, "S1", "Bea")?;
+    assert_eq!(names(&book()?), [("Bea".to_string(), 1)]);
+    // and the memory that had recognised "Anna" follows
+    assert_eq!(label(&two, 0)?, ("Bea".into(), "voice".into()));
+
+    // no name at all: Lake forgets the voice, the other memory goes back
+    name_speaker(&lib, &index, &one, "S1", "")?;
+    assert!(book()?.voices.is_empty());
+    assert_eq!(label(&one, 0)?, ("Speaker 1".into(), String::new()));
+    assert_eq!(label(&two, 0)?, ("Speaker 1".into(), String::new()));
+
+    // Me moves from one speaker to the other: one Me, taught once
+    name_speaker(&lib, &index, &one, "S1", "me")?;
+    name_speaker(&lib, &index, &one, "S2", "me")?;
+    let b = book()?;
+    assert_eq!(names(&b), [("Me".to_string(), 1)]);
+    assert_eq!(b.get(ME).unwrap().taught[0].print, [0.0, 1.0]);
+    assert_eq!(label(&one, 0)?.0, "Speaker 1");
+    assert_eq!(label(&two, 1)?, ("Me".into(), "voice".into()));
+
+    // a forgotten voice does not come back when the speaker stage runs again
+    lake_core::edit::forget_voice(&lib, &index, ME)?;
+    assert_eq!(label(&two, 1)?, ("Speaker 2".into(), String::new()));
+    run(Some(&one))?;
+    assert!(book()?.voices.is_empty());
+    // the name typed into that memory stays there
+    assert_eq!(label(&one, 1)?, ("Me".into(), "user".into()));
+    Ok(())
+}
+
 /// No speaker models: the memory is done without labels, and the speakers
 /// stage runs by itself once a diarizer is there.
 #[test]

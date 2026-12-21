@@ -232,6 +232,16 @@ impl Index {
         Ok(())
     }
 
+    /// Whether the user ever changed `field` of this memory by hand.
+    pub fn was_corrected(&self, memory_id: &str, field: &str) -> Result<bool> {
+        let n: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM corrections WHERE memory_id = ?1 AND field = ?2",
+            params![memory_id, field],
+            |r| r.get(0),
+        )?;
+        Ok(n > 0)
+    }
+
     pub fn count(&self) -> Result<usize> {
         Ok(self
             .conn

@@ -23,6 +23,10 @@ pub struct Memory {
     pub duration_ms: u64,
     #[serde(default)]
     pub title: String,
+    /// The user typed this title: Lake never replaces it, also when the
+    /// memory is transcribed again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub title_by_user: bool,
     /// What the memory is: label ids from `labels::LABELS`, in that order.
     /// The router's verdict with the user's overrides applied.
     #[serde(default)]
@@ -176,6 +180,7 @@ impl Memory {
             start_estimated: false,
             duration_ms: 0,
             title: String::new(),
+            title_by_user: false,
             labels: Vec::new(),
             routing: Vec::new(),
             label_overrides: BTreeMap::new(),

@@ -85,6 +85,7 @@ pub fn set_title(lib: &Library, index: &Index, id: &str, title: &str) -> Result<
     let mut m = Library::read_memory(&dir)?;
     index.record_correction(id, "title", Some(&m.title), Some(title))?;
     m.title = title.trim().to_string();
+    m.title_by_user = true;
     after_edit(lib, index, &dir, &mut m)?;
     Ok(m)
 }
@@ -124,6 +125,7 @@ pub fn name_speaker(
     name: &str,
 ) -> Result<usize> {
     use crate::speakers::{VoiceBook, ME};
+    let _book = crate::speakers::book_lock();
     let mut sp = crate::speakers::Speakers::read(dir)?
         .ok_or_else(|| anyhow!("this memory has no speaker labels yet"))?;
     let i = sp
@@ -151,24 +153,29 @@ pub fn name_speaker(
         Some(v) if v == ME => "Me".to_string(),
         Some(_) => name.to_string(),
     };
-    // the microphones taught Me this voice, and the user says otherwise
-    if sp.speakers[i].source == "wearer-mics" && voice_id.as_deref() != Some(ME) {
-        let print = sp.speakers[i].print.clone();
-        book.unlearn(ME, &print);
+    // Whatever this speaker taught before is taken back: a "Me" from the
+    // microphones the user now corrects, or an earlier name for it (a typo,
+    // the wrong person). Naming it the same again teaches it once, not twice.
+    let from = crate::speakers::taught_key(&m.id, &sp.speakers[i].id);
+    if let Some(was) = sp.speakers[i].voice_id.clone() {
+        book.unlearn(&was, &from);
     }
     if let Some(v) = &voice_id {
         let print = sp.speakers[i].print.clone();
         let learned = book.learn(
             if v.is_empty() { None } else { Some(v.as_str()) },
             &label,
+            &from,
             &print,
         );
         // only one Me per recording
         if learned == ME {
             for (j, s) in sp.speakers.iter_mut().enumerate() {
                 if j != i && s.voice_id.as_deref() == Some(ME) {
+                    book.unlearn(ME, &crate::speakers::taught_key(&m.id, &s.id));
                     s.voice_id = None;
                     s.source = String::new();
+                    s.confidence = None;
                 }
             }
         }
@@ -204,6 +211,7 @@ pub fn name_speaker(
 /// to "Speaker n"; names you typed into a memory stay in that memory.
 pub fn forget_voice(lib: &Library, index: &Index, voice_id: &str) -> Result<()> {
     use crate::speakers::VoiceBook;
+    let _book = crate::speakers::book_lock();
     let mut book = VoiceBook::load(&lib.root)?;
     let before = book.voices.len();
     book.voices.retain(|v| v.id != voice_id);
@@ -212,25 +220,7 @@ pub fn forget_voice(lib: &Library, index: &Index, voice_id: &str) -> Result<()> 
     }
     book.save(&lib.root)?;
     for dir in lib.memory_dirs() {
-        let Some(mut sp) = crate::speakers::Speakers::read(&dir)? else {
-            continue;
-        };
-        let mut touched = false;
-        for s in sp.speakers.iter_mut() {
-            if s.voice_id.as_deref() == Some(voice_id) && s.source != "user" {
-                s.voice_id = None;
-                s.source = String::new();
-                s.confidence = None;
-                touched = true;
-            }
-        }
-        if touched {
-            renumber(&mut sp);
-            let mut m = Library::read_memory(&dir)?;
-            save_speakers(lib, index, &dir, &mut m, &sp)?;
-            // the voice may match someone else Lake knows
-            relabel_with_book(lib, index, &dir, &book)?;
-        }
+        relabel_with_book(lib, index, &dir, &book)?;
     }
     Ok(())
 }
@@ -245,6 +235,7 @@ pub fn rename_voice(lib: &Library, index: &Index, voice_id: &str, name: &str) ->
     if voice_id == ME {
         return Err(anyhow!("the wearer is always \"Me\""));
     }
+    let _book = crate::speakers::book_lock();
     let mut book = VoiceBook::load(&lib.root)?;
     let v = book
         .voices
@@ -262,8 +253,9 @@ pub fn rename_voice(lib: &Library, index: &Index, voice_id: &str, name: &str) ->
     Ok(changed)
 }
 
-/// Brings one memory's labels in line with the voice book: renamed voices
-/// take their new name, unnamed voices that now match a remembered one take
+/// Brings one memory's labels in line with the voice book: voices Lake no
+/// longer knows lose the name it had recognised, renamed voices take their
+/// new name, unnamed voices that now match a remembered one take
 /// its name. Names typed into this memory are left alone. True if changed.
 pub fn relabel_with_book(
     lib: &Library,
@@ -276,6 +268,25 @@ pub fn relabel_with_book(
         return Ok(false);
     };
     let mut touched = false;
+    // a voice Lake no longer knows (forgotten, or its only recording was
+    // renamed): memories that had only recognised it go back to "Speaker n",
+    for s in sp.speakers.iter_mut() {
+        if s.source != "voice" {
+            continue;
+        }
+        // ... or a voice that, after a correction, no longer sounds like this
+        let still = s
+            .voice_id
+            .as_deref()
+            .and_then(|id| book.get(id))
+            .is_some_and(|v| cosine(&v.print, &s.print) >= MATCH_THRESHOLD);
+        if !still {
+            s.voice_id = None;
+            s.source = String::new();
+            s.confidence = None;
+            touched = true;
+        }
+    }
     // renamed voices
     for s in sp.speakers.iter_mut() {
         if let Some(v) = s.voice_id.as_deref().and_then(|id| book.get(id)) {
