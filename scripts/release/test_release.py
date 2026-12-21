@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for feed.py, version.py and collect.py: python3 scripts/release/test_release.py
+"""Tests for feed.py, sign.py, version.py and collect.py: python3 scripts/release/test_release.py
 
 The rollback test signs with a throwaway key through the real `tauri signer`
 and checks the result with the `minisign` CLI when both are installed (CI);
@@ -23,6 +23,7 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 
 import feed  # noqa: E402
+import sign  # noqa: E402
 import version  # noqa: E402
 
 V = feed.parse_version
@@ -149,8 +150,12 @@ class Channels(unittest.TestCase):
         with self.assertRaises(feed.FeedError):
             f.promote("0.9.9")  # never published
         f.promote("0.1.0")
+        self.assertEqual(f.promote("0.1.0"), [])  # already there: nothing moves, nothing fails
+        f.publish(manifest("0.2.0"))
+        f.promote("0.2.0")
         with self.assertRaises(feed.FeedError):
-            f.promote("0.1.0")  # not newer
+            f.promote("0.1.0")  # older: going back is pull or rollback, never promote
+        self.assertEqual(f.current("stable"), "0.2.0")
 
     def test_republish_with_other_files_is_refused(self):
         self.publish("0.1.0")
@@ -206,12 +211,72 @@ class Channels(unittest.TestCase):
         with self.assertRaises(feed.FeedError):
             self.feed().rollback("0.1.0", fake_signer, 14, dt.datetime.now(dt.timezone.utc))
 
+    def test_running_a_command_twice_changes_nothing_the_second_time(self):
+        f = self.feed()
+        for v in ["0.1.0", "0.2.0"]:
+            f.publish(manifest(v))
+            self.assertEqual(f.publish(manifest(v)), [], "published twice")
+            f.promote(v)
+            self.assertEqual(f.promote(v), [], "promoted twice")
+        history = list(f.state["stable"]["history"])
+        now = dt.datetime(2026, 12, 20, tzinfo=dt.timezone.utc)
+        f.rollback("0.2.0", fake_signer, 14, now)
+        statement = dict(f.state["stable"]["rollback"])
+        self.assertEqual(f.rollback("0.2.0", fake_signer, 14, now), {}, "rolled back twice")
+        self.assertEqual(f.state["stable"]["rollback"], statement, "the signed statement is not replaced")
+        self.assertEqual(f.pull("0.2.0"), {}, "pulled twice")
+        self.assertEqual(f.state["pulled"], ["0.2.0"])
+        self.assertEqual(f.state["stable"]["history"], history + ["0.1.0"])
+        # once the statement has expired, a second rollback has nothing to act on and says so
+        with self.assertRaises(feed.FeedError):
+            f.rollback("0.2.0", fake_signer, 14, now + dt.timedelta(days=15))
+
+    def test_a_second_rollback_keeps_covering_the_first_bad_version(self):
+        f = self.feed()
+        for v in ["0.2.3", "0.2.4", "0.3.0"]:
+            f.publish(manifest(v)); f.promote(v)
+        now = dt.datetime(2026, 12, 20, tzinfo=dt.timezone.utc)
+        f.rollback("0.3.0", fake_signer, 14, now)
+        self.assertEqual(f.state["stable"]["rollback"]["to"], "0.2.4")
+        # the version people were sent back to turns out bad as well
+        f.rollback("0.2.4", fake_signer, 14, now)
+        rb = f.state["stable"]["rollback"]
+        self.assertEqual(rb["to"], "0.2.3")
+        self.assertEqual(rb["from"], ["0.2.4", "0.3.0"], "people still on 0.3.0 are not left there")
+
+    def test_pulling_the_rollback_target_voids_the_rollback(self):
+        f = self.feed()
+        for v in ["0.2.3", "0.2.4", "0.3.0"]:
+            f.publish(manifest(v)); f.promote(v)
+        f.rollback("0.3.0", fake_signer, 14, dt.datetime(2026, 12, 20, tzinfo=dt.timezone.utc))
+        f.pull("0.2.4")
+        self.assertEqual(f.current("stable"), "0.2.3")
+        self.assertIsNone(f.state["stable"]["rollback"], "a statement for a pulled target is not served")
+
+    def test_a_rollback_never_lives_long(self):
+        f = self.feed()
+        for v in ["0.1.0", "0.2.0"]:
+            f.publish(manifest(v)); f.promote(v)
+        now = dt.datetime(2026, 12, 20, tzinfo=dt.timezone.utc)
+        for days in (0, -1, 31, 3650):
+            with self.assertRaisesRegex(feed.FeedError, "1 to 30 days"):
+                f.rollback("0.2.0", fake_signer, days, now)
+        self.assertEqual(f.current("stable"), "0.2.0", "a refused rollback moves nothing")
+        self.assertEqual(f.state["pulled"], [])
+        f.rollback("0.2.0", fake_signer, 30, now)
+        self.assertEqual(f.state["stable"]["rollback"]["expires"], "2027-01-19T00:00:00Z")
+
     def test_command_line_round_trip(self):
         m = self.dir / "m.json"
         m.write_text(json.dumps(manifest("0.1.0")))
         self.assertEqual(feed.main(["publish", "--feed", str(self.dir), str(m)]), 0)
         self.assertEqual(feed.main(["promote", "--feed", str(self.dir), "0.1.0"]), 0)
-        self.assertEqual(feed.main(["promote", "--feed", str(self.dir), "0.1.0"]), 1)
+        before = (self.dir / "stable.json").read_bytes()
+        self.assertEqual(feed.main(["promote", "--feed", str(self.dir), "0.1.0"]), 0, "run twice")
+        self.assertEqual((self.dir / "stable.json").read_bytes(), before)
+        self.assertEqual(feed.main(["promote", "--feed", str(self.dir), "0.9.9"]), 1, "never published")
+        self.assertEqual(feed.main(["rollback", "--feed", str(self.dir), "--days", "400", "0.1.0"]), 1)
+        self.assertEqual((self.dir / "stable.json").read_bytes(), before, "a refused command writes nothing")
         self.assertEqual(feed.main(["status", "--feed", str(self.dir)]), 0)
 
 
@@ -310,26 +375,392 @@ class Collect(unittest.TestCase):
             "deb/Lake_0.3.0-beta.1_amd64.deb": True,
             "rpm/Lake-0.3.0~beta.1-1.x86_64.rpm": True,
         }
-        for rel, signed in files.items():
+        for rel in files:
             p = b / rel
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_bytes(b"x")
-            if signed:
-                Path(str(p) + ".sig").write_text("sig")
         out = d / "dist"
-        r = subprocess.run([sys.executable, str(HERE / "collect.py"), "--version", "0.3.0-beta.1",
-                            "--target", "x86_64-unknown-linux-gnu", "--root", str(d / "target"), "--out", str(out)],
-                           capture_output=True, text=True)
+        cmd = [sys.executable, str(HERE / "collect.py"), "--version", "0.3.0-beta.1",
+               "--target", "x86_64-unknown-linux-gnu", "--root", str(d / "target"), "--out", str(out)]
+        r = subprocess.run(cmd, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(sorted(p.name for p in out.iterdir()), sorted([
-            "Lake_0.3.0-beta.1_amd64.AppImage", "Lake_0.3.0-beta.1_amd64.AppImage.sig",
-            "Lake_0.3.0-beta.1_amd64.deb", "Lake_0.3.0-beta.1_amd64.deb.sig",
-            "Lake_0.3.0-beta.1_x86_64.rpm", "Lake_0.3.0-beta.1_x86_64.rpm.sig",
-        ]))
-        # and feed.py understands every one of them
+        names = ["Lake_0.3.0-beta.1_amd64.AppImage", "Lake_0.3.0-beta.1_amd64.deb", "Lake_0.3.0-beta.1_x86_64.rpm"]
+        self.assertEqual(sorted(p.name for p in out.iterdir()), sorted(names))
+        # sign.py finds every one of them to sign, and feed.py understands them once signed
+        self.assertEqual([p.name for p in sign.installers(out)], sorted(names))
+        for n in names:
+            (out / (n + ".sig")).write_text("sig")
         m = feed.build_manifest("0.3.0-beta.1", out, "https://x", "", "")
         self.assertEqual(sorted(m["platforms"]), ["linux-x86_64-appimage", "linux-x86_64-deb", "linux-x86_64-rpm"])
 
+        # a signature beside a built installer did not come from sign.py: refused
+        Path(str(b / "deb/Lake_0.3.0-beta.1_amd64.deb") + ".sig").write_text("who made this?")
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("unknown origin", r.stderr)
+
+
+TAURI = ROOT / "apps/desktop/node_modules/.bin/tauri"
+
+
+@unittest.skipUnless(shutil.which("minisign") and TAURI.exists(), "needs minisign and the app's Tauri CLI (pnpm install)")
+class Signing(unittest.TestCase):
+    """sign.py with the real Tauri signer, checked by the real minisign."""
+
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.d)
+        self.dist = self.d / "dist"
+        self.dist.mkdir()
+        for name in ["Lake_0.3.0_amd64.AppImage", "Lake_0.3.0_x64-setup.exe", "Lake_0.3.0_aarch64.app.tar.gz"]:
+            (self.dist / name).write_bytes(os.urandom(4096))
+        (self.dist / "Lake_0.3.0_aarch64.dmg").write_bytes(b"not an updater file")
+        self.key, self.pub = self.keypair("release")
+        self.cmd = f"{TAURI} signer sign -f {self.key} -p ''"
+
+    def keypair(self, name: str) -> tuple[Path, str]:
+        key = self.d / f"{name}.key"
+        subprocess.run([str(TAURI), "signer", "generate", "--ci", "-p", "", "-w", str(key)], check=True, capture_output=True)
+        return key, Path(str(key) + ".pub").read_text().strip()
+
+    def test_signs_every_installer_and_binds_the_version(self):
+        signed = sign.sign(self.dist, "0.3.0", self.cmd)
+        self.assertEqual(sorted(p.name for p in signed), [
+            "Lake_0.3.0_aarch64.app.tar.gz.sig", "Lake_0.3.0_amd64.AppImage.sig", "Lake_0.3.0_x64-setup.exe.sig"])
+        self.assertFalse((self.dist / "Lake_0.3.0_aarch64.dmg.sig").exists(), "a .dmg is not an update")
+        self.assertEqual(sign.verify(self.dist, "0.3.0", self.pub, at_least=3), 3)
+        import base64
+        text = base64.b64decode(signed[0].read_text()).decode()
+        self.assertEqual(sign.trusted_fields(text)["version"], "0.3.0")
+        # signing again (a re-run of the job) leaves a release that still verifies
+        sign.sign(self.dist, "0.3.0", self.cmd)
+        self.assertEqual(sign.verify(self.dist, "0.3.0", self.pub), 3)
+        # and the manifest carries exactly these signatures
+        m = feed.build_manifest("0.3.0", self.dist, "https://x", "", "")
+        self.assertEqual(m["platforms"]["linux-x86_64-appimage"]["signature"],
+                         (self.dist / "Lake_0.3.0_amd64.AppImage.sig").read_text().strip())
+
+    def test_manifest_must_offer_exactly_what_was_signed(self):
+        sign.sign(self.dist, "0.3.0", self.cmd)
+        mf = self.dist / "release.json"
+        good = feed.build_manifest("0.3.0", self.dist, "https://x/v0.3.0", "", "")
+        mf.write_text(json.dumps(good))
+        self.assertEqual(sign.check_manifest(self.dist, "0.3.0", mf), 3)
+        with self.assertRaisesRegex(feed.FeedError, "is for version 0.3.0, not 0.3.1"):
+            sign.check_manifest(self.dist, "0.3.1", mf)
+        # a signature swapped in the manifest after signing
+        bad = json.loads(json.dumps(good))
+        bad["platforms"]["windows-x86_64-nsis"]["signature"] = good["platforms"]["linux-x86_64-appimage"]["signature"]
+        mf.write_text(json.dumps(bad))
+        with self.assertRaisesRegex(feed.FeedError, "different signature for Lake_0.3.0_x64-setup.exe"):
+            sign.check_manifest(self.dist, "0.3.0", mf)
+        # a platform dropped from, or added to, the manifest
+        bad = json.loads(json.dumps(good))
+        del bad["platforms"]["windows-x86_64-nsis"]
+        mf.write_text(json.dumps(bad))
+        with self.assertRaisesRegex(feed.FeedError, "present but not offered: Lake_0.3.0_x64-setup.exe"):
+            sign.check_manifest(self.dist, "0.3.0", mf)
+        mf.write_text(json.dumps(good))
+        (self.dist / "Lake_0.3.0_x64-setup.exe").unlink()
+        (self.dist / "Lake_0.3.0_x64-setup.exe.sig").unlink()
+        with self.assertRaisesRegex(feed.FeedError, "offered but missing: Lake_0.3.0_x64-setup.exe"):
+            sign.check_manifest(self.dist, "0.3.0", mf)
+        mf.write_text("[]")
+        with self.assertRaisesRegex(feed.FeedError, "not an update manifest"):
+            sign.check_manifest(self.dist, "0.3.0", mf)
+
+    def test_verify_refuses_everything_that_is_off(self):
+        sign.sign(self.dist, "0.3.0", self.cmd)
+        with self.assertRaisesRegex(feed.FeedError, "signed for version 0.3.0, not 0.3.1"):
+            sign.verify(self.dist, "0.3.1", self.pub)
+        with self.assertRaisesRegex(feed.FeedError, "at least 6"):
+            sign.verify(self.dist, "0.3.0", self.pub, at_least=6)
+        # the key Lake does not trust (for one, the packaging key a build signs with)
+        _, other_pub = self.keypair("packaging")
+        with self.assertRaisesRegex(feed.FeedError, "does not match the release key"):
+            sign.verify(self.dist, "0.3.0", other_pub)
+        # one byte of an installer changed after signing
+        exe = self.dist / "Lake_0.3.0_x64-setup.exe"
+        good = exe.read_bytes()
+        exe.write_bytes(bytes([good[0] ^ 1]) + good[1:])
+        with self.assertRaisesRegex(feed.FeedError, "does not match the release key"):
+            sign.verify(self.dist, "0.3.0", self.pub)
+        exe.write_bytes(good)
+        # an installer nobody signed
+        (self.dist / "Lake_0.3.0_amd64.deb").write_bytes(b"deb")
+        with self.assertRaisesRegex(feed.FeedError, "no signature for Lake_0.3.0_amd64.deb"):
+            sign.verify(self.dist, "0.3.0", self.pub)
+        (self.dist / "Lake_0.3.0_amd64.deb").unlink()
+        # a signature whose installer is gone
+        (self.dist / "Lake_0.3.0_arm64.deb.sig").write_text("x")
+        with self.assertRaisesRegex(feed.FeedError, "without its installer"):
+            sign.verify(self.dist, "0.3.0", self.pub)
+        (self.dist / "Lake_0.3.0_arm64.deb.sig").unlink()
+        self.assertEqual(sign.verify(self.dist, "0.3.0", self.pub), 3)
+
+    def test_a_signature_without_a_version_is_refused(self):
+        # what `tauri signer sign` writes when nobody passes --app-version
+        f = self.dist / "Lake_0.3.0_amd64.AppImage"
+        sign.sign(self.dist, "0.3.0", self.cmd)
+        subprocess.run([str(TAURI), "signer", "sign", "-f", str(self.key), "-p", "", str(f)], check=True, capture_output=True)
+        with self.assertRaisesRegex(feed.FeedError, r"signed for version \(none\), not 0.3.0"):
+            sign.verify(self.dist, "0.3.0", self.pub)
+
+    def test_sign_refuses_a_wrong_version_and_replaces_foreign_signatures(self):
+        with self.assertRaisesRegex(feed.FeedError, "does not carry the version 0.4.0"):
+            sign.sign(self.dist, "0.4.0", self.cmd)
+        self.assertEqual(list(self.dist.glob("*.sig")), [], "nothing was signed")
+        stale = self.dist / "Lake_0.3.0_amd64.AppImage.sig"
+        stale.write_text("left by something else")
+        sign.sign(self.dist, "0.3.0", self.cmd)
+        self.assertNotEqual(stale.read_text(), "left by something else")
+        with self.assertRaisesRegex(feed.FeedError, "signing .* failed"):
+            sign.sign(self.dist, "0.3.0", f"{TAURI} signer sign -f {self.d / 'missing.key'} -p ''")
+
+
+
+GH_STUB = r"""#!/usr/bin/env python3
+# A stand-in for GitHub's `gh`, for setup.sh: state is files in $GH_STATE.
+import os, sys
+from pathlib import Path
+S = Path(os.environ["GH_STATE"]); a = sys.argv[1:]
+with (S / "calls").open("a") as f: f.write(" ".join(a) + "\n")
+def lines(n): return (S / n).read_text().splitlines() if (S / n).exists() else []
+def put(n, ls): (S / n).write_text("".join(l + "\n" for l in ls))
+def opt(flag): return a[a.index(flag) + 1] if flag in a else None
+if (S / "down").exists() and a[:2] in (["secret", "list"], ["variable", "list"]): sys.exit(1)
+if a[:2] in (["auth", "status"], ["repo", "view"]): sys.exit(0)
+store = "secrets-env" if opt("-e") else "secrets-repo"
+if a[:2] == ["secret", "list"]: print("\n".join(lines(store)))
+elif a[:2] == ["secret", "set"]:
+    (S / f"{store}.{a[2]}").write_text(sys.stdin.read()); put(store, sorted(set(lines(store)) | {a[2]}))
+elif a[:2] == ["secret", "delete"]: put(store, [l for l in lines(store) if l != a[2]])
+elif a[:2] == ["variable", "list"]: print("\n".join(lines("vars")))
+elif a[:2] == ["variable", "set"]:
+    put("vars", [l for l in lines("vars") if not l.startswith(a[2] + "=")] + [f"{a[2]}={opt('--body')}"])
+elif a[:2] == ["variable", "delete"]: put("vars", [l for l in lines("vars") if not l.startswith(a[2] + "=")])
+elif a[0] == "api":
+    path = next(x for x in a[1:] if x.startswith(("repos/", "user")))
+    method = opt("-X") or "GET"
+    if path == "user": print(42)
+    elif path.endswith("/deployment-branch-policies"):
+        if method == "POST":
+            f = dict(x.split("=", 1) for x in a if "=" in x and not x.startswith("repos/"))
+            put("policies", lines("policies") + [f"{f['type']}:{f['name']}"])
+        else: print("\n".join(lines("policies")))
+    elif "/environments/" in path:
+        if method == "PUT":
+            (S / "env").touch()
+            if any(x.startswith("reviewers") for x in a): (S / "reviewers").write_text(" ".join(a))
+        elif not (S / "env").exists(): sys.exit(1)
+    else: sys.exit(f"gh stub: unexpected api call {a}")
+else: sys.exit(f"gh stub: unexpected call {a}")
+"""
+
+
+class Setup(unittest.TestCase):
+    """setup.sh against a stand-in GitHub, with the real Tauri signer."""
+
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.d)
+        self.state = self.d / "github"
+        self.home = self.d / "home"
+        bin_ = self.d / "bin"
+        for p in (self.state, self.home, bin_):
+            p.mkdir()
+        (bin_ / "gh").write_text(GH_STUB)
+        # `npx --yes @tauri-apps/cli@<version> ...` is the app's own (same version) CLI here
+        (bin_ / "npx").write_text(f'#!/bin/sh\nshift 2\nexec "{TAURI}" "$@"\n')
+        # keep the test off the Keychain on a Mac
+        (bin_ / "uname").write_text("#!/bin/sh\necho Linux\n")
+        for f in bin_.iterdir():
+            f.chmod(0o755)
+        self.env = {
+            "PATH": f"{bin_}:{os.environ['PATH']}", "HOME": str(self.home), "GH_STATE": str(self.state),
+            "USER": "tester", "LAKE_REPO": "someone/lake",
+        }
+        self.keys = self.home / "Lake-release-keys"
+
+    def run_setup(self, *args, **env):
+        return subprocess.run(["bash", str(HERE / "setup.sh"), *args], env={**self.env, **env}, capture_output=True, text=True)
+
+    def gh(self, name: str) -> list[str]:
+        f = self.state / name
+        return f.read_text().splitlines() if f.exists() else []
+
+    def changed_github(self) -> bool:
+        calls = self.gh("calls")
+        return any(c.split()[:2] in (["secret", "set"], ["secret", "delete"], ["variable", "set"]) or "-X" in c.split() for c in calls)
+
+    def test_first_run_then_again_changes_no_key(self):
+        r = self.run_setup()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        key = (self.keys / "lake-updater.key").read_text()
+        pub = (self.keys / "lake-updater.key.pub").read_text().strip()
+        self.assertNotIn(key.strip(), r.stdout + r.stderr, "the private key is never printed")
+        self.assertEqual(oct((self.keys).stat().st_mode & 0o777), "0o700")
+        self.assertEqual(oct((self.keys / "lake-updater.key").stat().st_mode & 0o777), "0o600")
+        # the key is in the environment only, never repository-wide
+        self.assertEqual(self.gh("secrets-env"), ["TAURI_SIGNING_PRIVATE_KEY", "TAURI_SIGNING_PRIVATE_KEY_PASSWORD"])
+        self.assertEqual(self.gh("secrets-repo"), [])
+        self.assertEqual((self.state / "secrets-env.TAURI_SIGNING_PRIVATE_KEY").read_text(), key)
+        self.assertEqual((self.state / "secrets-env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD").read_text(),
+                         (self.keys / "lake-updater.password").read_text())
+        self.assertEqual(sorted(self.gh("policies")), ["branch:main", "tag:v*"])
+        self.assertTrue((self.state / "reviewers").exists(), "signing runs wait for an approval")
+        v = dict(l.split("=", 1) for l in self.gh("vars"))
+        self.assertEqual(v["LAKE_UPDATER_PUBKEY"], pub)
+        self.assertEqual(
+            v["LAKE_UPDATE_URL"],
+            "https://github.com/someone/lake/releases/download/feed/{channel}.json"
+            "?v={{current_version}}&os={{target}}&arch={{arch}}&kind={{bundle_type}}")
+        # the stored key and password sign, and the stored public key verifies it
+        (self.d / "f").write_bytes(b"x")
+        subprocess.run([str(TAURI), "signer", "sign", "-f", str(self.keys / "lake-updater.key"), str(self.d / "f")],
+                       env={**os.environ, "TAURI_SIGNING_PRIVATE_KEY_PASSWORD": (self.keys / "lake-updater.password").read_text()},
+                       check=True, capture_output=True)
+
+        # again: the same key, the same settings, no duplicate rules
+        r = self.run_setup()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.keys / "lake-updater.key").read_text(), key)
+        self.assertEqual((self.state / "secrets-env.TAURI_SIGNING_PRIVATE_KEY").read_text(), key)
+        self.assertEqual(sorted(self.gh("policies")), ["branch:main", "tag:v*"])
+        self.assertEqual(dict(l.split("=", 1) for l in self.gh("vars")), v)
+
+    def test_an_interrupted_first_run_is_finished_with_the_same_key(self):
+        self.assertEqual(self.run_setup().returncode, 0)
+        key = (self.keys / "lake-updater.key").read_text()
+        shutil.rmtree(self.state)   # GitHub never got anything
+        self.state.mkdir()
+        r = self.run_setup()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.state / "secrets-env.TAURI_SIGNING_PRIVATE_KEY").read_text(), key)
+
+    def test_refuses_when_github_cannot_be_read(self):
+        (self.state / "down").touch()
+        r = self.run_setup()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("Nothing was changed", r.stderr)
+        self.assertFalse((self.keys / "lake-updater.key").exists(), "no key is made on a guess")
+        self.assertFalse(self.changed_github())
+
+    def test_refuses_a_second_key(self):
+        self.assertEqual(self.run_setup().returncode, 0)
+        key_on_github = (self.state / "secrets-env.TAURI_SIGNING_PRIVATE_KEY").read_text()
+        (self.state / "calls").unlink()
+        # another Mac: no local key
+        shutil.rmtree(self.keys)
+        r = self.run_setup()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("already has an updater key", r.stderr)
+        self.assertFalse(self.changed_github())
+        # a Mac holding some other key
+        self.keys.mkdir(exist_ok=True)
+        subprocess.run([str(TAURI), "signer", "generate", "--ci", "-p", "pw", "-w", str(self.keys / "lake-updater.key")],
+                       check=True, capture_output=True)
+        (self.keys / "lake-updater.password").write_text("pw")
+        r = self.run_setup()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("different updater key", r.stderr)
+        self.assertFalse(self.changed_github())
+        self.assertEqual((self.state / "secrets-env.TAURI_SIGNING_PRIVATE_KEY").read_text(), key_on_github)
+        # --rotate is the only way, and it keeps the old files
+        r = self.run_setup("--rotate")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotEqual((self.state / "secrets-env.TAURI_SIGNING_PRIVATE_KEY").read_text(), key_on_github)
+        self.assertEqual(len(list(self.keys.glob("lake-updater.key.replaced-*"))), 1)
+
+    def test_refuses_a_key_whose_password_is_wrong(self):
+        self.keys.mkdir()
+        subprocess.run([str(TAURI), "signer", "generate", "--ci", "-p", "right", "-w", str(self.keys / "lake-updater.key")],
+                       check=True, capture_output=True)
+        (self.keys / "lake-updater.password").write_text("wrong")
+        r = self.run_setup()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("does not sign with its password", r.stderr)
+        self.assertFalse(self.changed_github())
+
+    def test_moves_a_repository_wide_key_into_the_environment(self):
+        self.assertEqual(self.run_setup().returncode, 0)
+        # as an earlier version of this script could leave it
+        (self.state / "secrets-repo").write_text("TAURI_SIGNING_PRIVATE_KEY\nTAURI_SIGNING_PRIVATE_KEY_PASSWORD\n")
+        (self.state / "vars").write_text((self.state / "vars").read_text() + "LAKE_RELEASE_ENVIRONMENT=\n")
+        r = self.run_setup()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.gh("secrets-repo"), [])
+        self.assertNotIn("LAKE_RELEASE_ENVIRONMENT", (self.state / "vars").read_text())
+
+    def test_bad_settings_stop_before_anything_happens(self):
+        for env in ({"LAKE_UPDATE_URL": "http://example.com/{channel}.json"},
+                    {"LAKE_UPDATE_URL": "https://example.com/feed.json"},
+                    {"LAKE_UPDATE_CONSENT": "yes"}):
+            r = self.run_setup(**env)
+            self.assertEqual(r.returncode, 1, env)
+            self.assertFalse((self.state / "calls").exists(), env)
+
+    def test_the_signer_is_the_locked_one(self):
+        lock = (ROOT / "apps/desktop/pnpm-lock.yaml").read_text()
+        import re
+        locked = re.search(r"'@tauri-apps/cli@(\d+\.\d+\.\d+)'", lock).group(1)
+        self.assertIn(f'TAURI_CLI="@tauri-apps/cli@{locked}"', (HERE / "setup.sh").read_text())
+
+
+class Workflows(unittest.TestCase):
+    """Rules the workflows must keep, read from their text."""
+
+    def jobs(self, name: str) -> dict[str, str]:
+        import re
+        text = (ROOT / ".github/workflows" / name).read_text()
+        body = text[text.index("\njobs:\n") + 7:]
+        parts = re.split(r"(?m)^  ([A-Za-z0-9_-]+):\n", body)
+        return dict(zip(parts[1::2], parts[2::2]))
+
+    def test_every_action_is_pinned_to_a_commit(self):
+        import re
+        for wf in sorted((ROOT / ".github/workflows").glob("*.yml")):
+            for line in wf.read_text().splitlines():
+                m = re.match(r"\s*-?\s*uses:\s*(\S+)", line)
+                if m and not m.group(1).startswith("./"):
+                    self.assertRegex(m.group(1), r"@[0-9a-f]{40}$", f"{wf.name}: {line.strip()}")
+
+    def test_only_jobs_that_build_nothing_get_the_release_key(self):
+        holders = []
+        for wf in ("release.yml", "feed.yml", "ci.yml"):
+            text = (ROOT / ".github/workflows" / wf).read_text()
+            self.assertRegex(text, r"(?m)^permissions:\n  contents: read$", f"{wf}: read-only unless a job says otherwise")
+            for job, body in self.jobs(wf).items():
+                # comments may name the key; steps may not
+                body = "\n".join(l for l in body.splitlines() if not l.lstrip().startswith("#"))
+                has_key = "secrets.TAURI_SIGNING_PRIVATE_KEY" in body
+                in_env = "\n    environment: release\n" in body
+                self.assertEqual(has_key, in_env, f"{wf} {job}: the key and the release environment go together")
+                if has_key:
+                    holders.append(f"{wf}:{job}")
+                    for builder in ("build.sh", "cargo ", "tauri build", "rust-toolchain"):
+                        self.assertNotIn(builder, body, f"{wf} {job} holds the release key and must not build")
+                    self.assertIn("--ignore-scripts", body, f"{wf} {job}: no install scripts next to the key")
+                if "build.sh" in body:
+                    self.assertNotIn("contents: write", body, f"{wf} {job}: builds get a read-only token")
+        self.assertEqual(holders, ["release.yml:sign", "feed.yml:rollback"])
+
+    def test_no_expression_is_pasted_into_a_script(self):
+        # ${{ }} inside `run:` is text substitution into a shell script; values go through env instead
+        import re
+        for wf in sorted((ROOT / ".github/workflows").glob("*.yml")):
+            in_run, indent = False, 0
+            for n, line in enumerate(wf.read_text().splitlines(), 1):
+                m = re.match(r"(\s*)(- )?run:\s*(.*)", line)
+                if m:
+                    in_run, indent = True, len(m.group(1)) + (2 if m.group(2) else 0)
+                    self.assertNotIn("${{", m.group(3), f"{wf.name}:{n}")
+                    continue
+                if in_run:
+                    if line.strip() and len(line) - len(line.lstrip()) <= indent:
+                        in_run = False
+                    else:
+                        self.assertNotIn("${{", line, f"{wf.name}:{n}")
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

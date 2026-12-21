@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # End-to-end test of Lake updating itself, with real builds, on Linux.
 #
-# Builds the committed HEAD twice as AppImages (OLD and NEW version numbers),
-# signs them with a throwaway key, serves a feed made by feed.py on localhost,
-# then runs the installed AppImage under a virtual display and checks what is on
-# disk after each quit:
+# Builds the committed HEAD twice as AppImages (OLD and NEW version numbers)
+# exactly as a release does: build.sh without the release key, then sign.py
+# with it (a throwaway one made here). Serves a feed made by feed.py on
+# localhost, then runs the installed AppImage under a virtual display and
+# checks what is on disk after each quit:
 #
 #   1 upgrade     OLD finds NEW, downloads and verifies it, installs it on quit
 #   2 up to date  NEW finds NEW and changes nothing
@@ -12,13 +13,18 @@
 #   4 rollback    a signed rollback for NEW: it goes back to OLD on quit
 #   5 relabelled  a feed calling NEW's file "OLD+1": refused (signed version)
 #   6 wrong sig   a feed pairing NEW's file with OLD's signature: refused
-#   7 restart     OLD finds NEW; a click on "Restart to update" installs it and
+#   7 other key   NEW signed by a key Lake was not built to trust: refused
+#   8 slow link   a download that takes longer than any request timeout, but
+#                 never stops: installed
+#   9 stalled     a download that hangs after the first megabyte: given up
+#                 after 30 s of silence, nothing installed
+#  10 restart     OLD finds NEW; a click on "Restart to update" installs it and
 #                 reopens Lake as NEW
 #
 #   scripts/release/e2e-linux.sh            (needs: pnpm install in apps/desktop,
 #                                            Tauri's apt packages, xvfb, xdotool,
-#                                            python-xlib)
-# Takes about 10 minutes the first time (two release builds), less after.
+#                                            python-xlib, minisign)
+# Takes about 12 minutes the first time (two release builds), 3 after.
 set -euo pipefail
 
 ROOT="$(git rev-parse --show-toplevel)"
@@ -30,6 +36,7 @@ PORT="${E2E_PORT:-18765}"
 FEATURES="${E2E_CARGO_ARGS:---no-default-features}"   # no speech engine: faster, no model download
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target/e2e}"
 TAURI="$ROOT/apps/desktop/node_modules/.bin/tauri"
+SIGN="$TAURI signer sign -p ''"   # + -f <key>
 
 if [[ -z "${DISPLAY:-}" ]]; then
   exec xvfb-run -a -s "-screen 0 1280x800x24" "$0" "$@"
@@ -41,12 +48,16 @@ fail() { printf '\033[31mFAIL\033[0m %s\n' "$*"; [[ -f "$WORK/run.log" ]] && tai
 step() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 
 [[ -x "$TAURI" ]] || fail "run 'pnpm install' in apps/desktop first"
+for tool in minisign xdotool; do
+  command -v "$tool" >/dev/null || fail "$tool is not installed"
+done
 mkdir -p "$WORK"
 echo "work folder: $WORK"
 
 # ---------- key and builds ----------
-step "throwaway signing key"
+step "throwaway release key (and one Lake must not trust)"
 [[ -f "$WORK/key" ]] || "$TAURI" signer generate --ci -p "" -w "$WORK/key" >/dev/null
+[[ -f "$WORK/other.key" ]] || "$TAURI" signer generate --ci -p "" -w "$WORK/other.key" >/dev/null
 PUBKEY="$(cat "$WORK/key.pub")"
 
 build() {
@@ -60,19 +71,18 @@ build() {
   git -C "$ROOT" worktree add -q --detach "$src" HEAD
   sed -i -E '/^\[workspace\.package\]/,/^\[/ s/^version = ".*"/version = "'"$v"'"/' "$src/Cargo.toml"
   ln -s "$ROOT/apps/desktop/node_modules" "$src/apps/desktop/node_modules"
+  # the release's own build script: no release key in the build, only its public half
   # shellcheck disable=SC2086  # $FEATURES may hold several cargo arguments
-  (
-    cd "$src/apps/desktop"
-    LAKE_UPDATER_PUBKEY="$PUBKEY" \
-    LAKE_UPDATE_URL="http://127.0.0.1:$PORT/{channel}.json?v={{current_version}}&os={{target}}&arch={{arch}}&kind={{bundle_type}}" \
-    TAURI_SIGNING_PRIVATE_KEY="$(cat "$WORK/key")" TAURI_SIGNING_PRIVATE_KEY_PASSWORD="" \
-      "$TAURI" build --bundles appimage \
-      --config '{"bundle":{"createUpdaterArtifacts":true},"plugins":{"updater":{"pubkey":"'"$PUBKEY"'","dangerousInsecureTransportProtocol":true}}}' \
-      -- $FEATURES
-  )
-  mkdir -p "$WORK/dist-$v"
+  LAKE_UPDATER_PUBKEY="$PUBKEY" LAKE_E2E_INSECURE_FEED=1 \
+  LAKE_UPDATE_URL="http://127.0.0.1:$PORT/{channel}.json?v={{current_version}}&os={{target}}&arch={{arch}}&kind={{bundle_type}}" \
+    "$src/scripts/release/build.sh" --bundles appimage -- $FEATURES
   local b="$CARGO_TARGET_DIR/release/bundle/appimage"
-  cp "$b/Lake_${v}_amd64.AppImage" "$b/Lake_${v}_amd64.AppImage.sig" "$WORK/dist-$v/"
+  [[ -z "$(find "$CARGO_TARGET_DIR/release/bundle" -name '*.sig')" ]] || fail "the build left a signature behind"
+  rm -rf "$WORK/dist-$v.tmp"; mkdir -p "$WORK/dist-$v.tmp"
+  cp "$b/Lake_${v}_amd64.AppImage" "$WORK/dist-$v.tmp/"
+  # and the release's own signing step, with the release key
+  python3 "$HERE/sign.py" sign --dir "$WORK/dist-$v.tmp" --version "$v" --sign-cmd "$SIGN -f $WORK/key"
+  rm -rf "$WORK/dist-$v"; mv "$WORK/dist-$v.tmp" "$WORK/dist-$v"
   git -C "$ROOT" worktree remove --force "$src"
 }
 build "$OLD"
@@ -82,17 +92,17 @@ SHA_OLD="$(sha "$WORK/dist-$OLD/Lake_${OLD}_amd64.AppImage")"
 SHA_NEW="$(sha "$WORK/dist-$NEW/Lake_${NEW}_amd64.AppImage")"
 [[ "$SHA_OLD" != "$SHA_NEW" ]] || fail "the two builds are identical"
 
-step "signatures carry their version"
+step "signatures match the release key and carry their version"
 for v in "$OLD" "$NEW"; do
-  base64 -d "$WORK/dist-$v/Lake_${v}_amd64.AppImage.sig" | grep -q "version:$v" || fail "$v's signature is not bound to $v"
+  python3 "$HERE/sign.py" verify --dir "$WORK/dist-$v" --version "$v" --pubkey "$PUBKEY" || fail "$v's signature does not verify"
 done
-ok "both signatures are bound to their version"
+ok "both builds verify against the release key, each bound to its version"
 
 # ---------- feed server ----------
 SERVE="$WORK/serve"
 mkdir -p "$SERVE"
 cp "$WORK/dist-$OLD/"*.AppImage "$WORK/dist-$NEW/"*.AppImage "$SERVE/"
-(cd "$SERVE" && exec python3 -m http.server "$PORT" --bind 127.0.0.1 >"$WORK/http.log" 2>&1) &
+python3 "$HERE/e2e_server.py" "$SERVE" "$PORT" >"$WORK/http.log" 2>&1 &
 HTTP_PID=$!
 trap 'kill $HTTP_PID 2>/dev/null || true' EXIT
 sleep 1
@@ -206,7 +216,57 @@ installed_is "$SHA_OLD" || fail "a file with the wrong signature was installed"
 ok "a file whose signature does not match is refused"
 
 # 7
-step "7 restart: the Restart to update button installs $NEW and reopens Lake"
+step "7 other key: $NEW signed by a key Lake was not built to trust"
+rm -rf "$WORK/dist-other"; mkdir -p "$WORK/dist-other"
+cp "$WORK/dist-$NEW/Lake_${NEW}_amd64.AppImage" "$WORK/dist-other/"
+python3 "$HERE/sign.py" sign --dir "$WORK/dist-other" --version "$NEW" --sign-cmd "$SIGN -f $WORK/other.key" >/dev/null
+python3 "$HERE/sign.py" verify --dir "$WORK/dist-other" --version "$NEW" --pubkey "$(cat "$WORK/other.key.pub")" >/dev/null \
+  || fail "the other key's signature should be valid for the other key"
+python3 "$HERE/feed.py" manifest --version "$NEW" --dir "$WORK/dist-other" \
+  --base-url "http://127.0.0.1:$PORT" --notes-file <(echo "- Not ours.") --out "$SERVE/stable.json" >/dev/null
+run_until "update check failed"
+grep -q "downloaded and verified" "$WORK/run.log" && fail "a build signed by another key passed verification"
+installed_is "$SHA_OLD" || fail "a build signed by another key was installed"
+ok "a build signed by any key but the release key is refused"
+
+# point every download in a channel file at a shaped path of the test server
+reshape() {  # reshape <slow|stall>
+  python3 - "$WORK/release-$NEW.json" "$SERVE/stable.json" "$1" "$PORT" <<'PY'
+import json, sys
+m = json.load(open(sys.argv[1]))
+base = f"http://127.0.0.1:{sys.argv[4]}/"
+for p in m["platforms"].values():
+    p["url"] = p["url"].replace(base, base + sys.argv[3] + "/")
+json.dump(m, open(sys.argv[2], "w"))
+PY
+}
+
+# 8
+SLOW="${E2E_SLOW_SECONDS:-40}"
+step "8 slow link: the download takes $SLOW s and never stops"
+reshape slow
+started=$SECONDS
+run_until "update $NEW downloaded and verified"
+took=$((SECONDS - started))
+(( took >= SLOW - 5 )) || fail "the slow download finished in $took s: the test server did not slow it"
+grep -q "installed $NEW on quit" "$WORK/run.log" || fail "no install on quit after the slow download"
+installed_is "$SHA_NEW" || fail "the AppImage on disk is not $NEW after the slow download"
+ok "a download slower than any request timeout still arrives ($took s) and installs"
+
+# 9
+step "9 stalled: the download hangs after the first megabyte"
+install_app "$WORK/dist-$OLD/Lake_${OLD}_amd64.AppImage"
+reshape stall
+started=$SECONDS
+run_until "update check failed"
+took=$((SECONDS - started))
+(( took >= 25 && took < 100 )) || fail "the stalled download was given up after $took s, not about 30"
+grep -q "downloaded and verified" "$WORK/run.log" && fail "a stalled download passed verification"
+installed_is "$SHA_OLD" || fail "something was installed from a stalled download"
+ok "a download that hangs is given up after $took s of silence; nothing is installed"
+
+# 10
+step "10 restart: the Restart to update button installs $NEW and reopens Lake"
 fresh_feed; serve_feed
 install_app "$WORK/dist-$OLD/Lake_${OLD}_amd64.AppImage"
 echo '{"auto": true, "channel": "stable"}' > "$CONFIG/updates.json"

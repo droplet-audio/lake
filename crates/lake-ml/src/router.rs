@@ -1207,6 +1207,7 @@ mod tests {
             end_ms,
             text: text.into(),
             speaker: None,
+            speaker_id: None,
             words: Vec::new(),
         };
         let t = Transcript {
@@ -1256,6 +1257,7 @@ mod tests {
             end_ms: t0 + 1000 * text.split_whitespace().count() as u32,
             text: text.into(),
             speaker: None,
+            speaker_id: None,
             words: text
                 .split_whitespace()
                 .enumerate()
@@ -1331,6 +1333,7 @@ mod tests {
                     end_ms: 2000,
                     text: a.into(),
                     speaker: None,
+                    speaker_id: None,
                     words: words(a, 0),
                 },
                 Segment {
@@ -1338,6 +1341,7 @@ mod tests {
                     end_ms: 8000,
                     text: b.into(),
                     speaker: None,
+                    speaker_id: None,
                     words: words(b, 5000),
                 },
             ],
@@ -1469,6 +1473,7 @@ mod tests {
                 end_ms: 1000,
                 text: t.into(),
                 speaker: None,
+                speaker_id: None,
                 words: Vec::new(),
             }],
             ..Default::default()

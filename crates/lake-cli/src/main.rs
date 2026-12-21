@@ -61,6 +61,44 @@ enum Cmd {
         #[arg(long, conflicts_with = "ids")]
         all: bool,
     },
+    /// Who speaks when: label a memory's speakers again, or diarize any
+    /// audio file (prints the turns, or RTTM with --rttm)
+    Speakers {
+        /// A memory id, or the path of an audio file
+        #[arg(required_unless_present = "droplet")]
+        target: Option<String>,
+        /// Every Droplet clip in the library, oldest first
+        #[arg(long, conflicts_with = "target")]
+        droplet: bool,
+        /// Print RTTM lines (for scoring against a reference)
+        #[arg(long)]
+        rttm: bool,
+        /// Voice print every n-th window (default 2)
+        #[arg(long)]
+        every: Option<usize>,
+        /// Clustering threshold (default 0.80)
+        #[arg(long)]
+        threshold: Option<f32>,
+        /// Threads (default: all cores, at most 8)
+        #[arg(long, default_value_t = 0)]
+        threads: usize,
+    },
+    /// Name a speaker in a memory: Lake remembers the voice and recognises it
+    /// in later recordings (`lake name <id> S2 Anna`; "me" marks the wearer)
+    Name {
+        id: String,
+        /// Speaker id from `lake show` (S1, S2...)
+        speaker: String,
+        /// The name, or "me"
+        name: String,
+    },
+    /// The voices Lake knows (--forget <id>, or --rename <id> <name>)
+    Voices {
+        #[arg(long)]
+        forget: Option<String>,
+        #[arg(long, num_args = 2, value_names = ["ID", "NAME"])]
+        rename: Option<Vec<String>>,
+    },
     /// The cleaned 16 kHz track Lake transcribes (hum, noise, two mics into
     /// one): write it for audio files, or with --compare transcribe memories
     /// with and without cleaning and print both (nothing in the library changes)
@@ -459,10 +497,13 @@ fn main() -> Result<()> {
             let transcriber = load_transcriber(&lib, model.as_deref())?;
             let router = load_router(&lib)?;
             let enricher = HeuristicEnricher::new();
+            let diarizer = load_diarizer(&lib);
             let files = collect_files(paths);
             if files.is_empty() {
                 bail!("nothing to import");
             }
+            // so a file imported by an older Lake is recognised, not added twice
+            lake_core::pipeline::backfill_source_hashes(&index)?;
             let mut failures = 0;
             for f in &files {
                 let started = std::time::Instant::now();
@@ -470,6 +511,7 @@ fn main() -> Result<()> {
                     transcriber: transcriber.as_ref(),
                     router: router.as_ref().map(|r| r as &dyn Router),
                     enricher: &enricher,
+                    diarizer: diarizer.as_deref(),
                 };
                 let mut last = String::new();
                 let mut on = |p: lake_core::pipeline::Progress| {
@@ -553,10 +595,12 @@ fn main() -> Result<()> {
             let transcriber = load_transcriber(&lib, None)?;
             let router = load_router(&lib)?;
             let enricher = HeuristicEnricher::new();
+            let diarizer = load_diarizer(&lib);
             let mut engines = Engines {
                 transcriber: transcriber.as_ref(),
                 router: router.as_ref().map(|r| r as &dyn Router),
                 enricher: &enricher,
+                diarizer: diarizer.as_deref(),
             };
             let mut on =
                 |p: lake_core::pipeline::Progress| eprintln!("  {} {}", p.stage, p.message);
@@ -575,10 +619,12 @@ fn main() -> Result<()> {
             let transcriber = load_transcriber(&lib, None)?;
             let router = load_router(&lib)?;
             let enricher = HeuristicEnricher::new();
+            let diarizer = load_diarizer(&lib);
             let mut engines = Engines {
                 transcriber: transcriber.as_ref(),
                 router: router.as_ref().map(|r| r as &dyn Router),
                 enricher: &enricher,
+                diarizer: diarizer.as_deref(),
             };
             let mut on =
                 |p: lake_core::pipeline::Progress| eprintln!("  {} {}", p.stage, p.message);
@@ -602,10 +648,12 @@ fn main() -> Result<()> {
             let transcriber = load_transcriber(&lib, None)?;
             let router = load_router(&lib)?;
             let enricher = HeuristicEnricher::new();
+            let diarizer = load_diarizer(&lib);
             let mut engines = Engines {
                 transcriber: transcriber.as_ref(),
                 router: router.as_ref().map(|r| r as &dyn Router),
                 enricher: &enricher,
+                diarizer: diarizer.as_deref(),
             };
             for id in &ids {
                 let dir = locate(&lib, &index, id)?;
@@ -618,6 +666,68 @@ fn main() -> Result<()> {
                     |p: lake_core::pipeline::Progress| eprintln!("  {} {}", p.stage, p.message);
                 let m = lake_core::pipeline::process(&lib, &index, &mut engines, &dir, &mut on)?;
                 println!("{} · {} · {}", m.id, m.title, m.status());
+            }
+        }
+        Cmd::Speakers {
+            target,
+            droplet,
+            rttm,
+            every,
+            threshold,
+            threads,
+        } => {
+            let (lib, index) = open(&cli)?;
+            let mut targets = Vec::new();
+            if *droplet {
+                for r in index.list(usize::MAX >> 1)?.into_iter().rev() {
+                    let m = Library::read_memory(&locate(&lib, &index, &r.id)?)?;
+                    if m.source.is_droplet() {
+                        let name = m.source.original_name.unwrap_or(r.id.clone());
+                        targets.push((r.id, Some(name)));
+                    }
+                }
+                if targets.is_empty() {
+                    bail!("no Droplet clips in this library");
+                }
+            } else if let Some(t) = target {
+                targets.push((t.clone(), None));
+            }
+            for (t, name) in &targets {
+                if let Some(n) = name {
+                    if !cli.json {
+                        println!("\n{n} ({t})");
+                    }
+                }
+                speakers_cmd(
+                    &lib, &index, t, *rttm, *every, *threshold, *threads, cli.json,
+                )?;
+            }
+        }
+        Cmd::Name { id, speaker, name } => {
+            let (lib, index) = open(&cli)?;
+            let dir = locate(&lib, &index, id)?;
+            let changed = lake_core::edit::name_speaker(&lib, &index, &dir, speaker, name)?;
+            println!("{speaker} is {name}");
+            if changed > 0 {
+                println!("also recognised in {changed} other memories");
+            }
+        }
+        Cmd::Voices { forget, rename } => {
+            let (lib, index) = open(&cli)?;
+            if let Some(r) = rename {
+                let n = lake_core::edit::rename_voice(&lib, &index, &r[0], &r[1])?;
+                println!("{} is now {} ({n} memories)", r[0], r[1]);
+            } else if let Some(v) = forget {
+                lake_core::edit::forget_voice(&lib, &index, v)?;
+                println!("forgot {v}");
+            } else {
+                let book = lake_core::speakers::VoiceBook::load(&lib.root)?;
+                if cli.json {
+                    println!("{}", serde_json::to_string_pretty(&book.voices)?);
+                }
+                for v in &book.voices {
+                    println!("{:<26} {:<20} {} recordings", v.id, v.name, v.samples);
+                }
             }
         }
         Cmd::Prep {
@@ -883,6 +993,7 @@ fn main() -> Result<()> {
                     transcriber: &none,
                     router: Some(&router as &dyn Router),
                     enricher: &enricher,
+                    diarizer: None,
                 };
                 let mut on = |_p: lake_core::pipeline::Progress| {};
                 let m = lake_core::pipeline::process(&lib, &index, &mut engines, &dir, &mut on)?;
@@ -999,8 +1110,15 @@ fn main() -> Result<()> {
                             last = done;
                         }
                     };
-                    let p = mm.pull(id, &mut on).context("download failed")?;
-                    println!("{}", p.display());
+                    let ids: Vec<String> = if id == "speakers" {
+                        lake_ml_speaker_models()
+                    } else {
+                        vec![id.clone()]
+                    };
+                    for id in ids {
+                        let p = mm.pull(&id, &mut on).context("download failed")?;
+                        println!("{}", p.display());
+                    }
                 }
                 ModelsCmd::Remove { id } => {
                     mm.remove(id)?;
@@ -1013,6 +1131,201 @@ fn main() -> Result<()> {
 
 #[allow(dead_code)]
 fn _unused(_: &Path) {}
+
+#[cfg(feature = "sherpa")]
+fn lake_ml_speaker_models() -> Vec<String> {
+    lake_ml::diarize::MODELS
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
+}
+
+#[cfg(not(feature = "sherpa"))]
+fn lake_ml_speaker_models() -> Vec<String> {
+    Vec::new()
+}
+
+/// The speaker models, if downloaded (a note on stderr otherwise).
+fn load_diarizer(lib: &Library) -> Option<Box<dyn lake_core::speakers::Diarizer>> {
+    #[cfg(feature = "sherpa")]
+    {
+        let cfg = lib.config().ok()?;
+        if !cfg.models.speakers {
+            return None;
+        }
+        let mm = ModelManager::new(lib.models_dir()).ok()?;
+        match lake_ml::diarize::load(&mm, cfg.models.threads) {
+            Ok(d) => Some(Box::new(d)),
+            Err(e) => {
+                eprintln!("no speaker labels: {e:#} (`lake models pull speakers`, 33 MB)");
+                None
+            }
+        }
+    }
+    #[cfg(not(feature = "sherpa"))]
+    {
+        let _ = lib;
+        None
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn speakers_cmd(
+    lib: &Library,
+    index: &Index,
+    target: &str,
+    rttm: bool,
+    every: Option<usize>,
+    threshold: Option<f32>,
+    threads: usize,
+    json: bool,
+) -> Result<()> {
+    #[cfg(feature = "sherpa")]
+    {
+        let mm = ModelManager::new(lib.models_dir())?;
+        let mut d = lake_ml::diarize::load(&mm, threads)?;
+        if let Some(e) = every {
+            d.options.print_every = e;
+        }
+        if let Some(t) = threshold {
+            d.options.threshold = t;
+        }
+        let path = Path::new(target);
+        if path.exists() {
+            // any audio file: diarize and print, nothing is stored
+            let a = lake_audio::decode_file(path)?;
+            let m = lake_core::Memory::new(
+                String::new(),
+                lake_core::memory::Source {
+                    kind: "file".into(),
+                    original_name: path.file_name().map(|n| n.to_string_lossy().into()),
+                    original_path: Some(path.to_string_lossy().into()),
+                    ..Default::default()
+                },
+            );
+            // the same cleaned track the recogniser would hear
+            let pcm = lake_core::pipeline::asr_input(&a, &m, &lib.config()?).pcm_16k;
+            let started = std::time::Instant::now();
+            let (dz, times) = d.run(&pcm, &mut |_| {})?;
+            let secs = started.elapsed().as_secs_f32();
+            let cues = if a.channels.len() == 2 && m.source.is_droplet() {
+                let top = lake_audio::resample::resample(&a.channels[0], a.sample_rate, 16_000);
+                let bottom = lake_audio::resample::resample(&a.channels[1], a.sample_rate, 16_000);
+                Some(lake_core::speakers::wearer_cues(&top, &bottom, &dz))
+            } else {
+                None
+            };
+            let book = lake_core::speakers::VoiceBook::load(&lib.root)?;
+            let sp = lake_core::speakers::label(
+                &dz,
+                cues.as_deref(),
+                &book,
+                "lake-pyannote",
+                lake_core::speakers::Diarizer::model(&d),
+            );
+            let audio_s = pcm.len() as f32 / 16_000.0;
+            if rttm {
+                let uri = path
+                    .file_stem()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("audio")
+                    .replace(' ', "_");
+                for t in &sp.turns {
+                    println!(
+                        "SPEAKER {uri} 1 {:.3} {:.3} <NA> <NA> {} <NA> <NA>",
+                        t.start_ms as f32 / 1000.0,
+                        (t.end_ms - t.start_ms) as f32 / 1000.0,
+                        sp.speakers[t.voice].id
+                    );
+                }
+            } else if json {
+                println!("{}", serde_json::to_string(&sp)?);
+            } else {
+                for t in &sp.turns {
+                    println!(
+                        "{:>9}  {:>9}  {}",
+                        duration_ms_text(t.start_ms),
+                        duration_ms_text(t.end_ms),
+                        sp.speakers[t.voice].label
+                    );
+                }
+                println!();
+                print_speakers(&sp);
+            }
+            eprintln!(
+                "{:.1} s of audio in {:.2} s ({:.0}x real time): segmentation {:.2} s, voice prints {:.2} s, clustering {:.2} s",
+                audio_s,
+                secs,
+                audio_s / secs.max(1e-6),
+                times[0],
+                times[1],
+                times[2]
+            );
+            return Ok(());
+        }
+        // a memory: run its speakers stage again
+        let dir = locate(lib, index, target)?;
+        let transcriber = load_transcriber(lib, None)?;
+        let enricher = HeuristicEnricher::new();
+        let mut engines = Engines {
+            transcriber: transcriber.as_ref(),
+            // only the speakers stage runs again; the labels stay
+            router: None,
+            enricher: &enricher,
+            diarizer: Some(&d),
+        };
+        let mut m = Library::read_memory(&dir)?;
+        m.stages.remove("speakers");
+        Library::write_memory(&dir, &m)?;
+        let mut on = |_: lake_core::pipeline::Progress| {};
+        lake_core::pipeline::process(lib, index, &mut engines, &dir, &mut on)?;
+        let sp = lake_core::speakers::Speakers::read(&dir)?
+            .ok_or_else(|| anyhow!("no speakers were written"))?;
+        if json {
+            println!("{}", serde_json::to_string(&sp)?);
+        } else {
+            print_speakers(&sp);
+        }
+        Ok(())
+    }
+    #[cfg(not(feature = "sherpa"))]
+    {
+        let _ = (lib, index, target, rttm, every, threshold, threads, json);
+        bail!("this build has no speaker engine (feature `sherpa` is off)")
+    }
+}
+
+fn duration_ms_text(ms: u32) -> String {
+    format!("{}.{:01}", duration_text(ms as u64), (ms % 1000) / 100)
+}
+
+fn print_speakers(sp: &lake_core::speakers::Speakers) {
+    for s in &sp.speakers {
+        let why = match s.source.as_str() {
+            "wearer-mics" => "the wearer, by the two microphones".to_string(),
+            "voice" => format!(
+                "recognised voice ({:.0} % alike)",
+                s.confidence.unwrap_or(0.0) * 100.0
+            ),
+            "user" => "named by you".into(),
+            _ => "new voice".into(),
+        };
+        print!(
+            "{:<3} {:<14} {:>7} talking  {}",
+            s.id,
+            s.label,
+            duration_text(s.talk_ms),
+            why
+        );
+        if let Some(w) = s.wearer {
+            print!(
+                "   [mics: wearer {:.2}, top mic leads {:+.0} us, {:+.1} dB top/bottom, {:+.1} dB vs loudest, {} frames]",
+                w.score, w.lead_us, w.top_over_bottom_db, w.level_db, w.frames
+            );
+        }
+        println!();
+    }
+}
 
 /// One line on what audio preparation did.
 fn prep_summary(r: &lake_audio::PrepReport) -> String {

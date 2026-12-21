@@ -32,7 +32,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
-use rules::{Channel, Consent, Prefs, Verdict};
+use rules::{Channel, Consent, Failure, FailureKind, Prefs, Verdict};
 
 pub const PUBKEY: &str = match option_env!("LAKE_UPDATER_PUBKEY") {
     Some(k) => k,
@@ -49,8 +49,16 @@ const FIRST_CHECK_DELAY: Duration = Duration::from_secs(5);
 /// The scheduler wakes this often to see whether a check is due (a laptop
 /// that slept through the daily check catches up within this time).
 const TICK: Duration = Duration::from_secs(30 * 60);
-/// One request may take this long before it counts as failed.
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+/// The feed request (a few kilobytes) may take this long in all.
+const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
+/// Connecting to the feed or the download host may take this long.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+/// A download has no limit on its total time (a 100 MB installer on a slow
+/// link takes many minutes); it fails only when no byte arrives for this long.
+const STALL_TIMEOUT: Duration = Duration::from_secs(30);
+/// No installer comes near this size. The feed is not trusted, so a download
+/// it points at is cut off here rather than filling memory.
+const MAX_DOWNLOAD_BYTES: u64 = 512 * 1024 * 1024;
 /// Download progress reaches the UI at most this often.
 const PROGRESS_EVERY: Duration = Duration::from_millis(100);
 
@@ -112,6 +120,8 @@ pub struct Updates {
     ready: Mutex<Option<Downloaded>>,
     running: AtomicBool,
     wake: tokio::sync::Notify,
+    /// Stops a download in progress (the channel it was for was switched away).
+    cancel_download: tokio::sync::Notify,
     unsupported: Option<String>,
     current: Version,
 }
@@ -127,6 +137,7 @@ impl Updates {
             ready: Mutex::new(None),
             running: AtomicBool::new(false),
             wake: tokio::sync::Notify::new(),
+            cancel_download: tokio::sync::Notify::new(),
             unsupported: unsupported_reason(),
             current,
         })
@@ -181,6 +192,8 @@ impl Updates {
             }
         });
         if channel_changed && !matches!(*self.phase.lock().unwrap(), Phase::Installing { .. }) {
+            // a download under way is for the old channel: stop it now
+            self.cancel_download.notify_waiters();
             *self.ready.lock().unwrap() = None;
             *self.phase.lock().unwrap() = Phase::Idle;
         }
@@ -258,9 +271,16 @@ impl Updates {
             }
             return self.info();
         }
+        // The feed answered when the check went through, and also when what
+        // it offered was refused: asking again within the hour would only
+        // fetch the same refused file again, so that waits for the daily check.
+        let answered = match &outcome {
+            Ok(_) => true,
+            Err(f) => f.kind == FailureKind::Refused,
+        };
         self.save_prefs(|p| {
             p.last_attempt = Some(started);
-            if outcome.is_ok() {
+            if answered {
                 p.last_success = Some(started);
             }
         });
@@ -268,8 +288,8 @@ impl Updates {
             Ok(Some(phase)) => self.set_phase(app, phase),
             // a download kept from before still stands, whatever this check found
             Ok(None) | Err(_) if self.ready.lock().unwrap().is_some() => {
-                if let Err(e) = &outcome {
-                    tracing::warn!("update check failed: {e}");
+                if let Err(f) = &outcome {
+                    tracing::warn!("update check failed: {}", f.detail);
                 }
                 if matches!(before, Phase::Ready { .. }) {
                     self.set_phase(app, before);
@@ -279,14 +299,9 @@ impl Updates {
                 tracing::info!("update check: nothing new");
                 self.set_phase(app, Phase::UpToDate);
             }
-            Err(e) => {
-                tracing::warn!("update check failed: {e}");
-                self.set_phase(
-                    app,
-                    Phase::Error {
-                        message: rules::explain(&e),
-                    },
-                );
+            Err(f) => {
+                tracing::warn!("update check failed: {}", f.detail);
+                self.set_phase(app, Phase::Error { message: f.message });
             }
         }
         self.info()
@@ -297,29 +312,46 @@ impl Updates {
         &self,
         app: &AppHandle,
         ready_version: Option<&str>,
-    ) -> Result<Option<Phase>, String> {
+    ) -> Result<Option<Phase>, Failure> {
         let channel = self.prefs.lock().unwrap().channel;
+        // registered before anything else, so a channel switch at any later
+        // point stops the download
+        let cancelled = self.cancel_download.notified();
+        tokio::pin!(cancelled);
+        cancelled.as_mut().enable();
         let url: tauri::Url = rules::feed_url(&feed_template(), channel)
             .parse()
-            .map_err(|e| format!("bad update URL: {e}"))?;
+            .map_err(|e| Failure::other(format!("bad update URL: {e}")))?;
         let updater = app
             .updater_builder()
             .endpoints(vec![url])
-            .map_err(|e| e.to_string())?
-            .timeout(REQUEST_TIMEOUT)
+            .map_err(failure)?
+            .timeout(CHECK_TIMEOUT)
+            .configure_client(|c| {
+                c.connect_timeout(CONNECT_TIMEOUT)
+                    .read_timeout(STALL_TIMEOUT)
+            })
             // any other version comes back to `judge`, which alone decides
             .version_comparator(|current, remote| remote.version != current)
             .build()
-            .map_err(|e| e.to_string())?;
-        let update = match updater.check().await {
+            .map_err(failure)?;
+        let mut update = match updater.check().await {
             Ok(Some(u)) => u,
             Ok(None) => return Ok(None),
             // the channel has no release yet (or the host answered without one)
             Err(tauri_plugin_updater::Error::ReleaseNotFound) => return Ok(None),
-            Err(e) => return Err(e.to_string()),
+            Err(e) => return Err(failure(e)),
         };
-        let offered = rules::parse_version(&update.version)
-            .ok_or_else(|| format!("the feed offers '{}', not a version", update.version))?;
+        // `CHECK_TIMEOUT` is for the feed request. The updater would apply it
+        // to the whole download too, and no installer arrives in 30 s on a
+        // slow link; the download is bounded by `STALL_TIMEOUT` instead.
+        update.timeout = None;
+        let offered = rules::parse_version(&update.version).ok_or_else(|| {
+            Failure::refused(
+                "The update server offered something that is not a Lake version.",
+                format!("the feed offers '{}', not a version", update.version),
+            )
+        })?;
         let verdict = rules::judge(
             &self.current,
             &offered,
@@ -352,26 +384,44 @@ impl Updates {
         );
         let mut done = 0u64;
         let mut last = Instant::now();
-        let bytes = update
-            .download(
-                |chunk, total| {
-                    done += chunk as u64;
-                    if last.elapsed() >= PROGRESS_EVERY {
-                        last = Instant::now();
-                        self.set_phase(
-                            app,
-                            Phase::Downloading {
-                                version: version.clone(),
-                                done,
-                                total,
-                            },
-                        );
-                    }
-                },
-                || {},
-            )
-            .await
-            .map_err(|e| e.to_string())?;
+        let too_big = tokio::sync::Notify::new();
+        let download = update.download(
+            |chunk, total| {
+                done += chunk as u64;
+                if done > MAX_DOWNLOAD_BYTES || total.is_some_and(|t| t > MAX_DOWNLOAD_BYTES) {
+                    too_big.notify_one();
+                    return;
+                }
+                if last.elapsed() >= PROGRESS_EVERY {
+                    last = Instant::now();
+                    self.set_phase(
+                        app,
+                        Phase::Downloading {
+                            version: version.clone(),
+                            done,
+                            total,
+                        },
+                    );
+                }
+            },
+            || {},
+        );
+        let bytes = tokio::select! {
+            r = download => r.map_err(failure)?,
+            _ = too_big.notified() => {
+                return Err(Failure::refused(
+                    "The update is larger than any Lake installer, so it was not downloaded.",
+                    format!(
+                        "update {version} is over {} MB; download stopped",
+                        MAX_DOWNLOAD_BYTES / (1024 * 1024)
+                    ),
+                ));
+            }
+            _ = &mut cancelled => {
+                tracing::info!("update {version} dropped: the channel changed during the download");
+                return Ok(None);
+            }
+        };
         // `download` has verified the signature and the signed version
         if self.prefs.lock().unwrap().channel != channel {
             tracing::info!("update {version} dropped: the channel changed during the download");
@@ -394,6 +444,10 @@ impl Updates {
     /// Lake is idle. On Windows the installer takes over and reopens Lake.
     pub fn install_and_restart(&self, app: &AppHandle) -> Result<(), String> {
         let Some(d) = self.ready.lock().unwrap().take() else {
+            // a second click while the first one installs
+            if matches!(*self.phase.lock().unwrap(), Phase::Installing { .. }) {
+                return Ok(());
+            }
             return Err("There is no update ready to install.".into());
         };
         self.set_phase(
@@ -422,16 +476,62 @@ impl Updates {
     }
 
     /// Lake is quitting: put a downloaded update in place so the next launch
-    /// is the new version. Nothing reopens.
+    /// is the new version. Nothing reopens, and nothing is asked: where the
+    /// install needs a password (a .deb or .rpm, a Lake.app the person cannot
+    /// replace), the update waits for a click on Restart to update instead.
     pub fn install_on_exit(&self) {
         let Some(d) = self.ready.lock().unwrap().take() else {
             return;
         };
+        if !installs_without_asking() {
+            tracing::info!(
+                "update {} not installed on quit: it needs a password here; Restart to update installs it",
+                d.update.version
+            );
+            return;
+        }
         let update = d.update.restart_after_install(false);
         match update.install(&d.bytes) {
             Ok(()) => tracing::info!("installed {} on quit", update.version),
             Err(e) => tracing::warn!("install on quit failed: {e}"),
         }
+    }
+}
+
+/// Turn an updater error into what the person reads and how soon to retry.
+fn failure(e: tauri_plugin_updater::Error) -> Failure {
+    use tauri_plugin_updater::Error as E;
+    let detail = e.to_string();
+    match e {
+        E::Minisign(_)
+        | E::Base64(_)
+        | E::SignatureUtf8(_)
+        | E::SignedVersionMismatch { .. }
+        | E::MissingSignedVersion => Failure::refused(rules::SIGNATURE_REFUSED, detail),
+        E::TargetNotFound(_) | E::TargetsNotFound(_) => Failure::refused(
+            "There is no update for this kind of installation yet.",
+            detail,
+        ),
+        E::Reqwest(_) | E::Network(_) | E::Io(_) => Failure::unreachable(detail),
+        _ => Failure::other(detail),
+    }
+}
+
+/// Can a downloaded update be installed without a password prompt?
+fn installs_without_asking() -> bool {
+    use tauri::utils::config::BundleType;
+    match tauri::utils::platform::bundle_type() {
+        // dpkg and rpm run as root, through pkexec
+        Some(BundleType::Deb | BundleType::Rpm) => false,
+        // the updater swaps Lake.app inside its folder; where the person
+        // cannot write there it asks for an administrator
+        Some(BundleType::App) => std::env::current_exe()
+            .ok()
+            .and_then(|exe| rules::app_bundle_of(&exe))
+            .and_then(|app| app.parent().map(rules::dir_is_writable))
+            .unwrap_or(false),
+        // the AppImage replaces its own file; the NSIS installer is per user
+        _ => true,
     }
 }
 

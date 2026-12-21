@@ -142,7 +142,9 @@ e5-base) and a local LLM (Qwen3-1.7B, 4-bit, zero-shot): micro F1 0.44 at about 
 ## Known limits
 
 - Someone talking to themselves at length ("this thing is so cool, let's see if it works")
-  reads as a conversation. Text cannot tell one voice from two; speaker labels can.
+  reads as a conversation. Text cannot tell one voice from two. Speaker labels
+  (`docs/SPEAKERS.md`) are not used for sorting yet: on the first real Droplet clips they heard
+  two voices in 38 seconds of one person and one voice in a film scene with several actors.
 - About 1 in 12 stretches of real dinner-table talk is called media, and then its reminders
   are not read. The label is one click to turn off, and the correction is remembered.
 - You talking over a TV in the same breath (no 5-second pause) is judged passage by passage

@@ -1102,9 +1102,179 @@ p {
   min-width: 0;
 }
 
+.seg--turn {
+  margin-top: var(--sp-2);
+}
+
+.seg--turn:first-child {
+  margin-top: 0;
+}
+
+/* A turn opens with the speaker's name on its own line, in their colour. */
 .seg__speaker {
+  display: inline-block;
+  margin: 0 0 2px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: var(--fs-sm);
   font-weight: 600;
-  margin-right: var(--sp-1);
+  color: var(--speaker, var(--text-2));
+  border-radius: 3px;
+  letter-spacing: 0.01em;
+}
+
+button.seg__speaker {
+  cursor: pointer;
+}
+
+button.seg__speaker:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* speakers in the header */
+
+.speakers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+  margin: var(--sp-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.speaker-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 10px 0 8px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-pill);
+  background: var(--bg);
+  color: var(--text);
+  font-size: var(--fs-sm);
+  transition:
+    background-color var(--dur) var(--ease),
+    border-color var(--dur) var(--ease);
+}
+
+.speaker-chip:hover,
+.speaker-chip[aria-expanded="true"] {
+  border-color: color-mix(in srgb, var(--speaker) 45%, var(--hairline));
+  background: color-mix(in srgb, var(--speaker) 8%, transparent);
+}
+
+.speaker-chip__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--speaker);
+}
+
+.speaker-chip--me .speaker-chip__name {
+  font-weight: 600;
+}
+
+.speaker-chip__time {
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+}
+
+/* "Who is this?" */
+
+.speaker-pop {
+  position: fixed;
+  z-index: 40;
+  width: 272px;
+  padding: var(--sp-2);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius);
+  background: var(--bg-raised);
+  box-shadow:
+    0 8px 28px rgba(0, 0, 0, 0.16),
+    0 1px 3px rgba(0, 0, 0, 0.1);
+  animation: pop-in 140ms var(--ease);
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px) scale(0.98);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .speaker-pop {
+    animation: none;
+  }
+}
+
+.speaker-pop__head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 2px var(--sp-2);
+}
+
+.speaker-pop__title {
+  font-weight: 600;
+}
+
+.speaker-pop__why {
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+}
+
+.speaker-pop__form .input {
+  width: 100%;
+}
+
+.speaker-pop__offers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+  margin: var(--sp-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.offer {
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text);
+  font-size: var(--fs-sm);
+}
+
+.offer:hover {
+  background: var(--hover);
+}
+
+.offer--me {
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--hairline));
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.speaker-pop__actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  margin-top: var(--sp-2);
+  padding-top: var(--sp-1);
+  border-top: 1px solid var(--hairline);
+}
+
+.speaker-pop__error {
+  margin: var(--sp-2) 0 0;
+  color: var(--danger);
+  font-size: var(--fs-sm);
 }
 
 .seg__text {
@@ -2035,4 +2205,36 @@ button.gmap__row:hover {
 
 .lightchip .swatch--glow {
   box-shadow: 0 0 6px 1px currentColor;
+}
+
+/* Settings > Speakers */
+
+.field--stack {
+  grid-template-columns: 1fr;
+  align-items: stretch;
+  gap: 0;
+}
+
+.voices {
+  margin: var(--sp-2) 0 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--hairline);
+}
+
+.voices__row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 32px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.voices__name {
+  flex: 1;
+}
+
+.voices__name--me {
+  font-weight: 600;
+  color: var(--accent);
 }

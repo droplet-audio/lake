@@ -11,6 +11,7 @@ pub mod library;
 pub mod markdown;
 pub mod memory;
 pub mod pipeline;
+pub mod speakers;
 pub mod transcript;
 
 pub use config::Config;

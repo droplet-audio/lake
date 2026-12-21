@@ -42,12 +42,19 @@ enum Job {
     Import(PathBuf),
     /// A file Lake made itself (a recording); removed after a good import.
     ImportOwned(PathBuf),
+    /// A Droplet clip Lake copied on its own (a sync, a copy left from the
+    /// last run). Imported like any file, but if it is in the library
+    /// already nothing is said: the person did not ask for this import.
+    ImportClip(PathBuf),
     Resume(PathBuf),
     /// Sort an older memory that was transcribed before the router's model
     /// was installed. Needs no speech model.
     Route(PathBuf),
     /// Try again to load the engines and run the jobs kept back.
     Retry,
+    /// Label the speakers of every memory transcribed before the speaker
+    /// models were there.
+    Backfill,
 }
 
 /// The router, loaded once its model is installed, shared by the worker (to
@@ -173,8 +180,12 @@ type Inflight = Arc<Mutex<std::collections::HashSet<PathBuf>>>;
 
 fn job_key(job: &Job) -> Option<&PathBuf> {
     match job {
-        Job::Import(p) | Job::ImportOwned(p) | Job::Resume(p) | Job::Route(p) => Some(p),
-        Job::Retry => None,
+        Job::Import(p)
+        | Job::ImportOwned(p)
+        | Job::ImportClip(p)
+        | Job::Resume(p)
+        | Job::Route(p) => Some(p),
+        Job::Retry | Job::Backfill => None,
     }
 }
 
@@ -276,10 +287,54 @@ pub struct LabelCount {
 pub struct MemoryDetail {
     memory: Memory,
     transcript: Option<Transcript>,
+    speakers: Vec<SpeakerView>,
     peaks: Option<serde_json::Value>,
     audio_path: Option<String>,
     note: String,
     dir: String,
+}
+
+/// A speaker as the UI needs it (no voice print).
+#[derive(Serialize)]
+pub struct SpeakerView {
+    id: String,
+    label: String,
+    me: bool,
+    /// The remembered person this speaker is, if any.
+    voice_id: Option<String>,
+    /// "wearer-mics", "voice", "user" or "" (a new voice).
+    source: String,
+    confidence: Option<f32>,
+    talk_ms: u64,
+}
+
+#[derive(Serialize)]
+pub struct VoiceView {
+    id: String,
+    name: String,
+    me: bool,
+    samples: u32,
+}
+
+fn speaker_views(dir: &Path) -> Vec<SpeakerView> {
+    lake_core::speakers::Speakers::read(dir)
+        .ok()
+        .flatten()
+        .map(|sp| {
+            sp.speakers
+                .into_iter()
+                .map(|s| SpeakerView {
+                    me: s.voice_id.as_deref() == Some(lake_core::speakers::ME),
+                    voice_id: s.voice_id,
+                    id: s.id,
+                    label: s.label,
+                    source: s.source,
+                    confidence: s.confidence,
+                    talk_ms: s.talk_ms,
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 type CmdResult<T> = Result<T, String>;
@@ -360,6 +415,7 @@ fn get_memory(state: State<AppState>, id: String) -> CmdResult<MemoryDetail> {
     Ok(MemoryDetail {
         memory,
         transcript,
+        speakers: speaker_views(&dir),
         peaks,
         audio_path,
         note,
@@ -374,6 +430,7 @@ fn queue_imports(
     queued: &Arc<Mutex<usize>>,
     status: &Arc<Mutex<Status>>,
     files: Vec<PathBuf>,
+    job: fn(PathBuf) -> Job,
 ) -> Result<(), std::sync::mpsc::SendError<Job>> {
     let n = files.len();
     if n == 0 {
@@ -393,7 +450,7 @@ fn queue_imports(
         },
     );
     for f in files {
-        jobs.send(Job::Import(f))?;
+        jobs.send(job(f))?;
     }
     Ok(())
 }
@@ -417,17 +474,28 @@ fn import_paths(app: AppHandle, state: State<AppState>, paths: Vec<String>) -> C
             files.push(p);
         }
     }
+    // What the caller hears is how many audio files it handed over. One that
+    // is queued already (a second drop of the same file) counts: it was
+    // found, it is just not queued twice.
+    let n = files.len();
     {
         // the same file twice in one drop, or again while it is still queued
         let mut inflight = state.inflight.lock().unwrap();
         files.retain(|f| inflight.insert(std::fs::canonicalize(f).unwrap_or_else(|_| f.clone())));
     }
-    let n = files.len();
     let files: Vec<PathBuf> = files
         .into_iter()
         .map(|f| std::fs::canonicalize(&f).unwrap_or(f))
         .collect();
-    queue_imports(&app, &state.jobs, &state.queued, &state.status, files).map_err(err)?;
+    queue_imports(
+        &app,
+        &state.jobs,
+        &state.queued,
+        &state.status,
+        files,
+        Job::Import,
+    )
+    .map_err(err)?;
     Ok(n)
 }
 
@@ -515,7 +583,14 @@ fn stop_recording(app: AppHandle, state: State<AppState>) -> CmdResult<Recording
                 imported: false,
             })
         }
-        RecSlot::Idle => return Err("Nothing is being recorded".into()),
+        // a second Stop (a double click, the key and the button together):
+        // the take was handled by the first one
+        RecSlot::Idle => {
+            return Ok(RecordingResult {
+                duration_ms: 0,
+                imported: false,
+            })
+        }
     };
     let rec = active.recorder.stop().map_err(err)?;
     if rec.duration_ms < MIN_RECORDING_MS {
@@ -620,6 +695,69 @@ fn set_title(
     };
     let _ = app.emit("lake://memory-updated", &id);
     Ok(m)
+}
+
+/// Names a speaker ("me" for the wearer, "" to unname). Lake remembers the
+/// voice and relabels other memories where it speaks.
+#[tauri::command]
+fn name_speaker(
+    app: AppHandle,
+    state: State<AppState>,
+    id: String,
+    speaker: String,
+    name: String,
+) -> CmdResult<MemoryDetail> {
+    let dir = locate(&state, &id)?;
+    let changed = {
+        let index = state.index.lock().unwrap();
+        lake_core::edit::name_speaker(&state.lib, &index, &dir, &speaker, &name).map_err(err)?
+    };
+    let _ = app.emit("lake://memory-updated", &id);
+    if changed > 0 {
+        let _ = app.emit("lake://memory-updated", "");
+    }
+    get_memory(state, id)
+}
+
+#[tauri::command]
+fn known_voices(state: State<AppState>) -> CmdResult<Vec<VoiceView>> {
+    let book = lake_core::speakers::VoiceBook::load(&state.lib.root).map_err(err)?;
+    Ok(book
+        .voices
+        .into_iter()
+        .map(|v| VoiceView {
+            me: v.id == lake_core::speakers::ME,
+            id: v.id,
+            name: v.name,
+            samples: v.samples,
+        })
+        .collect())
+}
+
+/// Renames a remembered person in every memory.
+#[tauri::command]
+fn rename_voice(
+    app: AppHandle,
+    state: State<AppState>,
+    voice: String,
+    name: String,
+) -> CmdResult<()> {
+    {
+        let index = state.index.lock().unwrap();
+        lake_core::edit::rename_voice(&state.lib, &index, &voice, &name).map_err(err)?;
+    }
+    let _ = app.emit("lake://memory-updated", "");
+    Ok(())
+}
+
+#[tauri::command]
+fn forget_voice(app: AppHandle, state: State<AppState>, voice: String) -> CmdResult<()> {
+    {
+        let index = state.index.lock().unwrap();
+        lake_core::edit::forget_voice(&state.lib, &index, &voice).map_err(err)?;
+    }
+    let _ = app.emit("lake://memory-updated", "");
+    Ok(())
 }
 
 #[tauri::command]
@@ -758,9 +896,12 @@ fn reveal(path: String) -> CmdResult<()> {
 /// Why Lake must not restart right now, in words for the person; `None` when
 /// it is idle. Restarting mid-way would lose a recording, an import or a
 /// model download.
-fn busy_reason(state: &AppState) -> Option<&'static str> {
+fn busy_reason(state: &AppState, sync: &device::SyncState) -> Option<&'static str> {
     if !matches!(*state.recording.lock().unwrap(), RecSlot::Idle) {
         return Some("Lake will update after you stop recording.");
+    }
+    if sync.running() {
+        return Some("Lake will update when the Droplet has finished syncing.");
     }
     if *state.queued.lock().unwrap() > 0
         || matches!(*state.status.lock().unwrap(), Status::Working { .. })
@@ -802,9 +943,10 @@ fn update_set_prefs(
 fn update_restart(
     app: AppHandle,
     state: State<AppState>,
+    sync: State<device::SyncState>,
     updates: State<Arc<Updates>>,
 ) -> CmdResult<()> {
-    if let Some(why) = busy_reason(&state) {
+    if let Some(why) = busy_reason(&state, &sync) {
         return Err(why.into());
     }
     updates.install_and_restart(&app)
@@ -839,7 +981,18 @@ fn worker(
             return;
         }
     };
+    // Memories from before Lake kept a hash of each source get one now, so
+    // importing one of those files again is recognised (reads each once).
+    match lake_core::pipeline::backfill_source_hashes(&index) {
+        Ok(0) => {}
+        Ok(n) => tracing::info!("recorded the source hash of {n} older memories"),
+        Err(e) => tracing::warn!("source hashes: {e:#}"),
+    }
     let mut transcriber: Option<Box<dyn Transcriber>> = None;
+    let mut diarizer: Option<Box<dyn lake_core::speakers::Diarizer>> = None;
+    // the speaker models are fetched once per run, quietly, when missing
+    let mut speaker_models_fetching = false;
+    let mut backfilled = false;
     let enricher = HeuristicEnricher::new();
     // jobs that could not run because the speech model was missing
     let mut pending: Vec<Job> = Vec::new();
@@ -871,11 +1024,39 @@ fn worker(
                 Err(_) => break,
             },
         };
+        if matches!(job, Job::Backfill) {
+            // after the speaker models arrive no import may follow: load here
+            if diarizer.is_none() {
+                if let Ok(cfg) = lib.config() {
+                    if cfg.models.speakers {
+                        diarizer = load_diarizer(&lib, &cfg).ok();
+                    }
+                }
+            }
+            if diarizer.is_some() {
+                backfilled = true;
+                let dirs = speakers_backlog(&lib);
+                if !dirs.is_empty() {
+                    tracing::info!("labelling speakers in {} earlier memories", dirs.len());
+                }
+                *queued.lock().unwrap() += dirs.len();
+                backlog.extend(dirs.into_iter().map(Job::Resume));
+            }
+            continue;
+        }
         if matches!(job, Job::Retry) {
             transcriber = None;
+            // Each of these left the count when it was set aside; back they
+            // come. (Adding, not setting: files dropped meanwhile are counted
+            // already and still wait in the channel.)
+            *queued.lock().unwrap() += pending.len();
+            diarizer = None;
             backlog.extend(pending.drain(..));
-            *queued.lock().unwrap() = backlog.len();
             catch_up(&mut backlog);
+            // not counted: it only queues the memories it finds
+            if !backfilled {
+                backlog.push_back(Job::Backfill);
+            }
             continue;
         }
         let cfg = match lib.config() {
@@ -902,10 +1083,13 @@ fn worker(
                     // (it shows in the timeline as waiting) and transcribe later.
                     let mut quiet = |_: lake_core::pipeline::Progress| {};
                     let key = job_key(&job).cloned();
-                    match ingest_job(&app, &lib, &index, job, &mut quiet) {
+                    let mut duplicate = None;
+                    match ingest_job(&app, &lib, &index, job, &mut quiet, &mut duplicate) {
                         Ok(dir) => {
-                            inflight.lock().unwrap().insert(dir.clone());
-                            pending.push(Job::Resume(dir));
+                            // once: the same audio dropped again is the same memory
+                            if inflight.lock().unwrap().insert(dir.clone()) {
+                                pending.push(Job::Resume(dir));
+                            }
                         }
                         Err(err) => tracing::warn!("import failed: {err:#}"),
                     }
@@ -924,8 +1108,26 @@ fn worker(
                             action: Some("download-model".into()),
                         },
                     );
+                    announce_duplicate(&app, duplicate);
                     continue;
                 }
+            }
+        }
+        if diarizer.is_none() && cfg.models.speakers {
+            match load_diarizer(&lib, &cfg) {
+                Ok(d) => {
+                    diarizer = Some(d);
+                    if !backfilled {
+                        backfilled = true;
+                        backlog.push_back(Job::Backfill);
+                    }
+                }
+                Err(e) if !speaker_models_fetching => {
+                    tracing::info!("speaker labels: {e}; downloading the models");
+                    speaker_models_fetching = true;
+                    fetch_speaker_models(&app, &lib);
+                }
+                Err(_) => {}
             }
         }
         let router = router_of(&lib, &router_slot);
@@ -937,6 +1139,7 @@ fn worker(
             },
             router: router.as_deref().map(|r| r as &dyn Router),
             enricher: &enricher,
+            diarizer: diarizer.as_deref(),
         };
         let app2 = app.clone();
         let status2 = status.clone();
@@ -955,7 +1158,8 @@ fn worker(
             let _ = app2.emit("lake://progress", serde_json::json!({ "memory_id": p.memory_id, "stage": p.stage, "fraction": p.fraction, "message": p.message }));
         };
         let key = job_key(&job).cloned();
-        let result = ingest_job(&app, &lib, &index, job, &mut on).and_then(|dir| {
+        let mut duplicate = None;
+        let result = ingest_job(&app, &lib, &index, job, &mut on, &mut duplicate).and_then(|dir| {
             lake_core::pipeline::process(&lib, &index, &mut engines, &dir, &mut on)
         });
         {
@@ -1002,6 +1206,16 @@ fn worker(
                 set_status(&app, &status, Status::Ready);
             }
         }
+        announce_duplicate(&app, duplicate);
+    }
+}
+
+/// Tell the UI that an imported file was in the library already, so it can
+/// show that memory. Sent after the status settles: the UI clears passing
+/// notices when work ends, and this one should outlast that.
+fn announce_duplicate(app: &AppHandle, duplicate: Option<serde_json::Value>) {
+    if let Some(d) = duplicate {
+        let _ = app.emit("lake://import-duplicate", d);
     }
 }
 
@@ -1014,19 +1228,31 @@ fn ingest_job(
     index: &Index,
     job: Job,
     on: lake_core::pipeline::OnProgress,
+    duplicate: &mut Option<serde_json::Value>,
 ) -> anyhow::Result<PathBuf> {
-    let (path, owned) = match job {
+    let (path, owned, asked) = match job {
         Job::Resume(dir) | Job::Route(dir) => return Ok(dir),
-        Job::Import(p) => (p, false),
-        Job::ImportOwned(p) => (p, true),
-        Job::Retry => anyhow::bail!("not an import"),
+        Job::Import(p) => (p, false, true),
+        Job::ImportOwned(p) => (p, true, true),
+        Job::ImportClip(p) => (p, false, false),
+        Job::Retry | Job::Backfill => anyhow::bail!("not an import"),
     };
-    let dir = lake_core::pipeline::ingest(lib, index, &path, on)?;
+    let ingested = lake_core::pipeline::ingest(lib, index, &path, on)?;
+    let dir = ingested.dir;
     if owned {
         let _ = std::fs::remove_file(&path);
     }
     device::note_imported(&path);
     if let Ok(id) = Library::id_from_dir(&dir) {
+        if ingested.duplicate && asked {
+            // the same audio is in the library already: show that memory
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            tracing::info!("{name} is already in the library as {id}");
+            *duplicate = Some(serde_json::json!({ "id": id, "name": name }));
+        }
         let _ = app.emit("lake://memory-updated", &id);
     }
     Ok(dir)
@@ -1072,6 +1298,71 @@ fn load_transcriber(lib: &Library, cfg: &Config) -> Result<Box<dyn Transcriber>,
     }
 }
 
+#[cfg(feature = "sherpa")]
+fn load_diarizer(
+    lib: &Library,
+    cfg: &Config,
+) -> Result<Box<dyn lake_core::speakers::Diarizer>, String> {
+    let mm = ModelManager::new(lib.models_dir()).map_err(err)?;
+    let d = lake_ml::diarize::load(&mm, cfg.models.threads).map_err(err)?;
+    Ok(Box::new(d))
+}
+
+#[cfg(not(feature = "sherpa"))]
+fn load_diarizer(
+    _lib: &Library,
+    _cfg: &Config,
+) -> Result<Box<dyn lake_core::speakers::Diarizer>, String> {
+    Err("This build has no speaker engine".into())
+}
+
+/// Downloads the speaker models in the background (33 MB), then has the
+/// worker load them and label the memories that came in meanwhile.
+fn fetch_speaker_models(app: &AppHandle, lib: &Library) {
+    #[cfg(feature = "sherpa")]
+    {
+        use tauri::Manager;
+        let models_dir = lib.models_dir();
+        let jobs = app.state::<AppState>().jobs.clone();
+        std::thread::spawn(move || {
+            let Ok(mm) = ModelManager::new(&models_dir) else {
+                return;
+            };
+            for id in lake_ml::diarize::MODELS {
+                if mm.installed(id) {
+                    continue;
+                }
+                if let Err(e) = mm.pull(id, &mut |_, _| {}) {
+                    tracing::warn!("speaker model {id}: {e:#}");
+                    return;
+                }
+            }
+            let _ = jobs.send(Job::Retry);
+        });
+    }
+    #[cfg(not(feature = "sherpa"))]
+    let _ = (app, lib);
+}
+
+/// Memories transcribed but without speaker labels yet, newest first.
+fn speakers_backlog(lib: &Library) -> Vec<PathBuf> {
+    let mut v: Vec<(String, PathBuf)> = lib
+        .memory_dirs()
+        .into_iter()
+        .filter_map(|d| {
+            let m = Library::read_memory(&d).ok()?;
+            let waiting = m
+                .stages
+                .get("speakers")
+                .map(|s| s.state != "done" && s.state != "failed")
+                .unwrap_or(true);
+            (m.stage_done("transcribe") && waiting).then(|| (m.created_at.clone(), d))
+        })
+        .collect();
+    v.sort_by(|a, b| b.0.cmp(&a.0));
+    v.into_iter().map(|(_, d)| d).collect()
+}
+
 fn startup_jobs(lib: &Library, index: &Index) -> Vec<Job> {
     let mut jobs: Vec<Job> = index
         .list(100_000)
@@ -1090,7 +1381,7 @@ fn startup_jobs(lib: &Library, index: &Index) -> Vec<Job> {
     jobs.extend(
         device::unimported_clips(&lib.root, &known)
             .into_iter()
-            .map(Job::Import),
+            .map(Job::ImportClip),
     );
     jobs
 }
@@ -1209,6 +1500,10 @@ pub fn run() {
             set_label,
             warm_router,
             set_title,
+            name_speaker,
+            known_voices,
+            rename_voice,
+            forget_voice,
             delete_memory,
             models_status,
             pull_model,

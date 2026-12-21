@@ -230,6 +230,7 @@ impl SherpaTranscriber {
             end_ms,
             text,
             speaker: None,
+            speaker_id: None,
             words,
         })
     }
