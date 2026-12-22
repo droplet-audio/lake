@@ -790,6 +790,17 @@ fn delete_rule(state: State<AppState>, rule: String) -> CmdResult<lake_core::rul
     lake_core::rules::list(&state.lib, &index).map_err(err)
 }
 
+/// Try a rule on a memory without sending or writing anything.
+#[tauri::command]
+fn try_rule(
+    state: State<AppState>,
+    id: String,
+    rule: String,
+) -> CmdResult<lake_core::rules::Tried> {
+    let index = state.index.lock().unwrap();
+    lake_core::rules::try_rule(&state.lib, &index, &id, &rule).map_err(err)
+}
+
 /// What rules did, newest first: to one memory, or anywhere.
 #[tauri::command]
 fn rule_activity(
@@ -1928,6 +1939,7 @@ pub fn run() {
             set_step_value,
             answer_step,
             list_plugins,
+            try_rule,
             list_prompts,
             save_prompt,
             remove_prompt,

@@ -24,6 +24,7 @@ without Tauri) the UI runs against a mock that implements the same contract.
 | `set_title` | `{ id, title }` | `Memory` |
 | `set_done` | `{ id, todo, done: boolean }` | `Memory`; ticks one of its to-dos (`actions`, and the `needs` rules put there) off or unticks it. `todo` is the to-do's text. Saved in `memory.json` as `done`, so it holds across restarts and computers |
 | `list_rules` | none | `RuleListing`: `{ folder, rules: RuleView[], problems }`. Every rule that loaded, in the order they are tried, with its condition on one line, its actions, and how many memories it acted on in the last seven days. `simple` is the rule as the form holds it (`null` when it is not plain enough) and `editable` says it lives in `rules/app.toml` |
+| `try_rule` | `{ id, rule }` | `TriedRule` (`holds`, `steps`: `action`, `ok`, `note`, `into`, `made`, `reused`, `values`): one rule tried on a memory on paper. Nothing is sent, asked or written; a step that would call a service shows the result of its last real run on that memory (`reused` is when), or a stand-in. |
 | `list_prompts` | none | `SavedPrompt[]` (`name`, `text`): the prompts kept in `<library>/prompts/`, by name. |
 | `save_prompt` | `{ name, text }` | `SavedPrompt[]`; keeps the text under the name, in place of the one that had it. |
 | `remove_prompt` | `{ name }` | `SavedPrompt[]` |

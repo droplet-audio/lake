@@ -250,6 +250,41 @@ pub fn fields_of(input: &Value) -> Vec<Field> {
         .collect()
 }
 
+/// What a step would send, as far as can be said without asking the
+/// service: the rule's own values, a row for each field it fixes, and a
+/// line for the ones Claude fills when the rule really runs.
+pub fn on_paper(input: &Value) -> Vec<Field> {
+    let mut fields = Vec::new();
+    for field in fields_of(input) {
+        match (field.name.as_str(), &field.value) {
+            // the text the fields are filled from is shown as the content
+            ("fill_from", _) => {}
+            ("fields", Value::Object(named)) => {
+                for (id, how) in named {
+                    fields.push(Field {
+                        name: how["name"].as_str().unwrap_or(id).to_string(),
+                        key: Some(format!("field:{id}")),
+                        value: how.get("always").cloned().unwrap_or(Value::Null),
+                        by: Some("rule".into()),
+                        note: (how["empty"] == true).then(|| "the rule leaves it empty".into()),
+                        ..Default::default()
+                    });
+                }
+            }
+            _ => fields.push(field),
+        }
+    }
+    if input.get("fill_from").is_some() || input.get("fields").is_some() {
+        fields.push(Field {
+            name: "Other fields".into(),
+            by: Some("claude".into()),
+            value: json!("filled when the rule really runs"),
+            ..Default::default()
+        });
+    }
+    fields
+}
+
 type Registry = Mutex<Vec<Arc<dyn Connection>>>;
 
 fn registry() -> &'static Registry {

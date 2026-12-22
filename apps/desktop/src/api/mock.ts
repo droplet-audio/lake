@@ -1237,6 +1237,29 @@ export function createMockApi(): LakeApi {
       else mockRules.push(view);
       return ruleListing();
     },
+    tryRule: async (_id, rule) => {
+      await sleep(200);
+      const found = mockRules.find((r) => r.id === rule);
+      if (!found) throw new Error(`there is no rule ${rule}`);
+      return {
+        holds: true,
+        steps: (found.simple?.then ?? []).map((a) =>
+          a.action === "anthropic.ask"
+            ? { action: a.action, ok: true, note: "asked Claude", into: "report", reused: new Date(Date.now() - 86400000).toISOString(), made: { kind: "document" as const, title: "Powder skis", body: "Pick the Maverick: it is $449.99 at Evo, the lowest price this week.\n\n- Maverick 105, $449.99, Evo\n- Sender 104, $499.00, REI" } }
+            : a.action === "notion.create-page"
+              ? {
+                  action: a.action, ok: true, note: "would make a page in Notion", into: "page",
+                  made: { kind: "document" as const, title: "", body: "(page: made when the rule really runs)" },
+                  values: [
+                    ...Object.values(a.fields ?? {}).map((f) => ({ name: f.name, value: f.always ?? null, by: "rule", note: f.empty ? "the rule leaves it empty" : undefined })),
+                    { name: "content", value: "Pick the Maverick: it is $449.99 at Evo, the lowest price this week.", by: "rule" },
+                    { name: "Other fields", value: "filled when the rule really runs", by: "claude" },
+                  ],
+                }
+              : { action: a.action, ok: true, note: "would show it in Needs you" },
+        ),
+      };
+    },
     deleteRule: async (rule) => {
       const at = mockRules.findIndex((r) => r.id === rule && r.editable);
       if (at < 0) throw `${rule} was not made in the app; remove it from its file`;

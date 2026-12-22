@@ -274,6 +274,9 @@ enum RulesCmd {
         #[arg(long, default_value = "memory.ready")]
         event: String,
     },
+    /// Try one rule on a memory: what each step would make and what it
+    /// would send. Nothing is sent or written
+    Try { id: String, rule: String },
     /// Show what rules did to a memory and why each holds for it or not.
     /// With a rule's id, that rule alone
     Explain { id: String, rule: Option<String> },
@@ -848,6 +851,35 @@ fn main() -> Result<()> {
                     );
                     if errors > 0 {
                         std::process::exit(1);
+                    }
+                }
+                Some(RulesCmd::Try { id, rule }) => {
+                    let tried = lake_core::rules::try_rule(&lib, &index, id, rule)?;
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&tried)?);
+                    } else {
+                        if !tried.holds {
+                            println!("(the rule's condition does not hold for this memory; tried anyway)");
+                        }
+                        for (n, step) in tried.steps.iter().enumerate() {
+                            let ok = if step.ok { "would have" } else { "FAILS:" };
+                            println!("{}. {} · {ok} {}", n + 1, step.action, step.note);
+                            if let Some(at) = &step.reused {
+                                println!(
+                                    "     shown with the result its last real run made ({at})"
+                                );
+                            }
+                            for v in &step.values {
+                                let value = match &v.value {
+                                    serde_json::Value::Null => v.note.clone().unwrap_or_default(),
+                                    serde_json::Value::String(s) => {
+                                        s.lines().next().unwrap_or_default().to_string()
+                                    }
+                                    other => other.to_string(),
+                                };
+                                println!("     would send {}: {value}", v.name);
+                            }
+                        }
                     }
                 }
                 Some(RulesCmd::Test { id, event }) => {

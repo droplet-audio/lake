@@ -194,6 +194,20 @@ export const strings = {
       askSearch: "Ask Claude with a web search",
       notion: "Make a Notion page",
     },
+    tryIt: {
+      button: "Try it",
+      saveFirst: "Save the rule first, then try it",
+      title: "Try",
+      pick: "Try it on a memory…",
+      untitled: "Untitled",
+      safe: "Nothing is sent, and nothing changes.",
+      unsaved: "This tries the rule as you last saved it. Save to try your changes.",
+      wouldNotRun: "The rule would not run on this memory by itself: its condition does not hold here. This is what its steps would do if it did.",
+      fails: (why: string) => `Would fail: ${why}`,
+      reused: (name: string, when: string) => `${name ? `${name.charAt(0).toUpperCase()}${name.slice(1)}, ` : ""}from the last real run on this memory (${when}). Claude is not asked again for a try.`,
+      notYet: (name: string) => `${name ? `${name.charAt(0).toUpperCase()}${name.slice(1)}: ` : ""}made when the rule really runs. This memory has no earlier run to show.`,
+      wouldSend: "Would send",
+    },
     // the steps a connection does, in the builder
     steps: {
       makes: "Makes",

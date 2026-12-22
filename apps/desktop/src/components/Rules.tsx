@@ -4,6 +4,7 @@ import { dayKey, dayLabel, errorMessage, formatTime } from "../lib/format";
 import { runsByDay } from "../lib/runs";
 import { ACT_KINDS, MAKES, SUBJECTS, fromGroups, missing, needsBrackets, phrasesOf, sayCond, sayThen, suggestTitle, toGroups, wire, type Join } from "../lib/rules";
 import { MakesChip, NotionStep, PromptStep } from "./RuleSteps";
+import { TryRule } from "./TryRule";
 import { undoLeavesScript } from "../lib/today";
 import { PlusIcon } from "./Icons";
 import { ValueTable } from "./StepCard";
@@ -104,7 +105,7 @@ function toRule(draft: Draft, made: ReadonlyMap<string, string>): SimpleRule {
 }
 
 interface EditorProps {
-  api: Pick<LakeApi, "connectionChoices" | "listPrompts" | "savePrompt">;
+  api: Pick<LakeApi, "connectionChoices" | "listPrompts" | "savePrompt" | "listMemories" | "tryRule">;
   rule: SimpleRule | null;
   labels: LabelInfo[];
   scripts: string[];
@@ -118,6 +119,8 @@ function Editor({ api, rule, labels, scripts, onSave, onCancel, onDelete }: Edit
   const t = strings.rules;
   const [draft, setDraft] = useState(() => toDraft(rule));
   const [saving, setSaving] = useState(false);
+  const [trying, setTrying] = useState(false);
+  const [initial] = useState(() => JSON.stringify(toDraft(rule)));
   const [error, setError] = useState<string | null>(null);
   const setCond = (i: number, patch: Partial<CondRow>) =>
     setDraft((d) => ({ ...d, conds: d.conds.map((c, n) => (n === i ? { ...c, ...patch } : c)) }));
@@ -312,6 +315,9 @@ function Editor({ api, rule, labels, scripts, onSave, onCancel, onDelete }: Edit
         <span className={`builder__says${error ? " builder__says--error" : ""}`} role={error ? "alert" : undefined}>
           {error ?? lacks ?? (rule ? "" : t.fromNowOn)}
         </span>
+        <button type="button" className="btn btn--small" disabled={!rule} title={rule ? undefined : t.tryIt.saveFirst} aria-expanded={trying} onClick={() => setTrying((on) => !on)}>
+          {t.tryIt.button}
+        </button>
         {onDelete && (
           <button type="button" className="btn btn--quiet btn--danger btn--small" disabled={saving} onClick={onDelete}>
             {t.deleteRule}
@@ -324,6 +330,7 @@ function Editor({ api, rule, labels, scripts, onSave, onCancel, onDelete }: Edit
           {t.save}
         </button>
       </div>
+      {trying && rule && <TryRule api={api} rule={rule.id} unsaved={JSON.stringify(draft) !== initial} />}
     </form>
   );
 }
