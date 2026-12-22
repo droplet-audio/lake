@@ -10,6 +10,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 - Lake has a new look: the colours of its icon (a dark pond at night, paper by day), and a slim rail down the left instead of the top bar and sidebar. Drag the rail's edge to open it and see the names beside the icons.
 - A new Today view opens first. It shows the newest day's memories as cards sorted by label, and a Needs you column with what still wants an answer: things to do, reminders, voices without a name and memories that failed.
 - The Droplet icon on the rail carries a dot: green when your Droplet is connected, grey when it is not, red if Lake cannot check USB.
+- A right click shows Lake's own menu: Open, Copy title and Show in Finder on a memory, Copy on selected text. The Reload and Inspect Element menu is gone.
+- Every page has its name at the top, in the same place.
 - The lines between the rail, the list and the memory drag, so a long memory can have more room. Lake remembers the widths.
 - The player is part of the memory's page: a larger play button, a strip showing who spoke when, 15-second skips and playback speed.
 - A to-do you tick on a memory's page leaves Needs you, and stays ticked while you look at other memories, until you quit Lake.

@@ -302,6 +302,15 @@ p {
   padding: 0 var(--sp-3) 0 var(--page-x);
 }
 
+.statusbar__title {
+  min-width: 0;
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: 26px;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+
 .statusbar__status {
   display: flex;
   align-items: center;
@@ -336,6 +345,40 @@ p {
   width: 28px;
   height: 28px;
   color: var(--text);
+}
+
+/* ---------- right-click menu ---------- */
+
+.menu {
+  position: fixed;
+  z-index: 50;
+  min-width: 168px;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-raised);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
+}
+
+.menu__item {
+  display: block;
+  width: 100%;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--fs-md);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.menu__item:hover,
+.menu__item:focus-visible {
+  background: var(--accent-soft);
+  outline: none;
 }
 
 /* ---------- divider ---------- */
@@ -384,7 +427,8 @@ p {
   display: flex;
   align-items: center;
   height: 40px;
-  margin: var(--sp-3) 0 var(--sp-2);
+  margin: var(--sp-2) 0 var(--sp-2);
+  gap: 10px;
   /* the mark sits over the icons below it */
   padding-left: 14px;
   flex: none;
@@ -484,7 +528,7 @@ p {
 }
 
 /* a label's dot, in the space an icon takes */
-.rail__dotbox {
+.rail__tagbox {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -493,9 +537,12 @@ p {
   flex: none;
 }
 
-.rail__dotbox .label-dot {
-  width: 9px;
-  height: 9px;
+/* the same short bar of colour a memory carries in the list */
+.rail__tag {
+  width: 3px;
+  height: 14px;
+  border-radius: 2px;
+  background: var(--label, var(--text-3));
 }
 
 /* the Droplet's icon with a dot on it while one is plugged in */
@@ -507,13 +554,13 @@ p {
 
 .rail__badge {
   position: absolute;
-  top: -2px;
-  right: -3px;
-  width: 7px;
-  height: 7px;
+  top: -1px;
+  right: -2px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
   background: var(--text-3);
-  box-shadow: 0 0 0 2px var(--bg-sunken);
+  box-shadow: 0 0 0 1.5px var(--bg-sunken);
 }
 
 .rail__badge--on {
@@ -539,6 +586,7 @@ p {
 }
 
 /* shut: icons only, the names are tooltips */
+.rail--collapsed .rail__wordmark,
 .rail--collapsed .rail__label,
 .rail--collapsed .rail__note,
 .rail--collapsed .rail__heading {
@@ -651,14 +699,6 @@ p {
   display: flex;
   flex-direction: column;
   gap: 6px;
-}
-
-.today__title {
-  font-family: var(--font-display);
-  font-weight: 500;
-  font-size: 32px;
-  line-height: 1.15;
-  letter-spacing: -0.02em;
 }
 
 .today__sub {
@@ -1871,14 +1911,6 @@ button.seg__speaker:hover {
   display: flex;
   align-items: baseline;
   gap: var(--sp-2);
-}
-
-.settings__header h1 {
-  font-family: var(--font-display);
-  font-size: 32px;
-  font-weight: 500;
-  line-height: 1.15;
-  letter-spacing: -0.02em;
 }
 
 .settings__saved {

@@ -31,7 +31,7 @@ import { StatusPill } from "./components/StatusPill";
 import { Today } from "./components/Today";
 import { UpdateChip } from "./components/UpdateChip";
 import { UpdatePrompt } from "./components/UpdatePrompt";
-import { dayKey, errorMessage, formatDuration } from "./lib/format";
+import { dayKey, errorMessage, formatDuration, weekday } from "./lib/format";
 import {
   DEFAULT_LAYOUT, LIST_MAX, LIST_MIN, RAIL_COLLAPSED, RAIL_MAX,
   clampList, clampRail, loadLayout, railCollapsed, saveLayout, toggleRail, type Layout,
@@ -40,6 +40,8 @@ import { latestDay, needsYou, type NeedInput } from "./lib/today";
 import { currentPlatform } from "./lib/platform";
 import { useEvent } from "./lib/useEvent";
 import { strings } from "./strings";
+import { ContextMenu, type MenuEntry } from "./components/ContextMenu";
+import { menuFor } from "./lib/menu";
 
 export default function App() {
   const [api, setApi] = useState<LakeApi | null>(null);
@@ -338,6 +340,35 @@ function Shell({ api }: { api: LakeApi }) {
   );
 
   const reveal = useCallback((path: string) => api.reveal(path).catch(fail), [api, fail]);
+
+  // Lake's own right-click menu, in place of the webview's Reload and Inspect.
+  const [menu, setMenu] = useState<{ x: number; y: number; entries: MenuEntry[] } | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
+  useEffect(() => {
+    const onContextMenu = (e: MouseEvent) => {
+      const el = e.target instanceof Element ? e.target : null;
+      const picked = window.getSelection()?.toString() ?? "";
+      const id = el?.closest<HTMLElement>("[data-memory]")?.dataset.memory;
+      const memory = id ? memories.find((m) => m.id === id) : undefined;
+      const items = menuFor({
+        editable: !!el?.closest("input, textarea, [contenteditable=true]"),
+        selection: picked.trim() !== "",
+        memory: !!memory,
+      });
+      if (items === null) return;
+      e.preventDefault();
+      const copy = (text: string) => void navigator.clipboard.writeText(text).catch(fail);
+      const entries = items.map((item): MenuEntry =>
+        item === "copy" ? { id: item, label: strings.menu.copy, run: () => copy(picked) }
+        : item === "open" ? { id: item, label: strings.menu.open, run: () => select(memory!.id) }
+        : item === "copyTitle" ? { id: item, label: strings.menu.copyTitle, run: () => copy(memory!.title) }
+        : { id: item, label: strings.sidebar.showIn[platform], run: () => void reveal(memory!.dir) },
+      );
+      setMenu(entries.length > 0 ? { x: e.clientX, y: e.clientY, entries } : null);
+    };
+    document.addEventListener("contextmenu", onContextMenu);
+    return () => document.removeEventListener("contextmenu", onContextMenu);
+  }, [memories, platform, select, reveal, fail]);
 
   const setTitle = useCallback(
     async (id: string, title: string) => {
@@ -777,6 +808,15 @@ function Shell({ api }: { api: LakeApi }) {
     </section>
   );
 
+  // every page's name sits in the same place, in the bar above it
+  const pageTitle =
+    view.kind === "droplet" ? strings.droplet.title
+    : view.kind === "settings" ? strings.settings.title
+    : view.kind === "label" ? (strings.labelPlural[view.id] ?? info?.labels.find((l) => l.id === view.id)?.name ?? strings.sidebar.timeline)
+    : view.kind === "timeline" ? strings.sidebar.timeline
+    : today ? strings.today.title(weekday(today))
+    : strings.rail.today;
+
   const body =
     view.kind === "droplet" ? (
       <section className="device-pane">
@@ -868,7 +908,7 @@ function Shell({ api }: { api: LakeApi }) {
           {/* The same on every page: the name at the left, and at the right what
               Lake is doing, only while it is doing something. */}
           <header className="statusbar">
-            <span className="wordmark">{strings.wordmark}</span>
+            <h1 className="statusbar__title ellipsis">{pageTitle}</h1>
             <div className="statusbar__status">
               <StatusPill status={status} busy={actionBusy || modelDownloading} onAction={onStatusAction} />
               <UpdateChip update={update} busyReason={updateBusyReason} onRestart={updateRestart} />
@@ -877,6 +917,7 @@ function Shell({ api }: { api: LakeApi }) {
           <div className="stage__body">{body}</div>
         </div>
       </div>
+      {menu && <ContextMenu x={menu.x} y={menu.y} entries={menu.entries} onClose={closeMenu} />}
       <DropOverlay active={dropActive} />
     </div>
   );

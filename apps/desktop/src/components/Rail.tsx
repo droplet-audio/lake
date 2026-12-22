@@ -88,6 +88,7 @@ export function Rail({
     <nav className={`rail${collapsed ? " rail--collapsed" : ""}`} aria-label={strings.a11y.sidebar}>
       <div className="rail__brand">
         <LakeMark />
+        <span className="wordmark rail__wordmark">{strings.wordmark}</span>
       </div>
       <div className="rail__scroll">
         <ul className="rail__list">
@@ -126,8 +127,8 @@ export function Rail({
                 <Item
                   key={l.id}
                   icon={
-                    <span className="rail__dotbox">
-                      <span className={`label-dot label-dot--${l.id}`} aria-hidden="true" />
+                    <span className="rail__tagbox">
+                      <span className={`rail__tag label-dot--${l.id}`} aria-hidden="true" />
                     </span>
                   }
                   label={strings.labelPlural[l.id] ?? l.name}

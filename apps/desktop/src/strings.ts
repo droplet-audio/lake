@@ -50,6 +50,13 @@ export const strings = {
     openAndName: "Open and name",
   },
 
+  menu: {
+    label: "Menu",
+    copy: "Copy",
+    open: "Open",
+    copyTitle: "Copy title",
+  },
+
   sidebar: {
     timeline: "Timeline",
     labels: "Labels",

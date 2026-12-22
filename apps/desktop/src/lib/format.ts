@@ -87,3 +87,9 @@ export function formatRelative(iso: string, now: number = Date.now()): string {
   if (abs < 7 * 86_400) return rtf.format(Math.round(sec / 86_400), "day");
   return new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 }
+
+/** "Tuesday" for a local "YYYY-MM-DD". */
+export function weekday(day: string): string {
+  const [y, m, d] = day.split("-").map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, { weekday: "long" });
+}

@@ -60,6 +60,7 @@ const MemoryRow = memo(function MemoryRow({ memory, snippet, selected, tabbable,
       aria-selected={selected}
       tabIndex={tabbable ? 0 : -1}
       className={className}
+      data-memory={memory.id}
       onClick={() => onSelect(memory.id)}
       onKeyDown={(e) => {
         if (e.key === "Enter") {

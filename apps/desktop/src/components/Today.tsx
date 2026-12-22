@@ -17,11 +17,6 @@ interface Props {
   onResume: (id: string) => void;
 }
 
-function weekday(day: string): string {
-  const [y, m, d] = day.split("-").map(Number);
-  return new Date(y, m - 1, d).toLocaleDateString(undefined, { weekday: "long" });
-}
-
 function longDate(day: string): string {
   const [y, m, d] = day.split("-").map(Number);
   return new Date(y, m - 1, d).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" });
@@ -51,7 +46,7 @@ function NeedCard({ need, memory, onOpen, onDone, onResume }: { need: Need; memo
     : need.kind === "reminder" ? (need.text ?? memory.summary ?? memory.title)
     : t.newVoice(spokenDuration(need.talk_ms));
   return (
-    <li className={`need need--${need.kind}`}>
+    <li className={`need need--${need.kind}`} data-memory={memory.id}>
       <div className="need__kind">
         <span className="need__dot" aria-hidden="true" />
         {kind}
@@ -97,7 +92,7 @@ function Card({ memory, onOpen }: { memory: MemorySummary; onOpen: (id: string) 
   const meta = [formatTime(memory.when), formatDuration(memory.duration_ms), listJoin(memory.people)].filter(Boolean).join(" · ");
   return (
     <li>
-      <button type="button" className="daycard" onClick={() => onOpen(memory.id)}>
+      <button type="button" className="daycard" data-memory={memory.id} onClick={() => onOpen(memory.id)}>
         <span className="daycard__title">{memory.title}</span>
         {body && <span className={`daycard__body${pending ? " faint" : ""}`}>{body}</span>}
         <span className="daycard__meta">{meta}</span>
@@ -119,7 +114,6 @@ export function Today({ day, memories, labels, needs, needsReady, onOpen, onDone
   return (
     <article className="today" aria-label={strings.rail.today}>
       <header className="today__header">
-        <h1 className="today__title">{t.title(weekday(day))}</h1>
         <p className="today__sub">
           {t.summary(memories.length, spokenDuration(total), longDate(day))}
           {fromDroplet > 0 && ` ${t.fromDroplet(fromDroplet)}`}

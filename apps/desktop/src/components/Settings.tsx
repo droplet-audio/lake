@@ -112,14 +112,11 @@ export function Settings({
 
   return (
     <div className="settings">
-      <header className="settings__header">
-        <h1>{s.title}</h1>
-        {saved && (
-          <span className="settings__saved" role="status">
-            {s.saved}
-          </span>
-        )}
-      </header>
+      {saved && (
+        <span className="settings__saved" role="status">
+          {s.saved}
+        </span>
+      )}
 
       <section className="panel" aria-label={s.library.title}>
         <h2 className="panel__title">{s.library.title}</h2>
