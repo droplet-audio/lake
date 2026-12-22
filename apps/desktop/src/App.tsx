@@ -23,7 +23,7 @@ import { Detail } from "./components/Detail";
 import { Divider } from "./components/Divider";
 import { Droplet } from "./components/Droplet";
 import { DropOverlay, EmptyState } from "./components/EmptyState";
-import { MemoryList, type RowItem } from "./components/MemoryList";
+import { MemoryList, type PickHow, type RowItem } from "./components/MemoryList";
 import { ModelCard } from "./components/ModelCard";
 import type { PlayerHandle } from "./components/Player";
 import { Rail, type View } from "./components/Rail";
@@ -39,12 +39,14 @@ import {
   DEFAULT_LAYOUT, LIST_MAX, LIST_MIN, RAIL_MAX, RAIL_MIN_OPEN,
   clampList, clampRail, loadLayout, railWidth, saveLayout, type Layout,
 } from "./lib/layout";
-import { doneForYou, latestDay, needsYou, type NeedInput } from "./lib/today";
+import { completed, latestDay, needsYou, type NeedInput } from "./lib/today";
+import { NONE, range, still, targets, toggle, type Picked } from "./lib/selection";
+import { tagCounts, tagQuery, withTag } from "./lib/tags";
 import { currentPlatform } from "./lib/platform";
 import { useEvent } from "./lib/useEvent";
 import { strings } from "./strings";
 import { ContextMenu, type MenuEntry } from "./components/ContextMenu";
-import { ChevronIcon } from "./components/Icons";
+import { ChevronIcon, CloseIcon, TrashIcon } from "./components/Icons";
 import { menuFor } from "./lib/menu";
 
 export default function App() {
@@ -82,12 +84,15 @@ function Shell({ api }: { api: LakeApi }) {
       return next;
     });
   }, []);
-  // What the newest day's memories hold and what rules did, read once the Today view asks for it.
-  const [dayDetails, setDayDetails] = useState<{ sig: string; inputs: NeedInput[]; ran: RuleActivity[] } | null>(null);
+  // What the newest day's memories hold, read once the Today view asks for it.
+  const [dayDetails, setDayDetails] = useState<{ sig: string; inputs: NeedInput[] } | null>(null);
   const [ruleTitles, setRuleTitles] = useState<ReadonlyMap<string, string>>(() => new Map());
   // What rules did to the open memory.
   const [ran, setRan] = useState<{ id: string; items: RuleActivity[] } | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // Several memories picked in the list to act on together, and whether Delete was asked for them.
+  const [picked, setPicked] = useState<Picked>(NONE);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [detail, setDetail] = useState<MemoryDetail | null>(null);
   const [detailTick, setDetailTick] = useState(0);
   const [query, setQuery] = useState("");
@@ -157,11 +162,14 @@ function Shell({ api }: { api: LakeApi }) {
   const byId = useMemo(() => new Map(memories.map((m) => [m.id, m])), [memories]);
   const trimmedQuery = query.trim();
   const searching = trimmedQuery !== "";
-  const searchPending = searching && (!hits || hits.q !== trimmedQuery);
+  // "#idea" lists the memories with that tag; anything else searches the words.
+  const tag = tagQuery(trimmedQuery);
+  const searchPending = searching && tag === null && (!hits || hits.q !== trimmedQuery);
   // A selection only counts while the memory is still in the library.
   const activeId = selectedId && byId.has(selectedId) ? selectedId : null;
 
   const rows: RowItem[] = useMemo(() => {
+    if (tag !== null) return withTag(memories, tag).map((memory) => ({ memory }));
     if (searching) {
       // The last result set stays visible while a newer query is in flight.
       const out: RowItem[] = [];
@@ -173,11 +181,20 @@ function Shell({ api }: { api: LakeApi }) {
     }
     const filtered = view.kind === "label" ? memories.filter((m) => m.labels.includes(view.id)) : memories;
     return filtered.map((memory) => ({ memory }));
-  }, [searching, hits, byId, memories, view]);
+  }, [searching, tag, hits, byId, memories, view]);
+  const tagsInUse = useMemo(() => tagCounts(memories), [memories]);
+  const tagChoices = useMemo(
+    () => (tag === null ? undefined : tagsInUse.filter((t) => t.tag.toLowerCase().startsWith(tag)).slice(0, 12)),
+    [tag, tagsInUse],
+  );
 
+  const ordered = useMemo(() => rows.map((r) => r.memory.id), [rows]);
   useEffect(() => {
-    orderedRef.current = rows.map((r) => r.memory.id);
-  }, [rows]);
+    orderedRef.current = ordered;
+  }, [ordered]);
+  // A memory the list no longer shows is no longer picked.
+  const pickedNow = useMemo(() => still(picked, ordered), [picked, ordered]);
+  const pickedIds = useMemo(() => [...pickedNow.ids], [pickedNow]);
 
   useEffect(() => {
     selectedRef.current = activeId;
@@ -223,7 +240,7 @@ function Shell({ api }: { api: LakeApi }) {
   // ---------- search ----------
 
   useEffect(() => {
-    if (!trimmedQuery) return;
+    if (!trimmedQuery || tag !== null) return;
     const req = { live: true };
     const t = window.setTimeout(() => {
       api
@@ -239,7 +256,40 @@ function Shell({ api }: { api: LakeApi }) {
       req.live = false;
       window.clearTimeout(t);
     };
-  }, [api, trimmedQuery, fail]);
+  }, [api, trimmedQuery, tag, fail]);
+
+  // ---------- picking several ----------
+
+  const clearPick = useCallback(() => {
+    setPicked(NONE);
+    setConfirmingDelete(false);
+  }, []);
+  const pick = useCallback(
+    (id: string, how: PickHow) => {
+      setConfirmingDelete(false);
+      if (how === "one") {
+        setPicked(NONE);
+        select(id);
+      } else if (how === "toggle") {
+        setPicked((p) => toggle(still(p, orderedRef.current), id, selectedRef.current));
+      } else {
+        setPicked((p) => range(still(p, orderedRef.current), orderedRef.current, id, selectedRef.current));
+      }
+    },
+    [select],
+  );
+  const showTag = useCallback((t: string) => {
+    setQuery(`#${t}`);
+    setView(withList);
+  }, []);
+  useEffect(() => {
+    if (pickedNow.ids.size === 0) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented) clearPick();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [pickedNow, clearPick]);
 
   // ---------- actions ----------
 
@@ -345,28 +395,42 @@ function Shell({ api }: { api: LakeApi }) {
   useEffect(() => {
     const onContextMenu = (e: MouseEvent) => {
       const el = e.target instanceof Element ? e.target : null;
-      const picked = window.getSelection()?.toString() ?? "";
+      const text = window.getSelection()?.toString() ?? "";
       const id = el?.closest<HTMLElement>("[data-memory]")?.dataset.memory;
       const memory = id ? memories.find((m) => m.id === id) : undefined;
+      // Delete is offered on the rows of the Timeline and of a label's list, for the row or for all that are picked with it
+      const doomed = memory && el?.closest(".row") ? targets(pickedNow, memory.id) : [];
       const items = menuFor({
         editable: !!el?.closest("input, textarea, [contenteditable=true]"),
-        selection: picked.trim() !== "",
+        selection: text.trim() !== "",
         memory: !!memory,
+        deletes: doomed.length,
       });
       if (items === null) return;
       e.preventDefault();
       const copy = (text: string) => void navigator.clipboard.writeText(text).catch(fail);
       const entries = items.map((item): MenuEntry =>
-        item === "copy" ? { id: item, label: strings.menu.copy, run: () => copy(picked) }
+        item === "copy" ? { id: item, label: strings.menu.copy, run: () => copy(text) }
         : item === "open" ? { id: item, label: strings.menu.open, run: () => select(memory!.id) }
         : item === "copyTitle" ? { id: item, label: strings.menu.copyTitle, run: () => copy(memory!.title) }
+        : item === "delete" ? {
+            id: item,
+            label: doomed.length > 1 ? strings.menu.deleteMany(doomed.length) : strings.menu.delete,
+            icon: <TrashIcon />,
+            danger: true,
+            // the list asks once more before anything goes
+            run: () => {
+              setPicked((p) => (p.ids.has(memory!.id) ? p : { ids: new Set([memory!.id]), anchor: memory!.id }));
+              setConfirmingDelete(true);
+            },
+          }
         : { id: item, label: strings.sidebar.showIn[platform], run: () => void reveal(memory!.dir) },
       );
       setMenu(entries.length > 0 ? { x: e.clientX, y: e.clientY, entries } : null);
     };
     document.addEventListener("contextmenu", onContextMenu);
     return () => document.removeEventListener("contextmenu", onContextMenu);
-  }, [memories, platform, select, reveal, fail]);
+  }, [memories, pickedNow, platform, select, reveal, fail]);
 
   const setTitle = useCallback(
     async (id: string, title: string) => {
@@ -434,20 +498,47 @@ function Shell({ api }: { api: LakeApi }) {
     [api, scheduleRefresh, fail],
   );
 
-  const deleteMemory = useCallback(
-    async (id: string) => {
-      const ids = orderedRef.current;
-      const i = ids.indexOf(id);
-      const next = ids[i + 1] ?? ids[i - 1] ?? null;
+  const deleteMemories = useCallback(
+    async (ids: string[]) => {
+      const list = orderedRef.current;
+      const going = new Set(ids);
+      // the open memory's nearest neighbour that stays takes its place
+      let next = selectedRef.current;
+      if (next && going.has(next)) {
+        const i = list.indexOf(next);
+        next = list.slice(i + 1).find((id) => !going.has(id)) ?? list.slice(0, Math.max(i, 0)).reverse().find((id) => !going.has(id)) ?? null;
+      }
+      let gone = 0;
       try {
-        await api.deleteMemory(id);
-        setSelectedId(next);
-        await refresh();
+        for (const id of ids) {
+          await api.deleteMemory(id);
+          gone += 1;
+        }
       } catch (e) {
         fail(e);
       }
+      clearPick();
+      if (gone === 0) return;
+      setSelectedId(next);
+      await refresh().catch(fail);
     },
-    [api, refresh, fail],
+    [api, refresh, fail, clearPick],
+  );
+  const deleteMemory = useCallback((id: string) => deleteMemories([id]), [deleteMemories]);
+  /** Puts a label on every picked memory, or takes it off them all. */
+  const labelMemories = useCallback(
+    async (ids: string[], label: string, on: boolean) => {
+      try {
+        for (const id of ids) {
+          const m = await api.setLabel(id, label, on);
+          setDetail((d) => (d && d.memory.id === id ? { ...d, memory: m } : d));
+        }
+      } catch (e) {
+        fail(e);
+      }
+      scheduleRefresh();
+    },
+    [api, scheduleRefresh, fail],
   );
 
   const resume = useCallback(
@@ -640,17 +731,15 @@ function Shell({ api }: { api: LakeApi }) {
     const list = dayRef.current;
     Promise.all(
       list.map(async (m): Promise<NeedInput> => {
-        const bare: NeedInput = { id: m.id, status: m.status, actions: [], needs: [], done: [] };
+        const bare: NeedInput = { id: m.id, status: m.status, actions: [], needs: [], done: {} };
         if (m.status !== "done") return bare;
         // one memory that cannot be read must not hide the rest of the day
         const d = await api.getMemory(m.id).catch(() => null);
         if (!d) return bare;
-        return { ...bare, actions: d.memory.actions, needs: d.memory.needs ?? [], done: Object.keys(d.memory.done ?? {}) };
+        return { ...bare, actions: d.memory.actions, needs: d.memory.needs ?? [], done: d.memory.done ?? {} };
       }),
-    ).then(async (inputs) => {
-      // a day's worth and more: what is about another day is dropped below
-      const all = await api.ruleActivity(null, 200).catch(() => []);
-      if (req.live) setDayDetails({ sig: daySig, inputs, ran: doneForYou(all, new Set(list.map((m) => m.id))) });
+    ).then((inputs) => {
+      if (req.live) setDayDetails({ sig: daySig, inputs });
     });
     api
       .listRules()
@@ -662,6 +751,7 @@ function Shell({ api }: { api: LakeApi }) {
   }, [api, view.kind, daySig, detailTick]);
   const needsReady = dayDetails?.sig === daySig;
   const needs = useMemo(() => needsYou(dayDetails?.inputs ?? []), [dayDetails]);
+  const dealtWith = useMemo(() => completed(dayDetails?.inputs ?? []), [dayDetails]);
 
   // ---------- to-dos and rules ----------
 
@@ -675,7 +765,7 @@ function Shell({ api }: { api: LakeApi }) {
   );
   const undoRule = useCallback(
     (id: string, rule: string) =>
-      void api
+      api
         .undoRule(id, rule)
         .then((m) => {
           applied(m);
@@ -775,18 +865,71 @@ function Shell({ api }: { api: LakeApi }) {
   const listPane = (
     <section className="listpane" style={{ width: layout.list }}>
       <header className="listpane__head">
-        <SearchField query={query} onQueryChange={setQuery} searchRef={searchRef} platform={platform} />
+        <SearchField query={query} onQueryChange={setQuery} searchRef={searchRef} platform={platform} tags={tagChoices} />
+        {pickedIds.length > 0 && (
+          <div className="pickbar" role="toolbar" aria-label={strings.pick.bar}>
+            {confirmingDelete ? (
+              <span className="confirm pickbar__confirm" role="alertdialog" aria-label={strings.pick.delete}>
+                <span>{pickedIds.length === 1 ? strings.pick.confirmOne : strings.pick.confirmMany(pickedIds.length)}</span>
+                <span className="pickbar__buttons">
+                  <button type="button" className="btn btn--small btn--danger" onClick={() => void deleteMemories(pickedIds)}>
+                    {strings.pick.yes}
+                  </button>
+                  <button type="button" className="btn btn--quiet btn--small" autoFocus onClick={() => (pickedIds.length === 1 ? clearPick() : setConfirmingDelete(false))}>
+                    {strings.pick.no}
+                  </button>
+                </span>
+              </span>
+            ) : (
+              <>
+                <span className="pickbar__count">{strings.pick.count(pickedIds.length)}</span>
+                <button
+                  type="button"
+                  className="btn btn--quiet btn--small"
+                  title={strings.pick.labelHint}
+                  aria-haspopup="menu"
+                  onClick={(e) => {
+                    const r = e.currentTarget.getBoundingClientRect();
+                    const all = (label: string) => pickedIds.every((id) => byId.get(id)?.labels.includes(label));
+                    setMenu({
+                      x: r.left,
+                      y: r.bottom + 4,
+                      entries: (info?.labels ?? []).map((l) => ({
+                        id: l.id,
+                        label: l.name,
+                        checked: all(l.id),
+                        run: () => void labelMemories(pickedIds, l.id, !all(l.id)),
+                      })),
+                    });
+                  }}
+                >
+                  {strings.pick.label}
+                  <ChevronIcon className="icon pickbar__chevron" />
+                </button>
+                <button type="button" className="btn btn--quiet btn--small btn--danger" onClick={() => setConfirmingDelete(true)}>
+                  <TrashIcon />
+                  {strings.pick.delete}
+                </button>
+                <button type="button" className="pickbar__clear" aria-label={strings.pick.clear} title={strings.pick.clear} onClick={clearPick}>
+                  <CloseIcon />
+                </button>
+              </>
+            )}
+          </div>
+        )}
       </header>
       <div className="list">
       {modelCard}
       {rows.length === 0 ? (
         <div className="list__note">
-          {searching
+          {tag !== null
+            ? tagsInUse.length === 0 ? strings.tags.none : strings.tags.noneWith(tag)
+            : searching
             ? searchPending ? null : strings.list.noResults(trimmedQuery)
             : view.kind === "label" ? strings.list.noneWithLabel : null}
         </div>
       ) : (
-        <MemoryList rows={rows} grouped={!searching} selectedId={activeId} progress={progress} labelNames={labelNames} onSelect={select} />
+        <MemoryList rows={rows} grouped={!searching || tag !== null} selectedId={activeId} progress={progress} labelNames={labelNames} picked={pickedNow.ids} onPick={pick} />
       )}
       </div>
     </section>
@@ -842,6 +985,7 @@ function Shell({ api }: { api: LakeApi }) {
           onNameSpeaker={nameSpeaker}
           onRenameVoice={renameVoice}
           onDelete={deleteMemory}
+          onTag={showTag}
           onResume={resume}
           onReveal={reveal}
           onDone={setDone}
@@ -873,7 +1017,7 @@ function Shell({ api }: { api: LakeApi }) {
       settingsPane
     ) : view.kind === "rules" ? (
       <section className="today-pane">
-        <Rules api={api} labels={info?.labels ?? []} onReveal={reveal} onError={fail} onLabelsChanged={refresh} />
+        <Rules api={api} labels={info?.labels ?? []} onReveal={reveal} onError={fail} onLabelsChanged={refresh} onOpen={select} onUndo={undoRule} />
       </section>
     ) : libraryEmpty && !searching ? (
       <section className="empty-pane">
@@ -890,10 +1034,9 @@ function Shell({ api }: { api: LakeApi }) {
           needs={needs}
           needsReady={needsReady}
           onOpen={select}
-          ran={dayDetails?.ran ?? []}
+          completed={dealtWith}
           ruleTitles={ruleTitles}
           onDone={(id, text) => setDone(id, text, true)}
-          onUndo={undoRule}
           onResume={(id) => void resume(id)}
         />
       </section>
@@ -947,6 +1090,7 @@ function Shell({ api }: { api: LakeApi }) {
             onSelect={(v) => {
               setView(v);
               setQuery("");
+              clearPick();
             }}
           />
         </div>

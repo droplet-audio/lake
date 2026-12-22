@@ -592,3 +592,29 @@ fn five_thousand_rules_judge_an_hour_of_speech_in_a_blink() {
     assert!(compiled.as_secs_f32() < 5.0, "compiling took {compiled:?}");
     assert!(judged.as_secs_f32() < 2.0, "judging took {judged:?}");
 }
+
+#[test]
+fn a_tag_a_rule_added_finds_the_memory_again() {
+    let l = lake(
+        r#"
+[[rule]]
+id = "ideas"
+if = { text.any_of = ["idea"] }
+then = [{ action = "tag.add", tag = "Idea" }]
+"#,
+    );
+    let first = l.memory("an idea about the gasket");
+    l.memory("call the dentist");
+    let second = l.memory("another idea, for the case");
+    let found: Vec<String> = l
+        .index
+        .with_tag("idea", 10)
+        .unwrap()
+        .into_iter()
+        .map(|m| m.id)
+        .collect();
+    assert_eq!(found.len(), 2);
+    assert!(found.contains(&first) && found.contains(&second));
+    assert_eq!(l.index.with_tag("idea", 1).unwrap().len(), 1);
+    assert!(l.index.with_tag("ide", 10).unwrap().is_empty());
+}

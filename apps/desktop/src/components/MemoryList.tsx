@@ -16,8 +16,13 @@ interface Props {
   progress: Record<string, ProgressEvent>;
   /** Names of labels that are not Lake's own four, by id. */
   labelNames: ReadonlyMap<string, string>;
-  onSelect: (id: string) => void;
+  /** The memories picked to act on together (lib/selection). */
+  picked: ReadonlySet<string>;
+  /** A click: plain opens the memory, with Cmd/Ctrl it joins or leaves the pick, with Shift the pick runs up to it. */
+  onPick: (id: string, how: PickHow) => void;
 }
+
+export type PickHow = "one" | "toggle" | "range";
 
 /** Renders a search snippet whose matches are wrapped in `[` and `]`. */
 function Snippet({ text }: { text: string }) {
@@ -35,13 +40,14 @@ interface RowProps {
   memory: MemorySummary;
   snippet?: string;
   selected: boolean;
+  picked: boolean;
   tabbable: boolean;
   progress?: ProgressEvent;
   names: ReadonlyMap<string, string>;
-  onSelect: (id: string) => void;
+  onPick: (id: string, how: PickHow) => void;
 }
 
-const MemoryRow = memo(function MemoryRow({ memory, snippet, selected, tabbable, progress, names, onSelect }: RowProps) {
+const MemoryRow = memo(function MemoryRow({ memory, snippet, selected, picked, tabbable, progress, names, onPick }: RowProps) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (selected) ref.current?.scrollIntoView({ block: "nearest" });
@@ -52,7 +58,7 @@ const MemoryRow = memo(function MemoryRow({ memory, snippet, selected, tabbable,
   const done = !pending && !failed;
   const labelNames = done ? listJoin(memory.labels.map((id) => strings.labelName[id] ?? names.get(id) ?? id)) : "";
   const facts = [formatTime(memory.when), formatDuration(memory.duration_ms), listJoin(memory.people)].filter(Boolean).join(" · ");
-  const className = ["row", selected ? "row--selected" : "", pending ? "row--pending" : "", failed ? "row--failed" : ""]
+  const className = ["row", selected ? "row--selected" : "", picked ? "row--picked" : "", pending ? "row--pending" : "", failed ? "row--failed" : ""]
     .filter(Boolean)
     .join(" ");
 
@@ -60,15 +66,15 @@ const MemoryRow = memo(function MemoryRow({ memory, snippet, selected, tabbable,
     <div
       ref={ref}
       role="option"
-      aria-selected={selected}
+      aria-selected={selected || picked}
       tabIndex={tabbable ? 0 : -1}
       className={className}
       data-memory={memory.id}
-      onClick={() => onSelect(memory.id)}
+      onClick={(e) => onPick(memory.id, e.metaKey || e.ctrlKey ? "toggle" : e.shiftKey ? "range" : "one")}
       onKeyDown={(e) => {
         if (e.key === "Enter") {
           e.preventDefault();
-          onSelect(memory.id);
+          onPick(memory.id, "one");
         }
       }}
     >
@@ -119,7 +125,7 @@ const MemoryRow = memo(function MemoryRow({ memory, snippet, selected, tabbable,
   );
 });
 
-export function MemoryList({ rows, grouped, selectedId, progress, labelNames, onSelect }: Props) {
+export function MemoryList({ rows, grouped, selectedId, progress, labelNames, picked, onPick }: Props) {
   const groups: { key: string; label: string; items: RowItem[] }[] = [];
   if (grouped) {
     for (const row of rows) {
@@ -134,7 +140,7 @@ export function MemoryList({ rows, grouped, selectedId, progress, labelNames, on
 
   let first = true;
   return (
-    <div role="listbox" aria-label={strings.a11y.list}>
+    <div role="listbox" aria-multiselectable="true" aria-label={strings.a11y.list}>
       {groups.map((g) => (
         <section key={g.key}>
           <div className="list__day">{g.label}</div>
@@ -149,8 +155,9 @@ export function MemoryList({ rows, grouped, selectedId, progress, labelNames, on
                 selected={row.memory.id === selectedId}
                 tabbable={tabbable}
                 progress={progress[row.memory.id]}
+                picked={picked.has(row.memory.id)}
                 names={labelNames}
-                onSelect={onSelect}
+                onPick={onPick}
               />
             );
           })}

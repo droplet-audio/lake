@@ -100,6 +100,11 @@ look-around and no back-references. Write `(?i)` to ignore case. A named group
 | `state.set` | stores a value about this memory, or about the library with `scope = "library"` | `key`, `value`, `scope` |
 | `emit` | says something happened, for other rules to pick up | `event`, `data` |
 
+**A label or a tag?** A label says what kind of memory this is: it has a colour, its own
+list on the rail and its own group in Today, and the person can turn it on or off. A tag is
+only a keyword. Nothing is sorted by it, but it finds the memory again (`#idea` in the app's
+search, `lake list --tag idea`) and another rule can test it (`tags.has = "idea"`).
+
 Plugins offer more actions (docs/PLUGINS.md): `needs-you.add`, `note.append` and
 `script.run` ship inside Lake, and `lake plugins` lists the rest. Whatever else a rule writes beside a plugin's action is handed
 to it.

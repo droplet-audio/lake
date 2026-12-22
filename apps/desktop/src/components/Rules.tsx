@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
-import type { LabelInfo, LakeApi, PluginList, RuleListing, RuleView, SimpleRule } from "../api/types";
-import { errorMessage } from "../lib/format";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import type { LabelInfo, LakeApi, PluginList, RuleActivity, RuleListing, RuleView, SimpleRule } from "../api/types";
+import { dayKey, dayLabel, errorMessage, formatTime } from "../lib/format";
+import { runsByDay } from "../lib/runs";
 import { ACT_KINDS, SUBJECTS, fromGroups, missing, needsBrackets, phrasesOf, sayCond, sayThen, suggestTitle, toGroups, type Join } from "../lib/rules";
+import { undoLeavesScript } from "../lib/today";
 import { PlusIcon } from "./Icons";
 import { strings } from "../strings";
 
@@ -12,7 +14,15 @@ interface Props {
   onError: (e: unknown) => void;
   /** A label was made here: the rail and the pickers need the new list. */
   onLabelsChanged: () => void;
+  /** Open a memory a rule acted on. */
+  onOpen: (id: string) => void;
+  /** Take back what a rule did to a memory. */
+  onUndo: (memoryId: string, rule: string) => Promise<void>;
 }
+
+/** How many runs the table shows before "Show older". */
+const RUNS_SHOWN = 20;
+const RUNS_ASKED = 100;
 
 const NEW_LABEL = "\u0000new";
 const LIST_OPS = ["in", "has_any", "has_all", "any_of", "all_of", "none_of"];
@@ -209,8 +219,11 @@ function Editor({ rule, labels, scripts, onSave, onCancel, onDelete }: EditorPro
         </div>
         {draft.then.map((a, i) => {
           const input = ACT_KINDS.find((k) => k.action === a.action)?.input ?? "none";
+          // what a label does and what a tag does, said where the choice between them is made
+          const hint = a.action === "label.add" ? t.labelHint : a.action === "tag.add" ? t.tagHint : null;
           return (
-            <div key={i} className="builder__row builder__row--act">
+            <Fragment key={i}>
+            <div className="builder__row builder__row--act">
               <span />
               <select className="select" value={a.action} onChange={(e) => setAct(i, { action: e.target.value, args: {}, value: "", fresh: "" })}>
                 {!ACT_KINDS.some((k) => k.action === a.action) && <option value={a.action}>{a.action}</option>}
@@ -262,6 +275,8 @@ function Editor({ rule, labels, scripts, onSave, onCancel, onDelete }: EditorPro
                 </button>
               )}
             </div>
+            {hint && <p className="builder__hint">{hint}</p>}
+            </Fragment>
           );
         })}
         <button
@@ -372,17 +387,43 @@ function Row({ rule, labels, busy, onToggle, onEdit }: { rule: RuleView; labels:
 }
 
 /** The rules Lake follows, each with a switch, a builder for new ones, and the plugins that give them things to do. */
-export function Rules({ api, labels, onReveal, onError, onLabelsChanged }: Props) {
+export function Rules({ api, labels, onReveal, onError, onLabelsChanged, onOpen, onUndo }: Props) {
   const t = strings.rules;
   const [listing, setListing] = useState<RuleListing | null>(null);
   const [plugins, setPlugins] = useState<PluginList | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   // The rule in the builder: its id, "" for a new one, null when the builder is shut.
   const [editing, setEditing] = useState<string | null>(null);
+  const [activity, setActivity] = useState<RuleActivity[] | null>(null);
+  const [allRuns, setAllRuns] = useState(false);
+  const loadRuns = useCallback(() => api.ruleActivity(null, RUNS_ASKED).then(setActivity).catch(onError), [api, onError]);
   useEffect(() => {
     api.listRules().then(setListing).catch(onError);
     api.listPlugins().then(setPlugins).catch(onError);
-  }, [api, onError]);
+    void loadRuns();
+  }, [api, onError, loadRuns]);
+  const undo = useCallback(
+    (memoryId: string, rule: string) => {
+      void onUndo(memoryId, rule).then(() => {
+        void loadRuns();
+        api.listRules().then(setListing).catch(onError);
+      });
+    },
+    [api, onUndo, onError, loadRuns],
+  );
+  const runCount = activity?.filter((a) => !a.undone).length ?? 0;
+  const runDays = useMemo(() => {
+    const days = runsByDay(activity ?? [], dayKey);
+    if (allRuns) return days;
+    // the latest few: whole days while they fit, then the part of a day that does
+    const shown: typeof days = [];
+    for (const d of days) {
+      const room = RUNS_SHOWN - shown.reduce((n, x) => n + x.runs.length, 0);
+      if (room <= 0) break;
+      shown.push({ ...d, runs: d.runs.slice(0, room) });
+    }
+    return shown;
+  }, [activity, allRuns]);
   const toggle = useCallback(
     (rule: string, on: boolean) => {
       setBusy(rule);
@@ -509,6 +550,74 @@ export function Rules({ api, labels, onReveal, onError, onLabelsChanged }: Props
               </li>
             ))}
           </ul>
+        </section>
+      )}
+      {activity && (
+        <section className="panel" aria-label={t.runs}>
+          <h2 className="panel__title">{t.runs}</h2>
+          {runCount === 0 ? (
+            <p className="runs__none">{t.runsNone}</p>
+          ) : (
+            <table className="runs">
+              <thead>
+                <tr>
+                  <th scope="col">{t.runsWhen}</th>
+                  <th scope="col">{t.runsRule}</th>
+                  <th scope="col">{t.runsMemory}</th>
+                  <th scope="col">{t.runsDid}</th>
+                  <th scope="col" />
+                </tr>
+              </thead>
+              {runDays.map((d) => (
+                <tbody key={d.day}>
+                  <tr className="runs__day">
+                    <th scope="colgroup" colSpan={5}>{dayLabel(d.day)}</th>
+                  </tr>
+                  {d.runs.map((a, i) => (
+                    <tr key={`${a.at}/${a.memory_id}/${a.rule}/${i}`} data-memory={a.memory_id ?? undefined}>
+                      <td className="runs__when">{formatTime(a.at)}</td>
+                      <td className="runs__rule">{a.rule_title || a.rule}</td>
+                      <td className="runs__memory">
+                        {a.memory_id ? (
+                          <button type="button" className="runs__open ellipsis" title={a.memory_title} onClick={() => onOpen(a.memory_id!)}>
+                            {a.memory_title || a.memory_id}
+                          </button>
+                        ) : (
+                          <span className="faint">{t.runsNoMemory}</span>
+                        )}
+                      </td>
+                      <td className="runs__did">
+                        {a.did.map((x, n) => (
+                          <div key={n} className={x.ok ? undefined : "ran__what--failed"}>
+                            {x.ok ? x.note.charAt(0).toUpperCase() + x.note.slice(1) : strings.today.couldNot(x.note)}
+                          </div>
+                        ))}
+                      </td>
+                      <td className="runs__undo">
+                        {a.can_undo && a.memory_id && (
+                          <button
+                            type="button"
+                            className="btn btn--quiet btn--small"
+                            title={undoLeavesScript(a) ? strings.today.undoKeepsScript : undefined}
+                            onClick={() => undo(a.memory_id!, a.rule)}
+                          >
+                            {strings.today.undo}
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              ))}
+            </table>
+          )}
+          {!allRuns && runCount > RUNS_SHOWN && (
+            <div className="runs__more">
+              <button type="button" className="btn btn--small" onClick={() => setAllRuns(true)}>
+                {t.runsOlder(runCount - RUNS_SHOWN)}
+              </button>
+            </div>
+          )}
         </section>
       )}
     </article>

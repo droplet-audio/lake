@@ -8,10 +8,14 @@ interface Props {
   onQueryChange: (q: string) => void;
   searchRef: RefObject<HTMLInputElement | null>;
   platform: Platform;
+  /** While a "#tag" search is typed: the tags in use that fit it, to pick from. */
+  tags?: { tag: string; count: number }[];
 }
 
-export function SearchField({ query, onQueryChange, searchRef, platform }: Props) {
+export function SearchField({ query, onQueryChange, searchRef, platform, tags }: Props) {
+  const asked = query.trim().slice(1).toLowerCase();
   return (
+    <>
     <div className="search">
       <SearchIcon />
       <input
@@ -50,5 +54,23 @@ export function SearchField({ query, onQueryChange, searchRef, platform }: Props
         </span>
       )}
     </div>
+    {tags && tags.length > 0 && (
+      <div className="tags tags--search" role="group" aria-label={strings.tags.inUse}>
+        {tags.map(({ tag, count }) => (
+          <button
+            key={tag}
+            type="button"
+            className={`tag${tag.toLowerCase() === asked ? " tag--on" : ""}`}
+            aria-pressed={tag.toLowerCase() === asked}
+            title={strings.tags.search(tag)}
+            onClick={() => onQueryChange(`#${tag}`)}
+          >
+            #{tag}
+            <span className="tag__count">{count}</span>
+          </button>
+        ))}
+      </div>
+    )}
+    </>
   );
 }

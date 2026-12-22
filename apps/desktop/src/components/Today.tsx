@@ -1,7 +1,8 @@
 import type { LabelInfo, MemorySummary, RuleActivity } from "../api/types";
 import { formatDuration, formatTime, listJoin } from "../lib/format";
-import { groupByLabel, undoLeavesScript, type Need } from "../lib/today";
+import { groupByLabel, undoLeavesScript, type Completed, type Need } from "../lib/today";
 import { strings } from "../strings";
+import { CheckIcon } from "./Icons";
 
 interface Props {
   /** Local "YYYY-MM-DD" of the day on show. */
@@ -12,13 +13,12 @@ interface Props {
   needs: Need[];
   /** False until every memory of the day was read for its to-dos. */
   needsReady: boolean;
-  /** What rules did for the day's memories (lib/today `doneForYou`). */
-  ran: RuleActivity[];
+  /** The day's to-dos that are ticked off, the latest first. */
+  completed: Completed[];
   /** Rule titles by id, for "Rule: …" under what a rule put in Needs you. */
   ruleTitles: ReadonlyMap<string, string>;
   onOpen: (id: string) => void;
   onDone: (memoryId: string, text: string) => void;
-  onUndo: (memoryId: string, rule: string) => void;
   onResume: (id: string) => void;
 }
 
@@ -122,14 +122,16 @@ export function RanItem({ ran, onUndo }: { ran: RuleActivity; onUndo: (memoryId:
 
 /**
  * The newest day at a glance: the few things that still want an answer on the
- * left, and every memory of the day as a card, sorted by label, on the right.
+ * left with the ones already dealt with as thin rows under them, and every
+ * memory of the day as a card, sorted by label, on the right.
  */
-export function Today({ day, memories, labels, needs, needsReady, ran, ruleTitles, onOpen, onDone, onUndo, onResume }: Props) {
+export function Today({ day, memories, labels, needs, needsReady, completed, ruleTitles, onOpen, onDone, onResume }: Props) {
   const t = strings.today;
   const byId = new Map(memories.map((m) => [m.id, m]));
   // A label a rule or the person gave says more than the one Lake sorted it under, so it groups first.
   const groups = groupByLabel(memories, [...labels.filter((l) => l.color > 0), ...labels.filter((l) => l.color === 0)].map((l) => l.id));
   const names = new Map(labels.map((l) => [l.id, l.name]));
+  const dealtWith = completed.filter((c) => byId.has(c.memoryId));
   const total = memories.reduce((sum, m) => sum + m.duration_ms, 0);
   const fromDroplet = memories.filter((m) => m.source_kind === "droplet").length;
   return (
@@ -156,16 +158,23 @@ export function Today({ day, memories, labels, needs, needsReady, ran, ruleTitle
               })}
             </ul>
           )}
-          {ran.length > 0 && (
+          {dealtWith.length > 0 && (
             <>
-              <h2 className="section__heading today__ranhead">
-                {t.doneForYou}
-                <span className="section__count">{ran.length}</span>
-              </h2>
-              <ul className="ranlist">
-                {ran.map((a, i) => (
-                  <RanItem key={`${a.memory_id}/${a.rule}/${i}`} ran={a} onUndo={onUndo} />
-                ))}
+              <h3 className="today__donehead">
+                {t.done}
+                <span className="section__count">{dealtWith.length}</span>
+              </h3>
+              <ul className="donelist">
+                {dealtWith.map((c) => {
+                  const from = t.from(byId.get(c.memoryId)!.title, formatTime(c.at));
+                  return (
+                    <li key={c.key} className="donerow" data-memory={c.memoryId} title={`${c.text}\n${from}`}>
+                      <CheckIcon />
+                      <span className="donerow__text ellipsis">{c.text}</span>
+                      <span className="donerow__when">{formatTime(c.at)}</span>
+                    </li>
+                  );
+                })}
               </ul>
             </>
           )}

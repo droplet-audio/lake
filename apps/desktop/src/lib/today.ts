@@ -39,8 +39,8 @@ export interface NeedInput {
   actions: string[];
   /** What rules put in Needs you for it; `by` is `rule:<id>`. */
   needs: { text: string; by: string }[];
-  /** The to-dos already ticked off, by their text. */
-  done: string[];
+  /** The to-dos already ticked off: the to-do's text, and when (RFC 3339). */
+  done: Record<string, string>;
 }
 
 export type Need =
@@ -73,7 +73,7 @@ export function needsYou(inputs: NeedInput[]): Need[] {
       ...m.needs.map((n) => ({ text: n.text, rule: n.by.replace(/^rule:/, "") })),
     ];
     for (const { text, rule } of todos) {
-      if (!m.done.includes(text)) rest.push({ kind: "action", key: actionKey(m.id, text), memoryId: m.id, text, rule });
+      if (!(text in m.done)) rest.push({ kind: "action", key: actionKey(m.id, text), memoryId: m.id, text, rule });
     }
   }
   return [...failed, ...rest];
@@ -84,22 +84,32 @@ export function todosOf(m: { actions: string[]; needs?: { text: string }[] }): s
   return [...m.actions, ...(m.needs ?? []).map((n) => n.text)];
 }
 
-interface Ran {
-  memory_id: string | null;
-  did: { action: string; ok: boolean }[];
-  /** Taken back by the person: it is no longer something a rule did. */
-  undone?: boolean;
+export interface Completed {
+  key: string;
+  memoryId: string;
+  text: string;
+  /** When it was ticked off (RFC 3339). */
+  at: string;
 }
 
 /**
- * What rules did for the day's memories that is not in Needs you already: an
- * entry that only showed something in Needs you is left out, and so are one
- * about another day's memory and one the person took back.
+ * The day's to-dos that are ticked off, the latest first: what was in Needs
+ * you and is dealt with. A tick on a to-do the memory no longer has is left out.
  */
-export function doneForYou<T extends Ran>(activity: T[], dayIds: ReadonlySet<string>): T[] {
-  return activity.filter(
-    (a) => !a.undone && a.memory_id !== null && dayIds.has(a.memory_id) && a.did.some((d) => d.action !== "needs-you.add"),
-  );
+export function completed(inputs: NeedInput[]): Completed[] {
+  const out: Completed[] = [];
+  for (const m of inputs) {
+    if (m.status !== "done") continue;
+    for (const text of new Set(todosOf(m))) {
+      const at = m.done[text];
+      if (at !== undefined) out.push({ key: actionKey(m.id, text), memoryId: m.id, text, at });
+    }
+  }
+  return out.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+}
+
+interface Ran {
+  did: { action: string; ok: boolean }[];
 }
 
 /**

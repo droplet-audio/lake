@@ -502,7 +502,7 @@ fn a_rule_can_run_one_of_the_persons_scripts() {
     assert!(l.read(&id).tags.is_empty());
 }
 
-/// What the Rules screen and "Done for you" are drawn from.
+/// What the Rules screen and its "Rule runs" are drawn from.
 #[test]
 fn the_rule_list_and_what_rules_did_can_be_shown() {
     let l = lake(

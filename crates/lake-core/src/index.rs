@@ -200,6 +200,19 @@ impl Index {
         Ok(rows.filter_map(|r| r.ok()).collect())
     }
 
+    /// The memories that carry this tag, whatever its case, newest first.
+    pub fn with_tag(&self, tag: &str, limit: usize) -> Result<Vec<MemorySummary>> {
+        let sql = format!(
+            "SELECT {} FROM memories
+             WHERE EXISTS (SELECT 1 FROM json_each(memories.tags) WHERE lower(value) = lower(?1))
+             ORDER BY whenat DESC LIMIT ?2",
+            Self::COLS
+        );
+        let mut st = self.conn.prepare(&sql)?;
+        let rows = st.query_map(params![tag.trim(), limit as i64], Self::row_to_summary)?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
     pub fn get(&self, id: &str) -> Result<Option<MemorySummary>> {
         let sql = format!("SELECT {} FROM memories WHERE id = ?1", Self::COLS);
         Ok(self

@@ -1,11 +1,18 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { placeMenu } from "../lib/menu";
 import { strings } from "../strings";
+import { CheckIcon } from "./Icons";
 
 export interface MenuEntry {
   id: string;
   label: string;
   run: () => void;
+  /** Drawn before the label. */
+  icon?: ReactNode;
+  /** Something that takes away: drawn in the warning colour, after a line. */
+  danger?: boolean;
+  /** A choice that is on or off: every entry of such a menu keeps room for the tick. */
+  checked?: boolean;
 }
 
 interface Props {
@@ -40,7 +47,11 @@ export function ContextMenu({ x, y, entries, onClose }: Props) {
       if (!ref.current?.contains(e.target as Node)) onClose();
     };
     const escape = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        // the menu takes this Escape: what is behind it (a selection, a field) keeps its state
+        e.preventDefault();
+        onClose();
+      }
     };
     document.addEventListener("keydown", escape, true);
     document.addEventListener("pointerdown", outside, true);
@@ -78,16 +89,19 @@ export function ContextMenu({ x, y, entries, onClose }: Props) {
       }}
     >
       {entries.map((entry) => (
-        <li key={entry.id} role="none">
+        <li key={entry.id} role="none" className={entry.danger && entries.length > 1 ? "menu__split" : undefined}>
           <button
             type="button"
-            role="menuitem"
-            className="menu__item"
+            role={entry.checked === undefined ? "menuitem" : "menuitemcheckbox"}
+            aria-checked={entry.checked}
+            className={`menu__item${entry.danger ? " menu__item--danger" : ""}`}
             onClick={() => {
               onClose();
               entry.run();
             }}
           >
+            {entry.checked !== undefined && <span className="menu__tick">{entry.checked && <CheckIcon />}</span>}
+            {entry.icon}
             {entry.label}
           </button>
         </li>
