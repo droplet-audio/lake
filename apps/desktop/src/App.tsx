@@ -22,7 +22,6 @@ import { Divider } from "./components/Divider";
 import { Droplet } from "./components/Droplet";
 import { DropOverlay, EmptyState } from "./components/EmptyState";
 import { MemoryList, type RowItem } from "./components/MemoryList";
-import { MindMap } from "./components/MindMap";
 import { ModelCard } from "./components/ModelCard";
 import type { PlayerHandle } from "./components/Player";
 import { Rail, type View } from "./components/Rail";
@@ -32,7 +31,6 @@ import { StatusPill } from "./components/StatusPill";
 import { Today } from "./components/Today";
 import { UpdateChip } from "./components/UpdateChip";
 import { UpdatePrompt } from "./components/UpdatePrompt";
-import { loadDone, saveDone } from "./lib/done";
 import { dayKey, errorMessage, formatDuration } from "./lib/format";
 import {
   DEFAULT_LAYOUT, LIST_MAX, LIST_MIN, RAIL_COLLAPSED, RAIL_MAX,
@@ -78,13 +76,12 @@ function Shell({ api }: { api: LakeApi }) {
       return next;
     });
   }, []);
-  const [done, setDoneState] = useState<Set<string>>(loadDone);
+  const [done, setDoneState] = useState<Set<string>>(() => new Set());
   const setDone = useCallback((key: string, on: boolean) => {
     setDoneState((cur) => {
       const next = new Set(cur);
       if (on) next.add(key);
       else next.delete(key);
-      saveDone(next);
       return next;
     });
   }, []);
@@ -804,8 +801,6 @@ function Shell({ api }: { api: LakeApi }) {
           onResume={(id) => void resume(id)}
         />
       </section>
-    ) : view.kind === "map" ? (
-      <MindMap memories={memories} sideWidth={layout.side} onSideWidth={(side) => setLayout({ side })} onOpen={select} />
     ) : (
       <>
         {listPane}

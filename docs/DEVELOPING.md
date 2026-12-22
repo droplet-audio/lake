@@ -60,7 +60,7 @@ from a terminal (or by an agent) and the UI alone can be checked in a browser:
 |---|---|
 | Record / Stop | `lake record [--seconds N] [--device NAME] [--list-devices] [--no-import]` |
 | Import…, drag and drop | `lake import FILE…` |
-| Today, Timeline, Map, labels | `lake list` (Today is the newest day, the Map its people and tags) |
+| Today, Timeline, labels | `lake list` (Today is the newest day) |
 | Search | `lake search QUERY` |
 | Detail pane | `lake show ID`, `lake where ID` |
 | Label toggles, Let Lake decide | `lake label ID LABEL on\|off\|auto` |

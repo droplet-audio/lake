@@ -3,7 +3,7 @@ import { useRef } from "react";
 interface Props {
   /** What it resizes, for a screen reader. */
   label: string;
-  /** The width now, in px, of the part on the divider's left (or right, with `flip`). */
+  /** The width now, in px, of the part on the divider's left. */
   value: number;
   min: number;
   max: number;
@@ -12,16 +12,13 @@ interface Props {
   onChange: (px: number) => void;
   /** A double click (or Enter): back to the usual width, or open/shut for the rail. */
   onReset: () => void;
-  /** The resized part is on the right of the divider. */
-  flip?: boolean;
 }
 
 const STEP = 16;
 
 /** A thin line between two parts of the window that drags to resize them. */
-export function Divider({ label, value, min, max, clamp, onChange, onReset, flip }: Props) {
+export function Divider({ label, value, min, max, clamp, onChange, onReset }: Props) {
   const drag = useRef<{ x: number; from: number } | null>(null);
-  const sign = flip ? -1 : 1;
   return (
     <div
       className="divider"
@@ -42,7 +39,7 @@ export function Divider({ label, value, min, max, clamp, onChange, onReset, flip
       onPointerMove={(e) => {
         const d = drag.current;
         if (!d) return;
-        const next = clamp(d.from + sign * (e.clientX - d.x));
+        const next = clamp(d.from + (e.clientX - d.x));
         if (next !== value) onChange(next);
       }}
       onPointerUp={(e) => {
@@ -58,7 +55,7 @@ export function Divider({ label, value, min, max, clamp, onChange, onReset, flip
         if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
           e.preventDefault();
           // one press always moves: from the shut rail a single step would snap straight back
-          const dir = (e.key === "ArrowRight" ? 1 : -1) * sign;
+          const dir = e.key === "ArrowRight" ? 1 : -1;
           let next = value;
           for (let by = STEP; next === value && by <= max - min; by += STEP) next = clamp(value + dir * by);
           if (next !== value) onChange(next);

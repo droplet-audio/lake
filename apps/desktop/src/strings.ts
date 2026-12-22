@@ -21,7 +21,6 @@ export const strings = {
 
   rail: {
     today: "Today",
-    map: "Map",
     resize: "Resize the rail",
     resizeList: "Resize the list of memories",
   },
@@ -49,19 +48,6 @@ export const strings = {
     open: "Open",
     skip: "Skip",
     openAndName: "Open and name",
-  },
-
-  map: {
-    you: "You",
-    memories: (n: number) => `${n} ${n === 1 ? "memory" : "memories"}`,
-    rangeLabel: "How far back",
-    range: { month: "This month", year: "This year", all: "Everything" },
-    empty: "Nothing to map yet. People and topics appear here once memories mention them.",
-    about: (n: number, since: string) => `${n} ${n === 1 ? "memory" : "memories"}, the first ${since}.`,
-    mostlyWith: (people: string) => `With ${people}.`,
-    memoriesHeading: "Memories",
-    nothingPicked: "Pick a person or a topic.",
-    resizeSide: "Resize the side panel",
   },
 
   sidebar: {

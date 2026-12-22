@@ -1,14 +1,13 @@
 import type { ReactNode } from "react";
 import type { LabelInfo, RecordingStatus } from "../api/types";
 import { strings } from "../strings";
-import { DropletIcon, GearIcon, ImportIcon, LakeMark, MapIcon, TimelineIcon, TodayIcon } from "./Icons";
+import { DropletIcon, GearIcon, ImportIcon, LakeMark, TimelineIcon, TodayIcon } from "./Icons";
 import { RecordButton } from "./RecordButton";
 
 export type View =
   | { kind: "today" }
   | { kind: "timeline" }
   | { kind: "label"; id: string }
-  | { kind: "map" }
   | { kind: "droplet" }
   | { kind: "settings" };
 
@@ -96,12 +95,6 @@ export function Rail({
             note={String(total)}
             active={isActive(view, { kind: "timeline" })}
             onClick={() => onSelect({ kind: "timeline" })}
-          />
-          <Item
-            icon={<MapIcon />}
-            label={strings.rail.map}
-            active={isActive(view, { kind: "map" })}
-            onClick={() => onSelect({ kind: "map" })}
           />
           <Item
             icon={

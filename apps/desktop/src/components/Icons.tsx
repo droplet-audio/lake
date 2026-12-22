@@ -127,17 +127,6 @@ export function TimelineIcon({ className }: IconProps) {
   );
 }
 
-export function MapIcon({ className }: IconProps) {
-  return (
-    <svg {...base(className)}>
-      <circle cx="4" cy="4.5" r="1.6" />
-      <circle cx="12" cy="4" r="1.6" />
-      <circle cx="8" cy="12" r="1.6" />
-      <path d="M5.6 4.4l4.8-.3M4.8 5.9l2.4 4.7M11.2 5.4 8.8 10.6" />
-    </svg>
-  );
-}
-
 export function DropletIcon({ className }: IconProps) {
   return (
     <svg {...base(className)}>
