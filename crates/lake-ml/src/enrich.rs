@@ -85,7 +85,7 @@ impl HeuristicEnricher {
 /// The sentences of `text`, by the router's rule ("Dr. Halloran" is one name,
 /// not the end of a sentence).
 fn sentences(text: &str) -> Vec<String> {
-    crate::router::sentences(text)
+    crate::sentence::sentences(text)
         .into_iter()
         .map(|(a, b)| text[a..b].to_string())
         .collect()

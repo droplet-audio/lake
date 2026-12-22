@@ -11,6 +11,10 @@ rust-version.workspace = true
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"
 crc32fast = "1"
+
+# USB is the desktop's way to a Droplet. An iPhone has none: the iOS bridge
+# (crates/lake-ffi) uses this crate for the clip format alone.
+[target.'cfg(not(target_os = "ios"))'.dependencies]
 nusb = "0.2"
 
 [dev-dependencies]

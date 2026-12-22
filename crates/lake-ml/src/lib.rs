@@ -5,13 +5,18 @@
 #[cfg(feature = "sherpa")]
 pub mod diarize;
 pub mod enrich;
+#[cfg(feature = "engines")]
 pub mod models;
 #[cfg(feature = "sherpa")]
 pub mod ort;
+#[cfg(feature = "engines")]
 pub mod router;
+pub mod sentence;
 #[cfg(feature = "sherpa")]
 pub mod sherpa;
 
 pub use enrich::HeuristicEnricher;
+#[cfg(feature = "engines")]
 pub use models::{ModelManager, ModelSpec};
+#[cfg(feature = "engines")]
 pub use router::E5Router;

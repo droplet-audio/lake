@@ -112,6 +112,9 @@ a bare dev binary inherits the permission of the terminal that launched it.
 - No network calls except model downloads from the manifest and integrations the user turns
   on. Keep it that way; list any new host in `docs/NETWORK.md`.
 - User-facing strings in the UI live in `apps/desktop/src/strings.ts`.
+- The iOS demo app has its own build and checks: [IOS.md](IOS.md). `lake-ml`'s `engines`
+  feature (on by default) holds the engines a phone does not build: sherpa-onnx, the
+  router, model downloads.
 - Hook scripts follow the contract in [HOOKS.md](HOOKS.md); a change to it changes the doc and
   `crates/lake-core/tests/hooks.rs` with it.
 - Commit at green checkpoints; `just check` before pushing (fmt, clippy, lint).

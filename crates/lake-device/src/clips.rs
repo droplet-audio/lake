@@ -133,6 +133,46 @@ pub fn split_records(s: &[u8]) -> ClipAudio {
     out
 }
 
+/// One microphone of a clip, as the Bluetooth protocol's READ_CHANNEL sends
+/// it (droplet-device `docs/BLE.md`): the clip's records in order with the
+/// other microphone left out. A stamp record is as in the clip; a frame is
+/// `u16 len | u16 0 | Opus packet`.
+#[derive(Debug, Default, Clone)]
+pub struct ChannelAudio {
+    pub packets: Vec<Vec<u8>>,
+    pub meta: Option<ClipMeta>,
+    /// Bytes of the stream that parsed; less than its length means a torn tail.
+    pub used: usize,
+}
+
+pub fn split_channel(s: &[u8]) -> ChannelAudio {
+    let mut out = ChannelAudio {
+        meta: parse_meta(s),
+        ..Default::default()
+    };
+    let mut pos = 0;
+    while pos + 4 <= s.len() {
+        let len = u16::from_le_bytes([s[pos], s[pos + 1]]) as usize;
+        let other = u16::from_le_bytes([s[pos + 2], s[pos + 3]]) as usize;
+        if len == 0 {
+            match parse_meta(&s[pos..]) {
+                Some(m) => {
+                    pos += m.size;
+                    continue;
+                }
+                None => break,
+            }
+        }
+        if other != 0 || len > MAX_PACKET || pos + 4 + len > s.len() {
+            break;
+        }
+        out.packets.push(s[pos + 4..pos + 4 + len].to_vec());
+        pos += 4 + len;
+    }
+    out.used = pos;
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,6 +207,30 @@ mod tests {
         assert_eq!(a.meta.as_ref().unwrap().press_ms, Some(2500));
         assert_eq!(a.meta.as_ref().unwrap().boot_id, 7);
         assert_eq!(a.used, s.len() - 3);
+    }
+
+    #[test]
+    fn splits_one_channel_and_skips_stamps() {
+        let one = |f: &[u8]| {
+            let mut v = (f.len() as u16).to_le_bytes().to_vec();
+            v.extend_from_slice(&[0, 0]);
+            v.extend_from_slice(f);
+            v
+        };
+        let mut s = meta(2500);
+        s.extend(one(&[1, 2, 3]));
+        s.extend(meta(META_NO_PRESS));
+        s.extend(one(&[6]));
+        let whole = s.len();
+        s.extend_from_slice(&[9, 0, 0, 0, 1]); // torn tail
+        let a = split_channel(&s);
+        assert_eq!(a.packets, vec![vec![1, 2, 3], vec![6]]);
+        assert_eq!(a.meta.as_ref().unwrap().press_ms, Some(2500));
+        assert_eq!(a.used, whole);
+        // a whole clip is not a channel stream: it stops at the first pair
+        let mut clip = meta(0);
+        clip.extend(pair(&[1], &[2]));
+        assert!(split_channel(&clip).packets.is_empty());
     }
 
     #[test]

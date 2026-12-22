@@ -18,7 +18,7 @@ sherpa = ["lake-ml/sherpa"]
 [dependencies]
 lake-core = { path = "../lake-core" }
 lake-audio = { path = "../lake-audio" }
-lake-ml = { path = "../lake-ml", default-features = false }
+lake-ml = { path = "../lake-ml", default-features = false, features = ["engines"] }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 serde_json = "1"
