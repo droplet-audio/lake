@@ -7,6 +7,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+## 0.2.0 (2026-12-22)
+
 - Rules has its own page (the bolt in the rail): every rule with a switch and how often it ran this week, what is wrong in a rule file, and the plugins rules can use. Rule runs at the bottom of the page lists every time a rule acted, the latest first, and a memory's page lists them under "What rules did", each with Undo.
 - Today no longer has "Done for you". A to-do you tick off moves into a short Done list under Needs you, one thin line each.
 - Right-click a memory in the Timeline or a label's list for Delete. Lake asks once before it goes.
