@@ -258,6 +258,12 @@ enum RulesCmd {
     Run,
     /// Take back what a rule added to a memory
     Undo { id: String, rule: String },
+    /// Save a rule the way the Rules page does, from JSON in a file or on
+    /// standard input (-): {"title", "any", "conds": [{"field", "op",
+    /// "values"}], "then": [{"action", "args"}]}. With "id" it replaces that rule
+    Save { file: String },
+    /// Remove a rule made on the Rules page or with `save`
+    Remove { rule: String },
     /// Show what rules did, newest first. With a memory's id, to that memory
     Log {
         id: Option<String>,
@@ -633,6 +639,19 @@ fn main() -> Result<()> {
                 Some(RulesCmd::Undo { id, rule }) => {
                     lake_core::rules::undo(&lib, &index, id, rule)?;
                     eprintln!("took back what {rule} added to {id}");
+                }
+                Some(RulesCmd::Save { file }) => {
+                    let json = if file == "-" {
+                        std::io::read_to_string(std::io::stdin())?
+                    } else {
+                        std::fs::read_to_string(file)?
+                    };
+                    let rule: lake_core::rules::Simple = serde_json::from_str(&json)?;
+                    println!("{}", lake_core::rules::save(&lib, &rule)?);
+                }
+                Some(RulesCmd::Remove { rule }) => {
+                    lake_core::rules::delete(&lib, rule)?;
+                    eprintln!("removed {rule}");
                 }
                 Some(RulesCmd::Log { id, limit }) => {
                     let log = lake_core::rules::activity(&lib, &index, id.as_deref(), *limit)?;

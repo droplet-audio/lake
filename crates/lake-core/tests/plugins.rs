@@ -404,14 +404,14 @@ fn research_goes_on_the_reading_list_and_ideas_are_kept() {
         .unwrap()
         .contains("Heat pumps"));
 
-    // "note to self": tagged and kept, whatever it is labelled
-    let idea = l.memory("Note to self, a lighter case", |_| {});
-    assert_eq!(l.read(&idea).tags, ["idea"]);
-    let ideas = std::fs::read_to_string(l.lib.notes_dir().join("Ideas.md")).unwrap();
-    assert!(
-        ideas.starts_with("# Ideas\n\n- Note to self, a lighter case ("),
-        "{ideas}"
-    );
+    // "note to self": labelled so, beside what the router would say
+    let idea = l.memory("Note to self, a lighter case", |m| {
+        m.label_overrides.insert("memory".into(), true);
+        m.settle_labels();
+    });
+    assert_eq!(l.read(&idea).labels, ["memory", "notes-to-self"]);
+    rules::undo(&l.lib, &l.index, &idea, "default.ideas").unwrap();
+    assert_eq!(l.read(&idea).labels, ["memory"]);
     let plain = l.memory("A walk by the river", |_| {});
     assert!(l.read(&plain).runs.is_empty());
 }
@@ -487,6 +487,11 @@ fn the_rule_list_and_what_rules_did_can_be_shown() {
         then = [{ action = "tag.add", tag = "long" }]
 
         [[rule]]
+        id = "two"
+        if = { text.any_of = ["lighter"] }
+        then = [{ action = "tag.add", tag = "a" }, { action = "tag.add", tag = "b" }]
+
+        [[rule]]
         id = "broken"
         then = [{ action = "no.such" }]
     "#,
@@ -502,7 +507,8 @@ fn the_rule_list_and_what_rules_did_can_be_shown() {
             "mine",
             "default.ideas",
             "default.reading-list",
-            "default.reminders"
+            "default.reminders",
+            "two"
         ]
     );
     let mine = &listing.rules[0];
@@ -525,30 +531,37 @@ fn the_rule_list_and_what_rules_did_can_be_shown() {
         .iter()
         .map(|t| (t.action.as_str(), t.title.as_deref()))
         .collect();
+    assert_eq!(titles, [("label.add", None)]);
+    let reading = &listing.rules[2].then[0];
     assert_eq!(
-        titles,
-        [
-            ("tag.add", None),
-            ("note.append", Some("Add a line to a note"))
-        ]
+        (reading.action.as_str(), reading.title.as_deref()),
+        ("note.append", Some("Add a line to a note"))
     );
     assert_eq!(listing.problems.len(), 1);
     assert_eq!(listing.problems[0].rule.as_deref(), Some("broken"));
 
     // one entry per time a rule acted, its actions in order, newest first
     let all = rules::activity(&l.lib, &l.index, None, 10).unwrap();
-    assert_eq!(all.len(), 1);
-    let a = &all[0];
+    assert_eq!(all.len(), 2);
+    let did: Vec<_> = all[0].did.iter().map(|d| d.note.as_str()).collect();
+    assert_eq!(
+        (all[0].rule.as_str(), did),
+        ("two", vec!["tagged a", "tagged b"])
+    );
+    let a = &all[1];
     assert_eq!(
         (a.memory_id.as_deref(), a.memory_title.as_str()),
         (Some(idea.as_str()), "Note to self, a lighter case")
     );
     assert_eq!(
         (a.rule.as_str(), a.rule_title.as_str()),
-        ("default.ideas", "\"Note to self\" is kept as an idea")
+        (
+            "default.ideas",
+            "\"Note to self\" is labelled Notes to self"
+        )
     );
     let did: Vec<_> = a.did.iter().map(|d| (d.action.as_str(), d.ok)).collect();
-    assert_eq!(did, [("tag.add", true), ("note.append", true)]);
+    assert_eq!(did, [("label.add", true)]);
     assert!(a.can_undo && !a.undone);
     assert!(rules::activity(&l.lib, &l.index, Some(&plain), 10)
         .unwrap()
@@ -556,7 +569,7 @@ fn the_rule_list_and_what_rules_did_can_be_shown() {
 
     // taken back: still told, as undone
     rules::undo(&l.lib, &l.index, &idea, "default.ideas").unwrap();
-    let a = &rules::activity(&l.lib, &l.index, Some(&idea), 10).unwrap()[0];
+    let a = &rules::activity(&l.lib, &l.index, Some(&idea), 10).unwrap()[1];
     assert!(a.undone && !a.can_undo);
 
     // a memory that is gone is not told about
@@ -564,4 +577,284 @@ fn the_rule_list_and_what_rules_did_can_be_shown() {
     assert!(rules::activity(&l.lib, &l.index, None, 10)
         .unwrap()
         .is_empty());
+}
+
+/// The rule builder: a rule made in the app is written to Lake's own file,
+/// runs like any other, and can be changed and removed there.
+#[test]
+fn a_rule_made_in_the_app_is_saved_run_changed_and_removed() {
+    use rules::{Simple, SimpleAct, SimpleCond};
+    let mine = "[[rule]]\nid = \"mine\"\nthen = [{ action = \"tag.add\", tag = \"seen\" }]\n";
+    let l = lake(mine);
+    let cond = |field: &str, op: &str, values: &[&str]| SimpleCond {
+        field: field.into(),
+        op: op.into(),
+        values: values.iter().map(|v| v.to_string()).collect(),
+    };
+    let act = |action: &str, args: &[(&str, &str)]| SimpleAct {
+        action: action.into(),
+        args: args
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+    };
+    let mut rule = Simple {
+        id: String::new(),
+        title: "Groceries go on the Shopping list".into(),
+        any: true,
+        conds: vec![
+            cond("text", "any_of", &["buy", "we are out of"]),
+            cond("labels", "has", &["reminder"]),
+        ],
+        then: vec![
+            act("tag.add", &[("tag", "shopping")]),
+            act("note.append", &[("note", "Shopping list")]),
+        ],
+    };
+    let id = rules::save(&l.lib, &rule).unwrap();
+    assert_eq!(id, "app.groceries-go-on-the-shopping-list");
+    let file = l.lib.rules_dir().join(rules::APP_FILE);
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        text.starts_with("# Rules made in Lake's Rules page."),
+        "{text}"
+    );
+
+    // it is listed as it was made, and runs
+    let listed = rules::list(&l.lib, &l.index).unwrap();
+    let view = listed.rules.iter().find(|r| r.id == id).unwrap();
+    rule.id = id.clone();
+    assert_eq!(view.simple.as_ref(), Some(&rule));
+    assert!(view.editable && view.on);
+    assert_eq!(
+        view.when,
+        ["memory.ready", "memory.changed"],
+        "a label can come later"
+    );
+    let by_hand = listed.rules.iter().find(|r| r.id == "mine").unwrap();
+    assert!(!by_hand.editable && by_hand.simple.is_some());
+    let defaults = listed.rules.iter().filter(|r| r.file == "built in");
+    assert!(
+        defaults.clone().count() == 3
+            && defaults
+                .into_iter()
+                .all(|r| r.simple.is_some() && !r.editable)
+    );
+    let m = l.read(&l.memory("We are out of oat milk", |_| {}));
+    assert!(m.tags.contains(&"shopping".to_string()));
+    let note = std::fs::read_to_string(l.lib.notes_dir().join("Shopping list.md")).unwrap();
+    assert!(note.contains("- We are out of oat milk ("), "{note}");
+
+    // a second with the same name gets its own id; changing one keeps the other
+    let twin = rules::save(
+        &l.lib,
+        &Simple {
+            id: String::new(),
+            ..rule.clone()
+        },
+    )
+    .unwrap();
+    assert_eq!(twin, format!("{id}-2"));
+    rule.any = false;
+    rule.conds.truncate(1);
+    rule.title = "Groceries".into();
+    assert_eq!(rules::save(&l.lib, &rule).unwrap(), id);
+    let listed = rules::list(&l.lib, &l.index).unwrap();
+    let view = listed.rules.iter().find(|r| r.id == id).unwrap();
+    assert_eq!(
+        (view.title.as_str(), view.cond.as_str()),
+        ("Groceries", "text any_of [\"buy\", \"we are out of\"]")
+    );
+    assert_eq!(view.when, ["memory.ready"]);
+    assert!(listed.rules.iter().any(|r| r.id == twin));
+
+    // a rule that would not load is refused and nothing is written
+    let before = std::fs::read_to_string(&file).unwrap();
+    let bad = Simple {
+        id: String::new(),
+        then: vec![act("no.such", &[])],
+        ..rule.clone()
+    };
+    assert!(rules::save(&l.lib, &bad)
+        .unwrap_err()
+        .to_string()
+        .contains("no.such"));
+    let unnamed = Simple {
+        title: " ".into(),
+        ..rule.clone()
+    };
+    assert_eq!(
+        rules::save(&l.lib, &unnamed).unwrap_err().to_string(),
+        "a rule needs a name"
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+
+    // the person's own files are never written, whatever is asked
+    let theirs = Simple {
+        id: "mine".into(),
+        ..rule.clone()
+    };
+    assert!(rules::save(&l.lib, &theirs)
+        .unwrap_err()
+        .to_string()
+        .contains("not made in the app"));
+    assert!(rules::delete(&l.lib, "mine")
+        .unwrap_err()
+        .to_string()
+        .contains("not made in the app"));
+    assert!(rules::delete(&l.lib, "default.ideas").is_err());
+    assert_eq!(
+        std::fs::read_to_string(l.lib.rules_dir().join("mine.toml")).unwrap(),
+        mine
+    );
+
+    // removed: gone from the list and from the switched-off rules
+    rules::set_on(&l.lib, &id, false).unwrap();
+    rules::delete(&l.lib, &id).unwrap();
+    let listed = rules::list(&l.lib, &l.index).unwrap();
+    assert!(!listed.rules.iter().any(|r| r.id == id) && listed.rules.iter().any(|r| r.id == twin));
+    assert!(!l.lib.config().unwrap().rules.off.contains(&id));
+}
+
+#[test]
+fn only_a_plain_rule_is_offered_to_the_form() {
+    let l = lake(
+        r#"
+        [[rule]]
+        id = "nested"
+        if = { any = [{ tags.has = "a" }, { all = [{ tags.has = "b" }, { duration.gt = "5m" }] }] }
+        then = [{ action = "tag.add", tag = "x" }]
+
+        [[rule]]
+        id = "ordered"
+        priority = 3
+        then = [{ action = "tag.add", tag = "x" }]
+
+        [[rule]]
+        id = "chained"
+        when = ["idea.kept"]
+        then = [{ action = "tag.add", tag = "x" }]
+
+        [[rule]]
+        id = "emits"
+        then = [{ action = "emit", event = "idea.kept", data = { n = 1 } }]
+
+        [[rule]]
+        id = "plain"
+        if = { duration.gt = "5m", source.is = "droplet" }
+        then = [{ action = "tag.add", tag = "x", on_error = "continue" }]
+    "#,
+    );
+    let listed = rules::list(&l.lib, &l.index).unwrap();
+    let plain: Vec<&str> = listed
+        .rules
+        .iter()
+        .filter(|r| r.file == "mine.toml" && r.simple.is_some())
+        .map(|r| r.id.as_str())
+        .collect();
+    assert_eq!(plain, ["plain"]);
+    assert!(listed.problems.is_empty(), "{:?}", listed.problems);
+}
+
+/// Labels beyond the router's four: the one Lake ships and the person's own.
+#[test]
+fn a_label_of_your_own_is_made_set_by_hand_and_by_rule_and_removed() {
+    use lake_core::labels;
+    let l = lake("");
+    let made = labels::add(&l.lib, "  Shopping   list ", None).unwrap();
+    assert_eq!(
+        (made.id.as_str(), made.name.as_str(), made.own),
+        ("shopping-list", "Shopping list", true)
+    );
+    assert_eq!(made.color, 2, "the least used colour: Notes to self has 1");
+    assert!(labels::add(&l.lib, "shopping LIST", None).is_err());
+    assert!(labels::add(&l.lib, "Reminder", None).is_err());
+    assert!(labels::add(&l.lib, "x", Some(9)).is_err());
+    let all = labels::all(&l.lib.config().unwrap().labels);
+    let ids: Vec<&str> = all.iter().map(|l| l.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            "memory",
+            "conversation",
+            "reminder",
+            "research",
+            "notes-to-self",
+            "shopping-list"
+        ]
+    );
+
+    // a rule may name it, by name or by id, in a condition and in an action
+    std::fs::write(
+        l.lib.rules_dir().join("mine.toml"),
+        r#"
+        [[rule]]
+        id = "shop"
+        if = { text.any_of = ["oat milk"] }
+        then = [{ action = "label.add", label = "Shopping List" }]
+
+        [[rule]]
+        id = "after"
+        when = ["memory.changed"]
+        if = { labels.has = "shopping-list" }
+        then = [{ action = "tag.add", tag = "errand" }]
+
+        [[rule]]
+        id = "nowhere"
+        then = [{ action = "label.add", label = "Nowhere" }]
+    "#,
+    )
+    .unwrap();
+    let listing = rules::list(&l.lib, &l.index).unwrap();
+    let wrong: Vec<_> = listing
+        .problems
+        .iter()
+        .map(|p| (p.rule.as_deref(), p.message.as_str()))
+        .collect();
+    assert_eq!(
+        wrong,
+        [(Some("nowhere"), "action 1: Lake has no label Nowhere")]
+    );
+    let id = l.memory("We are out of oat milk", |m| {
+        m.label_overrides.insert("reminder".into(), true);
+        m.settle_labels();
+    });
+    let m = l.read(&id);
+    assert_eq!(m.labels, ["reminder", "shopping-list"]);
+    assert_eq!(
+        m.tags,
+        ["errand"],
+        "the label a rule set started the next rule"
+    );
+
+    // by hand, like any label: off wins over the rule, on puts it on another memory
+    let off = lake_core::edit::set_label(&l.lib, &l.index, None, &id, "shopping-list", Some(false))
+        .unwrap();
+    assert_eq!(off.labels, ["reminder"]);
+    let other = l.memory("A walk by the river", |_| {});
+    let on =
+        lake_core::edit::set_label(&l.lib, &l.index, None, &other, "shopping-list", Some(true))
+            .unwrap();
+    assert_eq!(
+        on.labels,
+        ["memory", "shopping-list"],
+        "beside what it is, not instead"
+    );
+    assert!(
+        lake_core::edit::set_label(&l.lib, &l.index, None, &other, "nowhere", Some(true)).is_err()
+    );
+    assert!(l
+        .index
+        .label_counts()
+        .unwrap()
+        .contains(&("shopping-list".into(), 1)));
+
+    // removed: off the list, the memory is not rewritten, Lake's own labels stay
+    labels::remove(&l.lib, "shopping-list").unwrap();
+    assert!(labels::remove(&l.lib, "notes-to-self").is_err());
+    assert!(labels::remove(&l.lib, "reminder").is_err());
+    assert!(!labels::all(&l.lib.config().unwrap().labels)
+        .iter()
+        .any(|l| l.id == "shopping-list"));
+    assert_eq!(l.read(&other).labels, ["memory", "shopping-list"]);
 }

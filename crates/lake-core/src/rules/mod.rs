@@ -4,6 +4,7 @@
 //! against it, and `run` takes events off the log, acts, and writes down
 //! what was done: in the memory, so nothing is done twice, and in the log,
 //! so other rules can follow.
+mod builder;
 mod compile;
 mod eval;
 mod fold;
@@ -20,6 +21,7 @@ use std::time::SystemTime;
 use anyhow::{Context, Result};
 use serde_json::{Map, Value};
 
+pub use builder::{delete, save, Simple, SimpleAct, SimpleCond, APP_FILE};
 pub use compile::{compile, Offered, Problem, Rule, RuleSet};
 pub use fold::fold;
 pub use run::{drain, explain, test, undo, Acted, Explained, Fired, Step};
@@ -49,9 +51,9 @@ then = [{ action = "note.append", note = "Reading list" }]
 
 [[rule]]
 id = "default.ideas"
-title = "\"Note to self\" is kept as an idea"
+title = "\"Note to self\" is labelled Notes to self"
 if = { text.any_of = ["note to self"] }
-then = [{ action = "tag.add", tag = "idea" }, { action = "note.append", note = "Ideas" }]
+then = [{ action = "label.add", label = "notes-to-self" }]
 "#;
 
 /// The ids of the rules in `DEFAULT_RULES`.
@@ -94,7 +96,12 @@ fn files(dir: &std::path::Path, ending: &str) -> Vec<(PathBuf, SystemTime, u64)>
 }
 
 /// What a compiled set was made from: its files as they were, and the rules switched off.
-type Stamp = (Vec<(PathBuf, SystemTime, u64)>, Vec<String>, Offered);
+type Stamp = (
+    Vec<(PathBuf, SystemTime, u64)>,
+    Vec<String>,
+    Offered,
+    Vec<crate::labels::Label>,
+);
 type Loaded = HashMap<PathBuf, (Stamp, Arc<RuleSet>)>;
 
 /// The library's rules, compiled. Compiled again only when a rule file, a
@@ -103,12 +110,15 @@ pub fn load(lib: &Library) -> Result<Arc<RuleSet>> {
     static LOADED: OnceLock<Mutex<Loaded>> = OnceLock::new();
     let rule_files = files(&lib.rules_dir(), "toml");
     let list_files = files(&lib.rule_lists_dir(), "txt");
-    let off = lib.config()?.rules.off;
+    let cfg = lib.config()?;
+    let off = cfg.rules.off;
+    let labels = crate::labels::all(&cfg.labels);
     let offered = crate::plugins::offered(&crate::plugins::load(lib));
     let stamp: Stamp = (
         rule_files.iter().chain(&list_files).cloned().collect(),
         off.clone(),
         offered.clone(),
+        labels.clone(),
     );
     let mut loaded = LOADED.get_or_init(Mutex::default).lock().unwrap();
     if let Some((was, set)) = loaded.get(&lib.root) {
@@ -116,6 +126,17 @@ pub fn load(lib: &Library) -> Result<Arc<RuleSet>> {
             return Ok(set.clone());
         }
     }
+    let (sources, lists) = sources_of(&rule_files, &list_files)?;
+    let set = Arc::new(compile(&sources, lists, &off, &offered, &labels));
+    loaded.insert(lib.root.clone(), (stamp, set.clone()));
+    Ok(set)
+}
+
+type Sources = (Vec<(String, String)>, BTreeMap<String, Vec<String>>);
+type Files = [(PathBuf, SystemTime, u64)];
+
+/// The rule files as text, Lake's own first, and the word lists.
+fn sources_of(rule_files: &Files, list_files: &Files) -> Result<Sources> {
     let name = |p: &PathBuf, stem: bool| {
         let part = if stem { p.file_stem() } else { p.file_name() };
         part.unwrap_or_default().to_string_lossy().into_owned()
@@ -123,11 +144,11 @@ pub fn load(lib: &Library) -> Result<Arc<RuleSet>> {
     let read =
         |p: &PathBuf| std::fs::read_to_string(p).with_context(|| format!("read {}", p.display()));
     let mut sources = vec![(BUILT_IN.to_string(), DEFAULT_RULES.to_string())];
-    for (path, ..) in &rule_files {
+    for (path, ..) in rule_files {
         sources.push((name(path, false), read(path)?));
     }
     let mut lists = BTreeMap::new();
-    for (path, ..) in &list_files {
+    for (path, ..) in list_files {
         let phrases = read(path)?
             .lines()
             .map(str::trim)
@@ -136,9 +157,14 @@ pub fn load(lib: &Library) -> Result<Arc<RuleSet>> {
             .collect();
         lists.insert(name(path, true), phrases);
     }
-    let set = Arc::new(compile(&sources, lists, &off, &offered));
-    loaded.insert(lib.root.clone(), (stamp, set.clone()));
-    Ok(set)
+    Ok((sources, lists))
+}
+
+pub(crate) fn sources(lib: &Library) -> Result<Sources> {
+    sources_of(
+        &files(&lib.rules_dir(), "toml"),
+        &files(&lib.rule_lists_dir(), "txt"),
+    )
 }
 
 /// Switch a rule on or off. The rule file is the person's and is not touched:

@@ -392,6 +392,14 @@ impl Memory {
         if labels.is_empty() && sorted && self.label_overrides.get(MEMORY) != Some(&false) {
             labels.push(MEMORY.to_string());
         }
+        // labels that are not the router's (rules and the person put them on)
+        // come beside whatever the router found, in the order they were given
+        for l in &on {
+            let given = self.hook_labels.contains(l) || self.label_overrides.get(l) == Some(&true);
+            if given && crate::labels::def(l).is_none() && !labels.contains(l) {
+                labels.push(l.clone());
+            }
+        }
         self.labels = labels;
     }
 

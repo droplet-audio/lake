@@ -22,6 +22,7 @@ fn set(body: &str) -> RuleSet {
         lists,
         &[],
         &offered,
+        &crate::labels::all(&[]),
     )
 }
 

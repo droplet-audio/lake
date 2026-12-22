@@ -749,6 +749,25 @@ fn set_rule_on(
     lake_core::rules::list(&state.lib, &index).map_err(err)
 }
 
+/// Save a rule made on the Rules page: a new one, or a change to one made there.
+#[tauri::command]
+fn save_rule(
+    state: State<AppState>,
+    rule: lake_core::rules::Simple,
+) -> CmdResult<lake_core::rules::Listing> {
+    lake_core::rules::save(&state.lib, &rule).map_err(err)?;
+    let index = state.index.lock().unwrap();
+    lake_core::rules::list(&state.lib, &index).map_err(err)
+}
+
+/// Remove a rule made on the Rules page.
+#[tauri::command]
+fn delete_rule(state: State<AppState>, rule: String) -> CmdResult<lake_core::rules::Listing> {
+    lake_core::rules::delete(&state.lib, &rule).map_err(err)?;
+    let index = state.index.lock().unwrap();
+    lake_core::rules::list(&state.lib, &index).map_err(err)
+}
+
 /// What rules did, newest first: to one memory, or anywhere.
 #[tauri::command]
 fn rule_activity(
@@ -780,6 +799,8 @@ fn undo_rule(
 pub struct PluginList {
     folder: String,
     scripts_folder: String,
+    /// The files in the scripts folder, which `script.run` may start.
+    scripts: Vec<String>,
     plugins: Vec<lake_core::plugins::Plugin>,
 }
 
@@ -790,9 +811,19 @@ fn list_plugins(state: State<AppState>) -> PluginList {
         let _ = std::fs::create_dir_all(folder);
     }
     let [folder, scripts_folder] = folders.map(|f| f.to_string_lossy().into_owned());
+    let mut scripts: Vec<String> = std::fs::read_dir(state.lib.scripts_dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().is_file())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|name| !name.starts_with('.'))
+        .collect();
+    scripts.sort();
     PluginList {
         folder,
         scripts_folder,
+        scripts,
         plugins: lake_core::plugins::load(&state.lib),
     }
 }
@@ -1692,6 +1723,8 @@ pub fn run() {
             get_config,
             list_rules,
             set_rule_on,
+            save_rule,
+            delete_rule,
             rule_activity,
             undo_rule,
             list_plugins,

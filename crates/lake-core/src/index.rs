@@ -317,8 +317,8 @@ impl Index {
             as usize)
     }
 
-    /// How many memories carry each label, for the sidebar (every known
-    /// label, zero included, in `LABELS` order).
+    /// How many memories carry each label, for the sidebar: the router's
+    /// labels in `LABELS` order, zero included, then any other label in use.
     pub fn label_counts(&self) -> Result<Vec<(String, usize)>> {
         let mut counts: Vec<(String, usize)> = crate::labels::LABELS
             .iter()
@@ -329,8 +329,10 @@ impl Index {
         for row in rows.flatten() {
             let labels: Vec<String> = serde_json::from_str(&row).unwrap_or_default();
             for l in labels {
-                if let Some(c) = counts.iter_mut().find(|(id, _)| *id == l) {
-                    c.1 += 1;
+                match counts.iter_mut().find(|(id, _)| *id == l) {
+                    Some(c) => c.1 += 1,
+                    // a label that is not the router's: listed once it is used
+                    None => counts.push((l, 1)),
                 }
             }
         }
