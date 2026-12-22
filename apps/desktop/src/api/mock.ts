@@ -3,6 +3,7 @@
 // `?empty=1` with an empty library, `?recording=1` mid-recording.
 import type {
   Config,
+  ConnectionStatus,
   StepValue,
   KnownVoice,
   RuleActivity,
@@ -166,6 +167,30 @@ const LABELS = [
 type LabelId = (typeof LABELS)[number]["id"];
 type SpecificId = Exclude<LabelId, "memory">;
 /** A rule with steps the mock pretends is waiting for a yes. */
+/** One made-up connection, so the setup screens can be seen without a service. */
+const connections: ConnectionStatus[] = [
+  {
+    id: "example",
+    name: "Example",
+    about: "Lets your rules ask the Example service to read a memory and write about it.",
+    hosts: ["api.example.com"],
+    sends: "The words of the memory a rule picked, its title, and the rule's instructions",
+    never: "Audio, voices, or any other memory",
+    costs: "Billed by Example to your own key",
+    keeps: "Requests for up to 30 days",
+    caps: [{ name: "calls", label: "calls a day", default: 200 }],
+    on: false,
+    has_key: false,
+    settings: {},
+    setup: [
+      { kind: "key", label: "Paste your key", help: "", page: "https://example.com/keys" },
+      { kind: "choose", id: "model", label: "Model", help: "", default: "example-large" },
+    ],
+    actions: [{ id: "example.ask", title: "Ask Example", reach: "inside", makes: "document", slow: true }],
+    used: [{ name: "calls", label: "calls a day", cap: 200, today: 0 }],
+  },
+];
+
 const WAITING_RULE = { id: "ideas.send", title: "Ideas go to my workflow" };
 
 const THRESHOLDS: Record<SpecificId, number> = { conversation: 0.67, reminder: 0.66, research: 0.65 };
@@ -1259,6 +1284,38 @@ export function createMockApi(): LakeApi {
       touched(id);
       return structuredClone(s.memory);
     },
+    listConnections: async () => structuredClone(connections),
+    testConnection: async (id, key) => {
+      await sleep(400);
+      const c = connections.find((x) => x.id === id);
+      if (!c) throw new Error(`Lake has no connection ${id}`);
+      if (key === null && !c.has_key) throw new Error(`${id} has no key yet`);
+      if (key !== null && !key.startsWith("sk-")) throw new Error(`${c.name} does not know this key. Copy it again from its key page.`);
+      return "Checked by listing the models it can use. Nothing was billed and none of your text was sent.";
+    },
+    connectionChoices: async () => [
+      { value: "example-large", label: "Example Large" },
+      { value: "example-small", label: "Example Small" },
+    ],
+    connect: async (id, key, settings, caps) => {
+      const c = connections.find((x) => x.id === id);
+      if (!c) throw new Error(`Lake has no connection ${id}`);
+      c.on = true;
+      c.has_key = c.has_key || key !== null;
+      c.settings = { model: "example-large", ...c.settings, ...settings };
+      c.used = c.used.map((u) => ({ ...u, cap: caps[u.name] ?? u.cap }));
+      return "Checked by listing the models it can use.";
+    },
+    disconnect: async (id, forget) => {
+      const c = connections.find((x) => x.id === id);
+      if (!c) throw new Error(`Lake has no connection ${id}`);
+      c.on = false;
+      if (forget) {
+        c.has_key = false;
+        c.settings = {};
+      }
+    },
+    openKeyPage: async () => {},
     listPlugins: async () => ({
       folder: `${libraryPath}/plugins`,
       scripts_folder: `${libraryPath}/scripts`,

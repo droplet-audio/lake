@@ -45,9 +45,10 @@ export interface NeedInput {
 
 /** A step of a rule that stopped for the person: why, which rule, which step (from 1). */
 export interface Ask {
-  kind: "approve" | "failed" | "unknown" | "edited";
+  kind: "approve" | "failed" | "unknown" | "edited" | "setup" | "cap";
   rule: string;
   step: number;
+  connection?: string;
   reach?: "own" | "others";
 }
 

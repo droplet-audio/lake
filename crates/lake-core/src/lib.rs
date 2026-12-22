@@ -2,6 +2,7 @@
 //! a particular ML engine. See docs/ARCHITECTURE.md in the repository.
 pub mod clip_note;
 pub mod config;
+pub mod connections;
 pub mod edit;
 pub mod engines;
 pub mod events;

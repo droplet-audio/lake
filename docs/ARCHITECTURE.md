@@ -52,6 +52,13 @@ merged by `hooks::apply`, which is what makes "add, never take away" hold. Every
 what it added (`memory::Added`, kept in `runs`), and `rules::undo` removes exactly that.
 `needs.rs` lists what is open across the library. Contract: docs/PLUGINS.md.
 
+`lake-core/src/connections/`: a connection to one outside service is a type behind the
+`Connection` trait with a fixed declaration (hosts, what is sent). Its actions are offered to
+rules like a plugin's; `run.rs` hands them to `connections::call`, the one door: it checks the
+setup in `lake.toml` and the daily cap (counted from `connector.called` events), reads the key
+from the system keychain (`keys.rs`), wraps the transport in `http::Guard`, which refuses any
+host the declaration does not name, and logs the call. Contract: docs/CONNECTIONS.md.
+
 ## Library
 
 ```
