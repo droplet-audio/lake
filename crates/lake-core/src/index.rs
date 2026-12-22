@@ -39,11 +39,10 @@ pub struct MemorySummary {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SearchHit {
     pub id: String,
-    /// The best moment's words, matches wrapped in `[` and `]`.
-    pub snippet: String,
     /// Lower is better (minus the moment's `score`).
     pub rank: f64,
-    /// The best moment: where it is in the recording and who said it.
+    /// The best moment: its words (`snippet`), where it is in the recording
+    /// and who said it.
     #[serde(flatten)]
     pub moment: Moment,
     /// Other moments of this memory that fit, best first.
@@ -284,7 +283,6 @@ impl Index {
             .into_iter()
             .map(|f| SearchHit {
                 id: f.memory_id,
-                snippet: f.best.snippet.clone(),
                 rank: -f.best.score,
                 moment: f.best,
                 more: f.more,

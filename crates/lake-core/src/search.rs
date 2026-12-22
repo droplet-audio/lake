@@ -47,6 +47,11 @@ const NEAR_WORTH: f64 = 0.8;
 const NEAR_ALIKE: f64 = 0.3;
 /// The same for likeness counted in letters changed (1 = the same word).
 const NEAR_LETTERS: f64 = 0.6;
+/// A word of the search that more than this share of all passages hold
+/// ("the", "and") is not marked in a quote when the search has rarer words.
+const EVERYDAY: f64 = 0.2;
+/// ... and at least this many passages, so a small library has none.
+const EVERYDAY_AT_LEAST: f64 = 20.0;
 
 pub(crate) const SCHEMA_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS passages (
@@ -508,6 +513,15 @@ pub(crate) fn search(conn: &Connection, query: &str, limit: usize) -> Result<Vec
 
     // The keyword rank (BM25) orders passages that hold the same words.
     let any = (0..words.len()).map(term).collect::<Vec<_>>().join(" OR ");
+    // What a quote marks: the same, without the everyday words.
+    let rare: Vec<usize> = (0..words.len())
+        .filter(|i| (holders[*i].len() as f64) <= (EVERYDAY * total).max(EVERYDAY_AT_LEAST))
+        .collect();
+    let marked = if rare.is_empty() {
+        any.clone()
+    } else {
+        rare.into_iter().map(term).collect::<Vec<_>>().join(" OR ")
+    };
     let mut bm25: HashMap<i64, f64> = HashMap::new();
     {
         let mut st = conn.prepare(
@@ -584,11 +598,11 @@ pub(crate) fn search(conn: &Connection, query: &str, limit: usize) -> Result<Vec
                 continue;
             }
             taken.push(s.seq);
-            more.push(moment(conn, s, &any)?);
+            more.push(moment(conn, s, &marked)?);
         }
         out.push(Found {
             memory_id,
-            best: moment(conn, group[0], &any)?,
+            best: moment(conn, group[0], &marked)?,
             more,
         });
     }
@@ -606,7 +620,8 @@ fn moment(conn: &Connection, s: &Scored, any: &str) -> Result<Moment> {
     )?;
     let marks: Marks = serde_json::from_str(&marks).unwrap_or_default();
     // FTS5 marks the words it matched, stems and all; a passage found through
-    // its memory's title, or only through near spellings, has none of its own.
+    // its memory's title, through near spellings or by everyday words alone, has
+    // none to mark.
     let marked: Option<String> = conn
         .query_row(
             "SELECT highlight(passage_fts, 0, char(1), char(2)) FROM passage_fts WHERE rowid = ?1 AND passage_fts MATCH ?2",
