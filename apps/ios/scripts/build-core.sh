@@ -19,10 +19,11 @@ flag=""; [ "$profile" = release ] && flag="--release"
 # Xcode's environment points every compiler at the iPhone SDK, which breaks
 # the parts of the build that run on the Mac. Start from a clean one.
 cargo_home="${CARGO_HOME:-$HOME/.cargo}"
-path="$cargo_home/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+path="$cargo_home/bin:/opt/homebrew/opt/rustup/bin:/opt/homebrew/bin:/usr/local/opt/rustup/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 found=""
-for dir in "$cargo_home/bin" /opt/homebrew/bin /usr/local/bin; do
-    [ -x "$dir/cargo" ] && found="$dir/cargo"
+IFS=: read -ra dirs <<<"$path"
+for dir in "${dirs[@]}"; do
+    [ -z "$found" ] && [ -x "$dir/cargo" ] && found="$dir/cargo"
 done
 if [ -z "$found" ]; then
     echo "error: build-core: cargo not found in $cargo_home/bin or Homebrew. Install Rust: https://rustup.rs" >&2
