@@ -198,6 +198,12 @@ enum Cmd {
     },
     /// Print the library folder, or the folder of one memory
     Where { id: Option<String> },
+    /// Rules: when this happens and this holds, do that (docs/RULES.md).
+    /// Without a subcommand, lists them
+    Rules {
+        #[command(subcommand)]
+        cmd: Option<RulesCmd>,
+    },
     /// The hook scripts installed in <library>/hooks and how each last went
     /// (docs/HOOKS.md)
     Hooks,
@@ -222,6 +228,28 @@ enum ConfigCmd {
     Get,
     /// Set one key: a dotted path and a value (true, 4, 1.5, or text)
     Set { key: String, value: String },
+}
+
+#[derive(Subcommand)]
+enum RulesCmd {
+    /// Read every rule file and say what is wrong with it
+    Check,
+    /// Show what the rules would do with a memory, without doing it
+    Test {
+        id: String,
+        /// The event to play: memory.ready, memory.changed, or one of yours
+        #[arg(long, default_value = "memory.ready")]
+        event: String,
+    },
+    /// Show what rules did to a memory and why each holds for it or not.
+    /// With a rule's id, that rule alone
+    Explain { id: String, rule: Option<String> },
+    /// Switch a rule on
+    On { rule: String },
+    /// Switch a rule off
+    Off { rule: String },
+    /// Hand the rules every event they have not seen yet
+    Run,
 }
 
 #[derive(Subcommand)]
@@ -485,6 +513,113 @@ fn main() -> Result<()> {
                 "{n} memories, {by_hand} with labels set by hand, written to {}",
                 file.display()
             );
+        }
+        Cmd::Rules { cmd } => {
+            let (lib, index) = open(&cli)?;
+            let set = lake_core::rules::load(&lib)?;
+            let problems = |problems: &[lake_core::rules::Problem]| {
+                for p in problems {
+                    let kind = if p.error { "error" } else { "warning" };
+                    let rule = p.rule.as_deref().unwrap_or("");
+                    eprintln!("{kind}: {} {rule}: {}", p.file, p.message);
+                }
+            };
+            match cmd {
+                None => {
+                    if cli.json {
+                        let rules: Vec<_> = set
+                            .rules
+                            .iter()
+                            .map(|r| {
+                                serde_json::json!({
+                                    "id": r.id, "title": r.title, "on": r.on, "when": r.when,
+                                    "priority": r.priority, "file": r.file,
+                                })
+                            })
+                            .collect();
+                        println!("{}", serde_json::to_string_pretty(&rules)?);
+                    } else if set.rules.is_empty() {
+                        println!("no rules in {}", lib.rules_dir().display());
+                    }
+                    for r in set.rules.iter().filter(|_| !cli.json) {
+                        let on = if r.on { "on " } else { "off" };
+                        println!("{on}  {:<28} {:<32} {}", r.id, r.when.join(", "), r.file);
+                    }
+                    problems(&set.problems);
+                }
+                Some(RulesCmd::Check) => {
+                    let mut all = set.problems.clone();
+                    all.extend(set.pattern_problems());
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&all)?);
+                    } else {
+                        problems(&all);
+                    }
+                    let errors = all.iter().filter(|p| p.error).count();
+                    println!(
+                        "{} rules, {errors} errors, {} warnings",
+                        set.rules.len(),
+                        all.len() - errors
+                    );
+                    if errors > 0 {
+                        std::process::exit(1);
+                    }
+                }
+                Some(RulesCmd::Test { id, event }) => {
+                    let steps = lake_core::rules::test(&lib, &index, id, event)?;
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&steps)?);
+                    }
+                    for step in steps.iter().filter(|_| !cli.json) {
+                        let indent = "  ".repeat(step.event.depth as usize);
+                        println!("{indent}{}", step.event.kind);
+                        for f in &step.fired {
+                            println!("{indent}  {}", f.rule);
+                            for a in &f.acted {
+                                let ok = if a.ok { "would have" } else { "FAILS:" };
+                                println!("{indent}    {} · {ok} {}", a.action, a.note);
+                            }
+                        }
+                        if step.fired.is_empty() {
+                            println!("{indent}  no rule acts");
+                        }
+                    }
+                }
+                Some(RulesCmd::Explain { id, rule }) => {
+                    let explained = lake_core::rules::explain(&lib, &index, id, rule.as_deref())?;
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&explained)?);
+                    } else if explained.is_empty() {
+                        println!("no rule acted on this memory, and none holds for it now");
+                    }
+                    for e in explained.iter().filter(|_| !cli.json) {
+                        let off = if e.on { "" } else { " (off)" };
+                        println!("{}{off}", e.rule);
+                        for (action, run) in &e.ran {
+                            let how = match &run.error {
+                                None => "ok".to_string(),
+                                Some(why) => format!("FAILED · {why}"),
+                            };
+                            println!("  ran {action} {} · {how}", run.at);
+                        }
+                        if e.ran.is_empty() {
+                            println!("  has not acted on this memory");
+                        }
+                        print!(
+                            "{}",
+                            e.why
+                                .lines()
+                                .map(|l| format!("  {l}\n"))
+                                .collect::<String>()
+                        );
+                    }
+                }
+                Some(RulesCmd::On { rule }) => lake_core::rules::set_on(&lib, rule, true)?,
+                Some(RulesCmd::Off { rule }) => lake_core::rules::set_on(&lib, rule, false)?,
+                Some(RulesCmd::Run) => {
+                    println!("{} rules fired", lake_core::rules::drain(&lib, &index)?)
+                }
+            }
         }
         Cmd::Hooks => {
             let (lib, index) = open(&cli)?;

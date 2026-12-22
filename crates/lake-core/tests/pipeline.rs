@@ -1595,3 +1595,45 @@ fn an_on_export_hook_can_hold_a_memory_back() -> Result<()> {
     assert_eq!(notes(), 1);
     Ok(())
 }
+
+/// Rules hear a memory's events once it is whole: one waiting for
+/// memory.imported sees the labels, and the import hands back the memory
+/// as the rules left it.
+#[test]
+fn rules_run_when_the_pipeline_is_done_with_a_memory() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let lib = Library::open_or_create(tmp.path().join("Lake"))?;
+    let index = Index::open(&lib)?;
+    std::fs::create_dir_all(lib.rules_dir())?;
+    std::fs::write(
+        lib.rules_dir().join("mine.toml"),
+        r#"
+        [[rule]]
+        id = "early"
+        when = ["memory.imported"]
+        if = { all = [{ labels.has = "reminder" }, { event.source.is = "file" }] }
+        then = [{ action = "tag.add", tag = "heard-{{ event.kind }}" }]
+
+        [[rule]]
+        id = "ready"
+        if = { all = [{ source.is = "file" }, { duration.lt = "1m" }, { title.exists = true }] }
+        then = [{ action = "tag.add", tag = "short" }]
+        "#,
+    )?;
+    let wav = tmp.path().join("memo.wav");
+    write_wav(&wav);
+    let router = FixedRouter::new(&["reminder"]);
+    let m = import(&lib, &index, Some(&router), &wav)?;
+    assert!(
+        m.tags.contains(&"heard-memory.imported".to_string()),
+        "{:?}",
+        m.tags
+    );
+    assert!(m.tags.contains(&"short".to_string()), "{:?}", m.tags);
+    assert_eq!(m.runs.len(), 2);
+    assert_eq!(
+        index.cursor(lake_core::rules::CONSUMER)?,
+        index.last_event_seq()?
+    );
+    Ok(())
+}

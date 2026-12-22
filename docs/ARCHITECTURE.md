@@ -30,10 +30,22 @@ states live in `memory.json`; `process(dir)` runs whatever is not done.
 what the Droplet did; `lake events` prints the log. A person's change to a memory goes through
 `edit.rs` and nowhere else, so every one is an event. Kinds and fields: docs/EVENTS.md.
 
+## Rules
+
+`lake-core/src/rules/`: `compile.rs` turns `<library>/rules/*.toml` into a `RuleSet` (every
+phrase of every rule in one Aho-Corasick automaton, every regular expression behind a second
+one over the literals it needs, rules indexed by event); `eval.rs` judges an event's facts
+against it, scanning each text once; `run.rs` takes events off the log as the consumer `rules`
+(`Index::claim`, so each is handled once), applies what the rules ask through `refresh_outputs`,
+and logs `action.ran` and the events that follow. `rules::settle` is called where a unit of work
+ends: `pipeline::process`, each edit in `edit.rs`, the app's device events and its start. What a
+rule did to a memory is in that memory's `runs`; state rules keep is in `memory.json` (`state`)
+and `<library>/state.json`. Contract: docs/RULES.md.
+
 ## Library
 
 ```
-<library>/lake.toml, lake.sqlite, memories/YYYY/MM/DD/<stamp>-<ulid>/, learned/, models/, hooks/<event>/, trash/, inbox/
+<library>/lake.toml, lake.sqlite, state.json, memories/YYYY/MM/DD/<stamp>-<ulid>/, learned/, models/, hooks/<event>/, rules/*.toml, rules/lists/*.txt, trash/, inbox/
 ```
 
 `inbox/` holds a recording from the moment Record is pressed until its import succeeds

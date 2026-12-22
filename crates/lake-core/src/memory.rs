@@ -42,7 +42,7 @@ pub struct Memory {
     /// overrides these, also when it routes the memory again.
     #[serde(default)]
     pub label_overrides: BTreeMap<String, bool>,
-    /// Labels a hook script added.
+    /// Labels a hook script or a rule added.
     #[serde(default)]
     pub hook_labels: Vec<String>,
     /// Before labels: the one category the old classifier picked. Read from
@@ -65,10 +65,14 @@ pub struct Memory {
     /// when Lake works the actions out again, so a tick is never undone.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub done: BTreeMap<String, String>,
-    /// How each hook last went for this memory, by `hook:<event>/<file>`.
-    /// One that failed is tried again by a resume; the others are not.
+    /// What was done to this memory and how it went. `hook:<event>/<file>`:
+    /// a hook that failed is tried again by a resume, the others are not.
+    /// `rule:<id>/<n>`: a rule's nth action; a rule acts on a memory once.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub runs: BTreeMap<String, Run>,
+    /// Named values rules keep about this memory (`state.set`, docs/RULES.md).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub state: BTreeMap<String, serde_json::Value>,
     #[serde(default)]
     pub language: Option<String>,
     #[serde(default)]
@@ -240,6 +244,7 @@ impl Memory {
             actions: Vec::new(),
             done: BTreeMap::new(),
             runs: BTreeMap::new(),
+            state: BTreeMap::new(),
             language: None,
             consent: Consent::Unknown,
             stages: BTreeMap::new(),

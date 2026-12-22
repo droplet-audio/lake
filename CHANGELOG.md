@@ -7,6 +7,7 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+- Rules: files in `rules/` in your library say what Lake should do when something happens to a memory, for example tag every memory where you say "note to self". Conditions combine word lists, regular expressions, labels, tags, length and time of day with and, or and not; rules can keep state and set each other off. `lake rules` lists, checks, tests and explains them (docs/RULES.md).
 - Hooks: `on-import` and `on-export` scripts now run, an `on-export` script can keep a memory out of your notes folder (exit 2), and what an `on-transcript` script answers is used. `lake hooks` shows each script and whether its last run worked, and Try again runs a script that failed without repeating the ones that worked.
 - On Windows only `.exe`, `.cmd` and `.bat` files in a hooks folder are run. Before, every file there was treated as a script.
 - A to-do you tick off stays ticked: it is saved with the memory and shows as done in its note. `lake done` does the same from a terminal.

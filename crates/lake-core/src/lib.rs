@@ -13,6 +13,7 @@ pub mod library;
 pub mod markdown;
 pub mod memory;
 pub mod pipeline;
+pub mod rules;
 pub mod speakers;
 pub mod transcript;
 

@@ -23,8 +23,8 @@ lake events --follow              # keep running and print events as they happen
 | `at` | When, UTC. |
 | `kind` | What happened (below). |
 | `memory_id` | The memory it is about, or `null`. |
-| `by` | Who caused it: `lake` (Lake's own work) or `user` (the person, in the app or with `lake`). |
-| `cause`, `depth` | The event this one follows from, and how many steps that chain has. An event nothing caused has `null` and 0. A chain ends at 8 steps: a ninth event is refused. |
+| `by` | Who caused it: `lake` (Lake's own work), `user` (the person, in the app or with `lake`) or `rule:<id>` (a rule, docs/RULES.md). |
+| `cause`, `depth` | The event this one follows from, and how many steps that chain has. An event nothing caused has `null` and 0. A chain ends at 8 steps: a ninth event is refused, and `rule.loop` says so. |
 | `data` | Details, per kind. |
 
 ## Kinds
@@ -36,9 +36,12 @@ lake events --follow              # keep running and print events as they happen
 | `memory.imported` | A memory enters the library, before any model runs | `source`: `droplet` or `file` |
 | `memory.transcribed` | Its words are there (again, after `lake retranscribe`) | |
 | `memory.ready` | Lake has finished with it: transcript, speakers, labels if the sorting model is installed, title, note. Once per memory | |
-| `memory.changed` | by `user`: the person changed it. `field` is `label` (with `label` and `on`: true, false or null for "back to Lake"), `title`, `tags`, `speaker` (with `speaker`) or `done` (a to-do ticked: `todo`, its text, and `done`: true or false). by `lake`: its labels came out different when Lake worked on it again (`field`: `labels`), for example once the sorting model was installed | `field`, … |
+| `memory.changed` | by `rule:<id>`: a rule changed it. `field` is `tags` (with `tag`), `labels` (with `label`) or `state` (with `key` and `value`). by `user`: the person changed it. `field` is `label` (with `label` and `on`: true, false or null for "back to Lake"), `title`, `tags`, `speaker` (with `speaker`) or `done` (a to-do ticked: `todo`, its text, and `done`: true or false). by `lake`: its labels came out different when Lake worked on it again (`field`: `labels`), for example once the sorting model was installed | `field`, … |
 | `memory.deleted` | The person moved it to the trash | |
 | `hook.ran` | A hook script finished, or was stopped (docs/HOOKS.md) | `hook` (`<event>/<file>`), `ok`, `exit`, `seconds`, `error` |
+| `action.ran`, `action.failed` | A rule's action was done, or could not be. A record of the event in `cause`, at the same `depth` | `rule`, `action`, `n` (which of the rule's actions, from 1), `note` (what it did, or why not) |
+| `rule.loop` | A chain reached 8 steps and the next event was not written | `rule`, `event` (the kind left out) |
+| anything else, such as `shopping.changed` | A rule's `emit` action. Never in one of Lake's families: `memory.`, `droplet.`, `clip.`, `hook.`, `action.`, `rule.`, `plugin.`, `lake.` | what the rule put there |
 
 Asking for what is already so (the same title again, a memory deleted twice, the same file
 imported twice) is not an event.
@@ -53,5 +56,7 @@ imported twice) is not an event.
 - **Not the truth.** The log lives in `lake.sqlite` and records that things happened, not
   what the library holds. The files do. `lake reindex` keeps the log; deleting
   `lake.sqlite` loses it and nothing else.
+- **Rules hear every event once.** Whichever program wrote an event hands it to the rules when it
+  has finished what it was doing; the app also catches up when it starts.
 - **Both programs write it.** The app and `lake` append to the same log. Device events
   come from the app only.

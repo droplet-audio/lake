@@ -578,6 +578,10 @@ pub fn process(
             json!({ "field": "labels" }),
         )?;
     }
+    // the memory is whole: rules now hear everything that happened to it
+    if crate::rules::settle(lib, index) {
+        m = Library::read_memory(dir)?;
+    }
     on(Progress {
         memory_id: id,
         stage: "hooks",
