@@ -25,6 +25,14 @@ export function ChevronIcon({ className }: IconProps) {
   );
 }
 
+export function PlusIcon({ className }: IconProps) {
+  return (
+    <svg {...base(className)}>
+      <path d="M8 3.5v9M3.5 8h9" />
+    </svg>
+  );
+}
+
 export function SearchIcon({ className }: IconProps) {
   return (
     <svg {...base(className)}>
@@ -132,6 +140,14 @@ export function TimelineIcon({ className }: IconProps) {
   return (
     <svg {...base(className)}>
       <path d="M6 4h7.5M6 8h7.5M6 12h7.5M2.6 4h.2M2.6 8h.2M2.6 12h.2" />
+    </svg>
+  );
+}
+
+export function RulesIcon({ className }: IconProps) {
+  return (
+    <svg {...base(className)}>
+      <path d="M9 1.8 3.6 9h4l-.6 5.2L12.4 7h-4L9 1.8Z" />
     </svg>
   );
 }

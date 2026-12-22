@@ -42,7 +42,7 @@ pub struct Memory {
     /// overrides these, also when it routes the memory again.
     #[serde(default)]
     pub label_overrides: BTreeMap<String, bool>,
-    /// Labels a hook script added.
+    /// Labels a hook script or a rule added.
     #[serde(default)]
     pub hook_labels: Vec<String>,
     /// Before labels: the one category the old classifier picked. Read from
@@ -61,6 +61,21 @@ pub struct Memory {
     pub summary: Option<String>,
     #[serde(default)]
     pub actions: Vec<String>,
+    /// The to-dos the person ticked off: the to-do's text, and when. Kept
+    /// when Lake works the actions out again, so a tick is never undone.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub done: BTreeMap<String, String>,
+    /// What was done to this memory and how it went. `hook:<event>/<file>`:
+    /// a hook that failed is tried again by a resume, the others are not.
+    /// `rule:<id>/<n>`: a rule's nth action; a rule acts on a memory once.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub runs: BTreeMap<String, Run>,
+    /// What rules put in front of the person for this memory (Needs you).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub needs: Vec<Need>,
+    /// Named values rules keep about this memory (`state.set`, docs/RULES.md).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub state: BTreeMap<String, serde_json::Value>,
     #[serde(default)]
     pub language: Option<String>,
     #[serde(default)]
@@ -158,6 +173,66 @@ pub struct StageState {
     pub error: Option<String>,
 }
 
+/// One entry of `Memory::runs`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Run {
+    pub at: String,
+    pub ok: bool,
+    /// Why it failed, in a sentence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// What a rule's action added to the memory, so it can be taken back.
+    #[serde(default, skip_serializing_if = "Added::is_empty")]
+    pub added: Added,
+    /// When the person took it back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undone: Option<String>,
+}
+
+/// What one action added to a memory. Undo removes exactly this.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Added {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<String>,
+    /// Texts of Needs-you items.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub needs: Vec<String>,
+    /// Lines appended to notes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<NoteLine>,
+    /// Names of properties that were not there before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub properties: Vec<String>,
+    /// What a plugin's program asked to be handed back on undo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo: Option<serde_json::Value>,
+}
+
+/// A line Lake appended to one of the notes it keeps.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NoteLine {
+    pub note: String,
+    pub line: String,
+}
+
+impl Added {
+    pub fn is_empty(&self) -> bool {
+        *self == Added::default()
+    }
+}
+
+/// Something a rule put in front of the person (`needs-you.add`). It is
+/// open until its text is ticked in `Memory::done`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Need {
+    pub text: String,
+    /// Who put it there: `rule:<id>`.
+    pub by: String,
+    pub at: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Provenance {
     #[serde(default)]
@@ -220,6 +295,10 @@ impl Memory {
             people: Vec::new(),
             summary: None,
             actions: Vec::new(),
+            done: BTreeMap::new(),
+            runs: BTreeMap::new(),
+            needs: Vec::new(),
+            state: BTreeMap::new(),
             language: None,
             consent: Consent::Unknown,
             stages: BTreeMap::new(),
@@ -249,6 +328,25 @@ impl Memory {
         self.started_at = Some(at.strftime("%Y-%m-%dT%H:%M:%SZ").to_string());
         self.start_estimated = approx;
         true
+    }
+
+    /// Everything about this memory that can be ticked off: the to-dos Lake
+    /// heard in it, then what rules put in Needs you.
+    pub fn todos(&self) -> Vec<&str> {
+        let heard = self.actions.iter().map(|a| a.trim());
+        let shown = self.needs.iter().map(|n| n.text.as_str());
+        let mut all: Vec<&str> = Vec::new();
+        for todo in heard.chain(shown) {
+            if !all.contains(&todo) {
+                all.push(todo);
+            }
+        }
+        all
+    }
+
+    /// Whether the person ticked this to-do off.
+    pub fn is_done(&self, todo: &str) -> bool {
+        self.done.contains_key(todo.trim())
     }
 
     pub fn stage_done(&self, stage: &str) -> bool {
@@ -294,6 +392,14 @@ impl Memory {
         if labels.is_empty() && sorted && self.label_overrides.get(MEMORY) != Some(&false) {
             labels.push(MEMORY.to_string());
         }
+        // labels that are not the router's (rules and the person put them on)
+        // come beside whatever the router found, in the order they were given
+        for l in &on {
+            let given = self.hook_labels.contains(l) || self.label_overrides.get(l) == Some(&true);
+            if given && crate::labels::def(l).is_none() && !labels.contains(l) {
+                labels.push(l.clone());
+            }
+        }
         self.labels = labels;
     }
 
@@ -325,8 +431,8 @@ impl Memory {
     /// "labelling", "done" or "failed".
     pub fn status(&self) -> &'static str {
         for (stage, st) in &self.stages {
-            // speaker labels are extra: a memory without them is still whole
-            if st.state == "failed" && stage != "speakers" {
+            // speaker labels and hooks are extra: a memory is whole without them
+            if st.state == "failed" && stage != "speakers" && stage != "hooks" {
                 return "failed";
             }
         }

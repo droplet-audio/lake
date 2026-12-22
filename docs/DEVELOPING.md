@@ -67,6 +67,7 @@ from a terminal (or by an agent) and the UI alone can be checked in a browser:
 | Sort again (after a model download) | `lake route ID… \| --all` |
 | Your clips and labels as a test set | `lake dataset FILE [--checked]` |
 | Title edit | `lake title ID TEXT` |
+| Tick a to-do | `lake done ID NUMBER\|TEXT [--undo]` |
 | Delete | `lake delete ID` |
 | Try again | `lake resume ID` |
 | Settings | `lake config`, `lake config set KEY VALUE` (e.g. `export.enabled true`) |
@@ -74,6 +75,13 @@ from a terminal (or by an agent) and the UI alone can be checked in a browser:
 | Rebuild index | `lake reindex` |
 | Model download card | `lake models pull ID` |
 | Status pill | `lake doctor` |
+| Rules: the list, a rule's switch, Show folder | `lake rules`, `lake rules on <rule>`, `lake rules off <rule>` |
+| Done for you, What rules did, Undo | `lake rules log [<memory>]`, `lake rules undo <memory> <rule>` |
+| Plugins list | `lake plugins` |
+| Rules: New rule, Edit, Save rule, Delete rule | `lake rules save <file\|->`, `lake rules remove <rule>` |
+| Settings: Add label, Remove | `lake labels add <name>`, `lake labels remove <id>`, `lake labels` |
+| Needs you, Done | `lake needs`, `lake done <memory> "<text>"` |
+| (no screen yet) what happened, installed hooks, checking and testing rules | `lake events`, `lake hooks`, `lake rules check`, `test`, `explain`, `run` |
 
 The UI itself runs against a browser mock with `pnpm dev`; the mock simulates imports,
 model downloads and recording, so screenshots of every state can be taken headlessly:
@@ -92,7 +100,9 @@ a bare dev binary inherits the permission of the terminal that launched it.
 
 - Files are the truth: a memory is a directory with `source.<ext>`, `peaks.json`,
   `transcript.json`, `memory.json`, `memory.md`. `lake.sqlite` is an index that
-  `lake reindex` rebuilds. Never write anything the index cannot be rebuilt from.
+  `lake reindex` rebuilds. Never write anything the index cannot be rebuilt from. The one
+  thing in that file that is not rebuilt is the event log (docs/EVENTS.md), and nothing may
+  depend on it surviving.
 - Every pipeline stage is idempotent and marks itself in `memory.json`; `lake resume <id>`
   or the app's worker re-runs what is missing.
 - Engines are behind traits in `lake-core::engines`; add a backend in `lake-ml`, never a

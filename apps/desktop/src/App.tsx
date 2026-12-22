@@ -5,12 +5,14 @@ import type {
   KnownVoice,
   LakeApi,
   LibraryInfo,
+  Memory,
   MemoryDetail,
   MemorySummary,
   ModelProgressEvent,
   ModelStatus,
   ProgressEvent,
   RecordingStatus,
+  RuleActivity,
   SearchHit,
   Status,
   LoginItem,
@@ -28,6 +30,7 @@ import { Rail, type View } from "./components/Rail";
 import { SearchField } from "./components/SearchField";
 import { Settings } from "./components/Settings";
 import { StatusPill } from "./components/StatusPill";
+import { Rules } from "./components/Rules";
 import { Today } from "./components/Today";
 import { UpdateChip } from "./components/UpdateChip";
 import { UpdatePrompt } from "./components/UpdatePrompt";
@@ -36,7 +39,7 @@ import {
   DEFAULT_LAYOUT, LIST_MAX, LIST_MIN, RAIL_MAX, RAIL_MIN_OPEN,
   clampList, clampRail, loadLayout, railWidth, saveLayout, type Layout,
 } from "./lib/layout";
-import { latestDay, needsYou, type NeedInput } from "./lib/today";
+import { doneForYou, latestDay, needsYou, type NeedInput } from "./lib/today";
 import { currentPlatform } from "./lib/platform";
 import { useEvent } from "./lib/useEvent";
 import { strings } from "./strings";
@@ -79,17 +82,11 @@ function Shell({ api }: { api: LakeApi }) {
       return next;
     });
   }, []);
-  const [done, setDoneState] = useState<Set<string>>(() => new Set());
-  const setDone = useCallback((key: string, on: boolean) => {
-    setDoneState((cur) => {
-      const next = new Set(cur);
-      if (on) next.add(key);
-      else next.delete(key);
-      return next;
-    });
-  }, []);
-  // What the newest day's memories hold, read once the Today view asks for it.
-  const [dayDetails, setDayDetails] = useState<{ sig: string; inputs: NeedInput[] } | null>(null);
+  // What the newest day's memories hold and what rules did, read once the Today view asks for it.
+  const [dayDetails, setDayDetails] = useState<{ sig: string; inputs: NeedInput[]; ran: RuleActivity[] } | null>(null);
+  const [ruleTitles, setRuleTitles] = useState<ReadonlyMap<string, string>>(() => new Map());
+  // What rules did to the open memory.
+  const [ran, setRan] = useState<{ id: string; items: RuleActivity[] } | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<MemoryDetail | null>(null);
   const [detailTick, setDetailTick] = useState(0);
@@ -643,26 +640,61 @@ function Shell({ api }: { api: LakeApi }) {
     const list = dayRef.current;
     Promise.all(
       list.map(async (m): Promise<NeedInput> => {
-        const bare = { id: m.id, status: m.status, labels: m.labels, actions: [], reminder: null };
+        const bare: NeedInput = { id: m.id, status: m.status, actions: [], needs: [], done: [] };
         if (m.status !== "done") return bare;
         // one memory that cannot be read must not hide the rest of the day
         const d = await api.getMemory(m.id).catch(() => null);
         if (!d) return bare;
-        return {
-          ...bare,
-          actions: d.memory.actions,
-          reminder: d.memory.routing.find((r) => r.label === "reminder" && r.on)?.evidence?.text ?? null,
-        };
+        return { ...bare, actions: d.memory.actions, needs: d.memory.needs ?? [], done: Object.keys(d.memory.done ?? {}) };
       }),
-    ).then((inputs) => {
-      if (req.live) setDayDetails({ sig: daySig, inputs });
+    ).then(async (inputs) => {
+      // a day's worth and more: what is about another day is dropped below
+      const all = await api.ruleActivity(null, 200).catch(() => []);
+      if (req.live) setDayDetails({ sig: daySig, inputs, ran: doneForYou(all, new Set(list.map((m) => m.id))) });
     });
+    api
+      .listRules()
+      .then((l) => req.live && setRuleTitles(new Map(l.rules.map((r) => [r.id, r.title]))))
+      .catch(() => undefined);
     return () => {
       req.live = false;
     };
   }, [api, view.kind, daySig, detailTick]);
   const needsReady = dayDetails?.sig === daySig;
-  const needs = useMemo(() => needsYou(dayDetails?.inputs ?? [], done), [dayDetails, done]);
+  const needs = useMemo(() => needsYou(dayDetails?.inputs ?? []), [dayDetails]);
+
+  // ---------- to-dos and rules ----------
+
+  const applied = useCallback((m: Memory) => {
+    setDetail((d) => (d && d.memory.id === m.id ? { ...d, memory: m } : d));
+    setDetailTick((t) => t + 1);
+  }, []);
+  const setDone = useCallback(
+    (id: string, todo: string, on: boolean) => void api.setDone(id, todo, on).then(applied).catch(fail),
+    [api, applied, fail],
+  );
+  const undoRule = useCallback(
+    (id: string, rule: string) =>
+      void api
+        .undoRule(id, rule)
+        .then((m) => {
+          applied(m);
+          scheduleRefresh();
+        })
+        .catch(fail),
+    [api, applied, scheduleRefresh, fail],
+  );
+  useEffect(() => {
+    if (!selectedId) return;
+    const req = { live: true };
+    api
+      .ruleActivity(selectedId, 20)
+      .then((items) => req.live && setRan({ id: selectedId, items }))
+      .catch(() => undefined);
+    return () => {
+      req.live = false;
+    };
+  }, [api, selectedId, detailTick]);
 
   // ---------- keyboard ----------
 
@@ -729,6 +761,17 @@ function Shell({ api }: { api: LakeApi }) {
     />
   );
 
+  // Labels beyond Lake's four wear one of six colours; which one is the library's to say.
+  const labelNames = useMemo(() => new Map((info?.labels ?? []).map((l) => [l.id, l.name])), [info]);
+  const labelColors = useMemo(
+    () =>
+      (info?.labels ?? [])
+        .filter((l) => l.color > 0)
+        .map((l) => `.label-dot--${CSS.escape(l.id)}, .label-toggle--${CSS.escape(l.id)} { --label: var(--label-own-${l.color}); }`)
+        .join("\n"),
+    [info],
+  );
+
   const listPane = (
     <section className="listpane" style={{ width: layout.list }}>
       <header className="listpane__head">
@@ -743,7 +786,7 @@ function Shell({ api }: { api: LakeApi }) {
             : view.kind === "label" ? strings.list.noneWithLabel : null}
         </div>
       ) : (
-        <MemoryList rows={rows} grouped={!searching} selectedId={activeId} progress={progress} onSelect={select} />
+        <MemoryList rows={rows} grouped={!searching} selectedId={activeId} progress={progress} labelNames={labelNames} onSelect={select} />
       )}
       </div>
     </section>
@@ -754,6 +797,8 @@ function Shell({ api }: { api: LakeApi }) {
         <Settings
           config={info.config}
           labels={info.labels}
+          onAddLabel={(name) => api.addLabel(name).then(() => refresh())}
+          onRemoveLabel={(id) => api.removeLabel(id).then(() => refresh())}
           libraryPath={info.path}
           version={info.version}
           models={models}
@@ -799,8 +844,9 @@ function Shell({ api }: { api: LakeApi }) {
           onDelete={deleteMemory}
           onResume={resume}
           onReveal={reveal}
-          done={done}
           onDone={setDone}
+          ran={ran?.id === currentDetail.memory.id ? ran.items : []}
+          onUndoRule={undoRule}
         />
       ) : (
         !activeId && <div className="detail__placeholder">{strings.detail.placeholder}</div>
@@ -812,6 +858,7 @@ function Shell({ api }: { api: LakeApi }) {
   const pageTitle =
     view.kind === "droplet" ? strings.droplet.title
     : view.kind === "settings" ? strings.settings.title
+    : view.kind === "rules" ? strings.rules.title
     : view.kind === "label" ? (strings.labelPlural[view.id] ?? info?.labels.find((l) => l.id === view.id)?.name ?? strings.sidebar.timeline)
     : view.kind === "timeline" ? strings.sidebar.timeline
     : today ? strings.today.title(weekday(today))
@@ -824,6 +871,10 @@ function Shell({ api }: { api: LakeApi }) {
       </section>
     ) : view.kind === "settings" ? (
       settingsPane
+    ) : view.kind === "rules" ? (
+      <section className="today-pane">
+        <Rules api={api} labels={info?.labels ?? []} onReveal={reveal} onError={fail} onLabelsChanged={refresh} />
+      </section>
     ) : libraryEmpty && !searching ? (
       <section className="empty-pane">
         {modelCard}
@@ -839,7 +890,10 @@ function Shell({ api }: { api: LakeApi }) {
           needs={needs}
           needsReady={needsReady}
           onOpen={select}
-          onDone={(key) => setDone(key, true)}
+          ran={dayDetails?.ran ?? []}
+          ruleTitles={ruleTitles}
+          onDone={(id, text) => setDone(id, text, true)}
+          onUndo={undoRule}
           onResume={(id) => void resume(id)}
         />
       </section>
@@ -861,6 +915,7 @@ function Shell({ api }: { api: LakeApi }) {
 
   return (
     <div className="app">
+      {labelColors && <style>{labelColors}</style>}
       {notice ? (
         <div className="notice" role={notice.transient ? "status" : "alert"}>
           <span className="notice__text">{notice.text}</span>

@@ -54,6 +54,10 @@ export interface Memory extends Omit<MemorySummary, "dir" | "when" | "status" | 
   /** Labels added by hook scripts. */
   hook_labels: string[];
   actions: string[];
+  /** To-dos the person ticked off: text to when. Absent when none are. */
+  done?: Record<string, string>;
+  /** What rules put in Needs you for this memory. Absent when nothing. */
+  needs?: { text: string; by: string; at: string }[];
   consent: "unknown" | "announced" | "oneparty";
   stages: Record<string, StageRecord>;
   provenance: {
@@ -188,6 +192,10 @@ export interface LabelInfo {
   name: string;
   description: string;
   count: number;
+  /** Which own-label colour it wears (tokens `--label-own-N`); 0 for the router's labels. */
+  color: number;
+  /** Made by the person, so it can be removed. */
+  own: boolean;
 }
 
 export interface LibraryInfo {
@@ -384,6 +392,97 @@ export interface UpdateInfo {
   phase: UpdatePhase;
 }
 
+/** One test of a plain rule: `labels has reminder`, `text any_of [..]`. */
+export interface SimpleCond {
+  field: string;
+  op: string;
+  values: string[];
+}
+
+/** One action of a plain rule and what it is handed. */
+export interface SimpleAct {
+  action: string;
+  args: Record<string, string>;
+}
+
+/**
+ * A rule plain enough for the builder. Every test of a group must hold and one
+ * group is enough: `a and b or c` is the groups `[a, b]` and `[c]`.
+ */
+export interface SimpleRule {
+  /** "" for a rule that is not saved yet. */
+  id: string;
+  title: string;
+  groups: SimpleCond[][];
+  then: SimpleAct[];
+}
+
+/** A rule as the Rules screen shows it. */
+export interface RuleView {
+  id: string;
+  title: string;
+  /** The file it is in, or "built in". */
+  file: string;
+  on: boolean;
+  when: string[];
+  /** Its condition on one line, as written; empty when it always holds. */
+  cond: string;
+  /** Its actions; `title` is what a plugin calls its action. */
+  then: { action: string; title: string | null }[];
+  /** The rule as the builder holds it; null for one with more to it. */
+  simple: SimpleRule | null;
+  /** Made in the app, so the app may change or remove it. */
+  editable: boolean;
+  /** Memories it acted on in the last seven days. */
+  ran_week: number;
+  last_ran: string | null; // RFC 3339
+}
+
+export interface RuleProblem {
+  file: string;
+  rule: string | null;
+  /** false: a warning, the rule still runs. */
+  error: boolean;
+  message: string;
+}
+
+export interface RuleListing {
+  folder: string;
+  rules: RuleView[];
+  problems: RuleProblem[];
+}
+
+/** One time a rule acted. */
+export interface RuleActivity {
+  at: string; // RFC 3339
+  memory_id: string | null;
+  memory_title: string;
+  rule: string;
+  rule_title: string;
+  did: { action: string; ok: boolean; note: string }[];
+  undone: boolean;
+  can_undo: boolean;
+}
+
+export interface PluginView {
+  name: string;
+  version: string;
+  os: string[];
+  /** Its folder; null for a plugin that ships inside Lake. */
+  dir: string | null;
+  actions: { id: string; title: string }[];
+  /** Why Lake does not load it, if it does not. */
+  problem: string | null;
+}
+
+export interface PluginList {
+  folder: string;
+  scripts_folder: string;
+  /** The files in the scripts folder. */
+  scripts: string[];
+  plugins: PluginView[];
+}
+
 export interface LakeApi {
   // Commands
   libraryInfo(): Promise<LibraryInfo>;
@@ -402,6 +501,21 @@ export interface LakeApi {
   /** Turn a label on or off by hand, or hand it back to Lake with `null`. */
   setLabel(id: string, label: string, on: boolean | null): Promise<Memory>;
   setTitle(id: string, title: string): Promise<Memory>;
+  /** Tick a to-do of the memory off (or untick it); `todo` is its text. */
+  setDone(id: string, todo: string, done: boolean): Promise<Memory>;
+  listRules(): Promise<RuleListing>;
+  /** Save a rule made in the builder: a new one (id ""), or a change to one made there. */
+  saveRule(rule: SimpleRule): Promise<RuleListing>;
+  deleteRule(rule: string): Promise<RuleListing>;
+  /** Make a label of the person's own; without a colour it takes the one used least. */
+  addLabel(name: string, color?: number): Promise<{ id: string; name: string; color: number }>;
+  removeLabel(id: string): Promise<void>;
+  setRuleOn(rule: string, on: boolean): Promise<RuleListing>;
+  /** What rules did, newest first: to one memory, or anywhere (`id` null). */
+  ruleActivity(id: string | null, limit: number): Promise<RuleActivity[]>;
+  /** Take back what a rule added to a memory. */
+  undoRule(id: string, rule: string): Promise<Memory>;
+  listPlugins(): Promise<PluginList>;
   /** A memory is open: load the sorting model in the background if it was unloaded while idle. */
   warmRouter(): Promise<void>;
   /** Says who a speaker is ("me" for the wearer, "" to unname). Lake remembers the voice. */

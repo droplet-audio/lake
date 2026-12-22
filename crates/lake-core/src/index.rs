@@ -10,7 +10,7 @@ use crate::memory::Memory;
 use crate::transcript::Transcript;
 
 pub struct Index {
-    conn: Connection,
+    pub(crate) conn: Connection,
 }
 
 /// What a list needs, without opening files.
@@ -110,7 +110,11 @@ impl Index {
         conn.execute_batch(
             "CREATE INDEX IF NOT EXISTS memories_source_sha256 ON memories(source_sha256)",
         )?;
-        Ok(Index { conn })
+        conn.execute_batch(crate::events::SCHEMA_SQL)
+            .context("create the event log")?;
+        let index = Index { conn };
+        index.prune_events()?;
+        Ok(index)
     }
 
     pub fn upsert(&self, dir: &Path, m: &Memory, t: Option<&Transcript>) -> Result<()> {
@@ -313,8 +317,8 @@ impl Index {
             as usize)
     }
 
-    /// How many memories carry each label, for the sidebar (every known
-    /// label, zero included, in `LABELS` order).
+    /// How many memories carry each label, for the sidebar: the router's
+    /// labels in `LABELS` order, zero included, then any other label in use.
     pub fn label_counts(&self) -> Result<Vec<(String, usize)>> {
         let mut counts: Vec<(String, usize)> = crate::labels::LABELS
             .iter()
@@ -325,15 +329,18 @@ impl Index {
         for row in rows.flatten() {
             let labels: Vec<String> = serde_json::from_str(&row).unwrap_or_default();
             for l in labels {
-                if let Some(c) = counts.iter_mut().find(|(id, _)| *id == l) {
-                    c.1 += 1;
+                match counts.iter_mut().find(|(id, _)| *id == l) {
+                    Some(c) => c.1 += 1,
+                    // a label that is not the router's: listed once it is used
+                    None => counts.push((l, 1)),
                 }
             }
         }
         Ok(counts)
     }
 
-    /// Drop everything and rebuild from the files in the library.
+    /// Drop what is derived from the files in the library and rebuild it.
+    /// The event log is not derived from them and stays.
     pub fn rebuild(&self, lib: &Library) -> Result<usize> {
         self.conn
             .execute_batch("DELETE FROM memories; DELETE FROM memory_fts;")?;

@@ -8,7 +8,12 @@ use anyhow::{Context, Result};
 use lake_audio::{decode_file, normalize_rms, Audio, PrepOptions, Prepared};
 
 use crate::config::Config;
+use serde_json::json;
+
 use crate::engines::{Engines, EnrichInput, RouteInput, Routed};
+use crate::events::{
+    BY_LAKE, HOOK_RAN, MEMORY_CHANGED, MEMORY_IMPORTED, MEMORY_READY, MEMORY_TRANSCRIBED,
+};
 use crate::export::export_memory;
 use crate::hooks;
 use crate::index::Index;
@@ -162,6 +167,22 @@ pub fn ingest(lib: &Library, index: &Index, path: &Path, on: OnProgress) -> Resu
     }
     index.upsert(&dir, &m, None)?;
     decode_stage(index, &dir, &mut m, on)?;
+    let cfg = lib.config()?;
+    if !run_hooks(lib, index, &cfg, "on-import", None, &dir, &mut m)?.is_empty() {
+        Library::write_memory(&dir, &m)?;
+        index.upsert(&dir, &m, None)?;
+    }
+    let source = if m.source.is_droplet() {
+        "droplet"
+    } else {
+        "file"
+    };
+    index.emit(
+        MEMORY_IMPORTED,
+        Some(&id),
+        BY_LAKE,
+        json!({ "source": source }),
+    )?;
     Ok(Ingested {
         dir,
         duplicate: false,
@@ -230,6 +251,9 @@ pub fn process(
     let cfg = lib.config()?;
     let mut m = Library::read_memory(dir)?;
     let id = m.id.clone();
+    // a memory that was ready before and is worked on again (a newer router,
+    // a late model) says so only if its labels come out different
+    let ready_before = m.stage_done("hooks").then(|| m.labels.clone());
     // memories from before Lake read a Droplet clip's time from its name
     if m.infer_start(&jiff::tz::TimeZone::system()) {
         Library::write_memory(dir, &m)?;
@@ -301,14 +325,9 @@ pub fn process(
         m.stages.remove("speakers");
         Library::write_memory(dir, &m)?;
         index.upsert(dir, &m, transcript.as_ref())?;
-        if cfg.hooks.enabled {
-            let _ = hooks::run(
-                lib,
-                "on-transcript",
-                dir,
-                &m,
-                Duration::from_secs(cfg.hooks.timeout_seconds),
-            );
+        index.emit(MEMORY_TRANSCRIBED, Some(&id), BY_LAKE, json!({}))?;
+        if !run_hooks(lib, index, &cfg, "on-transcript", None, dir, &mut m)?.is_empty() {
+            Library::write_memory(dir, &m)?;
         }
     }
     let mut t: Transcript = transcript.unwrap_or_default();
@@ -510,8 +529,9 @@ pub fn process(
                 fraction: 0.0,
                 message: "Writing to your notes".into(),
             });
-            match export_memory(dir, &cfg.export, &mut m, Some(&t)) {
-                Ok(_) => m.mark("export", "done", None),
+            match export_unless_held(lib, index, &cfg, dir, &mut m, Some(&t)) {
+                Ok(Some(_)) => m.mark("export", "done", None),
+                Ok(None) => m.mark("export", "held", None),
                 Err(e) => {
                     tracing::warn!("export: {e}");
                     m.mark("export", "failed", Some(e.to_string()));
@@ -523,30 +543,45 @@ pub fn process(
         Library::write_memory(dir, &m)?;
     }
 
-    // hooks
+    // hooks: every on-memory script the first time; after a failure (a
+    // resume), only the scripts that failed, whichever event they belong to
     if !m.stage_done("hooks") {
-        if cfg.hooks.enabled {
-            let results = hooks::run(
-                lib,
-                "on-memory",
-                dir,
-                &m,
-                Duration::from_secs(cfg.hooks.timeout_seconds),
-            );
-            for r in &results {
-                if let Err(e) = hooks::result_ok(r) {
-                    tracing::warn!("hook: {e}");
-                }
+        let first = m.stages.get("hooks").is_none_or(|s| s.state != "failed");
+        let mut ran = 0;
+        if first {
+            ran += run_hooks(lib, index, &cfg, "on-memory", None, dir, &mut m)?.len();
+        } else {
+            for (event, script) in hooks::failed(lib, &m) {
+                let one = [script];
+                ran += run_hooks(lib, index, &cfg, &event, Some(&one), dir, &mut m)?.len();
             }
-            if hooks::apply(&mut m, &results) {
-                write_note(dir, &m, Some(&t))?;
-                index.upsert(dir, &m, Some(&t))?;
-            }
+            hooks::forget_removed(lib, &mut m);
         }
-        m.mark("hooks", "done", None);
+        if ran > 0 {
+            write_note(dir, &m, Some(&t))?;
+        }
+        match hooks::first_failure(&m) {
+            Some(why) => m.mark("hooks", "failed", Some(why)),
+            None => m.mark("hooks", "done", None),
+        }
         Library::write_memory(dir, &m)?;
+        if first {
+            index.emit(MEMORY_READY, Some(&id), BY_LAKE, json!({}))?;
+        }
     }
     index.upsert(dir, &m, Some(&t))?;
+    if ready_before.is_some_and(|before| before != m.labels) {
+        index.emit(
+            MEMORY_CHANGED,
+            Some(&id),
+            BY_LAKE,
+            json!({ "field": "labels" }),
+        )?;
+    }
+    // the memory is whole: rules now hear everything that happened to it
+    if crate::rules::settle(lib, index) {
+        m = Library::read_memory(dir)?;
+    }
     on(Progress {
         memory_id: id,
         stage: "hooks",
@@ -554,6 +589,73 @@ pub fn process(
         message: "Done".into(),
     });
     Ok(m)
+}
+
+/// Run hook scripts of `event` for a memory (all of them, or `only` these):
+/// merges what they answer and notes how each went, in the memory and in the
+/// event log. The caller saves the memory when any ran. Never fails for a
+/// hook's sake.
+fn run_hooks(
+    lib: &Library,
+    index: &Index,
+    cfg: &Config,
+    event: &str,
+    only: Option<&[PathBuf]>,
+    dir: &Path,
+    m: &mut Memory,
+) -> Result<Vec<hooks::HookResult>> {
+    if !cfg.hooks.enabled {
+        return Ok(Vec::new());
+    }
+    let all;
+    let scripts = match only {
+        Some(scripts) => scripts,
+        None => {
+            all = hooks::scripts(lib, event);
+            &all
+        }
+    };
+    let timeout = Duration::from_secs(cfg.hooks.timeout_seconds);
+    let results = hooks::run_scripts(lib, event, dir, m, timeout, scripts);
+    for r in &results {
+        let error = hooks::result_ok(r).err().map(|e| e.to_string());
+        if let Some(e) = &error {
+            tracing::warn!("hook: {e}");
+        }
+        index.emit(
+            HOOK_RAN,
+            Some(&m.id),
+            BY_LAKE,
+            json!({
+                "hook": format!("{event}/{}", r.script),
+                "ok": error.is_none(),
+                "exit": r.exit,
+                "seconds": r.seconds,
+                "error": error,
+            }),
+        )?;
+    }
+    hooks::record(m, event, &results);
+    hooks::apply(m, &results);
+    Ok(results)
+}
+
+/// Write the memory's note to the notes folder, unless an `on-export` hook
+/// holds it back (exit 2): `None` then, and nothing is written. Every way of
+/// exporting goes through here, so a hook's "not this one" always holds.
+pub fn export_unless_held(
+    lib: &Library,
+    index: &Index,
+    cfg: &Config,
+    dir: &Path,
+    m: &mut Memory,
+    t: Option<&Transcript>,
+) -> Result<Option<crate::memory::ExportRecord>> {
+    let results = run_hooks(lib, index, cfg, "on-export", None, dir, m)?;
+    if hooks::vetoed(&results) {
+        return Ok(None);
+    }
+    export_memory(dir, &cfg.export, m, t).map(Some)
 }
 
 /// Whether the memory's speaker labels are the work of the diarizer `id`
@@ -585,8 +687,10 @@ pub fn refresh_outputs(
     write_note(dir, m, t)?;
     let cfg = lib.config()?;
     if cfg.export.enabled && m.stage_done("export") {
-        if let Err(e) = export_memory(dir, &cfg.export, m, t) {
-            tracing::warn!("re-export: {e:#}");
+        match export_unless_held(lib, index, &cfg, dir, m, t) {
+            Ok(Some(_)) => {}
+            Ok(None) => m.mark("export", "held", None),
+            Err(e) => tracing::warn!("re-export: {e:#}"),
         }
     }
     Library::write_memory(dir, m)?;

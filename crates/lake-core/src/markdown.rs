@@ -109,10 +109,12 @@ pub fn render(m: &Memory, t: Option<&Transcript>, audio: Option<&str>, flavor: F
             out.push_str(&format!("{}\n\n", s.trim()));
         }
     }
-    if !m.actions.is_empty() {
+    let todos = m.todos();
+    if !todos.is_empty() {
         out.push_str("## Actions\n\n");
-        for a in &m.actions {
-            out.push_str(&format!("- [ ] {}\n", a.trim()));
+        for a in todos {
+            let tick = if m.is_done(a) { 'x' } else { ' ' };
+            out.push_str(&format!("- [{tick}] {a}\n"));
         }
         out.push('\n');
     }

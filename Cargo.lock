@@ -3051,11 +3051,15 @@ dependencies = [
 name = "lake-core"
 version = "0.1.2"
 dependencies = [
+ "aho-corasick",
  "anyhow",
  "directories",
  "hex",
  "jiff",
  "lake-audio",
+ "libc",
+ "regex",
+ "regex-syntax",
  "rusqlite",
  "serde",
  "serde_json",

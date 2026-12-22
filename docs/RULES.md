@@ -1,0 +1,195 @@
+# Rules
+
+A rule says: when this happens, and this holds, do that. Rules are plain files in your
+library. Lake reads them, never writes them, and nothing in them leaves the computer. The
+code is `crates/lake-core/src/rules/`.
+
+```toml
+# ~/Lake/rules/mine.toml
+[[rule]]
+id = "ideas"
+if = { text.any_of = ["note to self", "idea for"] }
+then = [{ action = "tag.add", tag = "idea" }]
+```
+
+```sh
+lake rules                    # every rule, on or off, and what is wrong with any
+lake rules check              # read every file thoroughly; exits 1 on an error
+lake rules test <memory>      # what the rules would do with a memory, without doing it
+lake rules explain <memory>   # what they did to it, and why each holds or not, line by line
+lake rules off <rule>         # switch one off (on: back on); kept in lake.toml, not in your file
+lake rules undo <memory> <rule>   # take back what a rule added to a memory
+lake rules log [<memory>]         # what rules did, newest first
+lake rules run                # hand the rules any event they have not seen yet
+```
+
+## A rule
+
+Every file `<library>/rules/*.toml` holds any number of `[[rule]]` tables.
+
+| Key | Meaning |
+|---|---|
+| `id` | Its name: lower-case letters, digits, `-`, `_`, with dots between parts. Unique in the library. |
+| `title` | Optional, for people. |
+| `when` | The events that start it (docs/EVENTS.md). Left out: `["memory.ready"]`. |
+| `priority` | Rules started by one event run highest first, then by id. Left out: 0. |
+| `if` | The condition. Left out: always. |
+| `then` | One or more actions, done in order. |
+
+A rule with a mistake is left out and reported by `lake rules`; the others run.
+
+## Conditions
+
+A condition asks one thing of one field: `text.any_of = [...]`. Things side by side must all
+hold. `all = [...]`, `any = [...]` and `not = {...}` combine conditions to any depth.
+
+```toml
+[rule.if]
+all = [
+  { any = [{ text.any_of = "list:shopping-words" }, { text.matches = '(?i)\badd (?P<item>.+?) to my list\b' }] },
+  { not = { labels.has = "conversation" } },
+  { duration = { gt = 5, lt = "10m" } },
+]
+```
+
+| Field | What it is |
+|---|---|
+| `text` | Everything said in the memory. |
+| `title`, `language` | As shown. |
+| `labels`, `tags` | Lists. |
+| `source` | `droplet` or `file`. |
+| `duration` | Its length. Compared in seconds, or as `"90s"`, `"5m"`, `"1h30m"`. |
+| `time` | The time of day it was recorded, on this computer's clock: `"07:30"`. |
+| `properties.<name>` | What a hook stored (docs/HOOKS.md). |
+| `state.<name>` | What a rule stored about this memory. |
+| `library.<name>` | What a rule stored for the whole library. |
+| `event.<name>` | The event that started the rule: its `data`, plus `event.kind` and `event.by`. |
+
+Who is speaking and how the button was pressed cannot be asked yet: Lake is not sure enough
+of either.
+
+| Operator | Holds when | For |
+|---|---|---|
+| `is`, `is_not` | the value is exactly this (numbers as numbers) | everything but lists |
+| `in` | it is one of these | everything but lists |
+| `has`, `has_any`, `has_all` | the list holds this, one of these, all of these | `labels`, `tags` |
+| `any_of`, `all_of`, `none_of` | these words or phrases are in it | text of any kind |
+| `matches` | this regular expression matches it | text of any kind |
+| `gt`, `lt`, `between` | it is more, less, or from the first to the second | numbers, `duration`, `time` |
+| `exists` | it has a value (`true`) or has none (`false`) | everything |
+
+**Words and phrases** match whole words only, whatever the case, accents, apostrophes or
+punctuation: `"dont forget"` finds "Don't forget," and `"cafe"` finds "Café", but `"art"`
+does not find "start". A value is a phrase, a list of phrases, or `"list:<name>"`: the file
+`rules/lists/<name>.txt`, one phrase per line, `#` for comments, shared by every rule that
+names it. Lists and phrases can be mixed: `["milk", "list:shopping-words"]`.
+
+**Regular expressions** use the syntax of Rust's `regex` crate. A match takes time in
+proportion to the text, whatever the pattern, so no rule can hang Lake; the price is no
+look-around and no back-references. Write `(?i)` to ignore case. A named group
+`(?P<item>…)` is handed to the rule's actions as `{{ match.item }}`.
+
+`time.between = ["22:00", "06:00"]` wraps past midnight.
+
+## Actions
+
+| Action | Does | Takes |
+|---|---|---|
+| `tag.add` | adds a tag | `tag` |
+| `label.add` | turns a label on, unless the person turned it off | `label` |
+| `state.set` | stores a value about this memory, or about the library with `scope = "library"` | `key`, `value`, `scope` |
+| `emit` | says something happened, for other rules to pick up | `event`, `data` |
+
+Plugins offer more actions (docs/PLUGINS.md): `needs-you.add`, `note.append` and
+`script.run` ship inside Lake, and `lake plugins` lists the rest. Whatever else a rule writes beside a plugin's action is handed
+to it.
+
+Lake starts every library with four rules: `default.remind-me` (a memory where you say
+"remind me", "set a reminder" or "don't let me forget" gets the label Reminder, whatever the
+router made of it), `default.reminders` (a memory labelled
+Reminder shows in Needs you), `default.reading-list` (a memory labelled Research gets a line
+in the note "Reading list") and `default.ideas` (a memory where you say "note to self" gets
+the label Notes to self). Each can be switched off like any rule.
+
+`label.add` takes one of Lake's four labels or one of the person's own (`lake labels`,
+kept in `lake.toml` as `[[labels]]`); a label that does not exist is an error in the rule.
+
+## Rules made in the app
+
+The Rules page's New rule writes `rules/app.toml`, and only that file: an ordinary rule file
+that Lake rewrites whole on every save, so it is not the place for rules written by hand.
+The form holds a plain rule: tests of one field each, joined by "and" and "or" where "and"
+binds tighter (`a and b or c and d` is `(a and b) or (c and d)`), and actions whose
+arguments are text. `lake rules save <file|->` takes the same rule as JSON, the tests as
+groups: every test of a group must hold and one group is enough (`{ "id": "", "title": "…",
+"groups": [[{ "field": "text", "op": "any_of", "values": ["buy"] }]], "then": [{ "action":
+"label.add", "args": { "label": "shopping" } }] }`; an empty id makes a new rule) and `lake rules remove <rule>` deletes
+one. A save that would not compile is refused and the file is left as it was. A rule on
+labels, tags or the title is also checked when the memory changes, so it sees a label
+another rule or the person gave. Rules in other files are shown on the page as a sentence
+when they are plain enough, but are changed in their file.
+
+Text given to an action may use `{{ … }}`: any field above (`{{ title }}`,
+`{{ state.item }}`, `{{ event.item }}`) or a capture (`{{ match.item }}`). A field without a
+value comes out empty.
+
+An action that cannot be done (a tag that came out empty, a memory that is gone) fails. The
+rule's later actions are then skipped, unless the failed one says `on_error = "continue"`.
+
+An event a rule emits is named `<something>.<something>`, lower case, and not in one of
+Lake's families (`memory.`, `droplet.`, `clip.`, `hook.`, `action.`, `rule.`, `plugin.`,
+`lake.`). It is about the same memory as the event that started the rule.
+
+## Chains
+
+What a rule does is itself an event: `tag.add`, `label.add` and `state.set` on a memory log
+`memory.changed`, and `emit` logs the event it names. Rules waiting for those run next, and
+so on. Every such event carries its `cause`, so anything in `lake events` traces back to
+where it began.
+
+```toml
+[[rule]]
+id = "list.start"
+if = { text.any_of = ["start a list"] }
+then = [{ action = "state.set", scope = "library", key = "mode", value = "listing" }]
+
+[[rule]]
+id = "list.item"
+if = { library.mode.is = "listing" }
+then = [{ action = "tag.add", tag = "list" }]
+```
+
+That is a state machine: `library.mode` is the state, each rule a transition.
+
+## What you can rely on
+
+1. **Once.** A rule acts on a memory once, ever. What it did is kept in the memory
+   (`runs` in `memory.json`, under `rule:<id>/<n>` for its nth action), so reindexing,
+   transcribing again, editing or restarting never makes it act twice. For an event about no
+   memory, a rule acts once per chain.
+2. **The person wins.** A label the person turned off stays off. A tag they removed is not
+   put back, because the rule that added it has acted.
+3. **One snapshot.** Every rule started by an event judges the memory as it was when the
+   event was handled; none sees what another did until the next step of the chain. Then they
+   act in order of priority, then id. The same events give the same result every time.
+4. **Chains end.** A rule acts once, so rules that set each other off stop by themselves.
+   A chain is also cut after 8 steps, with a `rule.loop` event saying where.
+5. **A rule can add, never take away.** There is no action that removes a tag or a label,
+   edits the words, or deletes anything. What a rule added, you can take back:
+   `lake rules undo <memory> <rule>` removes exactly that, and the rule stays done with the
+   memory.
+6. **Events are handed out once.** If Lake stops in the middle of handling an event, that
+   event's rules are not run again when it starts: nothing is done twice, and
+   `lake rules test` shows what would have happened.
+7. **Rules wait for Lake.** They hear a memory's events when Lake has finished with it, so a
+   rule waiting for `memory.imported` already sees the labels. Rules you add apply to what
+   happens from then on.
+8. **Rules scale.** All phrases of all rules are searched for in one pass over the text,
+   and a pattern is only run where a piece of text it needs was seen. 5,000 rules against an
+   hour of speech take a fraction of a second (`tests/rules.rs` holds Lake to it).
+
+## Not there yet
+
+- The app lists rules and switches them; writing one is done in a file, and checking and
+  testing with `lake rules check`, `test` and `explain`.
+- No timers: a rule cannot wait or run later.

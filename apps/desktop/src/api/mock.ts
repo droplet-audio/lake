@@ -4,6 +4,11 @@
 import type {
   Config,
   KnownVoice,
+  RuleActivity,
+  RuleListing,
+  RuleView,
+  SimpleAct,
+  SimpleCond,
   SpeakerInfo,
   DeviceState,
   DeviceClip,
@@ -170,6 +175,11 @@ function settle(routing: LabelScore[], overrides: Record<string, boolean>, hook:
   // every sorted memory has a label: a memory when it is nothing else
   const sorted = routing.length > 0 || Object.keys(overrides).length > 0;
   if (on.length === 0 && sorted && overrides.memory !== false) on.push("memory");
+  // labels that are not the router's come beside it: from a rule (hook) or set by hand
+  const routed: string[] = LABELS.map((l) => l.id);
+  for (const id of [...hook, ...Object.keys(overrides).filter((k) => overrides[k])]) {
+    if (!routed.includes(id) && overrides[id] !== false && !on.includes(id)) on.push(id);
+  }
   return on;
 }
 
@@ -523,7 +533,7 @@ function build(seed: SeedMemory, libraryPath: string): Stored {
     started_at: iso,
     duration_ms: seed.durationMs,
     title: seed.title,
-    labels: settle(routing, { ...seed.overrides } as Record<string, boolean>, []),
+    labels: settle(routing, { ...seed.overrides } as Record<string, boolean>, seed.title.startsWith("Idea") && seed.status === "done" ? ["notes-to-self"] : []),
     tags: seed.tags,
     people: seed.people,
     summary: seed.summary,
@@ -538,8 +548,12 @@ function build(seed: SeedMemory, libraryPath: string): Stored {
     start_estimated: seed.sourceKind === "file",
     routing,
     label_overrides: { ...seed.overrides } as Record<string, boolean>,
-    hook_labels: [],
+    // the mock has no words to search: a title that says "Idea" stands in for "note to self"
+    hook_labels: seed.title.startsWith("Idea") && seed.status === "done" ? ["notes-to-self"] : [],
     actions: seed.actions,
+    // as the rule Lake starts with does: a reminder without to-dos shows itself
+    needs: base.labels.includes("reminder") && seed.actions.length === 0 && seed.status === "done"
+      ? [{ text: seed.title, by: "rule:default.reminders", at: stageAt }] : undefined,
     consent: seed.sourceKind === "droplet" ? "announced" : "unknown",
     stages,
     provenance: {
@@ -672,6 +686,58 @@ export function createMockApi(): LakeApi {
 
   const droplet = mockDroplet(params, bus);
   const store = new Map<string, Stored>();
+  // Rules, as the three Lake starts with would have run over the mock memories.
+  const rulesOff = new Set<string>();
+  const undone = new Set<string>();
+  const ownLabels: { id: string; name: string; description: string; color: number; own: boolean }[] = [
+    { id: "notes-to-self", name: "Notes to self", description: "What you said after \"note to self\". A rule puts it here.", color: 1, own: false },
+  ];
+  const builtIn = (id: string, title: string, cond: string, conds: SimpleCond[], then: SimpleAct[]): Omit<RuleView, "on" | "ran_week" | "last_ran"> => ({
+    id, title, cond, file: "built in", editable: false,
+    when: conds.some((c) => c.field === "labels") ? ["memory.ready", "memory.changed"] : ["memory.ready"],
+    then: then.map((a) => ({ action: a.action, title: null })),
+    simple: { id, title, groups: conds.length ? [conds] : [], then },
+  });
+  const mockRules = [
+    builtIn("default.ideas", "\"Note to self\" is labelled Notes to self", 'text any_of ["note to self"]',
+      [{ field: "text", op: "any_of", values: ["note to self"] }], [{ action: "label.add", args: { label: "notes-to-self" } }]),
+    builtIn("default.remind-me", "\"Remind me\" is labelled Reminder", 'text any_of ["remind me", "set a reminder", "don\'t let me forget"]',
+      [{ field: "text", op: "any_of", values: ["remind me", "set a reminder", "don't let me forget"] }], [{ action: "label.add", args: { label: "reminder" } }]),
+    builtIn("default.reading-list", "Research goes on the Reading list", 'labels has "research"',
+      [{ field: "labels", op: "has", values: ["research"] }], [{ action: "note.append", args: { note: "Reading list" } }]),
+    builtIn("default.reminders", "Reminders show in Needs you", 'labels has "reminder"',
+      [{ field: "labels", op: "has", values: ["reminder"] }], [{ action: "needs-you.add", args: {} }]),
+  ];
+  const MOCK_RULES = mockRules;
+  const ruleRuns = (): RuleActivity[] =>
+    [...store.values()]
+      .flatMap(({ memory: m }): RuleActivity[] => {
+        const ran = (rule: string, ...did: [action: string, note: string][]): RuleActivity => ({
+          at: m.created_at, memory_id: m.id, memory_title: m.title, rule,
+          rule_title: MOCK_RULES.find((r) => r.id === rule)?.title ?? "",
+          did: did.map(([action, note]) => ({ action, ok: true, note })),
+          undone: undone.has(`${m.id}/${rule}`), can_undo: !undone.has(`${m.id}/${rule}`),
+        });
+        return [
+          // the mock has no words to search: a title that says "Idea" stands in for "note to self"
+          ...(m.title.startsWith("Idea") ? [ran("default.ideas", ["label.add", "labelled notes-to-self"])] : []),
+          ...(m.labels.includes("research") ? [ran("default.reading-list", ["note.append", `added "${m.title}" to the note Reading list`])] : []),
+          ...(m.needs?.length || undone.has(`${m.id}/default.reminders`)
+            ? [ran("default.reminders", ["needs-you.add", `showed "${m.title}" in Needs you`])] : []),
+        ];
+      })
+      .sort((a, b) => b.at.localeCompare(a.at));
+  const ruleListing = (): RuleListing => {
+    const week = new Date(Date.now() - 7 * 86_400_000).toISOString();
+    return {
+      folder: `${libraryPath}/rules`,
+      problems: [],
+      rules: MOCK_RULES.map((r) => {
+        const runs = ruleRuns().filter((a) => a.rule === r.id);
+        return { ...r, on: !rulesOff.has(r.id), ran_week: runs.filter((a) => a.at >= week).length, last_ran: runs[0]?.at ?? null };
+      }),
+    };
+  };
   // `?empty=1` starts with no memories; `?recording=1` starts mid-take.
   if (params.get("empty") !== "1") for (const s of seeds) store.set(s.id, build(s, libraryPath));
   const audioUrls = new Map<string, string>();
@@ -942,7 +1008,7 @@ export function createMockApi(): LakeApi {
   }
 
   const info = (): LibraryInfo => {
-    const labels = LABELS.map((l) => ({
+    const labels = [...LABELS.map((l) => ({ ...l, color: 0, own: false })), ...ownLabels].map((l) => ({
       ...l,
       count: [...store.values()].filter((s) => s.summary.labels.includes(l.id)).length,
     }));
@@ -1094,6 +1160,81 @@ export function createMockApi(): LakeApi {
       touched(id);
       return structuredClone(s.memory);
     },
+    setDone: async (id, todo, done) => {
+      const s = get(id);
+      const ticked = { ...s.memory.done };
+      if (done) ticked[todo] = new Date().toISOString();
+      else delete ticked[todo];
+      s.memory.done = ticked;
+      touched(id);
+      return structuredClone(s.memory);
+    },
+    listRules: async () => ruleListing(),
+    saveRule: async (rule) => {
+      if (!rule.title.trim()) throw "a rule needs a name";
+      if (rule.then.length === 0) throw "a rule needs something to do";
+      const id = rule.id || `app.${rule.title.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+      const view = {
+        ...builtIn(id, rule.title.trim(), rule.groups.map((g) => g.map((c) => `${c.field} ${c.op} ${JSON.stringify(c.values)}`).join(" and ")).join(" or "), rule.groups.flat(), rule.then),
+        file: "app.toml", editable: true,
+        simple: { ...rule, id },
+      };
+      const at = mockRules.findIndex((r) => r.id === id);
+      if (at >= 0) mockRules[at] = view;
+      else mockRules.push(view);
+      return ruleListing();
+    },
+    deleteRule: async (rule) => {
+      const at = mockRules.findIndex((r) => r.id === rule && r.editable);
+      if (at < 0) throw `${rule} was not made in the app; remove it from its file`;
+      mockRules.splice(at, 1);
+      return ruleListing();
+    },
+    addLabel: async (name, color) => {
+      const clean = name.trim().replace(/\s+/g, " ");
+      const id = clean.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+      if (!id) throw "a label needs a name";
+      if ([...LABELS, ...ownLabels].some((l) => l.id === id || l.name.toLowerCase() === clean.toLowerCase())) throw `there is a label ${clean} already`;
+      const label = { id, name: clean, description: "A label of your own. Rules and you put it on memories.", color: color ?? (ownLabels.length % 6) + 1, own: true };
+      ownLabels.push(label);
+      return label;
+    },
+    removeLabel: async (id) => {
+      const at = ownLabels.findIndex((l) => l.id === id && l.own);
+      if (at < 0) throw `${id} is not a label of your own`;
+      ownLabels.splice(at, 1);
+    },
+    setRuleOn: async (rule, on) => {
+      if (on) rulesOff.delete(rule);
+      else rulesOff.add(rule);
+      return ruleListing();
+    },
+    ruleActivity: async (id, limit) =>
+      ruleRuns()
+        .filter((a) => id === null || a.memory_id === id)
+        .slice(0, limit),
+    undoRule: async (id, rule) => {
+      const s = get(id);
+      undone.add(`${id}/${rule}`);
+      if (rule === "default.reminders") s.memory.needs = [];
+      if (rule === "default.ideas") {
+        s.memory.hook_labels = [];
+        s.memory.labels = settle(s.memory.routing, s.memory.label_overrides, []);
+        updateSummary(s, { labels: s.memory.labels });
+      }
+      touched(id);
+      return structuredClone(s.memory);
+    },
+    listPlugins: async () => ({
+      folder: `${libraryPath}/plugins`,
+      scripts_folder: `${libraryPath}/scripts`,
+      scripts: ["to-calendar.sh"],
+      plugins: [
+        { name: "needs-you", actions: [{ id: "needs-you.add", title: "Show in Needs you" }] },
+        { name: "notes", actions: [{ id: "note.append", title: "Add a line to a note" }] },
+        { name: "scripts", actions: [{ id: "script.run", title: "Run one of my scripts" }] },
+      ].map((p) => ({ ...p, version: "1", os: ["macos", "windows", "linux"], dir: null, problem: null })),
+    }),
     deleteMemory: async (id) => {
       get(id);
       store.delete(id);

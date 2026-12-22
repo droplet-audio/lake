@@ -7,7 +7,7 @@ apps/desktop/src          React UI: views, tokens, strings; talks to the backend
 apps/desktop/src-tauri    Tauri 2 backend: commands, one worker thread, events
 crates/lake-cli           `lake`: the same core from a terminal
 crates/lake-ml            engines: sherpa-onnx (Parakeet/Whisper/Moonshine + Silero VAD), label router (candle), enricher, model manager
-crates/lake-core          memory + transcript model, library, SQLite index, pipeline, markdown, export, hooks, edits
+crates/lake-core          memory + transcript model, library, SQLite index, event log, pipeline, markdown, export, hooks, edits
 crates/lake-device        the Droplet over USB: clip sync, gesture map, device settings (nusb)
 crates/lake-audio         decode (Symphonia, libopus), resample, peaks, normalise, microphone capture (cpal)
 ```
@@ -18,14 +18,42 @@ crates/lake-audio         decode (Symphonia, libopus), resample, peaks, normalis
 (16 kHz mono, RMS-normalised, VAD regions, recogniser) → `route` (labels, see docs/ROUTER.md;
 stays pending without its model and runs later, without holding the memory back) → `enrich` (title,
 summary, actions; media parts left out) →
-`write` (memory.md, index) → `export` (optional, never fatal) → `hooks` (on-memory, see
-docs/HOOKS.md). Stage
+`write` (memory.md, index) → `export` (optional, never fatal; an `on-export` hook can hold it
+back) → `hooks` (on-memory, see docs/HOOKS.md; the other hook events run where they happen,
+and a resume tries the failed ones again here). Stage
 states live in `memory.json`; `process(dir)` runs whatever is not done.
+
+## Events
+
+`lake-core/src/events.rs`: an append-only `events` table in `lake.sqlite`. The pipeline
+(`pipeline.rs`) emits what Lake did, `edit.rs` what the person changed, the desktop backend
+what the Droplet did; `lake events` prints the log. A person's change to a memory goes through
+`edit.rs` and nowhere else, so every one is an event. Kinds and fields: docs/EVENTS.md.
+
+## Rules
+
+`lake-core/src/rules/`: `compile.rs` turns `<library>/rules/*.toml` into a `RuleSet` (every
+phrase of every rule in one Aho-Corasick automaton, every regular expression behind a second
+one over the literals it needs, rules indexed by event); `eval.rs` judges an event's facts
+against it, scanning each text once; `run.rs` takes events off the log as the consumer `rules`
+(`Index::claim`, so each is handled once), applies what the rules ask through `refresh_outputs`,
+and logs `action.ran` and the events that follow. `rules::settle` is called where a unit of work
+ends: `pipeline::process`, each edit in `edit.rs`, the app's device events and its start. What a
+rule did to a memory is in that memory's `runs`; state rules keep is in `memory.json` (`state`)
+and `<library>/state.json`. Contract: docs/RULES.md.
+
+`lake-core/src/plugins.rs`: a plugin is `<library>/plugins/<folder>/plugin.toml` plus programs;
+the ones inside Lake are manifests in `BUILT_IN` with their actions in `built_in`. `offered`
+feeds the rule compiler, so a rule naming an action that is not loaded on this system is a
+reported mistake. A program runs through the hook runner (`hooks::run_one`) and its answer is
+merged by `hooks::apply`, which is what makes "add, never take away" hold. Every action reports
+what it added (`memory::Added`, kept in `runs`), and `rules::undo` removes exactly that.
+`needs.rs` lists what is open across the library. Contract: docs/PLUGINS.md.
 
 ## Library
 
 ```
-<library>/lake.toml, lake.sqlite, memories/YYYY/MM/DD/<stamp>-<ulid>/, learned/, models/, hooks/<event>/, trash/, inbox/
+<library>/lake.toml, lake.sqlite, state.json, memories/YYYY/MM/DD/<stamp>-<ulid>/, learned/, models/, hooks/<event>/, rules/*.toml, rules/lists/*.txt, plugins/<folder>/plugin.toml, notes/<note>.md, scripts/, trash/, inbox/
 ```
 
 `inbox/` holds a recording from the moment Record is pressed until its import succeeds
@@ -40,6 +68,11 @@ multilingual-e5-base and scores them with logistic heads from `models/router/hea
 they were trained and how well they do is in docs/ROUTER.md. `memory.json` keeps every score
 (`routing`, with the passage behind each label that is on), the user's `label_overrides` (they
 always win) and `hook_labels`; `labels` is what the three settle to.
+
+Beside the four there are labels the router does not sort into: `notes-to-self`, which ships
+with Lake, and the person's own (`[[labels]]` in `lake.toml`, `labels::add`, `lake labels`).
+A rule's `label.add` or the person puts them on a memory, and they sit beside whatever the
+router decided. Removing one from the list does not rewrite memories that carry it.
 
 `learned/router.json`: one example per correction (the memory's text vector, the label, on or
 off). A new clip within cosine 0.88 of an example is pulled towards it, more the closer it is,

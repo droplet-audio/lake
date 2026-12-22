@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { actionKey, groupByLabel, latestDay, needsYou } from "../src/lib/today.ts";
+import { doneForYou, groupByLabel, latestDay, needsYou, todosOf, undoLeavesScript } from "../src/lib/today.ts";
 
 const day = (iso) => iso.slice(0, 10);
 const ORDER = ["conversation", "reminder", "research", "memory"];
@@ -30,36 +30,52 @@ test("a memory sits under one label, the first in Lake's order, and unfinished o
   ]);
 });
 
-const base = { status: "done", labels: ["memory"], actions: [], reminder: null };
+const base = { status: "done", actions: [], needs: [], done: [] };
 
-test("Needs you lists failures first, then open actions and bare reminders, never a voice to name", () => {
-  const needs = needsYou(
-    [
-      { ...base, id: "m1", labels: ["conversation", "reminder"], actions: ["Order the gaskets", "Send the files"] },
-      { ...base, id: "m2", labels: ["reminder"], reminder: "book the dentist" },
-      { ...base, id: "m3", newVoices: [{ id: "S1", talk_ms: 240000 }] }, // ignored: naming is never asked for
-      { ...base, id: "m4", status: "failed", actions: ["never shown"] },
-      { ...base, id: "m5", status: "transcribing", labels: ["reminder"] },
-    ],
-    new Set(),
-  );
-  assert.deepEqual(needs.map((n) => [n.kind, n.memoryId]), [
-    ["failed", "m4"],
-    ["action", "m1"],
-    ["action", "m1"],
-    ["reminder", "m2"],
+test("Needs you lists failures first, then open to-dos Lake heard and those a rule added, never a voice to name", () => {
+  const needs = needsYou([
+    { ...base, id: "m1", actions: ["Order the gaskets", "Send the files"] },
+    { ...base, id: "m2", needs: [{ text: "Dentist", by: "rule:default.reminders" }] },
+    { ...base, id: "m3", newVoices: [{ id: "S1", talk_ms: 240000 }] }, // ignored: naming is never asked for
+    { ...base, id: "m4", status: "failed", actions: ["never shown"] },
+    { ...base, id: "m5", status: "transcribing", needs: [{ text: "not yet", by: "rule:x" }] },
   ]);
-  assert.equal(needs[3].text, "book the dentist");
+  assert.deepEqual(needs.map((n) => [n.kind, n.memoryId, n.text, n.rule]), [
+    ["failed", "m4", undefined, undefined],
+    ["action", "m1", "Order the gaskets", null],
+    ["action", "m1", "Send the files", null],
+    ["action", "m2", "Dentist", "default.reminders"],
+  ]);
 });
 
-test("what the person marked done leaves Needs you, and only that", () => {
+test("what the memory holds as ticked off leaves Needs you, and only that", () => {
   const inputs = [
-    { ...base, id: "m1", actions: ["Order the gaskets", "Send the files"] },
-    { ...base, id: "m2", labels: ["reminder"] },
+    { ...base, id: "m1", actions: ["Order the gaskets", "Send the files"], done: ["Order the gaskets"] },
+    { ...base, id: "m2", needs: [{ text: "Dentist", by: "rule:default.reminders" }], done: ["Dentist"] },
   ];
-  const all = needsYou(inputs, new Set());
-  assert.equal(all.length, 3);
-  const done = new Set([actionKey("m1", "Order the gaskets"), all[2].key]);
-  const left = needsYou(inputs, done);
-  assert.deepEqual(left.map((n) => n.kind === "action" && n.text), ["Send the files"]);
+  assert.deepEqual(needsYou(inputs).map((n) => n.text), ["Send the files"]);
+  assert.deepEqual(todosOf({ actions: ["a"], needs: [{ text: "b" }] }), ["a", "b"]);
+  assert.deepEqual(todosOf({ actions: ["a"] }), ["a"]);
+});
+
+test("Done for you is what rules did for the day's memories beyond showing them in Needs you", () => {
+  const ran = (memory_id, ...actions) => ({ memory_id, did: actions.map((action) => ({ action, ok: true })) });
+  const activity = [
+    ran("m1", "note.append"),
+    ran("m1", "needs-you.add"),
+    ran("m2", "needs-you.add", "tag.add"),
+    ran("old", "note.append"),
+    ran(null, "state.set"),
+  ];
+  assert.deepEqual(doneForYou(activity, new Set(["m1", "m2"])), [activity[0], activity[2]]);
+  // taken back: it is gone from the list, not struck through
+  activity[0].undone = true;
+  assert.deepEqual(doneForYou(activity, new Set(["m1", "m2"])), [activity[2]]);
+});
+
+test("Undo says so when a script's work would stay", () => {
+  const did = (action, ok = true) => ({ action, ok });
+  assert.equal(undoLeavesScript({ memory_id: "m", did: [did("label.add"), did("script.run")] }), true);
+  assert.equal(undoLeavesScript({ memory_id: "m", did: [did("label.add"), did("script.run", false)] }), false);
+  assert.equal(undoLeavesScript({ memory_id: "m", did: [did("note.append")] }), false);
 });

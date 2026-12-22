@@ -1,6 +1,6 @@
-import type { LabelInfo, MemorySummary } from "../api/types";
+import type { LabelInfo, MemorySummary, RuleActivity } from "../api/types";
 import { formatDuration, formatTime, listJoin } from "../lib/format";
-import { groupByLabel, type Need } from "../lib/today";
+import { groupByLabel, undoLeavesScript, type Need } from "../lib/today";
 import { strings } from "../strings";
 
 interface Props {
@@ -12,8 +12,13 @@ interface Props {
   needs: Need[];
   /** False until every memory of the day was read for its to-dos. */
   needsReady: boolean;
+  /** What rules did for the day's memories (lib/today `doneForYou`). */
+  ran: RuleActivity[];
+  /** Rule titles by id, for "Rule: …" under what a rule put in Needs you. */
+  ruleTitles: ReadonlyMap<string, string>;
   onOpen: (id: string) => void;
-  onDone: (key: string) => void;
+  onDone: (memoryId: string, text: string) => void;
+  onUndo: (memoryId: string, rule: string) => void;
   onResume: (id: string) => void;
 }
 
@@ -32,17 +37,12 @@ function spokenDuration(ms: number): string {
   return [h > 0 ? t.hours(h) : null, m > 0 ? t.minutes(m) : null].filter(Boolean).join(" ");
 }
 
-function NeedCard({ need, memory, onOpen, onDone, onResume }: { need: Need; memory: MemorySummary } & Pick<Props, "onOpen" | "onDone" | "onResume">) {
+function NeedCard({ need, memory, ruleTitles, onOpen, onDone, onResume }: { need: Need; memory: MemorySummary } & Pick<Props, "ruleTitles" | "onOpen" | "onDone" | "onResume">) {
   const t = strings.today;
   const from = t.from(memory.title, formatTime(memory.when));
-  const kind =
-    need.kind === "failed" ? t.kindFailed
-    : need.kind === "action" ? t.kindAction
-    : t.kindReminder;
-  const text =
-    need.kind === "failed" ? memory.title
-    : need.kind === "action" ? need.text
-    : (need.text ?? memory.summary ?? memory.title);
+  const kind = need.kind === "failed" ? t.kindFailed : t.kindAction;
+  const text = need.kind === "failed" ? memory.title : need.text;
+  const rule = need.kind === "action" && need.rule ? t.byRule(ruleTitles.get(need.rule) || need.rule) : null;
   return (
     <li className={`need need--${need.kind}`} data-memory={memory.id}>
       <div className="need__kind">
@@ -53,13 +53,14 @@ function NeedCard({ need, memory, onOpen, onDone, onResume }: { need: Need; memo
       <div className="need__from ellipsis" title={from}>
         {need.kind === "failed" ? formatTime(memory.when) : from}
       </div>
+      {rule && <div className="need__from ellipsis" title={rule}>{rule}</div>}
       <div className="need__actions">
         {need.kind === "failed" ? (
           <button type="button" className="btn btn--primary btn--small" onClick={() => onResume(memory.id)}>
             {strings.detail.failedRetry}
           </button>
         ) : (
-          <button type="button" className="btn btn--primary btn--small" onClick={() => onDone(need.key)}>
+          <button type="button" className="btn btn--primary btn--small" onClick={() => onDone(memory.id, need.text)}>
             {t.done}
           </button>
         )}
@@ -89,14 +90,46 @@ function Card({ memory, onOpen }: { memory: MemorySummary; onOpen: (id: string) 
   );
 }
 
+const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** One time a rule acted: what it did, which rule, and a way to take it back. */
+export function RanItem({ ran, onUndo }: { ran: RuleActivity; onUndo: (memoryId: string, rule: string) => void }) {
+  const t = strings.today;
+  return (
+    <li className="ran" data-memory={ran.memory_id ?? undefined}>
+      <div className="ran__main">
+        {ran.did.map((d, i) => (
+          <div key={i} className={`ran__what${d.ok ? "" : " ran__what--failed"}`}>
+            {d.ok ? sentence(d.note) : t.couldNot(d.note)}
+          </div>
+        ))}
+        <div className="ran__rule ellipsis">{t.byRule(ran.rule_title || ran.rule)}</div>
+        {ran.can_undo && undoLeavesScript(ran) && <div className="ran__rule">{t.undoKeepsScript}</div>}
+      </div>
+      {ran.can_undo && ran.memory_id && (
+        <button
+          type="button"
+          className="btn btn--quiet btn--small"
+          title={undoLeavesScript(ran) ? t.undoKeepsScript : undefined}
+          onClick={() => onUndo(ran.memory_id!, ran.rule)}
+        >
+          {t.undo}
+        </button>
+      )}
+    </li>
+  );
+}
+
 /**
  * The newest day at a glance: the few things that still want an answer on the
  * left, and every memory of the day as a card, sorted by label, on the right.
  */
-export function Today({ day, memories, labels, needs, needsReady, onOpen, onDone, onResume }: Props) {
+export function Today({ day, memories, labels, needs, needsReady, ran, ruleTitles, onOpen, onDone, onUndo, onResume }: Props) {
   const t = strings.today;
   const byId = new Map(memories.map((m) => [m.id, m]));
-  const groups = groupByLabel(memories, labels.map((l) => l.id));
+  // A label a rule or the person gave says more than the one Lake sorted it under, so it groups first.
+  const groups = groupByLabel(memories, [...labels.filter((l) => l.color > 0), ...labels.filter((l) => l.color === 0)].map((l) => l.id));
+  const names = new Map(labels.map((l) => [l.id, l.name]));
   const total = memories.reduce((sum, m) => sum + m.duration_ms, 0);
   const fromDroplet = memories.filter((m) => m.source_kind === "droplet").length;
   return (
@@ -119,9 +152,22 @@ export function Today({ day, memories, labels, needs, needsReady, onOpen, onDone
             <ul className="today__needlist">
               {needs.map((n) => {
                 const m = byId.get(n.memoryId);
-                return m ? <NeedCard key={n.key} need={n} memory={m} onOpen={onOpen} onDone={onDone} onResume={onResume} /> : null;
+                return m ? <NeedCard key={n.key} need={n} memory={m} ruleTitles={ruleTitles} onOpen={onOpen} onDone={onDone} onResume={onResume} /> : null;
               })}
             </ul>
+          )}
+          {ran.length > 0 && (
+            <>
+              <h2 className="section__heading today__ranhead">
+                {t.doneForYou}
+                <span className="section__count">{ran.length}</span>
+              </h2>
+              <ul className="ranlist">
+                {ran.map((a, i) => (
+                  <RanItem key={`${a.memory_id}/${a.rule}/${i}`} ran={a} onUndo={onUndo} />
+                ))}
+              </ul>
+            </>
           )}
         </section>
         <div className="today__groups">
@@ -129,7 +175,7 @@ export function Today({ day, memories, labels, needs, needsReady, onOpen, onDone
             <section key={g.label} className="section">
               <h2 className="section__heading">
                 {g.label !== "" && <span className={`label-dot label-dot--${g.label}`} aria-hidden="true" />}
-                {g.label === "" ? t.stillWorking : (strings.labelPlural[g.label] ?? g.label)}
+                {g.label === "" ? t.stillWorking : (strings.labelPlural[g.label] ?? names.get(g.label) ?? g.label)}
                 <span className="section__count">{g.items.length}</span>
               </h2>
               <ul className="today__cards">

@@ -283,6 +283,10 @@ pub struct LabelCount {
     name: String,
     description: String,
     count: usize,
+    /// Which of the app's own-label colours it wears; 0 for the router's labels.
+    color: u8,
+    /// Made by the person, so it can be removed.
+    own: bool,
 }
 
 /// Most disk the player's WAV copies may take (about three hours of
@@ -384,17 +388,19 @@ fn library_info(state: State<AppState>) -> CmdResult<LibraryInfo> {
     let index = state.index.lock().unwrap();
     let cfg = state.lib.config().map_err(err)?;
     let counts = index.label_counts().map_err(err)?;
-    let labels: Vec<LabelCount> = lake_core::labels::LABELS
-        .iter()
+    let labels: Vec<LabelCount> = lake_core::labels::all(&cfg.labels)
+        .into_iter()
         .map(|l| LabelCount {
-            id: l.id.into(),
-            name: l.name.into(),
-            description: l.description.into(),
             count: counts
                 .iter()
-                .find(|(id, _)| id == l.id)
+                .find(|(id, _)| *id == l.id)
                 .map(|(_, n)| *n)
                 .unwrap_or(0),
+            id: l.id,
+            name: l.name,
+            description: l.description,
+            color: l.color,
+            own: l.own,
         })
         .collect();
     Ok(LibraryInfo {
@@ -714,6 +720,137 @@ fn set_label(
 }
 
 #[tauri::command]
+fn set_done(
+    app: AppHandle,
+    state: State<AppState>,
+    id: String,
+    todo: String,
+    done: bool,
+) -> CmdResult<Memory> {
+    let m = {
+        let index = state.index.lock().unwrap();
+        lake_core::edit::set_done(&state.lib, &index, &id, &todo, done).map_err(err)?
+    };
+    let _ = app.emit("lake://memory-updated", &id);
+    Ok(m)
+}
+
+/// The rules, in the order they are tried, and what is wrong in the files.
+#[tauri::command]
+fn list_rules(state: State<AppState>) -> CmdResult<lake_core::rules::Listing> {
+    // the folder is shown from the screen, so it has to be there
+    let _ = std::fs::create_dir_all(state.lib.rules_dir());
+    let index = state.index.lock().unwrap();
+    lake_core::rules::list(&state.lib, &index).map_err(err)
+}
+
+#[tauri::command]
+fn set_rule_on(
+    state: State<AppState>,
+    rule: String,
+    on: bool,
+) -> CmdResult<lake_core::rules::Listing> {
+    lake_core::rules::set_on(&state.lib, &rule, on).map_err(err)?;
+    let index = state.index.lock().unwrap();
+    lake_core::rules::list(&state.lib, &index).map_err(err)
+}
+
+/// Make a label of the person's own; without a colour it takes the one used least.
+#[tauri::command]
+fn add_label(
+    state: State<AppState>,
+    name: String,
+    color: Option<u8>,
+) -> CmdResult<lake_core::labels::Label> {
+    lake_core::labels::add(&state.lib, &name, color).map_err(err)
+}
+
+/// Remove a label of the person's own. Memories that carry it are not rewritten.
+#[tauri::command]
+fn remove_label(state: State<AppState>, id: String) -> CmdResult<()> {
+    lake_core::labels::remove(&state.lib, &id).map_err(err)
+}
+
+/// Save a rule made on the Rules page: a new one, or a change to one made there.
+#[tauri::command]
+fn save_rule(
+    state: State<AppState>,
+    rule: lake_core::rules::Simple,
+) -> CmdResult<lake_core::rules::Listing> {
+    lake_core::rules::save(&state.lib, &rule).map_err(err)?;
+    let index = state.index.lock().unwrap();
+    lake_core::rules::list(&state.lib, &index).map_err(err)
+}
+
+/// Remove a rule made on the Rules page.
+#[tauri::command]
+fn delete_rule(state: State<AppState>, rule: String) -> CmdResult<lake_core::rules::Listing> {
+    lake_core::rules::delete(&state.lib, &rule).map_err(err)?;
+    let index = state.index.lock().unwrap();
+    lake_core::rules::list(&state.lib, &index).map_err(err)
+}
+
+/// What rules did, newest first: to one memory, or anywhere.
+#[tauri::command]
+fn rule_activity(
+    state: State<AppState>,
+    id: Option<String>,
+    limit: usize,
+) -> CmdResult<Vec<lake_core::rules::Activity>> {
+    let index = state.index.lock().unwrap();
+    lake_core::rules::activity(&state.lib, &index, id.as_deref(), limit).map_err(err)
+}
+
+/// Take back what a rule added to a memory.
+#[tauri::command]
+fn undo_rule(
+    app: AppHandle,
+    state: State<AppState>,
+    id: String,
+    rule: String,
+) -> CmdResult<Memory> {
+    let m = {
+        let index = state.index.lock().unwrap();
+        lake_core::rules::undo(&state.lib, &index, &id, &rule).map_err(err)?
+    };
+    let _ = app.emit("lake://memory-updated", &id);
+    Ok(m)
+}
+
+#[derive(Serialize)]
+pub struct PluginList {
+    folder: String,
+    scripts_folder: String,
+    /// The files in the scripts folder, which `script.run` may start.
+    scripts: Vec<String>,
+    plugins: Vec<lake_core::plugins::Plugin>,
+}
+
+#[tauri::command]
+fn list_plugins(state: State<AppState>) -> PluginList {
+    let folders = [state.lib.plugins_dir(), state.lib.scripts_dir()];
+    for folder in &folders {
+        let _ = std::fs::create_dir_all(folder);
+    }
+    let [folder, scripts_folder] = folders.map(|f| f.to_string_lossy().into_owned());
+    let mut scripts: Vec<String> = std::fs::read_dir(state.lib.scripts_dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().is_file())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|name| !name.starts_with('.'))
+        .collect();
+    scripts.sort();
+    PluginList {
+        folder,
+        scripts_folder,
+        scripts,
+        plugins: lake_core::plugins::load(&state.lib),
+    }
+}
+
+#[tauri::command]
 fn set_title(
     app: AppHandle,
     state: State<AppState>,
@@ -898,11 +1035,19 @@ fn export_all(state: State<AppState>) -> CmdResult<usize> {
     for dir in state.lib.memory_dirs() {
         let mut m = Library::read_memory(&dir).map_err(err)?;
         let t = Library::read_transcript(&dir).map_err(err)?;
-        if lake_core::export::export_memory(&dir, &cfg.export, &mut m, t.as_ref()).is_ok() {
-            m.mark("export", "done", None);
+        let exported = lake_core::pipeline::export_unless_held(
+            &state.lib,
+            &index,
+            &cfg,
+            &dir,
+            &mut m,
+            t.as_ref(),
+        );
+        if let Ok(rec) = exported {
+            m.mark("export", if rec.is_some() { "done" } else { "held" }, None);
             Library::write_memory(&dir, &m).map_err(err)?;
             index.upsert(&dir, &m, t.as_ref()).map_err(err)?;
-            n += 1;
+            n += rec.is_some() as usize;
         }
     }
     Ok(n)
@@ -1560,6 +1705,18 @@ pub fn run() {
             std::thread::spawn(login_item::refresh);
             let lib2 = app.state::<AppState>().lib.clone();
             std::thread::spawn(move || seek_tables(&lib2));
+            // events the rules have not heard yet, from `lake` or a run cut short
+            let app2 = app.handle().clone();
+            std::thread::spawn(move || {
+                let state = app2.state::<AppState>();
+                let fired = state
+                    .index
+                    .lock()
+                    .is_ok_and(|i| lake_core::rules::settle(&state.lib, &i));
+                if fired {
+                    let _ = app2.emit("lake://memory-updated", "");
+                }
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1577,6 +1734,7 @@ pub fn run() {
             set_label,
             warm_router,
             set_title,
+            set_done,
             name_speaker,
             known_voices,
             rename_voice,
@@ -1585,6 +1743,15 @@ pub fn run() {
             models_status,
             pull_model,
             get_config,
+            list_rules,
+            set_rule_on,
+            add_label,
+            remove_label,
+            save_rule,
+            delete_rule,
+            rule_activity,
+            undo_rule,
+            list_plugins,
             set_config,
             export_all,
             reindex,

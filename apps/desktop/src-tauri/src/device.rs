@@ -384,6 +384,22 @@ pub fn device_sync(app: AppHandle, delete: bool) -> Result<(), String> {
     start_sync(&app, delete, false)
 }
 
+/// Adds a device event to the library's log (docs/EVENTS.md). A log that
+/// cannot be written never stops a sync.
+fn log_event(app: &AppHandle, kind: &str, data: serde_json::Value) {
+    let state = app.state::<AppState>();
+    let logged = state.index.lock().map_err(|e| e.to_string()).and_then(|i| {
+        i.emit(kind, None, lake_core::events::BY_LAKE, data)
+            .map_err(|e| e.to_string())?;
+        Ok(lake_core::rules::settle(&state.lib, &i))
+    });
+    match logged {
+        Ok(true) => drop(app.emit("lake://memory-updated", "")),
+        Ok(false) => {}
+        Err(e) => tracing::warn!("event log: {kind}: {e}"),
+    }
+}
+
 /// Runs a sync on a thread unless one is running: asking again while it
 /// runs (a second click, a click during the sync that plugging in started)
 /// joins it, and its `lake://device-sync` events tell both. With `release`,
@@ -406,6 +422,11 @@ fn start_sync(app: &AppHandle, delete: bool, release: bool) -> Result<(), String
     std::thread::spawn(move || {
         let a2 = app.clone();
         let queue = move |p: PathBuf| {
+            log_event(
+                &a2,
+                lake_core::events::CLIP_SYNCED,
+                serde_json::json!({ "file": p.file_name().map(|n| n.to_string_lossy()) }),
+            );
             crate::queue_imports(
                 &a2,
                 &jobs,
@@ -448,6 +469,13 @@ pub fn watch(app: AppHandle) {
                 let arrived = now.iter().any(|s| !seen.contains(s));
                 let sync = app.state::<SyncState>().inner().clone();
                 if arrived {
+                    let mut serials: Vec<&String> = now.difference(&seen).collect();
+                    serials.sort();
+                    log_event(
+                        &app,
+                        lake_core::events::DROPLET_CONNECTED,
+                        serde_json::json!({ "serials": serials }),
+                    );
                     retries = RETRIES;
                     sync.unreached.store(false, Ordering::SeqCst);
                 }

@@ -3,13 +3,16 @@ use std::path::Path;
 
 use anyhow::{anyhow, bail, Result};
 
+use serde_json::json;
+
 use crate::engines::{RouteInput, Router};
+use crate::events::{BY_USER, MEMORY_CHANGED, MEMORY_DELETED};
 use crate::index::Index;
 use crate::library::Library;
 use crate::memory::Memory;
 use crate::pipeline::refresh_outputs;
 
-fn locate(lib: &Library, index: &Index, id: &str) -> Result<std::path::PathBuf> {
+pub(crate) fn locate(lib: &Library, index: &Index, id: &str) -> Result<std::path::PathBuf> {
     if let Some(d) = index.dir_of(id)? {
         let p = Path::new(&d).to_path_buf();
         if p.join(crate::library::MEMORY_JSON).exists() {
@@ -18,6 +21,16 @@ fn locate(lib: &Library, index: &Index, id: &str) -> Result<std::path::PathBuf> 
     }
     lib.find_dir(id)
         .ok_or_else(|| anyhow!("memory {id} not found"))
+}
+
+/// Let the rules hear what was just logged, and hand the memory back as
+/// they left it.
+fn heard(lib: &Library, index: &Index, dir: &Path, m: Memory) -> Result<Memory> {
+    if crate::rules::settle(lib, index) {
+        Library::read_memory(dir)
+    } else {
+        Ok(m)
+    }
 }
 
 fn after_edit(lib: &Library, index: &Index, dir: &Path, m: &mut Memory) -> Result<()> {
@@ -35,7 +48,12 @@ pub fn set_label(
     label: &str,
     on: Option<bool>,
 ) -> Result<Memory> {
-    if crate::labels::def(label).is_none() {
+    let routed = crate::labels::def(label).is_some();
+    if !routed
+        && !crate::labels::all(&lib.config()?.labels)
+            .iter()
+            .any(|l| l.id == label)
+    {
         bail!("unknown label {label}");
     }
     let dir = locate(lib, index, id)?;
@@ -65,6 +83,8 @@ pub fn set_label(
             None => "lake",
         }),
     )?;
+    // the router only knows its own labels
+    let router = router.filter(|_| routed);
     if let (Some(router), Some(t)) = (router, Library::read_transcript(&dir)?) {
         let input = RouteInput {
             transcript: &t,
@@ -78,7 +98,13 @@ pub fn set_label(
         router.save()?;
     }
     after_edit(lib, index, &dir, &mut m)?;
-    Ok(m)
+    index.emit(
+        MEMORY_CHANGED,
+        Some(id),
+        BY_USER,
+        json!({ "field": "label", "label": label, "on": on }),
+    )?;
+    heard(lib, index, &dir, m)
 }
 
 pub fn set_title(lib: &Library, index: &Index, id: &str, title: &str) -> Result<Memory> {
@@ -92,7 +118,13 @@ pub fn set_title(lib: &Library, index: &Index, id: &str, title: &str) -> Result<
     m.title = title.to_string();
     m.title_by = Some("user".into());
     after_edit(lib, index, &dir, &mut m)?;
-    Ok(m)
+    index.emit(
+        MEMORY_CHANGED,
+        Some(id),
+        BY_USER,
+        json!({ "field": "title" }),
+    )?;
+    heard(lib, index, &dir, m)
 }
 
 pub fn set_tags(lib: &Library, index: &Index, id: &str, tags: Vec<String>) -> Result<Memory> {
@@ -101,7 +133,45 @@ pub fn set_tags(lib: &Library, index: &Index, id: &str, tags: Vec<String>) -> Re
     index.record_correction(id, "tags", Some(&m.tags.join(",")), Some(&tags.join(",")))?;
     m.tags = tags;
     after_edit(lib, index, &dir, &mut m)?;
-    Ok(m)
+    index.emit(
+        MEMORY_CHANGED,
+        Some(id),
+        BY_USER,
+        json!({ "field": "tags" }),
+    )?;
+    heard(lib, index, &dir, m)
+}
+
+/// Tick one of a memory's to-dos off, or untick it. `todo` is its text, or
+/// its number in the list (1 is the first).
+pub fn set_done(lib: &Library, index: &Index, id: &str, todo: &str, done: bool) -> Result<Memory> {
+    let dir = locate(lib, index, id)?;
+    let mut m = Library::read_memory(&dir)?;
+    let todo = todo.trim();
+    let todos = m.todos();
+    let text = match todo.parse::<usize>() {
+        Ok(n) => n.checked_sub(1).and_then(|i| todos.get(i)),
+        Err(_) => todos.iter().find(|a| **a == todo),
+    };
+    let Some(text) = text.map(|a| a.to_string()) else {
+        bail!("memory {id} has no to-do {todo:?}");
+    };
+    if m.is_done(&text) == done {
+        return Ok(m); // ticked twice: nothing changed
+    }
+    if done {
+        m.done.insert(text.clone(), crate::now_rfc3339());
+    } else {
+        m.done.remove(&text);
+    }
+    after_edit(lib, index, &dir, &mut m)?;
+    index.emit(
+        MEMORY_CHANGED,
+        Some(id),
+        BY_USER,
+        json!({ "field": "done", "todo": text, "done": done }),
+    )?;
+    heard(lib, index, &dir, m)
 }
 
 /// Remove a memory from the library (its directory goes to `trash/`).
@@ -120,6 +190,8 @@ pub fn delete(lib: &Library, index: &Index, id: &str) -> Result<()> {
         .unwrap_or_default();
     std::fs::rename(&dir, trash.join(name))?;
     index.remove(id)?;
+    index.emit(MEMORY_DELETED, Some(id), BY_USER, json!({}))?;
+    crate::rules::settle(lib, index);
     Ok(())
 }
 
@@ -205,6 +277,12 @@ pub fn name_speaker(
     book.save(&lib.root)?;
     save_speakers(lib, index, dir, &mut m, &sp)?;
     index.record_correction(&m.id, "speaker", Some(&old), Some(&sp.speakers[i].label))?;
+    index.emit(
+        MEMORY_CHANGED,
+        Some(&m.id),
+        BY_USER,
+        json!({ "field": "speaker", "speaker": sp.speakers[i].id }),
+    )?;
     // teach the rest of the library
     let mut changed = 0;
     for other in lib.memory_dirs() {
@@ -215,6 +293,7 @@ pub fn name_speaker(
             changed += 1;
         }
     }
+    crate::rules::settle(lib, index);
     Ok(changed)
 }
 

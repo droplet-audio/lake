@@ -1244,3 +1244,404 @@ fn a_known_person_is_one_speaker_and_a_new_diarizer_labels_again() -> Result<()>
     assert_eq!(labels, ["Anna", "Speaker 1"]);
     Ok(())
 }
+
+/// What happened to a memory, as `(kind, by, data.field)`.
+fn log(index: &Index) -> Vec<(String, String, String)> {
+    index
+        .events_after(0, 100)
+        .unwrap()
+        .into_iter()
+        .map(|e| {
+            let field = e.data["field"].as_str().unwrap_or("").to_string();
+            (e.kind, e.by, field)
+        })
+        .collect()
+}
+
+/// The event log says what happened, once each, in order: Lake's own work,
+/// then every change the person makes. Doing nothing adds nothing.
+#[test]
+fn the_event_log_tells_a_memorys_story() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let lib = Library::open_or_create(tmp.path().join("Lake"))?;
+    let index = Index::open(&lib)?;
+    let wav = tmp.path().join("memo.wav");
+    write_wav(&wav);
+    let ev =
+        |kind: &str, by: &str, field: &str| (kind.to_string(), by.to_string(), field.to_string());
+
+    // imported without the sorting model: ready, with no labels yet
+    let m = import(&lib, &index, None, &wav)?;
+    let mut story = vec![
+        ev("memory.imported", "lake", ""),
+        ev("memory.transcribed", "lake", ""),
+        ev("memory.ready", "lake", ""),
+    ];
+    assert_eq!(log(&index), story);
+    let first = &index.events_after(0, 1)?[0];
+    assert_eq!(first.memory_id.as_deref(), Some(m.id.as_str()));
+    assert_eq!(first.data["source"], "file");
+
+    // the same file again is the same memory: nothing happened
+    import(&lib, &index, None, &wav)?;
+    assert_eq!(log(&index), story);
+
+    // the model arrives: it is ready once, but its labels changed
+    let dir = lib.find_dir(&m.id).unwrap();
+    let router = FixedRouter::new(&["reminder"]);
+    let process = |router: &FixedRouter| {
+        let mut engines = Engines {
+            transcriber: &FakeTranscriber,
+            router: Some(router),
+            enricher: &FixedEnricher,
+            diarizer: None,
+        };
+        let mut on = |_p: lake_core::pipeline::Progress| {};
+        lake_core::pipeline::process(&lib, &index, &mut engines, &dir, &mut on)
+    };
+    process(&router)?;
+    story.push(ev("memory.changed", "lake", "labels"));
+    // a reminder now: the rule Lake ships with heard that and acted, once
+    story.push(ev("action.ran", "rule:default.reminders", ""));
+    assert_eq!(log(&index), story);
+    // working on it again with nothing new to do says nothing
+    process(&router)?;
+    assert_eq!(log(&index), story);
+
+    // the person's changes, and only real ones
+    lake_core::edit::set_label(&lib, &index, None, &m.id, "research", Some(true))?;
+    lake_core::edit::set_label(&lib, &index, None, &m.id, "research", Some(true))?;
+    lake_core::edit::set_title(&lib, &index, &m.id, "Milk")?;
+    lake_core::edit::set_title(&lib, &index, &m.id, "Milk")?;
+    story.push(ev("memory.changed", "user", "label"));
+    // research now: the rule that keeps the reading list heard that
+    story.push(ev("action.ran", "rule:default.reading-list", ""));
+    story.push(ev("memory.changed", "user", "title"));
+    assert_eq!(log(&index), story);
+    let label = &index.events_after(0, 100)?[5];
+    assert_eq!(
+        (&label.data["label"], &label.data["on"]),
+        (&"research".into(), &true.into())
+    );
+
+    lake_core::edit::delete(&lib, &index, &m.id)?;
+    lake_core::edit::delete(&lib, &index, &m.id)?;
+    story.push(ev("memory.deleted", "user", ""));
+    assert_eq!(log(&index), story);
+
+    // the log is not derived from the files: a reindex keeps it
+    index.rebuild(&lib)?;
+    assert_eq!(log(&index), story);
+    Ok(())
+}
+
+/// A to-do the person ticks is saved in the memory, shows in the note, is one
+/// event, and is still ticked after Lake works the memory out again.
+#[test]
+fn a_ticked_todo_stays_ticked() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let lib = Library::open_or_create(tmp.path().join("Lake"))?;
+    let index = Index::open(&lib)?;
+    let wav = tmp.path().join("memo.wav");
+    write_wav(&wav);
+    let router = FixedRouter::new(&["reminder"]);
+    let m = import(&lib, &index, Some(&router), &wav)?;
+    let dir = lib.find_dir(&m.id).unwrap();
+    let todo = "call Anna about the gasket";
+    assert_eq!(m.actions, [todo]);
+    assert!(!m.is_done(todo));
+    let note = || std::fs::read_to_string(dir.join("memory.md"));
+    assert!(note()?.contains(&format!("- [ ] {todo}")));
+    let events = index.last_event_seq()?;
+
+    // by number, then the same again by text: one change, one event
+    let m = lake_core::edit::set_done(&lib, &index, &m.id, "1", true)?;
+    assert!(m.is_done(todo));
+    lake_core::edit::set_done(&lib, &index, &m.id, todo, true)?;
+    assert!(
+        Library::read_memory(&dir)?.is_done(todo),
+        "saved in memory.json"
+    );
+    assert!(note()?.contains(&format!("- [x] {todo}")));
+    let new = index.events_after(events, 10)?;
+    assert_eq!(new.len(), 1);
+    assert_eq!(
+        (new[0].kind.as_str(), new[0].by.as_str()),
+        ("memory.changed", "user")
+    );
+    assert_eq!(
+        new[0].data,
+        serde_json::json!({ "field": "done", "todo": todo, "done": true })
+    );
+
+    // something that is not one of its to-dos is refused, and changes nothing
+    for bad in ["2", "0", "buy a boat"] {
+        let err = lake_core::edit::set_done(&lib, &index, &m.id, bad, true).unwrap_err();
+        assert!(err.to_string().contains("has no to-do"), "{err}");
+    }
+    assert_eq!(index.events_after(events, 10)?.len(), 1);
+
+    // Lake works the title, summary and to-dos out again: the tick is the person's
+    let mut again = Library::read_memory(&dir)?;
+    for stage in ["transcribe", "route", "enrich", "write"] {
+        again.stages.remove(stage);
+    }
+    Library::write_memory(&dir, &again)?;
+    let mut engines = Engines {
+        transcriber: &FakeTranscriber,
+        router: Some(&router),
+        enricher: &FixedEnricher,
+        diarizer: None,
+    };
+    let mut on = |_p: lake_core::pipeline::Progress| {};
+    let m = lake_core::pipeline::process(&lib, &index, &mut engines, &dir, &mut on)?;
+    assert!(m.is_done(todo));
+    assert!(note()?.contains(&format!("- [x] {todo}")));
+
+    let m = lake_core::edit::set_done(&lib, &index, &m.id, todo, false)?;
+    assert!(!m.is_done(todo));
+    assert!(note()?.contains(&format!("- [ ] {todo}")));
+    assert!(
+        !std::fs::read_to_string(dir.join("memory.json"))?.contains("\"done\":"),
+        "a memory with nothing ticked reads as before"
+    );
+    Ok(())
+}
+
+#[cfg(unix)]
+fn hook(lib: &Library, event: &str, name: &str, body: &str) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let path = lib.hooks_dir().join(event).join(name);
+    std::fs::write(&path, format!("#!/bin/sh\ncat >/dev/null\n{body}\n")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+/// docs/HOOKS.md end to end: every event fires, answers are merged, a failure
+/// is on record without failing the memory, and a resume tries only what failed.
+#[cfg(unix)]
+#[test]
+fn hooks_fire_are_recorded_and_failed_ones_are_retried() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let lib = Library::open_or_create(tmp.path().join("Lake"))?;
+    let index = Index::open(&lib)?;
+    let wav = tmp.path().join("memo.wav");
+    write_wav(&wav);
+    let count = tmp.path().join("count");
+    let switch = tmp.path().join("works-now");
+    let tick = format!("echo x >> '{}'", count.display());
+    hook(
+        &lib,
+        "on-import",
+        "10-in.sh",
+        r#"printf '%s' '{"tags":["imported"]}'"#,
+    );
+    hook(
+        &lib,
+        "on-transcript",
+        "10-words.sh",
+        r#"printf '%s' '{"properties":{"heard":"yes"}}'"#,
+    );
+    hook(&lib, "on-memory", "10-ok.sh", &tick);
+    hook(
+        &lib,
+        "on-memory",
+        "20-flaky.sh",
+        &format!(
+            "{tick}; [ -e '{}' ] || {{ echo not yet >&2; exit 1; }}",
+            switch.display()
+        ),
+    );
+    let ticks = || {
+        std::fs::read_to_string(&count)
+            .map(|s| s.lines().count())
+            .unwrap_or(0)
+    };
+
+    let router = FixedRouter::new(&["reminder"]);
+    let m = import(&lib, &index, Some(&router), &wav)?;
+    let dir = lib.find_dir(&m.id).unwrap();
+    assert!(
+        m.tags.contains(&"imported".to_string()),
+        "on-import fired: {:?}",
+        m.tags
+    );
+    assert_eq!(m.extra["heard"], "yes", "an on-transcript answer is merged");
+    assert_eq!(ticks(), 2);
+    // the failure is on record; the memory is whole
+    assert_eq!(m.status(), "done");
+    assert_eq!(m.stages["hooks"].state, "failed");
+    assert_eq!(
+        m.stages["hooks"].error.as_deref(),
+        Some("20-flaky.sh exited 1: not yet")
+    );
+    assert!(m.runs["hook:on-memory/10-ok.sh"].ok);
+    assert!(!m.runs["hook:on-memory/20-flaky.sh"].ok);
+    let ran: Vec<(String, bool)> = index
+        .events_after(0, 100)?
+        .into_iter()
+        .filter(|e| e.kind == "hook.ran")
+        .map(|e| {
+            (
+                e.data["hook"].as_str().unwrap().to_string(),
+                e.data["ok"] == true,
+            )
+        })
+        .collect();
+    assert_eq!(
+        ran,
+        [
+            ("on-import/10-in.sh".to_string(), true),
+            ("on-transcript/10-words.sh".to_string(), true),
+            ("on-memory/10-ok.sh".to_string(), true),
+            ("on-memory/20-flaky.sh".to_string(), false),
+        ]
+    );
+    let listed = lake_core::hooks::installed(&lib, &index)?;
+    assert_eq!(listed.len(), 4);
+    let flaky = listed
+        .iter()
+        .find(|h| h.hook == "on-memory/20-flaky.sh")
+        .unwrap();
+    let last = flaky.last.as_ref().unwrap();
+    assert!(!last.ok);
+    assert_eq!(last.memory_id.as_deref(), Some(m.id.as_str()));
+
+    // a resume runs the one that failed, and not the one that worked
+    let resume = || {
+        let mut engines = Engines {
+            transcriber: &FakeTranscriber,
+            router: Some(&router),
+            enricher: &FixedEnricher,
+            diarizer: None,
+        };
+        let mut on = |_p: lake_core::pipeline::Progress| {};
+        lake_core::pipeline::process(&lib, &index, &mut engines, &dir, &mut on)
+    };
+    let m = resume()?;
+    assert_eq!(ticks(), 3);
+    assert_eq!(m.stages["hooks"].state, "failed");
+    std::fs::write(&switch, "")?;
+    let m = resume()?;
+    assert_eq!(ticks(), 4);
+    assert!(m.stage_done("hooks"));
+    assert!(m.runs.values().all(|r| r.ok));
+    // nothing left to do: nothing runs
+    resume()?;
+    assert_eq!(ticks(), 4);
+    // it was ready once, however often its hooks were tried
+    let ready = index.events_of("memory.ready", 10)?;
+    assert_eq!(ready.len(), 1);
+    Ok(())
+}
+
+/// An on-export hook that exits 2 holds the memory back from the notes
+/// folder: when it is first exported, when it is edited, and on "export all".
+#[cfg(unix)]
+#[test]
+fn an_on_export_hook_can_hold_a_memory_back() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let lib = Library::open_or_create(tmp.path().join("Lake"))?;
+    let index = Index::open(&lib)?;
+    let wav = tmp.path().join("memo.wav");
+    write_wav(&wav);
+    let vault = tmp.path().join("vault");
+    let mut cfg = lib.config()?;
+    cfg.export.enabled = true;
+    cfg.export.path = vault.to_string_lossy().into_owned();
+    cfg.save(&lib.config_path())?;
+    let notes = || {
+        walkdir::WalkDir::new(&vault)
+            .into_iter()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().extension().is_some_and(|x| x == "md"))
+            .count()
+    };
+    // holds back anything tagged "private"; the event on stdin says so
+    let gate = hook(&lib, "on-export", "10-private.sh", "");
+    std::fs::write(
+        &gate,
+        "#!/bin/sh\nif grep -q '\"private\"'; then exit 2; fi\n",
+    )?;
+
+    let router = FixedRouter::new(&["reminder"]);
+    let m = import(&lib, &index, Some(&router), &wav)?;
+    let dir = lib.find_dir(&m.id).unwrap();
+    assert!(m.stage_done("export"));
+    assert_eq!(notes(), 1, "not private: exported as always");
+
+    // a second memory is private from the start: never written
+    let wav2 = tmp.path().join("other.wav");
+    write_wav_hz(&wav2, 880.0);
+    hook(
+        &lib,
+        "on-import",
+        "10-private.sh",
+        r#"printf '%s' '{"tags":["private"]}'"#,
+    );
+    let p = import(&lib, &index, Some(&router), &wav2)?;
+    assert_eq!(p.stages["export"].state, "held");
+    assert_eq!(p.status(), "done");
+    assert!(p.exports.is_empty());
+    assert_eq!(notes(), 1);
+    // an edit rewrites an exported note, but does not export a held one
+    lake_core::edit::set_title(&lib, &index, &p.id, "Private thing")?;
+    assert_eq!(notes(), 1);
+    // "export all" asks the hook too
+    let pdir = lib.find_dir(&p.id).unwrap();
+    let mut pm = Library::read_memory(&pdir)?;
+    let cfg = lib.config()?;
+    let held = lake_core::pipeline::export_unless_held(&lib, &index, &cfg, &pdir, &mut pm, None)?;
+    assert!(held.is_none());
+    let mut first = Library::read_memory(&dir)?;
+    let out = lake_core::pipeline::export_unless_held(&lib, &index, &cfg, &dir, &mut first, None)?;
+    assert!(out.is_some());
+    assert_eq!(notes(), 1);
+    Ok(())
+}
+
+/// Rules hear a memory's events once it is whole: one waiting for
+/// memory.imported sees the labels, and the import hands back the memory
+/// as the rules left it.
+#[test]
+fn rules_run_when_the_pipeline_is_done_with_a_memory() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let lib = Library::open_or_create(tmp.path().join("Lake"))?;
+    let index = Index::open(&lib)?;
+    std::fs::create_dir_all(lib.rules_dir())?;
+    std::fs::write(
+        lib.rules_dir().join("mine.toml"),
+        r#"
+        [[rule]]
+        id = "early"
+        when = ["memory.imported"]
+        if = { all = [{ labels.has = "reminder" }, { event.source.is = "file" }] }
+        then = [{ action = "tag.add", tag = "heard-{{ event.kind }}" }]
+
+        [[rule]]
+        id = "ready"
+        if = { all = [{ source.is = "file" }, { duration.lt = "1m" }, { title.exists = true }] }
+        then = [{ action = "tag.add", tag = "short" }]
+        "#,
+    )?;
+    let wav = tmp.path().join("memo.wav");
+    write_wav(&wav);
+    let router = FixedRouter::new(&["reminder"]);
+    let m = import(&lib, &index, Some(&router), &wav)?;
+    assert!(
+        m.tags.contains(&"heard-memory.imported".to_string()),
+        "{:?}",
+        m.tags
+    );
+    assert!(m.tags.contains(&"short".to_string()), "{:?}", m.tags);
+    let acted: Vec<&str> = m.runs.keys().map(String::as_str).collect();
+    assert_eq!(
+        acted,
+        ["rule:default.reminders/1", "rule:early/1", "rule:ready/1"]
+    );
+    assert_eq!(
+        index.cursor(lake_core::rules::CONSUMER)?,
+        index.last_event_seq()?
+    );
+    Ok(())
+}

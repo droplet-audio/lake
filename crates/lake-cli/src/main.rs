@@ -132,8 +132,15 @@ enum Cmd {
     Show { id: String },
     /// Full-text search
     Search { query: String },
+    /// List the labels, or make or remove one of your own: `lake labels add
+    /// "Shopping list"`, `lake labels remove shopping-list`
+    Labels {
+        #[command(subcommand)]
+        cmd: Option<LabelsCmd>,
+    },
     /// Turn a label on or off on a memory (Lake learns from it), or `auto` to
-    /// hand it back to Lake. Labels: memory, conversation, reminder, research
+    /// hand it back to Lake. Labels: memory, conversation, reminder, research,
+    /// notes-to-self and your own (`lake labels`)
     Label {
         id: String,
         label: String,
@@ -165,6 +172,14 @@ enum Cmd {
     },
     /// Set the title of a memory
     Title { id: String, title: String },
+    /// Tick off one of a memory's to-dos (`lake show` lists them): its number,
+    /// 1 for the first, or its text. --undo unticks it
+    Done {
+        id: String,
+        todo: String,
+        #[arg(long)]
+        undo: bool,
+    },
     /// Delete a memory (it moves to <library>/trash)
     Delete { id: String },
     /// Settings: print lake.toml, or set one key (`config set export.enabled true`)
@@ -190,6 +205,34 @@ enum Cmd {
     },
     /// Print the library folder, or the folder of one memory
     Where { id: Option<String> },
+    /// Rules: when this happens and this holds, do that (docs/RULES.md).
+    /// Without a subcommand, lists them
+    Rules {
+        #[command(subcommand)]
+        cmd: Option<RulesCmd>,
+    },
+    /// What is waiting for you: to-dos Lake heard and what your rules put
+    /// in Needs you, until ticked off with `lake done`
+    Needs,
+    /// The plugins Lake knows, what each offers to rules, and how its
+    /// actions last went (docs/PLUGINS.md)
+    Plugins,
+    /// The hook scripts installed in <library>/hooks and how each last went
+    /// (docs/HOOKS.md)
+    Hooks,
+    /// What happened in the library, one JSON line per event, oldest first
+    /// (docs/EVENTS.md)
+    Events {
+        /// Only events after this number (`seq` of the last one you saw)
+        #[arg(long, default_value_t = 0)]
+        after: i64,
+        /// Only events of this kind, e.g. memory.ready
+        #[arg(long)]
+        kind: Option<String>,
+        /// Keep running and print new events as they happen
+        #[arg(long)]
+        follow: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -198,6 +241,56 @@ enum ConfigCmd {
     Get,
     /// Set one key: a dotted path and a value (true, 4, 1.5, or text)
     Set { key: String, value: String },
+}
+
+#[derive(Subcommand)]
+enum RulesCmd {
+    /// Read every rule file and say what is wrong with it
+    Check,
+    /// Show what the rules would do with a memory, without doing it
+    Test {
+        id: String,
+        /// The event to play: memory.ready, memory.changed, or one of yours
+        #[arg(long, default_value = "memory.ready")]
+        event: String,
+    },
+    /// Show what rules did to a memory and why each holds for it or not.
+    /// With a rule's id, that rule alone
+    Explain { id: String, rule: Option<String> },
+    /// Switch a rule on
+    On { rule: String },
+    /// Switch a rule off
+    Off { rule: String },
+    /// Hand the rules every event they have not seen yet
+    Run,
+    /// Take back what a rule added to a memory
+    Undo { id: String, rule: String },
+    /// Save a rule the way the Rules page does, from JSON in a file or on
+    /// standard input (-): {"title", "groups": [[{"field", "op", "values"}]],
+    /// "then": [{"action", "args"}]}. The tests of a group must all hold and
+    /// one group is enough. With "id" it replaces that rule
+    Save { file: String },
+    /// Remove a rule made on the Rules page or with `save`
+    Remove { rule: String },
+    /// Show what rules did, newest first. With a memory's id, to that memory
+    Log {
+        id: Option<String>,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
+}
+
+#[derive(Subcommand)]
+enum LabelsCmd {
+    /// Make a label of your own
+    Add {
+        name: String,
+        /// Which of the app's label colours it wears, from 1 to 6
+        #[arg(long)]
+        color: Option<u8>,
+    },
+    /// Remove a label of your own. Memories that carry it are not rewritten
+    Remove { id: String },
 }
 
 #[derive(Subcommand)]
@@ -462,6 +555,261 @@ fn main() -> Result<()> {
                 file.display()
             );
         }
+        Cmd::Rules { cmd } => {
+            let (lib, index) = open(&cli)?;
+            let set = lake_core::rules::load(&lib)?;
+            let problems = |problems: &[lake_core::rules::Problem]| {
+                for p in problems {
+                    let kind = if p.error { "error" } else { "warning" };
+                    let rule = p.rule.as_deref().unwrap_or("");
+                    eprintln!("{kind}: {} {rule}: {}", p.file, p.message);
+                }
+            };
+            match cmd {
+                None => {
+                    if cli.json {
+                        let rules: Vec<_> = set
+                            .rules
+                            .iter()
+                            .map(|r| {
+                                serde_json::json!({
+                                    "id": r.id, "title": r.title, "on": r.on, "when": r.when,
+                                    "priority": r.priority, "file": r.file,
+                                })
+                            })
+                            .collect();
+                        println!("{}", serde_json::to_string_pretty(&rules)?);
+                    } else if set.rules.is_empty() {
+                        println!("no rules in {}", lib.rules_dir().display());
+                    }
+                    for r in set.rules.iter().filter(|_| !cli.json) {
+                        let on = if r.on { "on " } else { "off" };
+                        println!("{on}  {:<28} {:<32} {}", r.id, r.when.join(", "), r.file);
+                    }
+                    problems(&set.problems);
+                }
+                Some(RulesCmd::Check) => {
+                    let mut all = set.problems.clone();
+                    all.extend(set.pattern_problems());
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&all)?);
+                    } else {
+                        problems(&all);
+                    }
+                    let errors = all.iter().filter(|p| p.error).count();
+                    println!(
+                        "{} rules, {errors} errors, {} warnings",
+                        set.rules.len(),
+                        all.len() - errors
+                    );
+                    if errors > 0 {
+                        std::process::exit(1);
+                    }
+                }
+                Some(RulesCmd::Test { id, event }) => {
+                    let steps = lake_core::rules::test(&lib, &index, id, event)?;
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&steps)?);
+                    }
+                    for step in steps.iter().filter(|_| !cli.json) {
+                        let indent = "  ".repeat(step.event.depth as usize);
+                        println!("{indent}{}", step.event.kind);
+                        for f in &step.fired {
+                            println!("{indent}  {}", f.rule);
+                            for a in &f.acted {
+                                let ok = if a.ok { "would have" } else { "FAILS:" };
+                                println!("{indent}    {} · {ok} {}", a.action, a.note);
+                            }
+                        }
+                        if step.fired.is_empty() {
+                            println!("{indent}  no rule acts");
+                        }
+                    }
+                }
+                Some(RulesCmd::Explain { id, rule }) => {
+                    let explained = lake_core::rules::explain(&lib, &index, id, rule.as_deref())?;
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&explained)?);
+                    } else if explained.is_empty() {
+                        println!("no rule acted on this memory, and none holds for it now");
+                    }
+                    for e in explained.iter().filter(|_| !cli.json) {
+                        let off = if e.on { "" } else { " (off)" };
+                        println!("{}{off}", e.rule);
+                        for (action, run) in &e.ran {
+                            let how = match &run.error {
+                                None => "ok".to_string(),
+                                Some(why) => format!("FAILED · {why}"),
+                            };
+                            println!("  ran {action} {} · {how}", run.at);
+                        }
+                        if e.ran.is_empty() {
+                            println!("  has not acted on this memory");
+                        }
+                        print!(
+                            "{}",
+                            e.why
+                                .lines()
+                                .map(|l| format!("  {l}\n"))
+                                .collect::<String>()
+                        );
+                    }
+                }
+                Some(RulesCmd::On { rule }) => lake_core::rules::set_on(&lib, rule, true)?,
+                Some(RulesCmd::Off { rule }) => lake_core::rules::set_on(&lib, rule, false)?,
+                Some(RulesCmd::Undo { id, rule }) => {
+                    lake_core::rules::undo(&lib, &index, id, rule)?;
+                    eprintln!("took back what {rule} added to {id}");
+                }
+                Some(RulesCmd::Save { file }) => {
+                    let json = if file == "-" {
+                        std::io::read_to_string(std::io::stdin())?
+                    } else {
+                        std::fs::read_to_string(file)?
+                    };
+                    let rule: lake_core::rules::Simple = serde_json::from_str(&json)?;
+                    println!("{}", lake_core::rules::save(&lib, &rule)?);
+                }
+                Some(RulesCmd::Remove { rule }) => {
+                    lake_core::rules::delete(&lib, rule)?;
+                    eprintln!("removed {rule}");
+                }
+                Some(RulesCmd::Log { id, limit }) => {
+                    let log = lake_core::rules::activity(&lib, &index, id.as_deref(), *limit)?;
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&log)?);
+                    } else if log.is_empty() {
+                        println!("no rule has acted");
+                    }
+                    for a in log.iter().filter(|_| !cli.json) {
+                        let state = if a.undone { " · taken back" } else { "" };
+                        let on = a.memory_id.as_deref().unwrap_or("-");
+                        println!("{}  {}  {on}  {}{state}", a.at, a.rule, a.memory_title);
+                        for d in &a.did {
+                            let ok = if d.ok { "" } else { "FAILED: " };
+                            println!("    {} · {ok}{}", d.action, d.note);
+                        }
+                    }
+                }
+                Some(RulesCmd::Run) => {
+                    println!("{} rules fired", lake_core::rules::drain(&lib, &index)?)
+                }
+            }
+        }
+        Cmd::Labels { cmd } => {
+            let (lib, index) = open(&cli)?;
+            match cmd {
+                Some(LabelsCmd::Add { name, color }) => {
+                    let label = lake_core::labels::add(&lib, name, *color)?;
+                    println!("{}", label.id);
+                }
+                Some(LabelsCmd::Remove { id }) => lake_core::labels::remove(&lib, id)?,
+                None => {
+                    let labels = lake_core::labels::all(&lib.config()?.labels);
+                    let counts = index.label_counts()?;
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&labels)?);
+                    }
+                    for l in labels.iter().filter(|_| !cli.json) {
+                        let n = counts.iter().find(|(id, _)| *id == l.id).map_or(0, |c| c.1);
+                        let whose = if l.own { "yours" } else { "Lake's" };
+                        println!("{:<20} {:<20} {n:>5}  {whose}", l.id, l.name);
+                    }
+                }
+            }
+        }
+        Cmd::Needs => {
+            let (lib, _index) = open(&cli)?;
+            let needs = lake_core::needs::open(&lib)?;
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&needs)?);
+            } else if needs.is_empty() {
+                println!("nothing needs you");
+            }
+            for n in needs.iter().filter(|_| !cli.json) {
+                println!("{}  [ ] {}  ({})", n.memory_id, n.text, n.title);
+            }
+        }
+        Cmd::Plugins => {
+            let (lib, index) = open(&cli)?;
+            let plugins = lake_core::plugins::load(&lib);
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&plugins)?);
+            }
+            for p in plugins.iter().filter(|_| !cli.json) {
+                let place = match &p.dir {
+                    None => "inside Lake".to_string(),
+                    Some(dir) => dir.display().to_string(),
+                };
+                let state = match &p.problem {
+                    None => "loaded".to_string(),
+                    Some(why) => format!("NOT LOADED · {why}"),
+                };
+                println!(
+                    "{} {} · {} · {state} · {place}",
+                    p.name,
+                    p.version,
+                    p.os.join(", ")
+                );
+                for a in &p.actions {
+                    let last = match lake_core::plugins::last_run(&index, &a.id) {
+                        None => "never ran".to_string(),
+                        Some(e) if e.kind == lake_core::events::ACTION_RAN => {
+                            format!("ok {}", e.at)
+                        }
+                        Some(e) => format!(
+                            "FAILED {} · {}",
+                            e.at,
+                            e.data["note"].as_str().unwrap_or("")
+                        ),
+                    };
+                    println!("  {:<24} {:<28} {last}", a.id, a.title);
+                }
+            }
+        }
+        Cmd::Hooks => {
+            let (lib, index) = open(&cli)?;
+            let hooks = lake_core::hooks::installed(&lib, &index)?;
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&hooks)?);
+            } else if hooks.is_empty() {
+                println!("no hooks in {}", lib.hooks_dir().display());
+            }
+            for h in hooks.iter().filter(|_| !cli.json) {
+                let last = match &h.last {
+                    None => "never ran".to_string(),
+                    Some(l) if l.ok => format!("ok {}", l.at),
+                    Some(l) => format!("FAILED {} · {}", l.at, l.error.as_deref().unwrap_or("")),
+                };
+                println!("{:<32} {last}", h.hook);
+            }
+        }
+        Cmd::Events {
+            after,
+            kind,
+            follow,
+        } => {
+            use std::io::Write;
+            let (_lib, index) = open(&cli)?;
+            let mut seen = *after;
+            let mut out = std::io::stdout().lock();
+            loop {
+                let page = index.events_after(seen, 500)?;
+                for e in &page {
+                    seen = e.seq;
+                    if kind.as_deref().is_none_or(|k| k == e.kind) {
+                        writeln!(out, "{}", serde_json::to_string(e)?)?;
+                    }
+                }
+                out.flush()?;
+                if page.is_empty() {
+                    if !*follow {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(250));
+                }
+            }
+        }
         Cmd::Where { id: None } => {
             let (lib, _index) = open(&cli)?;
             println!("{}", lib.root.display());
@@ -469,6 +817,13 @@ fn main() -> Result<()> {
         Cmd::Where { id: Some(id) } => {
             let (lib, index) = open(&cli)?;
             println!("{}", locate(&lib, &index, id)?.display());
+        }
+        Cmd::Done { id, todo, undo } => {
+            let (lib, index) = open(&cli)?;
+            let m = lake_core::edit::set_done(&lib, &index, id, todo, !*undo)?;
+            for a in &m.actions {
+                println!("[{}] {a}", if m.is_done(a) { 'x' } else { ' ' });
+            }
         }
         Cmd::Delete { id } => {
             let (lib, index) = open(&cli)?;
@@ -1038,13 +1393,24 @@ fn main() -> Result<()> {
             for dir in lib.memory_dirs() {
                 let mut m = Library::read_memory(&dir)?;
                 let t = Library::read_transcript(&dir)?;
-                match lake_core::export::export_memory(&dir, &cfg.export, &mut m, t.as_ref()) {
+                let exported = lake_core::pipeline::export_unless_held(
+                    &lib,
+                    &index,
+                    &cfg,
+                    &dir,
+                    &mut m,
+                    t.as_ref(),
+                );
+                match exported {
                     Ok(rec) => {
-                        println!("{}", rec.path);
-                        m.mark("export", "done", None);
+                        match &rec {
+                            Some(rec) => println!("{}", rec.path),
+                            None => eprintln!("{}: held back by a hook", m.id),
+                        }
+                        m.mark("export", if rec.is_some() { "done" } else { "held" }, None);
                         Library::write_memory(&dir, &m)?;
                         index.upsert(&dir, &m, t.as_ref())?;
-                        n += 1;
+                        n += rec.is_some() as usize;
                     }
                     Err(e) => eprintln!("{}: {e:#}", m.id),
                 }

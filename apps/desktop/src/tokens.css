@@ -62,6 +62,14 @@
   --label-memory: #2e7b50;
   --label-research: #6d4fa6;
 
+  /* Labels that are not the router's (Notes to self, your own): six hues to pick from */
+  --label-own-1: #1f7f86;
+  --label-own-2: #b0486b;
+  --label-own-3: #7a7a1f;
+  --label-own-4: #4a57b8;
+  --label-own-5: #b3532f;
+  --label-own-6: #5b6b7a;
+
   /* Motion */
   --dur: 120ms;
   --ease: cubic-bezier(0.2, 0.6, 0.2, 1);
@@ -89,6 +97,13 @@
     --label-reminder: #e0a458;
     --label-memory: #7fc29b;
     --label-research: #b79ce0;
+
+    --label-own-1: #6fc4cb;
+    --label-own-2: #e39ab4;
+    --label-own-3: #c9c76a;
+    --label-own-4: #9aa5ee;
+    --label-own-5: #e59a78;
+    --label-own-6: #a9b7c4;
       }
 }
 
@@ -109,6 +124,13 @@
   --label-reminder: #e0a458;
   --label-memory: #7fc29b;
   --label-research: #b79ce0;
+
+  --label-own-1: #6fc4cb;
+  --label-own-2: #e39ab4;
+  --label-own-3: #c9c76a;
+  --label-own-4: #9aa5ee;
+  --label-own-5: #e59a78;
+  --label-own-6: #a9b7c4;
 }
 
 :root[data-theme="light"] {
