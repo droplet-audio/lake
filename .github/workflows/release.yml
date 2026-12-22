@@ -12,6 +12,9 @@
 #   build-mac  the same, plus Apple signing             environment "release-apple"
 #   sign       signs what the builds made, uploads it   environment "release" (the updater key)
 #
+# GitHub asks for the sign job's approval as soon as the builds start. Approve
+# then or later: the job waits for the builds before it signs anything.
+#
 # The updater key is the one every installed Lake trusts. It exists only in the
 # "release" environment, and only the sign job (and feed.yml's rollback) names
 # that environment, so no job that compiles third-party code can read it.
@@ -280,12 +283,16 @@ jobs:
 
   sign:
     name: Sign, manifest and checksums
-    needs: [prepare, build, build-mac]
+    # Not `needs: build`: GitHub asks for this job's approval when the builds
+    # start, not when they end, and the job waits for them itself (the first
+    # step). Approve at any time; nothing is signed before every build is done.
+    needs: prepare
     runs-on: ubuntu-24.04
     # the updater key lives here and nowhere else; this job compiles nothing
     environment: release
     permissions:
       contents: write
+      actions: read
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
       GH_TOKEN: ${{ github.token }}
@@ -294,6 +301,12 @@ jobs:
         with:
           ref: refs/tags/${{ env.TAG }}
           persist-credentials: false
+      - name: Wait for the four builds
+        env:
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        # Windows, Linux, macOS Apple silicon and macOS Intel
+        run: scripts/release/wait-for-builds.sh 4
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
         with:
           version: 10
