@@ -69,6 +69,11 @@ scripts against a repository of its own, and fails if another job ever names the
 No one needs to approve that job: starting the workflow already takes write access, and the
 signing approval still stands between a build and anyone's computer.
 
+`cut-release.yml` calls `release.yml` with `secrets: inherit`. GitHub gives a called workflow
+an empty string for any secret its caller does not pass, the secrets of an environment
+included, and says nothing; which job reads which secret is still decided by the environment
+each job of `release.yml` names.
+
 ## What Lake does
 
 - **Asking.** Released builds check for updates unless the person turns that off in
