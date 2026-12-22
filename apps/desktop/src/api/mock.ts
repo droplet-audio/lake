@@ -691,16 +691,18 @@ export function createMockApi(): LakeApi {
   const ruleRuns = (): RuleActivity[] =>
     [...store.values()]
       .flatMap(({ memory: m }): RuleActivity[] => {
-        const ran = (rule: string, action: string, note: string): RuleActivity => ({
+        const ran = (rule: string, ...did: [action: string, note: string][]): RuleActivity => ({
           at: m.created_at, memory_id: m.id, memory_title: m.title, rule,
           rule_title: MOCK_RULES.find((r) => r.id === rule)?.title ?? "",
-          did: [{ action, ok: true, note }],
+          did: did.map(([action, note]) => ({ action, ok: true, note })),
           undone: undone.has(`${m.id}/${rule}`), can_undo: !undone.has(`${m.id}/${rule}`),
         });
         return [
-          ...(m.labels.includes("research") ? [ran("default.reading-list", "note.append", `added "${m.title}" to the note Reading list`)] : []),
+          // the mock has no words to search: a title that says "Idea" stands in for "note to self"
+          ...(m.title.startsWith("Idea") ? [ran("default.ideas", ["tag.add", "tagged idea"], ["note.append", `added "${m.title}" to the note Ideas`])] : []),
+          ...(m.labels.includes("research") ? [ran("default.reading-list", ["note.append", `added "${m.title}" to the note Reading list`])] : []),
           ...(m.needs?.length || undone.has(`${m.id}/default.reminders`)
-            ? [ran("default.reminders", "needs-you.add", `showed "${m.title}" in Needs you`)] : []),
+            ? [ran("default.reminders", ["needs-you.add", `showed "${m.title}" in Needs you`])] : []),
         ];
       })
       .sort((a, b) => b.at.localeCompare(a.at));

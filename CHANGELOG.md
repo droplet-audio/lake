@@ -7,6 +7,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+- Rules has its own page (the bolt in the rail): every rule with a switch and how often it ran this week, what is wrong in a rule file, and the plugins rules can use. Today lists what rules did under "Done for you", and a memory's page under "What rules did", each with Undo.
+- Needs you now holds what rules put there, and a to-do ticked off on Today or on a memory's page stays ticked after a restart.
 - Lake has a new look: the colours of its icon (a dark pond at night, paper by day), and a slim rail down the left instead of the top bar and sidebar. The round button on its edge opens it to show the names beside the icons; while open, drag the edge to make it wider.
 - A new Today view opens first. It shows the newest day's memories as cards sorted by label, and a Needs you column with what still wants an answer: things to do, reminders and memories that failed.
 - The Droplet icon on the rail carries a dot: green when your Droplet is connected, grey when it is not, red if Lake cannot check USB.
@@ -14,7 +16,6 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 - Every page has its name at the top, in the same place.
 - The lines between the rail, the list and the memory drag, so a long memory can have more room. Lake remembers the widths, and whether the rail was open.
 - The player is part of the memory's page: a larger play button, a strip showing who spoke when, 15-second skips and playback speed.
-- A to-do you tick on a memory's page leaves Needs you, and stays ticked while you look at other memories, until you quit Lake.
 - In the list a memory's labels are a bar of colour at its left edge.
 - Two more rules are on from the start: a memory labelled Research gets a line in a note called "Reading list", and a memory where you say "note to self" is tagged `idea` and gets a line in a note called "Ideas". The notes are in `notes/` in your library and in your notes folder when exporting is on. Rules of your own can add to any note (`note.append`) or run one of your scripts from `scripts/` in your library (`script.run`).
 - Needs you: a memory labelled Reminder is put in front of you until you tick it off (`lake needs`, `lake done`), by a rule you can switch off (`lake rules off default.reminders`). Rules of your own can do the same with the `needs-you.add` action, and `lake rules undo` takes back what a rule added.

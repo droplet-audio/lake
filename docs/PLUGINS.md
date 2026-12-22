@@ -150,7 +150,6 @@ added on undo. On Windows it must be an `.exe`, `.cmd` or `.bat`.
 
 ## Not there yet
 
-- The app has no plugins list; `lake plugins` shows it.
 - On Windows a plugin cannot be a PowerShell or Python script by itself: wrap it in a `.cmd`.
 - A program is only started, and a note only added to, for an event about a memory.
 - No plugin for a reminders app (Apple Reminders and the like) yet.

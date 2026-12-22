@@ -35,30 +35,31 @@ export function groupByLabel<T extends { labels: string[]; status: string }>(ite
 export interface NeedInput {
   id: string;
   status: string;
-  labels: string[];
   /** Things to do that Lake heard in the memory. */
   actions: string[];
-  /** The passage that made it a reminder, when Lake has one. */
-  reminder: string | null;
+  /** What rules put in Needs you for it; `by` is `rule:<id>`. */
+  needs: { text: string; by: string }[];
+  /** The to-dos already ticked off, by their text. */
+  done: string[];
 }
 
 export type Need =
   | { kind: "failed"; key: string; memoryId: string }
-  | { kind: "action"; key: string; memoryId: string; text: string }
-  | { kind: "reminder"; key: string; memoryId: string; text: string | null };
+  /** `rule` is the id of the rule that put it here; null for what Lake heard. */
+  | { kind: "action"; key: string; memoryId: string; text: string; rule: string | null };
 
-/** The key an action is ticked off under; the memory page and Today share it. */
+/** A to-do's key in a list: its memory and its text. */
 export function actionKey(memoryId: string, text: string): string {
   return `${memoryId}#${text}`;
 }
 
 /**
- * What still wants the person: a memory that failed, every action not ticked
- * off, and a reminder with no action of its own. Items the person marked done
- * are left out. Failures come first. Voices without a name are not here:
- * people are named when the person wants to, on the memory's page.
+ * What still wants the person: a memory that failed, then every to-do not
+ * ticked off, both those Lake heard and those a rule put here. Failures come
+ * first. Voices without a name are not here: people are named when the person
+ * wants to, on the memory's page.
  */
-export function needsYou(inputs: NeedInput[], done: ReadonlySet<string>): Need[] {
+export function needsYou(inputs: NeedInput[]): Need[] {
   const failed: Need[] = [];
   const rest: Need[] = [];
   for (const m of inputs) {
@@ -67,14 +68,34 @@ export function needsYou(inputs: NeedInput[], done: ReadonlySet<string>): Need[]
       continue;
     }
     if (m.status !== "done") continue;
-    for (const text of m.actions) {
-      const key = actionKey(m.id, text);
-      if (!done.has(key)) rest.push({ kind: "action", key, memoryId: m.id, text });
-    }
-    if (m.actions.length === 0 && m.labels.includes("reminder")) {
-      const key = `${m.id}#reminder`;
-      if (!done.has(key)) rest.push({ kind: "reminder", key, memoryId: m.id, text: m.reminder });
+    const todos = [
+      ...m.actions.map((text) => ({ text, rule: null as string | null })),
+      ...m.needs.map((n) => ({ text: n.text, rule: n.by.replace(/^rule:/, "") })),
+    ];
+    for (const { text, rule } of todos) {
+      if (!m.done.includes(text)) rest.push({ kind: "action", key: actionKey(m.id, text), memoryId: m.id, text, rule });
     }
   }
   return [...failed, ...rest];
+}
+
+/** A memory's to-dos in the order they show: what Lake heard, then what rules added. */
+export function todosOf(m: { actions: string[]; needs?: { text: string }[] }): string[] {
+  return [...m.actions, ...(m.needs ?? []).map((n) => n.text)];
+}
+
+interface Ran {
+  memory_id: string | null;
+  did: { action: string; ok: boolean }[];
+}
+
+/**
+ * What rules did for the day's memories that is not in Needs you already: an
+ * entry that only showed something in Needs you is left out, and so is one
+ * about another day's memory.
+ */
+export function doneForYou<T extends Ran>(activity: T[], dayIds: ReadonlySet<string>): T[] {
+  return activity.filter(
+    (a) => a.memory_id !== null && dayIds.has(a.memory_id) && a.did.some((d) => d.action !== "needs-you.add"),
+  );
 }

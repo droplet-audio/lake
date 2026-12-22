@@ -23,6 +23,11 @@ without Tauri) the UI runs against a mock that implements the same contract.
 | `warm_router` | – | – (a memory is open: loads the sorting model in the background if it was let go after 10 min idle) |
 | `set_title` | `{ id, title }` | `Memory` |
 | `set_done` | `{ id, todo, done: boolean }` | `Memory`; ticks one of its to-dos (`actions`, and the `needs` rules put there) off or unticks it. `todo` is the to-do's text. Saved in `memory.json` as `done`, so it holds across restarts and computers |
+| `list_rules` | none | `RuleListing`: `{ folder, rules: RuleView[], problems }`. Every rule that loaded, in the order they are tried, with its condition on one line, its actions, and how many memories it acted on in the last seven days |
+| `set_rule_on` | `{ rule, on: boolean }` | `RuleListing`; switches a rule on or off (kept in `lake.toml`, the rule file is not touched) |
+| `rule_activity` | `{ id: string \| null, limit }` | `RuleActivity[]`, newest first: each time a rule acted on that memory, or on any (`null`), with what it did and whether it can still be taken back |
+| `undo_rule` | `{ id, rule }` | `Memory`; takes back what the rule added to the memory. Emits `lake://memory-updated` |
+| `list_plugins` | none | `PluginList`: `{ folder, scripts_folder, plugins }`, the plugins inside Lake and in the library, each with its actions and, when it is not loaded, why |
 | `delete_memory` | `{ id }` | – |
 | `models_status` | – | `[{ spec: ModelSpec, installed, path }]` |
 | `pull_model` | `{ id }` | – (progress by events) |

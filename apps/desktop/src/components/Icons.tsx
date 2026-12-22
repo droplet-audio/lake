@@ -136,6 +136,14 @@ export function TimelineIcon({ className }: IconProps) {
   );
 }
 
+export function RulesIcon({ className }: IconProps) {
+  return (
+    <svg {...base(className)}>
+      <path d="M9 1.8 3.6 9h4l-.6 5.2L12.4 7h-4L9 1.8Z" />
+    </svg>
+  );
+}
+
 export function DropletIcon({ className }: IconProps) {
   return (
     <svg {...base(className)}>
