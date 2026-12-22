@@ -16,6 +16,7 @@ pub mod needs;
 pub mod pipeline;
 pub mod plugins;
 pub mod rules;
+pub mod search;
 pub mod speakers;
 pub mod transcript;
 

@@ -61,7 +61,7 @@ from a terminal (or by an agent) and the UI alone can be checked in a browser:
 | Record / Stop | `lake record [--seconds N] [--device NAME] [--list-devices] [--no-import]` |
 | Import…, drag and drop | `lake import FILE…` |
 | Today, Timeline, labels | `lake list` (Today is the newest day) |
-| Search | `lake search QUERY` |
+| Search | `lake search QUERY [--limit N]` (with `--json`: the moments, as the app gets them) |
 | `#tag` in Search, a tag on a memory's page | `lake list --tag TAG` |
 | Detail pane | `lake show ID`, `lake where ID` |
 | Label toggles, Let Lake decide | `lake label ID LABEL on\|off\|auto` |

@@ -1185,6 +1185,12 @@ fn worker(
         Ok(n) => tracing::info!("recorded the source hash of {n} older memories"),
         Err(e) => tracing::warn!("source hashes: {e:#}"),
     }
+    // Likewise the passages search looks in (reads each transcript once).
+    match lake_core::pipeline::backfill_passages(&index) {
+        Ok(0) => {}
+        Ok(n) => tracing::info!("indexed the moments of {n} older memories"),
+        Err(e) => tracing::warn!("passage index: {e:#}"),
+    }
     let mut transcriber: Option<Box<dyn Transcriber>> = None;
     let mut diarizer: Option<Box<dyn lake_core::speakers::Diarizer>> = None;
     // the speaker models are fetched once per run, quietly, when missing

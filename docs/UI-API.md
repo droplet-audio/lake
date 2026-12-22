@@ -18,7 +18,7 @@ without Tauri) the UI runs against a mock that implements the same contract.
 | `stop_recording` | – | `{ duration_ms, imported }`; the take is queued like an import, or dropped when under 500 ms; during `starting` it cancels; when nothing is recording it returns `{ duration_ms: 0, imported: false }` (a second click is not an error) |
 | `recording_state` | – | `RecordingStatus` |
 | `resume_memory` | `{ id }` | – |
-| `search` | `{ query }` | `[{ id, snippet, rank }]` |
+| `search` | `{ query }` | `[{ id, snippet, rank, start_ms, end_ms, speaker, score, all_words, in_title, more }]`: the memories that fit best, each with its best moment. `snippet` is what was said there (matches in `[` `]`, `…` where it is cut), `start_ms` and `end_ms` where it is in the recording (both 0 when `in_title`: the match is the title), `speaker` who said the first matched word or `null`, `score` 0..1 (`rank` is its negative), `all_words` whether every word of the query is in that passage or the title. `more` lists up to three other moments of the same memory, each `{ start_ms, end_ms, snippet, speaker, score, all_words, in_title }`. Not every word has to be there, and a word matches its other forms ("promised", "promise") |
 | `set_label` | `{ id, label, on: boolean \| null }` | `Memory`; `null` hands the label back to Lake (Lake learns from corrections) |
 | `warm_router` | – | – (a memory is open: loads the sorting model in the background if it was let go after 10 min idle) |
 | `set_title` | `{ id, title }` | `Memory` |
