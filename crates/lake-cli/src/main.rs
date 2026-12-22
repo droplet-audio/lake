@@ -198,6 +198,9 @@ enum Cmd {
     },
     /// Print the library folder, or the folder of one memory
     Where { id: Option<String> },
+    /// The hook scripts installed in <library>/hooks and how each last went
+    /// (docs/HOOKS.md)
+    Hooks,
     /// What happened in the library, one JSON line per event, oldest first
     /// (docs/EVENTS.md)
     Events {
@@ -482,6 +485,23 @@ fn main() -> Result<()> {
                 "{n} memories, {by_hand} with labels set by hand, written to {}",
                 file.display()
             );
+        }
+        Cmd::Hooks => {
+            let (lib, index) = open(&cli)?;
+            let hooks = lake_core::hooks::installed(&lib, &index)?;
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&hooks)?);
+            } else if hooks.is_empty() {
+                println!("no hooks in {}", lib.hooks_dir().display());
+            }
+            for h in hooks.iter().filter(|_| !cli.json) {
+                let last = match &h.last {
+                    None => "never ran".to_string(),
+                    Some(l) if l.ok => format!("ok {}", l.at),
+                    Some(l) => format!("FAILED {} · {}", l.at, l.error.as_deref().unwrap_or("")),
+                };
+                println!("{:<32} {last}", h.hook);
+            }
         }
         Cmd::Events {
             after,
@@ -1092,13 +1112,24 @@ fn main() -> Result<()> {
             for dir in lib.memory_dirs() {
                 let mut m = Library::read_memory(&dir)?;
                 let t = Library::read_transcript(&dir)?;
-                match lake_core::export::export_memory(&dir, &cfg.export, &mut m, t.as_ref()) {
+                let exported = lake_core::pipeline::export_unless_held(
+                    &lib,
+                    &index,
+                    &cfg,
+                    &dir,
+                    &mut m,
+                    t.as_ref(),
+                );
+                match exported {
                     Ok(rec) => {
-                        println!("{}", rec.path);
-                        m.mark("export", "done", None);
+                        match &rec {
+                            Some(rec) => println!("{}", rec.path),
+                            None => eprintln!("{}: held back by a hook", m.id),
+                        }
+                        m.mark("export", if rec.is_some() { "done" } else { "held" }, None);
                         Library::write_memory(&dir, &m)?;
                         index.upsert(&dir, &m, t.as_ref())?;
-                        n += 1;
+                        n += rec.is_some() as usize;
                     }
                     Err(e) => eprintln!("{}: {e:#}", m.id),
                 }

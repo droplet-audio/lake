@@ -65,6 +65,10 @@ pub struct Memory {
     /// when Lake works the actions out again, so a tick is never undone.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub done: BTreeMap<String, String>,
+    /// How each hook last went for this memory, by `hook:<event>/<file>`.
+    /// One that failed is tried again by a resume; the others are not.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub runs: BTreeMap<String, Run>,
     #[serde(default)]
     pub language: Option<String>,
     #[serde(default)]
@@ -162,6 +166,16 @@ pub struct StageState {
     pub error: Option<String>,
 }
 
+/// One entry of `Memory::runs`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Run {
+    pub at: String,
+    pub ok: bool,
+    /// Why it failed, in a sentence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Provenance {
     #[serde(default)]
@@ -225,6 +239,7 @@ impl Memory {
             summary: None,
             actions: Vec::new(),
             done: BTreeMap::new(),
+            runs: BTreeMap::new(),
             language: None,
             consent: Consent::Unknown,
             stages: BTreeMap::new(),
@@ -335,8 +350,8 @@ impl Memory {
     /// "labelling", "done" or "failed".
     pub fn status(&self) -> &'static str {
         for (stage, st) in &self.stages {
-            // speaker labels are extra: a memory without them is still whole
-            if st.state == "failed" && stage != "speakers" {
+            // speaker labels and hooks are extra: a memory is whole without them
+            if st.state == "failed" && stage != "speakers" && stage != "hooks" {
                 return "failed";
             }
         }

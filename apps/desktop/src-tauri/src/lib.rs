@@ -914,11 +914,19 @@ fn export_all(state: State<AppState>) -> CmdResult<usize> {
     for dir in state.lib.memory_dirs() {
         let mut m = Library::read_memory(&dir).map_err(err)?;
         let t = Library::read_transcript(&dir).map_err(err)?;
-        if lake_core::export::export_memory(&dir, &cfg.export, &mut m, t.as_ref()).is_ok() {
-            m.mark("export", "done", None);
+        let exported = lake_core::pipeline::export_unless_held(
+            &state.lib,
+            &index,
+            &cfg,
+            &dir,
+            &mut m,
+            t.as_ref(),
+        );
+        if let Ok(rec) = exported {
+            m.mark("export", if rec.is_some() { "done" } else { "held" }, None);
             Library::write_memory(&dir, &m).map_err(err)?;
             index.upsert(&dir, &m, t.as_ref()).map_err(err)?;
-            n += 1;
+            n += rec.is_some() as usize;
         }
     }
     Ok(n)

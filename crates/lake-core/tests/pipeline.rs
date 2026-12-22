@@ -1403,3 +1403,195 @@ fn a_ticked_todo_stays_ticked() -> Result<()> {
     );
     Ok(())
 }
+
+#[cfg(unix)]
+fn hook(lib: &Library, event: &str, name: &str, body: &str) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let path = lib.hooks_dir().join(event).join(name);
+    std::fs::write(&path, format!("#!/bin/sh\ncat >/dev/null\n{body}\n")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+/// docs/HOOKS.md end to end: every event fires, answers are merged, a failure
+/// is on record without failing the memory, and a resume tries only what failed.
+#[cfg(unix)]
+#[test]
+fn hooks_fire_are_recorded_and_failed_ones_are_retried() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let lib = Library::open_or_create(tmp.path().join("Lake"))?;
+    let index = Index::open(&lib)?;
+    let wav = tmp.path().join("memo.wav");
+    write_wav(&wav);
+    let count = tmp.path().join("count");
+    let switch = tmp.path().join("works-now");
+    let tick = format!("echo x >> '{}'", count.display());
+    hook(
+        &lib,
+        "on-import",
+        "10-in.sh",
+        r#"printf '%s' '{"tags":["imported"]}'"#,
+    );
+    hook(
+        &lib,
+        "on-transcript",
+        "10-words.sh",
+        r#"printf '%s' '{"properties":{"heard":"yes"}}'"#,
+    );
+    hook(&lib, "on-memory", "10-ok.sh", &tick);
+    hook(
+        &lib,
+        "on-memory",
+        "20-flaky.sh",
+        &format!(
+            "{tick}; [ -e '{}' ] || {{ echo not yet >&2; exit 1; }}",
+            switch.display()
+        ),
+    );
+    let ticks = || {
+        std::fs::read_to_string(&count)
+            .map(|s| s.lines().count())
+            .unwrap_or(0)
+    };
+
+    let router = FixedRouter::new(&["reminder"]);
+    let m = import(&lib, &index, Some(&router), &wav)?;
+    let dir = lib.find_dir(&m.id).unwrap();
+    assert!(
+        m.tags.contains(&"imported".to_string()),
+        "on-import fired: {:?}",
+        m.tags
+    );
+    assert_eq!(m.extra["heard"], "yes", "an on-transcript answer is merged");
+    assert_eq!(ticks(), 2);
+    // the failure is on record; the memory is whole
+    assert_eq!(m.status(), "done");
+    assert_eq!(m.stages["hooks"].state, "failed");
+    assert_eq!(
+        m.stages["hooks"].error.as_deref(),
+        Some("20-flaky.sh exited 1: not yet")
+    );
+    assert!(m.runs["hook:on-memory/10-ok.sh"].ok);
+    assert!(!m.runs["hook:on-memory/20-flaky.sh"].ok);
+    let ran: Vec<(String, bool)> = index
+        .events_after(0, 100)?
+        .into_iter()
+        .filter(|e| e.kind == "hook.ran")
+        .map(|e| {
+            (
+                e.data["hook"].as_str().unwrap().to_string(),
+                e.data["ok"] == true,
+            )
+        })
+        .collect();
+    assert_eq!(
+        ran,
+        [
+            ("on-import/10-in.sh".to_string(), true),
+            ("on-transcript/10-words.sh".to_string(), true),
+            ("on-memory/10-ok.sh".to_string(), true),
+            ("on-memory/20-flaky.sh".to_string(), false),
+        ]
+    );
+    let listed = lake_core::hooks::installed(&lib, &index)?;
+    assert_eq!(listed.len(), 4);
+    let flaky = listed
+        .iter()
+        .find(|h| h.hook == "on-memory/20-flaky.sh")
+        .unwrap();
+    let last = flaky.last.as_ref().unwrap();
+    assert!(!last.ok);
+    assert_eq!(last.memory_id.as_deref(), Some(m.id.as_str()));
+
+    // a resume runs the one that failed, and not the one that worked
+    let resume = || {
+        let mut engines = Engines {
+            transcriber: &FakeTranscriber,
+            router: Some(&router),
+            enricher: &FixedEnricher,
+            diarizer: None,
+        };
+        let mut on = |_p: lake_core::pipeline::Progress| {};
+        lake_core::pipeline::process(&lib, &index, &mut engines, &dir, &mut on)
+    };
+    let m = resume()?;
+    assert_eq!(ticks(), 3);
+    assert_eq!(m.stages["hooks"].state, "failed");
+    std::fs::write(&switch, "")?;
+    let m = resume()?;
+    assert_eq!(ticks(), 4);
+    assert!(m.stage_done("hooks"));
+    assert!(m.runs.values().all(|r| r.ok));
+    // nothing left to do: nothing runs
+    resume()?;
+    assert_eq!(ticks(), 4);
+    // it was ready once, however often its hooks were tried
+    let ready = index.events_of("memory.ready", 10)?;
+    assert_eq!(ready.len(), 1);
+    Ok(())
+}
+
+/// An on-export hook that exits 2 holds the memory back from the notes
+/// folder: when it is first exported, when it is edited, and on "export all".
+#[cfg(unix)]
+#[test]
+fn an_on_export_hook_can_hold_a_memory_back() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let lib = Library::open_or_create(tmp.path().join("Lake"))?;
+    let index = Index::open(&lib)?;
+    let wav = tmp.path().join("memo.wav");
+    write_wav(&wav);
+    let vault = tmp.path().join("vault");
+    let mut cfg = lib.config()?;
+    cfg.export.enabled = true;
+    cfg.export.path = vault.to_string_lossy().into_owned();
+    cfg.save(&lib.config_path())?;
+    let notes = || {
+        walkdir::WalkDir::new(&vault)
+            .into_iter()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().extension().is_some_and(|x| x == "md"))
+            .count()
+    };
+    // holds back anything tagged "private"; the event on stdin says so
+    let gate = hook(&lib, "on-export", "10-private.sh", "");
+    std::fs::write(
+        &gate,
+        "#!/bin/sh\nif grep -q '\"private\"'; then exit 2; fi\n",
+    )?;
+
+    let router = FixedRouter::new(&["reminder"]);
+    let m = import(&lib, &index, Some(&router), &wav)?;
+    let dir = lib.find_dir(&m.id).unwrap();
+    assert!(m.stage_done("export"));
+    assert_eq!(notes(), 1, "not private: exported as always");
+
+    // a second memory is private from the start: never written
+    let wav2 = tmp.path().join("other.wav");
+    write_wav_hz(&wav2, 880.0);
+    hook(
+        &lib,
+        "on-import",
+        "10-private.sh",
+        r#"printf '%s' '{"tags":["private"]}'"#,
+    );
+    let p = import(&lib, &index, Some(&router), &wav2)?;
+    assert_eq!(p.stages["export"].state, "held");
+    assert_eq!(p.status(), "done");
+    assert!(p.exports.is_empty());
+    assert_eq!(notes(), 1);
+    // an edit rewrites an exported note, but does not export a held one
+    lake_core::edit::set_title(&lib, &index, &p.id, "Private thing")?;
+    assert_eq!(notes(), 1);
+    // "export all" asks the hook too
+    let pdir = lib.find_dir(&p.id).unwrap();
+    let mut pm = Library::read_memory(&pdir)?;
+    let cfg = lib.config()?;
+    let held = lake_core::pipeline::export_unless_held(&lib, &index, &cfg, &pdir, &mut pm, None)?;
+    assert!(held.is_none());
+    let mut first = Library::read_memory(&dir)?;
+    let out = lake_core::pipeline::export_unless_held(&lib, &index, &cfg, &dir, &mut first, None)?;
+    assert!(out.is_some());
+    assert_eq!(notes(), 1);
+    Ok(())
+}

@@ -7,6 +7,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+- Hooks: `on-import` and `on-export` scripts now run, an `on-export` script can keep a memory out of your notes folder (exit 2), and what an `on-transcript` script answers is used. `lake hooks` shows each script and whether its last run worked, and Try again runs a script that failed without repeating the ones that worked.
+- On Windows only `.exe`, `.cmd` and `.bat` files in a hooks folder are run. Before, every file there was treated as a script.
 - A to-do you tick off stays ticked: it is saved with the memory and shows as done in its note. `lake done` does the same from a terminal.
 - `lake events` prints what happened in your library (a memory imported, ready, changed, deleted, a Droplet plugged in) as one JSON line each, for scripts. `--follow` keeps printing as things happen.
 

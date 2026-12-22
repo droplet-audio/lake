@@ -18,8 +18,9 @@ crates/lake-audio         decode (Symphonia, libopus), resample, peaks, normalis
 (16 kHz mono, RMS-normalised, VAD regions, recogniser) → `route` (labels, see docs/ROUTER.md;
 stays pending without its model and runs later, without holding the memory back) → `enrich` (title,
 summary, actions; media parts left out) →
-`write` (memory.md, index) → `export` (optional, never fatal) → `hooks` (on-memory, see
-docs/HOOKS.md). Stage
+`write` (memory.md, index) → `export` (optional, never fatal; an `on-export` hook can hold it
+back) → `hooks` (on-memory, see docs/HOOKS.md; the other hook events run where they happen,
+and a resume tries the failed ones again here). Stage
 states live in `memory.json`; `process(dir)` runs whatever is not done.
 
 ## Events
