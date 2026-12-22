@@ -57,7 +57,11 @@ what it added (`memory::Added`, kept in `runs`), and `rules::undo` removes exact
 rules like a plugin's; `run.rs` hands them to `connections::call`, the one door: it checks the
 setup in `lake.toml` and the daily cap (counted from `connector.called` events), reads the key
 from the system keychain (`keys.rs`), wraps the transport in `http::Guard`, which refuses any
-host the declaration does not name, and logs the call. Contract: docs/CONNECTIONS.md.
+host the declaration does not name, and logs the call. The transport is `lake-ml::net`
+(`reqwest`), plugged in by `lake` and the app at start; without it every request is refused.
+A step that takes minutes (`anthropic.ask`) is marked `queued` first. `lake` runs it in
+place; the app asks for it to be put off (`rules::queue`) and runs `rules::work` on a thread
+with an index of its own. Contract: docs/CONNECTIONS.md.
 
 ## Library
 

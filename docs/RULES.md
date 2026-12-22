@@ -65,6 +65,7 @@ all = [
 | `source` | `droplet` or `file`. |
 | `duration` | Its length. Compared in seconds, or as `"90s"`, `"5m"`, `"1h30m"`. |
 | `time` | The time of day it was recorded, on this computer's clock: `"07:30"`. |
+| `about_me` | What you wrote about yourself in `<library>/about-me.md`, for prompts: `{{ about_me }}`. Empty when there is no such file. |
 | `properties.<name>` | What a hook stored (docs/HOOKS.md). |
 | `state.<name>` | What a rule stored about this memory. |
 | `library.<name>` | What a rule stored for the whole library. |
@@ -109,6 +110,12 @@ look-around and no back-references. Write `(?i)` to ignore case. A named group
 list on the rail and its own group in Today, and the person can turn it on or off. A tag is
 only a keyword. Nothing is sorted by it, but it finds the memory again (`#idea` in the app's
 search, `lake list --tag idea`) and another rule can test it (`tags.has = "idea"`).
+
+Connections offer actions that reach a service you set up ([CONNECTIONS.md](CONNECTIONS.md)):
+
+| Action | Does | Takes | Makes |
+|---|---|---|---|
+| `anthropic.ask` | asks Claude and keeps the answer | `prompt` (what Claude should do, with `{{ … }}` for what it should read; a prompt that names nothing of the memory gets what was said added under it), `search = true` to let Claude search the web | a document: title, Markdown text, the pages it cites, what it assumed |
 
 Plugins offer more actions (docs/PLUGINS.md): `needs-you.add`, `note.append` and
 `script.run` ship inside Lake, and `lake plugins` lists the rest. Whatever else a rule writes beside a plugin's action is handed

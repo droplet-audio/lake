@@ -217,6 +217,8 @@ pub const FAILED: &str = "failed";
 pub const UNKNOWN: &str = "unknown";
 /// The person said not to send it. The run ended there.
 pub const DECLINED: &str = "declined";
+/// It takes minutes, so it waits for (or runs in) the background.
+pub const QUEUED: &str = "queued";
 
 /// What one action added to a memory. Undo removes exactly this.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

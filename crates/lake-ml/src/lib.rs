@@ -6,6 +6,7 @@
 pub mod diarize;
 pub mod enrich;
 pub mod models;
+pub mod net;
 #[cfg(feature = "sherpa")]
 pub mod ort;
 pub mod router;

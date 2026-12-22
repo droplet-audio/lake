@@ -77,6 +77,7 @@ fn judged<T>(set: &RuleSet, see: impl FnOnce(&Judge) -> T) -> T {
         library: library.as_object().unwrap(),
         zone: &jiff::tz::TimeZone::UTC,
         made: &Default::default(),
+        about_me: "",
     };
     see(&Judge::new(set, &facts))
 }

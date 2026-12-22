@@ -167,27 +167,33 @@ const LABELS = [
 type LabelId = (typeof LABELS)[number]["id"];
 type SpecificId = Exclude<LabelId, "memory">;
 /** A rule with steps the mock pretends is waiting for a yes. */
-/** One made-up connection, so the setup screens can be seen without a service. */
+/** Claude as the real app declares it, never set up here, so the setup screens can be seen without a key. */
 const connections: ConnectionStatus[] = [
   {
-    id: "example",
-    name: "Example",
-    about: "Lets your rules ask the Example service to read a memory and write about it.",
-    hosts: ["api.example.com"],
-    sends: "The words of the memory a rule picked, its title, and the rule's instructions",
-    never: "Audio, voices, or any other memory",
-    costs: "Billed by Example to your own key",
-    keeps: "Requests for up to 30 days",
-    caps: [{ name: "calls", label: "calls a day", default: 200 }],
+    id: "anthropic",
+    name: "Claude",
+    about: "Lets your rules ask Claude to read a memory and write about it, with a web search when you turn that on.",
+    hosts: ["api.anthropic.com"],
+    sends: "The words of the one memory a rule picked, the rule's prompt, your About me note if the prompt uses it, and any earlier result the prompt names",
+    never: "Audio, voices, other memories, file paths, or your name unless it is in those words",
+    costs: "Billed by Anthropic to your own key",
+    keeps: "Anthropic keeps requests for up to 30 days",
+    caps: [
+      { name: "search", label: "questions with a web search a day", default: 20 },
+      { name: "plain", label: "questions without a web search a day", default: 200 },
+    ],
     on: false,
     has_key: false,
     settings: {},
     setup: [
-      { kind: "key", label: "Paste your key", help: "", page: "https://example.com/keys" },
-      { kind: "choose", id: "model", label: "Model", help: "", default: "example-large" },
+      { kind: "key", label: "Paste your key", help: "Make a key in the Claude Console, then paste it here. Lake keeps it in this computer's keychain and nowhere else.", page: "https://platform.claude.com/docs/en/get-api-key" },
+      { kind: "choose", id: "model", label: "Model", help: "Larger models answer better and cost more.", default: "claude-opus-5-6" },
     ],
-    actions: [{ id: "example.ask", title: "Ask Example", reach: "inside", makes: "document", slow: true }],
-    used: [{ name: "calls", label: "calls a day", cap: 200, today: 0 }],
+    actions: [{ id: "anthropic.ask", title: "Ask Claude", reach: "inside", makes: "document", slow: true }],
+    used: [
+      { name: "search", label: "questions with a web search a day", cap: 20, today: 0 },
+      { name: "plain", label: "questions without a web search a day", cap: 200, today: 0 },
+    ],
   },
 ];
 
@@ -1294,15 +1300,16 @@ export function createMockApi(): LakeApi {
       return "Checked by listing the models it can use. Nothing was billed and none of your text was sent.";
     },
     connectionChoices: async () => [
-      { value: "example-large", label: "Example Large" },
-      { value: "example-small", label: "Example Small" },
+      { value: "claude-opus-5-6", label: "Claude Opus 5.6" },
+      { value: "claude-sonnet-5-6", label: "Claude Sonnet 5.6" },
+      { value: "claude-haiku-5-5", label: "Claude Haiku 5.5" },
     ],
     connect: async (id, key, settings, caps) => {
       const c = connections.find((x) => x.id === id);
       if (!c) throw new Error(`Lake has no connection ${id}`);
       c.on = true;
       c.has_key = c.has_key || key !== null;
-      c.settings = { model: "example-large", ...c.settings, ...settings };
+      c.settings = { model: "claude-opus-5-6", ...c.settings, ...settings };
       c.used = c.used.map((u) => ({ ...u, cap: caps[u.name] ?? u.cap }));
       return "Checked by listing the models it can use.";
     },

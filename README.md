@@ -58,10 +58,15 @@ out who said it, labels it, and keeps it as plain files in a folder you own.
 
 ## Privacy
 
-Recordings, transcripts and everything made from them never leave your computer. There is no
-account, no telemetry and no cloud model. Lake connects to the network only to download a
-speech model you asked for and to check for and download updates, which one switch turns off.
-[docs/NETWORK.md](docs/NETWORK.md) lists every connection.
+Nothing leaves your computer unless you connect a service. A connection can only reach the
+service it names and send what it lists, and Lake keeps a record of what went where. Plugins
+and scripts you install yourself are programs that run with your rights. Lake does not fence
+them yet, so install only what you would run yourself.
+
+There is no account and no telemetry. Without a connection, Lake uses the network only to
+download a speech model you asked for and to check for and download updates, which one switch
+turns off. [docs/NETWORK.md](docs/NETWORK.md) lists every request Lake can make, and
+[docs/CONNECTIONS.md](docs/CONNECTIONS.md) says what a connection may do.
 
 ## Install
 

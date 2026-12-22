@@ -26,6 +26,8 @@ pub(crate) enum Field {
     Duration,
     Language,
     Time,
+    /// The person's own note about themselves, `<library>/about-me.md`.
+    AboutMe,
     Property(String),
     State(String),
     Library(String),
@@ -53,10 +55,11 @@ impl Field {
             "duration" => Field::Duration,
             "language" => Field::Language,
             "time" => Field::Time,
+            "about_me" => Field::AboutMe,
             _ => {
                 return Err(format!(
                 "Lake has no field {name}; there are text, title, labels, tags, source, duration, \
-                 language, time, properties.<name>, state.<name>, library.<name> and event.<name>"
+                 language, time, about_me, properties.<name>, state.<name>, library.<name> and event.<name>"
             ))
             }
         })
@@ -84,7 +87,9 @@ impl Field {
 
     fn kind(&self) -> Kind {
         match self {
-            Field::Text | Field::Title | Field::Source | Field::Language => Kind::Words,
+            Field::Text | Field::Title | Field::Source | Field::Language | Field::AboutMe => {
+                Kind::Words
+            }
             Field::Labels | Field::Tags => Kind::List,
             Field::Duration | Field::Time => Kind::Number,
             _ => Kind::Any,
@@ -103,6 +108,7 @@ impl fmt::Display for Field {
             Field::Duration => f.write_str("duration"),
             Field::Language => f.write_str("language"),
             Field::Time => f.write_str("time"),
+            Field::AboutMe => f.write_str("about_me"),
             Field::Property(n) => write!(f, "properties.{n}"),
             Field::State(n) => write!(f, "state.{n}"),
             Field::Library(n) => write!(f, "library.{n}"),

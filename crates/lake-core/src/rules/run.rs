@@ -9,7 +9,7 @@ use jiff::tz::TimeZone;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
-use super::compile::{Act, Action, Rule, RuleSet};
+use super::compile::{Act, Action, Arg, Piece, Rule, RuleSet};
 use super::eval::{Facts, Judge};
 use super::made::{self, Made};
 use super::{load, read_state, write_state, CONSUMER};
@@ -18,7 +18,7 @@ use crate::events::{self, Event};
 use crate::index::Index;
 use crate::library::Library;
 use crate::memory::{
-    Added, Ask, Memory, Need, Run, DECLINED, DONE, FAILED, STARTED, UNKNOWN, WAITING,
+    Added, Ask, Memory, Need, Run, DECLINED, DONE, FAILED, QUEUED, STARTED, UNKNOWN, WAITING,
 };
 use crate::plugins::{self, Plugin, Reach};
 use crate::transcript::Transcript;
@@ -76,6 +76,8 @@ struct World {
     kept: BTreeMap<String, Run>,
     /// Why the connection the last step used stopped it, and which one.
     stopped: Option<(String, String)>,
+    /// The person's note about themselves (`{{ about_me }}`).
+    about_me: String,
 }
 
 impl World {
@@ -99,6 +101,7 @@ impl World {
             made: BTreeMap::new(),
             kept: BTreeMap::new(),
             stopped: None,
+            about_me: String::new(),
         }
     }
 
@@ -110,6 +113,7 @@ impl World {
             library: &self.library,
             zone,
             made: &self.made,
+            about_me: &self.about_me,
         }
     }
 }
@@ -142,6 +146,10 @@ trait Host {
         who: connections::For,
     ) -> Result<Vec<made::Field>, connections::Stop>;
     fn lib(&self) -> &Library;
+    /// A step that takes minutes is left for the background (`work`).
+    fn defers(&self) -> bool {
+        false
+    }
     /// Nothing outside the world in hand may be touched.
     fn dry(&self) -> bool;
 }
@@ -194,6 +202,8 @@ fn plan(action: &Action, facts: &Facts, captures: &BTreeMap<String, String>) -> 
 /// What doing a deed came to.
 #[derive(Default)]
 struct Did {
+    /// Set when what it made is kept but the step still counts as failed.
+    fail: Option<String>,
     note: String,
     /// What the memory gained. Each addition is logged as `memory.changed`.
     added: Added,
@@ -421,7 +431,7 @@ fn announce(
     for (n, a) in acted {
         let kind = match (a.ok, a.state.as_deref()) {
             (true, _) => events::ACTION_RAN,
-            (false, Some(UNKNOWN | WAITING)) => events::ACTION_WAITING,
+            (false, Some(UNKNOWN | WAITING | QUEUED)) => events::ACTION_WAITING,
             (false, _) => events::ACTION_FAILED,
         };
         let mut data = json!({ "rule": rule, "action": a.action, "n": n + 1, "note": a.note });
@@ -510,7 +520,23 @@ fn perform(
                 ),
                 None => args,
             };
-            if connections::action(&id).is_some() {
+            if let Some((_, info)) = connections::action(&id) {
+                let mut args = args;
+                // a prompt that names nothing of the memory gets what was said
+                let named = match &action.act {
+                    Act::Plugin { args, .. } => args.iter().any(|(k, a)| {
+                        k == "prompt"
+                            && matches!(a, Arg::Template(t) if t.0.iter().any(|p| !matches!(p, Piece::Text(_))))
+                    }),
+                    _ => true,
+                };
+                if let (false, true, Some(args)) = (
+                    named,
+                    info.makes == Some(connections::Makes::Document),
+                    args.as_object_mut(),
+                ) {
+                    args.entry("said").or_insert_with(|| json!(world.text));
+                }
                 let memory = world.memory.as_ref().map(|m| m.id.clone());
                 let who = connections::For {
                     rule: Some(&rule.id),
@@ -520,13 +546,20 @@ fn perform(
                 let out = host
                     .connection(&id, &args, who)
                     .map_err(|stop| stopped(world, &id, stop))?;
+                let mut made = out.made;
+                if let (Some(Made::Document(d)), Some(m)) = (&mut made, &world.memory) {
+                    if d.title.is_empty() {
+                        d.title = m.title.clone();
+                    }
+                }
                 return Ok(Did {
                     note: out.note,
                     added: Added {
                         undo: out.receipt,
                         ..Default::default()
                     },
-                    made: out.made,
+                    made,
+                    fail: out.fail,
                     ..Default::default()
                 });
             }
@@ -725,6 +758,41 @@ fn advance(
             break;
         }
         let sent = listed.as_ref().ok().cloned().flatten().unwrap_or_default();
+        let slow = connections::action(&action.name).is_some_and(|(_, info)| info.slow);
+        if let (true, false, Some(m)) = (slow, host.dry(), &mut world.memory) {
+            // minutes of work. On file first, so a run that Lake's quitting
+            // cuts short here is picked up again
+            let queued = Run {
+                at: crate::now_rfc3339(),
+                state: Some(QUEUED.to_string()),
+                event: Some(event.seq),
+                steps: Some(rule.steps()),
+                ..Default::default()
+            };
+            m.runs.insert(key(n), queued);
+            world.memory_changed = true;
+            host.save(world)?;
+        }
+        if slow && host.defers() {
+            // left for the background, so nothing waits on it
+            let note = "runs in the background".to_string();
+            acted.push((
+                n,
+                Acted {
+                    action: action.name.clone(),
+                    ok: false,
+                    note,
+                    emitted: Vec::new(),
+                    state: Some(QUEUED.to_string()),
+                    into: action.into.clone(),
+                    made: None,
+                    reused: None,
+                    values: Vec::new(),
+                },
+            ));
+            queue::woken();
+            break;
+        }
         if !repeatable(action) && !host.dry() {
             // on disk before the program starts: if Lake stops now, nobody
             // can tell whether it ran
@@ -746,7 +814,22 @@ fn advance(
         let did = listed
             .and_then(|values| {
                 let values = values.as_deref();
-                perform(host, world, rule, action, values, event, zone, captures)
+                let did = perform(host, world, rule, action, values, event, zone, captures);
+                if let (true, false, Some(id)) = (
+                    slow,
+                    host.dry(),
+                    world.memory.as_ref().map(|m| m.id.clone()),
+                ) {
+                    // minutes went by: what the person changed meanwhile stands
+                    if let Ok(fresh) = host.world(Some(&id)) {
+                        world.dir = fresh.dir;
+                        world.memory = fresh.memory;
+                        world.transcript = fresh.transcript;
+                        world.text = fresh.text;
+                        world.library = fresh.library;
+                    }
+                }
+                did
             })
             .and_then(|mut did| {
                 let Some(name) = &action.into else {
@@ -788,10 +871,20 @@ fn advance(
         };
         let (note, mut emitted, result) = match did {
             Ok((did, result)) => {
-                run.ok = true;
-                run.state = Some(DONE.to_string());
                 run.added = did.added;
-                (did.note, did.emitted, result)
+                match did.fail {
+                    // what it made is kept, and the step still stops the rule
+                    Some(why) => {
+                        run.error = Some(why.clone());
+                        run.state = Some(FAILED.to_string());
+                        (why, did.emitted, result)
+                    }
+                    None => {
+                        run.ok = true;
+                        run.state = Some(DONE.to_string());
+                        (did.note, did.emitted, result)
+                    }
+                }
             }
             Err(why) => {
                 run.error = Some(why.clone());
@@ -866,6 +959,8 @@ struct Live<'a> {
     lib: &'a Library,
     index: &'a Index,
     plugins: Vec<Plugin>,
+    /// This is the background: slow steps are run here, not put off.
+    background: bool,
 }
 
 impl<'a> Live<'a> {
@@ -874,6 +969,33 @@ impl<'a> Live<'a> {
             lib,
             index,
             plugins: plugins::load(lib),
+            background: false,
+        }
+    }
+}
+
+/// Where steps that take minutes go when the app does not want to wait.
+pub mod queue {
+    use std::sync::Mutex;
+
+    type Wake = Box<dyn Fn() + Send + Sync>;
+    static WAKE: Mutex<Option<Wake>> = Mutex::new(None);
+
+    /// From now on a step that takes minutes (asking Claude) is not run
+    /// where its rule fired: it is marked `queued` and `wake` is called.
+    /// Whoever asks for this runs `rules::work` when woken, off the thread
+    /// people wait on. Without it such steps run in place, as in `lake`.
+    pub fn put_off(wake: impl Fn() + Send + Sync + 'static) {
+        *WAKE.lock().unwrap() = Some(Box::new(wake));
+    }
+
+    pub(super) fn on() -> bool {
+        WAKE.lock().unwrap().is_some()
+    }
+
+    pub(super) fn woken() {
+        if let Some(wake) = WAKE.lock().unwrap().as_ref() {
+            wake();
         }
     }
 }
@@ -885,7 +1007,15 @@ fn world_of(lib: &Library, index: &Index, memory_id: Option<&str>) -> Result<Wor
         Some(d) => (Some(Library::read_memory(d)?), Library::read_transcript(d)?),
         None => (None, None),
     };
-    Ok(World::new(dir, memory, transcript, read_state(lib)?))
+    let mut world = World::new(dir, memory, transcript, read_state(lib)?);
+    world.about_me = about_me(lib);
+    Ok(world)
+}
+
+/// What the person wrote about themselves for their prompts.
+fn about_me(lib: &Library) -> String {
+    let note = std::fs::read_to_string(lib.root.join("about-me.md")).unwrap_or_default();
+    note.trim().to_string()
 }
 
 impl Host for Live<'_> {
@@ -936,6 +1066,10 @@ impl Host for Live<'_> {
 
     fn dry(&self) -> bool {
         false
+    }
+
+    fn defers(&self) -> bool {
+        !self.background && queue::on()
     }
 
     fn connection(
@@ -1022,13 +1156,15 @@ struct Paper<'a> {
 impl Host for Paper<'_> {
     fn world(&mut self, memory_id: Option<&str>) -> Result<World> {
         let (dir, memory, transcript) = self.world.clone();
-        Ok(if memory_id == Some(memory.id.as_str()) {
+        let mut world = if memory_id == Some(memory.id.as_str()) {
             let mut world = World::new(dir, Some(memory), transcript, self.library.clone());
             world.kept = self.kept.clone();
             world
         } else {
             World::new(None, None, None, self.library.clone())
-        })
+        };
+        world.about_me = about_me(self.lib);
+        Ok(world)
     }
 
     fn save(&mut self, world: &mut World) -> Result<()> {
@@ -1336,6 +1472,7 @@ fn next_step(m: &Memory, rule: &Rule) -> Option<Next> {
         };
         match run.state.as_deref() {
             Some(DONE) => {}
+            Some(QUEUED) => return Some(Next::Run(n)),
             Some(STARTED) if repeatable(action) => return Some(Next::Run(n)),
             Some(STARTED) => return Some(Next::Lost(n)),
             Some(FAILED) if action.keep_going => {}
@@ -1401,23 +1538,43 @@ fn go_on(
 /// reached outside Lake is never run again here: it becomes `unknown` and
 /// is put in Needs you. Returns how many steps were run.
 pub fn resume(lib: &Library, index: &Index) -> Result<usize> {
+    go_on_all(lib, index, false).map(|went| went.0)
+}
+
+/// The background's turn: run the steps that were put off (`queue`), and
+/// go on with their rules. Returns the memories it worked on. Call it off
+/// the thread people wait on, with an index of its own.
+pub fn work(lib: &Library, index: &Index) -> Result<Vec<String>> {
+    go_on_all(lib, index, true).map(|went| went.1)
+}
+
+fn go_on_all(lib: &Library, index: &Index, background: bool) -> Result<(usize, Vec<String>)> {
     let set = load(lib)?;
     let stepped: Vec<&Rule> = set.rules.iter().filter(|r| r.on && r.stepped()).collect();
     if stepped.is_empty() {
-        return Ok(0);
+        return Ok((0, Vec::new()));
     }
     let mut host = Live::new(lib, index);
+    host.background = background;
     let mut ran = 0;
+    let mut touched = Vec::new();
     for dir in lib.memory_dirs() {
         let Ok(m) = Library::read_memory(&dir) else {
             continue;
         };
         for rule in &stepped {
+            let put_off = |n: usize| {
+                let run = m.runs.get(&format!("rule:{}/{}", rule.id, n + 1));
+                run.is_some_and(|run| run.state.as_deref() == Some(QUEUED))
+            };
             let went = match next_step(&m, rule) {
                 None => continue,
+                // still the background's to run
+                Some(Next::Run(n)) if put_off(n) && host.defers() => continue,
                 Some(Next::Run(n)) => go_on(&set, &mut host, &m.id, rule, n, None, None),
                 Some(Next::Lost(n)) => lost(&mut host, &m.id, rule, n).map(|()| 0),
             };
+            touched.push(m.id.clone());
             match went {
                 Ok(steps) => ran += steps,
                 Err(e) => tracing::warn!("rules: {} in {}: {e:#}", rule.id, m.id),
@@ -1427,7 +1584,8 @@ pub fn resume(lib: &Library, index: &Index) -> Result<usize> {
     if ran > 0 {
         drain(lib, index)?;
     }
-    Ok(ran)
+    touched.dedup();
+    Ok((ran, touched))
 }
 
 /// Mark a step nobody knows the end of as `unknown` and ask the person.
