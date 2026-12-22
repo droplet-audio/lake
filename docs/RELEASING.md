@@ -91,9 +91,17 @@ each job of `release.yml` names.
   how long a download may take, so it finishes on a slow connection; it is given up when
   nothing arrives for 30 seconds, or when the file passes 512 MB. A file that fails its
   signature is tried again a day later, not every hour.
-- **Installing.** Never on its own while Lake is open. When the download is verified a quiet
-  "Restart to update" button appears beside the status pill; the update also installs
-  whenever Lake quits, where that needs no password. Where it would (a `.deb` or `.rpm`
+- **Telling.** When a check finds a version, a pop-up says "An update is available" with
+  Close and Update, on every page but Settings (which shows updates itself) and never while
+  Lake records, imports or downloads a model; it opens when that ends. Update turns Close
+  off, shows the download's progress, and restarts Lake into the new version when the file is
+  verified. If Lake has started recording or importing by then, the pop-up says so, Close
+  comes back, and Lake restarts when the work ends if the pop-up is still open. A failed
+  download says why and offers Try again. Close keeps the quiet path below, and the same
+  version is not offered again until Lake reopens.
+- **Installing.** Never on its own while Lake is open: only after Update in the pop-up, or
+  from the quiet "Restart to update" button that appears beside the status pill when the
+  download is verified. The update also installs whenever Lake quits, where that needs no password. Where it would (a `.deb` or `.rpm`
   install, or a `Lake.app` in a folder you cannot write to), quitting just quits and the
   button stays for next time: a password prompt from an app that is closing is nobody's idea
   of quiet. The button is disabled while Lake records, imports, transcribes, downloads a
@@ -165,8 +173,9 @@ Linux VM, from the release's files:
 1. **Fresh install.** Install, open, record 5 seconds (macOS: the microphone prompt appears and
    the waveform moves; a silent take means the entitlement is missing), import a file.
 2. **Update.** On a machine with the previous version, on the Beta channel with checks on:
-   Check now, see "Restart to update", click it, confirm Settings shows the new version and
-   your memories are still there.
+   open Lake and wait for the "An update is available" pop-up, press Update, watch the bar,
+   and after the restart confirm Settings shows the new version and your memories are still
+   there.
 3. **Quit path.** Same, but quit Lake instead of clicking Restart; the next launch is new.
 4. macOS, once Apple signing is set up: `spctl -a -vv /Applications/Lake.app` says
    `accepted, source=Notarized Developer ID`. Before that: `codesign --verify --deep --strict

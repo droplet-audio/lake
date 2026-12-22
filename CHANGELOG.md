@@ -7,6 +7,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+- When a new version is out, Lake says so in a pop-up: "An update is available", with Close and Update. Update shows the download's progress and restarts Lake into the new version when it is ready. It never opens over Settings, and never restarts Lake while it records or imports.
+
 ## 0.2.0 (2026-12-22)
 
 - Rules has its own page (the bolt in the rail): every rule with a switch and how often it ran this week, what is wrong in a rule file, and the plugins rules can use. Rule runs at the bottom of the page lists every time a rule acted, the latest first, and a memory's page lists them under "What rules did", each with Undo.

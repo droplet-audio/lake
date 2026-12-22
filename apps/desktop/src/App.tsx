@@ -33,6 +33,7 @@ import { StatusPill } from "./components/StatusPill";
 import { Rules } from "./components/Rules";
 import { Today } from "./components/Today";
 import { UpdateChip } from "./components/UpdateChip";
+import { UpdateDialog } from "./components/UpdateDialog";
 import { UpdatePrompt } from "./components/UpdatePrompt";
 import { dayKey, errorMessage, formatDuration, weekday } from "./lib/format";
 import {
@@ -44,6 +45,7 @@ import { NONE, range, still, targets, toggle, type Picked } from "./lib/selectio
 import { tagCounts, tagQuery, withTag } from "./lib/tags";
 import { currentPlatform } from "./lib/platform";
 import { useEvent } from "./lib/useEvent";
+import { shouldRestart, updateOffer } from "./lib/updateOffer";
 import { strings } from "./strings";
 import { ContextMenu, type MenuEntry } from "./components/ContextMenu";
 import { ChevronIcon, CloseIcon, TrashIcon } from "./components/Icons";
@@ -108,6 +110,11 @@ function Shell({ api }: { api: LakeApi }) {
   const [recordLevels, setRecordLevels] = useState<number[]>([]);
   const [recordBusy, setRecordBusy] = useState(false);
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
+  // the update pop-up: the version Update was pressed for, whether that press is
+  // still on its way to the backend, and the version the pop-up was closed on
+  const [updateAccepted, setUpdateAccepted] = useState<string | null>(null);
+  const [updateTrying, setUpdateTrying] = useState(false);
+  const [updateDismissed, setUpdateDismissed] = useState<string | null>(null);
   const [loginItem, setLoginItem] = useState<LoginItem | null>(null);
   const [dropletConnected, setDropletConnected] = useState<boolean | null>(null);
   // USB could not be asked at all: the rail shows a red dot, not "not connected"
@@ -641,7 +648,13 @@ function Shell({ api }: { api: LakeApi }) {
     loadModels();
     scheduleRefresh();
   });
-  useEvent(api.onUpdate, setUpdate);
+  useEvent(api.onUpdate, (info) => {
+    setUpdate(info);
+    // the offer went away while the pop-up waited on it (a check found nothing
+    // after all): forget the press, so a later version is offered afresh
+    const s = info.phase.state;
+    if (s === "idle" || s === "checking" || s === "up-to-date") setUpdateAccepted(null);
+  });
   useEvent(
     api.onDevicePresent,
     useCallback((present: boolean) => {
@@ -702,6 +715,55 @@ function Shell({ api }: { api: LakeApi }) {
   const updateRestart = useCallback(() => {
     api.updateRestart().catch(fail);
   }, [api, fail]);
+
+  // The pop-up for a new version (lib/updateOffer decides what it shows).
+  const offerInput = {
+    update,
+    accepted: updateAccepted,
+    trying: updateTrying,
+    dismissed: updateDismissed,
+    onSettings: view.kind === "settings",
+    busyReason: updateBusyReason,
+  };
+  const offer = updateOffer(offerInput);
+  const restartNow = shouldRestart(offerInput);
+
+  const closeOffer = useCallback((version: string) => {
+    setUpdateAccepted(null);
+    setUpdateDismissed(version);
+  }, []);
+
+  /** Update, and Try again: the pop-up now stays until Lake restarts or the download fails. */
+  const acceptOffer = useCallback(
+    async (version: string, download: boolean) => {
+      setUpdateAccepted(version);
+      // a background check may have the download running or finished already
+      if (!download) return;
+      setUpdateTrying(true);
+      try {
+        // a failed download comes back as phase "error", which the pop-up shows
+        setUpdate(await api.updateDownload());
+      } catch (e) {
+        closeOffer(version);
+        fail(e);
+      } finally {
+        setUpdateTrying(false);
+      }
+    },
+    [api, fail, closeOffer],
+  );
+
+  // Update was pressed and the download is verified: install and reopen, once
+  // Lake is idle. If the backend refuses (it knows of work this window does
+  // not), the pop-up closes and "Restart to update" stays beside the status.
+  const offerVersion = offer?.version ?? null;
+  useEffect(() => {
+    if (!restartNow || offerVersion === null) return;
+    api.updateRestart().catch((e) => {
+      closeOffer(offerVersion);
+      fail(e);
+    });
+  }, [api, fail, closeOffer, restartNow, offerVersion]);
 
   const askAboutUpdates =
     update !== null && update.supported && update.consent === "ask" && update.auto === null;
@@ -1133,6 +1195,13 @@ function Shell({ api }: { api: LakeApi }) {
           <div className="stage__body">{body}</div>
         </div>
       </div>
+      {offer && (
+        <UpdateDialog
+          offer={offer}
+          onClose={() => closeOffer(offer.version)}
+          onUpdate={() => void acceptOffer(offer.version, update?.phase.state === "available" || offer.step === "failed")}
+        />
+      )}
       {menu && <ContextMenu x={menu.x} y={menu.y} entries={menu.entries} onClose={closeMenu} />}
       <DropOverlay active={dropActive} />
     </div>
