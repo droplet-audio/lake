@@ -9,8 +9,6 @@ interface Props {
   max: number;
   /** Turns any dragged width into one that is allowed. */
   clamp: (px: number) => number;
-  /** Where it comes to rest when let go, and what a key press steps between. Default: `clamp`. */
-  settle?: (px: number) => number;
   onChange: (px: number) => void;
   /** A double click (or Enter): back to the usual width, or open/shut for the rail. */
   onReset: () => void;
@@ -19,7 +17,7 @@ interface Props {
 const STEP = 16;
 
 /** A thin line between two parts of the window that drags to resize them. */
-export function Divider({ label, value, min, max, clamp, settle = clamp, onChange, onReset }: Props) {
+export function Divider({ label, value, min, max, clamp, onChange, onReset }: Props) {
   const drag = useRef<{ x: number; from: number } | null>(null);
   return (
     <div
@@ -45,26 +43,18 @@ export function Divider({ label, value, min, max, clamp, settle = clamp, onChang
         if (next !== value) onChange(next);
       }}
       onPointerUp={(e) => {
-        if (!drag.current) return;
         drag.current = null;
         e.currentTarget.classList.remove("divider--dragging");
-        const rest = settle(value);
-        if (rest !== value) onChange(rest);
       }}
       onPointerCancel={(e) => {
         drag.current = null;
         e.currentTarget.classList.remove("divider--dragging");
-        const rest = settle(value);
-        if (rest !== value) onChange(rest);
       }}
       onDoubleClick={onReset}
       onKeyDown={(e) => {
         if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
           e.preventDefault();
-          // one press always moves: from the shut rail a single step would snap straight back
-          const dir = e.key === "ArrowRight" ? 1 : -1;
-          let next = value;
-          for (let by = STEP; next === value && by <= max - min; by += STEP) next = settle(value + dir * by);
+          const next = clamp(value + (e.key === "ArrowRight" ? STEP : -STEP));
           if (next !== value) onChange(next);
         } else if (e.key === "Enter") {
           e.preventDefault();

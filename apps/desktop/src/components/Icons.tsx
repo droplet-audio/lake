@@ -16,6 +16,15 @@ const base = (className?: string) => ({
   focusable: false,
 });
 
+/** Points right; turned around by CSS where it means "close". */
+export function ChevronIcon({ className }: IconProps) {
+  return (
+    <svg {...base(className)}>
+      <path d="M6 3.5 10.5 8 6 12.5" />
+    </svg>
+  );
+}
+
 export function SearchIcon({ className }: IconProps) {
   return (
     <svg {...base(className)}>

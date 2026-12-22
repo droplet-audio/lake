@@ -1,4 +1,4 @@
-import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiReady } from "./api";
 import type {
   Config,
@@ -33,14 +33,15 @@ import { UpdateChip } from "./components/UpdateChip";
 import { UpdatePrompt } from "./components/UpdatePrompt";
 import { dayKey, errorMessage, formatDuration, weekday } from "./lib/format";
 import {
-  DEFAULT_LAYOUT, LIST_MAX, LIST_MIN, RAIL_COLLAPSED, RAIL_MAX,
-  clampList, clampRail, dragRail, loadLayout, railOpenness, railCollapsed, saveLayout, toggleRail, type Layout,
+  DEFAULT_LAYOUT, LIST_MAX, LIST_MIN, RAIL_MAX, RAIL_MIN_OPEN,
+  clampList, clampRail, loadLayout, railWidth, saveLayout, type Layout,
 } from "./lib/layout";
 import { latestDay, needsYou, type NeedInput } from "./lib/today";
 import { currentPlatform } from "./lib/platform";
 import { useEvent } from "./lib/useEvent";
 import { strings } from "./strings";
 import { ContextMenu, type MenuEntry } from "./components/ContextMenu";
+import { ChevronIcon } from "./components/Icons";
 import { menuFor } from "./lib/menu";
 
 export default function App() {
@@ -712,7 +713,7 @@ function Shell({ api }: { api: LakeApi }) {
 
   const libraryEmpty = loaded && memories.length === 0;
   const selectedSummary = activeId ? byId.get(activeId) : undefined;
-  const collapsed = railCollapsed(layout.rail);
+  const collapsed = !layout.railOpen;
 
   // The first-run card stays up while the sorting model follows the speech model.
   const routerDownloading = modelDownloading && !!routerId && modelProgress?.id === routerId;
@@ -873,7 +874,7 @@ function Shell({ api }: { api: LakeApi }) {
         <div />
       )}
       <div className="shell">
-        <div className="shell__rail" style={{ width: layout.rail, "--rail-open": railOpenness(layout.rail) } as CSSProperties}>
+        <div className="shell__rail" style={{ width: railWidth(layout) }}>
           <Rail
             view={view}
             collapsed={collapsed}
@@ -894,16 +895,32 @@ function Shell({ api }: { api: LakeApi }) {
             }}
           />
         </div>
-        <Divider
-          label={strings.rail.resize}
-          value={layout.rail}
-          min={RAIL_COLLAPSED}
-          max={RAIL_MAX}
-          clamp={dragRail}
-          settle={clampRail}
-          onChange={(rail) => setLayout({ rail })}
-          onReset={() => setLayout({ rail: toggleRail(layout.rail) })}
-        />
+        {/* The rail's edge: a line that drags while the rail is open, and the
+            button that opens and shuts it. */}
+        {layout.railOpen ? (
+          <Divider
+            label={strings.rail.resize}
+            value={layout.rail}
+            min={RAIL_MIN_OPEN}
+            max={RAIL_MAX}
+            clamp={clampRail}
+            onChange={(rail) => setLayout({ rail })}
+            onReset={() => setLayout({ rail: DEFAULT_LAYOUT.rail })}
+          />
+        ) : (
+          <div className="divider divider--fixed" />
+        )}
+        <button
+          type="button"
+          className="railtoggle"
+          style={{ left: `calc(var(--titlebar-inset) + ${railWidth(layout)}px)` }}
+          aria-expanded={layout.railOpen}
+          aria-label={layout.railOpen ? strings.rail.shut : strings.rail.open}
+          title={layout.railOpen ? strings.rail.shut : strings.rail.open}
+          onClick={() => setLayout({ railOpen: !layout.railOpen })}
+        >
+          <ChevronIcon className={`icon railtoggle__icon${layout.railOpen ? " railtoggle__icon--open" : ""}`} />
+        </button>
         <div className="stage">
           {/* The same on every page: the name at the left, and at the right what
               Lake is doing, only while it is doing something. */}

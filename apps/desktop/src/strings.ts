@@ -22,6 +22,8 @@ export const strings = {
   rail: {
     today: "Today",
     resize: "Resize the rail",
+    open: "Show names",
+    shut: "Show icons only",
     resizeList: "Resize the list of memories",
   },
 

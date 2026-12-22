@@ -266,6 +266,7 @@ p {
 }
 
 .shell {
+  position: relative;
   display: flex;
   min-height: 0;
   padding-left: var(--titlebar-inset);
@@ -276,19 +277,27 @@ p {
   min-height: 0;
   overflow: hidden;
   container-type: inline-size;
-  /* let go, it glides to rest; while dragged it follows the pointer exactly */
-  transition: width 200ms var(--ease);
+  /* the button animates it open and shut; a drag follows the pointer exactly */
+  transition: width 220ms var(--ease);
 }
 
-.shell:has(> .divider--dragging) > .shell__rail {
+.shell:has(> .divider--dragging) > .shell__rail,
+.shell:has(> .divider--dragging) > .railtoggle {
   transition: none;
 }
 
-/* the names fade in as the rail widens (--rail-open: 0 shut, 1 open) */
+/* Shut, the icons stay where they are and the words fade out. */
 .rail__wordmark,
 .rail__label,
-.rail__note {
-  opacity: var(--rail-open, 1);
+.rail__note,
+.rail__heading {
+  transition: opacity 180ms var(--ease), color 180ms var(--ease);
+}
+
+.rail--collapsed .rail__wordmark,
+.rail--collapsed .rail__label,
+.rail--collapsed .rail__note {
+  opacity: 0;
 }
 
 /* "Labels" fades to a hairline in the same space, so nothing below it moves */
@@ -296,7 +305,7 @@ p {
   position: relative;
   white-space: nowrap;
   overflow: hidden;
-  color: color-mix(in srgb, var(--text-3) calc(var(--rail-open, 1) * 100%), transparent);
+  color: var(--text-3);
 }
 
 .rail__heading::after {
@@ -306,11 +315,72 @@ p {
   right: var(--sp-2);
   top: 50%;
   border-top: 1px solid var(--hairline);
-  opacity: calc(1 - var(--rail-open, 1));
+  opacity: 0;
+  transition: opacity 180ms var(--ease);
+}
+
+.rail--collapsed .rail__heading {
+  color: transparent;
+}
+
+.rail--collapsed .rail__heading::after {
+  opacity: 1;
+}
+
+/* the round button on the rail's edge that opens and shuts it */
+.railtoggle {
+  position: absolute;
+  top: 17px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  margin-left: -11px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--bg-raised);
+  color: var(--text-2);
+  transition: left 220ms var(--ease), color var(--dur) var(--ease), border-color var(--dur) var(--ease);
+}
+
+.railtoggle:hover,
+.railtoggle:focus-visible {
+  color: var(--text);
+  border-color: var(--text-2);
+  outline: none;
+}
+
+.railtoggle__icon {
+  width: 12px;
+  height: 12px;
+  transition: transform 220ms var(--ease);
+}
+
+.railtoggle__icon--open {
+  transform: rotate(180deg);
+}
+
+.divider--fixed {
+  cursor: default;
+}
+
+.divider--fixed:hover {
+  background: var(--hairline);
+  box-shadow: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .shell__rail {
+  .shell__rail,
+  .railtoggle,
+  .railtoggle__icon,
+  .rail__wordmark,
+  .rail__label,
+  .rail__note,
+  .rail__heading,
+  .rail__heading::after {
     transition: none;
   }
 }
@@ -371,6 +441,7 @@ p {
 }
 
 .wordmark {
+  flex: none;
   font-family: var(--font-display);
   font-weight: 500;
   font-size: 22px;
@@ -380,6 +451,8 @@ p {
 }
 
 .mark {
+  /* never squeezed: the mark stays whole while the rail closes over the name */
+  flex: none;
   width: 28px;
   height: 28px;
   color: var(--text);
@@ -520,6 +593,7 @@ p {
 }
 
 .rail__item .icon {
+  flex: none;
   width: 16px;
   height: 16px;
 }
