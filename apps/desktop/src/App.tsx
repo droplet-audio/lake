@@ -105,6 +105,8 @@ function Shell({ api }: { api: LakeApi }) {
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const [loginItem, setLoginItem] = useState<LoginItem | null>(null);
   const [dropletConnected, setDropletConnected] = useState<boolean | null>(null);
+  // USB could not be asked at all: the rail shows a red dot, not "not connected"
+  const [dropletError, setDropletError] = useState(false);
 
   const searchRef = useRef<HTMLInputElement>(null);
   const player = useRef<PlayerHandle | null>(null);
@@ -146,7 +148,7 @@ function Shell({ api }: { api: LakeApi }) {
     api.updateInfo().then(setUpdate).catch(fail);
     api.loginItem().then(setLoginItem).catch(fail);
     // the sidebar says whether a Droplet is plugged in without the tab being open
-    api.devicePresent().then(setDropletConnected).catch(() => undefined);
+    api.devicePresent().then(setDropletConnected).catch(() => setDropletError(true));
     return () => window.clearTimeout(refreshTimer.current);
   }, [api, refresh, loadModels, fail]);
 
@@ -520,7 +522,13 @@ function Shell({ api }: { api: LakeApi }) {
     scheduleRefresh();
   });
   useEvent(api.onUpdate, setUpdate);
-  useEvent(api.onDevicePresent, setDropletConnected);
+  useEvent(
+    api.onDevicePresent,
+    useCallback((present: boolean) => {
+      setDropletError(false);
+      setDropletConnected(present);
+    }, []),
+  );
 
   // ---------- updates ----------
 
@@ -675,8 +683,6 @@ function Shell({ api }: { api: LakeApi }) {
   const libraryEmpty = loaded && memories.length === 0;
   const selectedSummary = activeId ? byId.get(activeId) : undefined;
   const collapsed = railCollapsed(layout.rail);
-  const updatePhase = update?.phase.state;
-  const statusIdle = status.state === "ready" && updatePhase !== "ready" && updatePhase !== "installing";
 
   // The first-run card stays up while the sorting model follows the speech model.
   const routerDownloading = modelDownloading && !!routerId && modelProgress?.id === routerId;
@@ -695,10 +701,6 @@ function Shell({ api }: { api: LakeApi }) {
   const listPane = (
     <section className="listpane" style={{ width: layout.list }}>
       <header className="listpane__head">
-        <div className="listpane__brand">
-          <span className="wordmark">{strings.wordmark}</span>
-          <span className="listpane__count">{strings.list.count(rows.length)}</span>
-        </div>
         <SearchField query={query} onQueryChange={setQuery} searchRef={searchRef} platform={platform} />
       </header>
       <div className="list">
@@ -840,6 +842,7 @@ function Shell({ api }: { api: LakeApi }) {
             labels={info?.labels ?? []}
             libraryPath={info?.path ?? ""}
             dropletConnected={dropletConnected}
+            dropletError={dropletError}
             recording={recording}
             recordLevels={recordLevels}
             recordBusy={recordBusy}
@@ -862,11 +865,15 @@ function Shell({ api }: { api: LakeApi }) {
           onReset={() => setLayout({ rail: toggleRail(layout.rail) })}
         />
         <div className="stage">
-          {/* What Lake is doing, only while it is doing something. */}
-          <div className={`statusbar${statusIdle ? " statusbar--idle" : ""}`}>
-            <StatusPill status={status} busy={actionBusy || modelDownloading} onAction={onStatusAction} />
-            <UpdateChip update={update} busyReason={updateBusyReason} onRestart={updateRestart} />
-          </div>
+          {/* The same on every page: the name at the left, and at the right what
+              Lake is doing, only while it is doing something. */}
+          <header className="statusbar">
+            <span className="wordmark">{strings.wordmark}</span>
+            <div className="statusbar__status">
+              <StatusPill status={status} busy={actionBusy || modelDownloading} onAction={onStatusAction} />
+              <UpdateChip update={update} busyReason={updateBusyReason} onRestart={updateRestart} />
+            </div>
+          </header>
           <div className="stage__body">{body}</div>
         </div>
       </div>

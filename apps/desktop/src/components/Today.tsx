@@ -119,7 +119,6 @@ export function Today({ day, memories, labels, needs, needsReady, onOpen, onDone
   return (
     <article className="today" aria-label={strings.rail.today}>
       <header className="today__header">
-        <div className="wordmark">{strings.wordmark}</div>
         <h1 className="today__title">{t.title(weekday(day))}</h1>
         <p className="today__sub">
           {t.summary(memories.length, spokenDuration(total), longDate(day))}

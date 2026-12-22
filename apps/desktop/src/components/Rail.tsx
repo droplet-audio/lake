@@ -20,6 +20,8 @@ interface Props {
   libraryPath: string;
   /** null while unknown */
   dropletConnected: boolean | null;
+  /** USB could not be asked: a red dot instead of grey or green. */
+  dropletError: boolean;
   recording: RecordingStatus;
   recordLevels: number[];
   recordBusy: boolean;
@@ -39,12 +41,14 @@ interface ItemProps {
   label: string;
   /** Said after the name, small: a count, or whether the Droplet is plugged in. */
   note?: string;
+  /** The note is words, not a count: it goes first when the rail is too narrow for both. */
+  wordNote?: boolean;
   title?: string;
   active?: boolean;
   onClick: () => void;
 }
 
-function Item({ icon, label, note, title, active, onClick }: ItemProps) {
+function Item({ icon, label, note, wordNote, title, active, onClick }: ItemProps) {
   return (
     <li>
       <button
@@ -57,7 +61,7 @@ function Item({ icon, label, note, title, active, onClick }: ItemProps) {
       >
         {icon}
         <span className="rail__label">{label}</span>
-        {note && <span className="rail__note">{note}</span>}
+        {note && <span className={`rail__note${wordNote ? " rail__note--word" : ""}`}>{note}</span>}
       </button>
     </li>
   );
@@ -69,13 +73,17 @@ function Item({ icon, label, note, title, active, onClick }: ItemProps) {
  * it shows their names too.
  */
 export function Rail({
-  view, collapsed, total, labels, libraryPath, dropletConnected,
+  view, collapsed, total, labels, libraryPath, dropletConnected, dropletError,
   recording, recordLevels, recordBusy, onToggleRecord, onPrimeRecord, onImport, onSelect,
 }: Props) {
   // Only labels that hold something are worth a row; what each means is in Settings.
   const shown = labels.filter((l) => l.count > 0);
   const droplet =
-    dropletConnected === null ? undefined : dropletConnected ? strings.droplet.connected : strings.droplet.notConnected;
+    dropletError ? strings.droplet.usbError
+    : dropletConnected === null ? undefined
+    : dropletConnected ? strings.droplet.connected
+    : strings.droplet.notConnected;
+  const dropletDot = dropletError ? "error" : dropletConnected ? "on" : "off";
   return (
     <nav className={`rail${collapsed ? " rail--collapsed" : ""}`} aria-label={strings.a11y.sidebar}>
       <div className="rail__brand">
@@ -100,11 +108,12 @@ export function Rail({
             icon={
               <span className="rail__badged">
                 <DropletIcon />
-                {dropletConnected && <span className="rail__badge" aria-hidden="true" />}
+                <span className={`rail__badge rail__badge--${dropletDot}`} aria-hidden="true" />
               </span>
             }
             label={strings.droplet.nav}
             note={droplet}
+            wordNote
             active={isActive(view, { kind: "droplet" })}
             onClick={() => onSelect({ kind: "droplet" })}
           />

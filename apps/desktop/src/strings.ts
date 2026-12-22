@@ -91,7 +91,6 @@ export const strings = {
   },
 
   list: {
-    count: (n: number) => `${n} ${n === 1 ? "memory" : "memories"}`,
     today: "Today",
     yesterday: "Yesterday",
     transcribing: "Transcribing…",
@@ -238,6 +237,7 @@ export const strings = {
     title: "Droplet",
     connected: "Connected",
     notConnected: "Not connected",
+    usbError: "Can't check USB",
     firmwareVersion: (v: string) => `Firmware ${v}`,
     plugIn: "Plug your Droplet into this computer with a USB-C cable.",
     plugInHint: "Lake looks for it every few seconds. Settings, the button map and firmware updates live here.",

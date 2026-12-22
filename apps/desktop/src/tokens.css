@@ -25,6 +25,8 @@
   --sp-4: 24px;
   --sp-5: 32px;
   --sp-6: 48px;
+  /* where every page starts, so the name and the headings line up */
+  --page-x: 24px;
 
   /* Shape */
   --radius-sm: 6px;
