@@ -8,7 +8,10 @@ use anyhow::{Context, Result};
 use lake_audio::{decode_file, normalize_rms, Audio, PrepOptions, Prepared};
 
 use crate::config::Config;
+use serde_json::json;
+
 use crate::engines::{Engines, EnrichInput, RouteInput, Routed};
+use crate::events::{BY_LAKE, MEMORY_CHANGED, MEMORY_IMPORTED, MEMORY_READY, MEMORY_TRANSCRIBED};
 use crate::export::export_memory;
 use crate::hooks;
 use crate::index::Index;
@@ -162,6 +165,17 @@ pub fn ingest(lib: &Library, index: &Index, path: &Path, on: OnProgress) -> Resu
     }
     index.upsert(&dir, &m, None)?;
     decode_stage(index, &dir, &mut m, on)?;
+    let source = if m.source.is_droplet() {
+        "droplet"
+    } else {
+        "file"
+    };
+    index.emit(
+        MEMORY_IMPORTED,
+        Some(&id),
+        BY_LAKE,
+        json!({ "source": source }),
+    )?;
     Ok(Ingested {
         dir,
         duplicate: false,
@@ -230,6 +244,9 @@ pub fn process(
     let cfg = lib.config()?;
     let mut m = Library::read_memory(dir)?;
     let id = m.id.clone();
+    // a memory that was ready before and is worked on again (a newer router,
+    // a late model) says so only if its labels come out different
+    let ready_before = m.stage_done("hooks").then(|| m.labels.clone());
     // memories from before Lake read a Droplet clip's time from its name
     if m.infer_start(&jiff::tz::TimeZone::system()) {
         Library::write_memory(dir, &m)?;
@@ -301,6 +318,7 @@ pub fn process(
         m.stages.remove("speakers");
         Library::write_memory(dir, &m)?;
         index.upsert(dir, &m, transcript.as_ref())?;
+        index.emit(MEMORY_TRANSCRIBED, Some(&id), BY_LAKE, json!({}))?;
         if cfg.hooks.enabled {
             let _ = hooks::run(
                 lib,
@@ -545,8 +563,17 @@ pub fn process(
         }
         m.mark("hooks", "done", None);
         Library::write_memory(dir, &m)?;
+        index.emit(MEMORY_READY, Some(&id), BY_LAKE, json!({}))?;
     }
     index.upsert(dir, &m, Some(&t))?;
+    if ready_before.is_some_and(|before| before != m.labels) {
+        index.emit(
+            MEMORY_CHANGED,
+            Some(&id),
+            BY_LAKE,
+            json!({ "field": "labels" }),
+        )?;
+    }
     on(Progress {
         memory_id: id,
         stage: "hooks",

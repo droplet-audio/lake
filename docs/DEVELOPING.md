@@ -91,7 +91,9 @@ a bare dev binary inherits the permission of the terminal that launched it.
 
 - Files are the truth: a memory is a directory with `source.<ext>`, `peaks.json`,
   `transcript.json`, `memory.json`, `memory.md`. `lake.sqlite` is an index that
-  `lake reindex` rebuilds. Never write anything the index cannot be rebuilt from.
+  `lake reindex` rebuilds. Never write anything the index cannot be rebuilt from. The one
+  thing in that file that is not rebuilt is the event log (docs/EVENTS.md), and nothing may
+  depend on it surviving.
 - Every pipeline stage is idempotent and marks itself in `memory.json`; `lake resume <id>`
   or the app's worker re-runs what is missing.
 - Engines are behind traits in `lake-core::engines`; add a backend in `lake-ml`, never a

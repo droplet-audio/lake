@@ -7,7 +7,7 @@ apps/desktop/src          React UI: views, tokens, strings; talks to the backend
 apps/desktop/src-tauri    Tauri 2 backend: commands, one worker thread, events
 crates/lake-cli           `lake`: the same core from a terminal
 crates/lake-ml            engines: sherpa-onnx (Parakeet/Whisper/Moonshine + Silero VAD), label router (candle), enricher, model manager
-crates/lake-core          memory + transcript model, library, SQLite index, pipeline, markdown, export, hooks, edits
+crates/lake-core          memory + transcript model, library, SQLite index, event log, pipeline, markdown, export, hooks, edits
 crates/lake-device        the Droplet over USB: clip sync, gesture map, device settings (nusb)
 crates/lake-audio         decode (Symphonia, libopus), resample, peaks, normalise, microphone capture (cpal)
 ```
@@ -21,6 +21,13 @@ summary, actions; media parts left out) →
 `write` (memory.md, index) → `export` (optional, never fatal) → `hooks` (on-memory, see
 docs/HOOKS.md). Stage
 states live in `memory.json`; `process(dir)` runs whatever is not done.
+
+## Events
+
+`lake-core/src/events.rs`: an append-only `events` table in `lake.sqlite`. The pipeline
+(`pipeline.rs`) emits what Lake did, `edit.rs` what the person changed, the desktop backend
+what the Droplet did; `lake events` prints the log. A person's change to a memory goes through
+`edit.rs` and nowhere else, so every one is an event. Kinds and fields: docs/EVENTS.md.
 
 ## Library
 
