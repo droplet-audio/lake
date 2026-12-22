@@ -14,6 +14,9 @@ pub struct Config {
     pub droplet: DropletConfig,
     pub audio: AudioConfig,
     pub rules: RulesConfig,
+    /// Labels the person made (`[[labels]]`), beside the ones Lake has.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<crate::labels::OwnLabel>,
 }
 
 /// Cleaning the audio before it is transcribed. The source file is never
@@ -129,6 +132,7 @@ impl Default for Config {
             droplet: DropletConfig::default(),
             audio: AudioConfig::default(),
             rules: RulesConfig::default(),
+            labels: Vec::new(),
         }
     }
 }

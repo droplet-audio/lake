@@ -4,8 +4,9 @@ use std::collections::HashMap;
 use anyhow::Result;
 use serde::Serialize;
 
+use super::builder::tables;
 use super::compile::Cond;
-use super::{load, Problem};
+use super::{load, sources, Problem, Simple, APP_FILE};
 use crate::index::Index;
 use crate::memory::Memory;
 use crate::{events, plugins, Library};
@@ -28,6 +29,10 @@ pub struct RuleView {
     /// Its condition on one line, as written; empty when it always holds.
     pub cond: String,
     pub then: Vec<Then>,
+    /// The rule as a form can hold it; `None` for one with more to it.
+    pub simple: Option<Simple>,
+    /// Made in the app, so the app may change or remove it.
+    pub editable: bool,
     /// Memories it acted on in the last seven days, and when it last did.
     pub ran_week: usize,
     pub last_ran: Option<String>,
@@ -71,6 +76,13 @@ pub fn list(lib: &Library, index: &Index) -> Result<Listing> {
         .into_iter()
         .map(|(rule, n, last)| (rule, (n, last)))
         .collect();
+    let written: HashMap<String, Simple> = sources(lib)?
+        .0
+        .iter()
+        .flat_map(|(_, text)| tables(text))
+        .filter_map(|t| Simple::from_table(&t))
+        .map(|s| (s.id.clone(), s))
+        .collect();
     let rules = set
         .rules
         .iter()
@@ -89,6 +101,8 @@ pub fn list(lib: &Library, index: &Index) -> Result<Listing> {
                     title: plugins::action(&all, &a.name).map(|p| p.title.clone()),
                 })
                 .collect(),
+            simple: written.get(&r.id).cloned(),
+            editable: r.file == APP_FILE,
             ran_week: ran.get(&r.id).map_or(0, |r| r.0),
             last_ran: ran.get(&r.id).map(|r| r.1.clone()),
         })

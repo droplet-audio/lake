@@ -283,6 +283,10 @@ pub struct LabelCount {
     name: String,
     description: String,
     count: usize,
+    /// Which of the app's own-label colours it wears; 0 for the router's labels.
+    color: u8,
+    /// Made by the person, so it can be removed.
+    own: bool,
 }
 
 /// Most disk the player's WAV copies may take (about three hours of
@@ -384,17 +388,19 @@ fn library_info(state: State<AppState>) -> CmdResult<LibraryInfo> {
     let index = state.index.lock().unwrap();
     let cfg = state.lib.config().map_err(err)?;
     let counts = index.label_counts().map_err(err)?;
-    let labels: Vec<LabelCount> = lake_core::labels::LABELS
-        .iter()
+    let labels: Vec<LabelCount> = lake_core::labels::all(&cfg.labels)
+        .into_iter()
         .map(|l| LabelCount {
-            id: l.id.into(),
-            name: l.name.into(),
-            description: l.description.into(),
             count: counts
                 .iter()
-                .find(|(id, _)| id == l.id)
+                .find(|(id, _)| *id == l.id)
                 .map(|(_, n)| *n)
                 .unwrap_or(0),
+            id: l.id,
+            name: l.name,
+            description: l.description,
+            color: l.color,
+            own: l.own,
         })
         .collect();
     Ok(LibraryInfo {
@@ -749,6 +755,41 @@ fn set_rule_on(
     lake_core::rules::list(&state.lib, &index).map_err(err)
 }
 
+/// Make a label of the person's own; without a colour it takes the one used least.
+#[tauri::command]
+fn add_label(
+    state: State<AppState>,
+    name: String,
+    color: Option<u8>,
+) -> CmdResult<lake_core::labels::Label> {
+    lake_core::labels::add(&state.lib, &name, color).map_err(err)
+}
+
+/// Remove a label of the person's own. Memories that carry it are not rewritten.
+#[tauri::command]
+fn remove_label(state: State<AppState>, id: String) -> CmdResult<()> {
+    lake_core::labels::remove(&state.lib, &id).map_err(err)
+}
+
+/// Save a rule made on the Rules page: a new one, or a change to one made there.
+#[tauri::command]
+fn save_rule(
+    state: State<AppState>,
+    rule: lake_core::rules::Simple,
+) -> CmdResult<lake_core::rules::Listing> {
+    lake_core::rules::save(&state.lib, &rule).map_err(err)?;
+    let index = state.index.lock().unwrap();
+    lake_core::rules::list(&state.lib, &index).map_err(err)
+}
+
+/// Remove a rule made on the Rules page.
+#[tauri::command]
+fn delete_rule(state: State<AppState>, rule: String) -> CmdResult<lake_core::rules::Listing> {
+    lake_core::rules::delete(&state.lib, &rule).map_err(err)?;
+    let index = state.index.lock().unwrap();
+    lake_core::rules::list(&state.lib, &index).map_err(err)
+}
+
 /// What rules did, newest first: to one memory, or anywhere.
 #[tauri::command]
 fn rule_activity(
@@ -780,6 +821,8 @@ fn undo_rule(
 pub struct PluginList {
     folder: String,
     scripts_folder: String,
+    /// The files in the scripts folder, which `script.run` may start.
+    scripts: Vec<String>,
     plugins: Vec<lake_core::plugins::Plugin>,
 }
 
@@ -790,9 +833,19 @@ fn list_plugins(state: State<AppState>) -> PluginList {
         let _ = std::fs::create_dir_all(folder);
     }
     let [folder, scripts_folder] = folders.map(|f| f.to_string_lossy().into_owned());
+    let mut scripts: Vec<String> = std::fs::read_dir(state.lib.scripts_dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().is_file())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|name| !name.starts_with('.'))
+        .collect();
+    scripts.sort();
     PluginList {
         folder,
         scripts_folder,
+        scripts,
         plugins: lake_core::plugins::load(&state.lib),
     }
 }
@@ -1692,6 +1745,10 @@ pub fn run() {
             get_config,
             list_rules,
             set_rule_on,
+            add_label,
+            remove_label,
+            save_rule,
+            delete_rule,
             rule_activity,
             undo_rule,
             list_plugins,

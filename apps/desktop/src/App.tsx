@@ -761,6 +761,17 @@ function Shell({ api }: { api: LakeApi }) {
     />
   );
 
+  // Labels beyond Lake's four wear one of six colours; which one is the library's to say.
+  const labelNames = useMemo(() => new Map((info?.labels ?? []).map((l) => [l.id, l.name])), [info]);
+  const labelColors = useMemo(
+    () =>
+      (info?.labels ?? [])
+        .filter((l) => l.color > 0)
+        .map((l) => `.label-dot--${CSS.escape(l.id)}, .label-toggle--${CSS.escape(l.id)} { --label: var(--label-own-${l.color}); }`)
+        .join("\n"),
+    [info],
+  );
+
   const listPane = (
     <section className="listpane" style={{ width: layout.list }}>
       <header className="listpane__head">
@@ -775,7 +786,7 @@ function Shell({ api }: { api: LakeApi }) {
             : view.kind === "label" ? strings.list.noneWithLabel : null}
         </div>
       ) : (
-        <MemoryList rows={rows} grouped={!searching} selectedId={activeId} progress={progress} onSelect={select} />
+        <MemoryList rows={rows} grouped={!searching} selectedId={activeId} progress={progress} labelNames={labelNames} onSelect={select} />
       )}
       </div>
     </section>
@@ -786,6 +797,8 @@ function Shell({ api }: { api: LakeApi }) {
         <Settings
           config={info.config}
           labels={info.labels}
+          onAddLabel={(name) => api.addLabel(name).then(() => refresh())}
+          onRemoveLabel={(id) => api.removeLabel(id).then(() => refresh())}
           libraryPath={info.path}
           version={info.version}
           models={models}
@@ -860,7 +873,7 @@ function Shell({ api }: { api: LakeApi }) {
       settingsPane
     ) : view.kind === "rules" ? (
       <section className="today-pane">
-        <Rules api={api} onReveal={reveal} onError={fail} />
+        <Rules api={api} labels={info?.labels ?? []} onReveal={reveal} onError={fail} onLabelsChanged={refresh} />
       </section>
     ) : libraryEmpty && !searching ? (
       <section className="empty-pane">
@@ -902,6 +915,7 @@ function Shell({ api }: { api: LakeApi }) {
 
   return (
     <div className="app">
+      {labelColors && <style>{labelColors}</style>}
       {notice ? (
         <div className="notice" role={notice.transient ? "status" : "alert"}>
           <span className="notice__text">{notice.text}</span>

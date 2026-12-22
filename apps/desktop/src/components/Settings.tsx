@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Config, ExportTemplate, KnownVoice, LabelInfo, LoginItem, ModelProgressEvent, ModelStatus, UpdateChannel, UpdateInfo } from "../api/types";
-import { formatMB, formatPercent } from "../lib/format";
+import { errorMessage, formatMB, formatPercent } from "../lib/format";
 import { currentPlatform } from "../lib/platform";
 import { applyTheme, loadTheme, type Theme } from "../lib/theme";
 import { strings } from "../strings";
@@ -31,6 +31,8 @@ interface Props {
   onLoginItem: (enabled: boolean) => Promise<void>;
   voices: KnownVoice[];
   onForgetVoice: (voice: string) => Promise<void>;
+  onAddLabel: (name: string) => Promise<void>;
+  onRemoveLabel: (id: string) => Promise<void>;
 }
 
 export function Settings({
@@ -57,7 +59,11 @@ export function Settings({
   onLoginItem,
   voices,
   onForgetVoice,
+  onAddLabel,
+  onRemoveLabel,
 }: Props) {
+  const [newLabel, setNewLabel] = useState("");
+  const [labelError, setLabelError] = useState<string | null>(null);
   const [forgetting, setForgetting] = useState<string | null>(null);
   const [draft, setDraft] = useState<Config>(config);
   const [saved, setSaved] = useState(false);
@@ -288,9 +294,45 @@ export function Settings({
               <span className="label-list__name">{l.name}</span>
               <span className="label-list__desc">{l.description}</span>
               <span className="label-list__count mono">{l.count}</span>
+              {l.own ? (
+                <button
+                  type="button"
+                  className="btn btn--quiet btn--small"
+                  title={s.labels.removeHint}
+                  onClick={() => onRemoveLabel(l.id).catch((e) => setLabelError(errorMessage(e)))}
+                >
+                  {s.labels.remove}
+                </button>
+              ) : (
+                <span />
+              )}
             </li>
           ))}
         </ul>
+        <form
+          className="label-new"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setLabelError(null);
+            onAddLabel(newLabel)
+              .then(() => setNewLabel(""))
+              .catch((err) => setLabelError(errorMessage(err)));
+          }}
+        >
+          <input
+            className="input"
+            value={newLabel}
+            aria-label={s.labels.newName}
+            placeholder={s.labels.newName}
+            onChange={(e) => setNewLabel(e.target.value)}
+          />
+          <button type="submit" className="btn btn--small" disabled={!newLabel.trim()}>
+            {s.labels.add}
+          </button>
+          <span className="label-new__says" role={labelError ? "alert" : undefined}>
+            {labelError ?? s.labels.newHint}
+          </span>
+        </form>
       </section>
 
       <section className="panel" aria-label={s.speakers.title}>

@@ -192,6 +192,10 @@ export interface LabelInfo {
   name: string;
   description: string;
   count: number;
+  /** Which own-label colour it wears (tokens `--label-own-N`); 0 for the router's labels. */
+  color: number;
+  /** Made by the person, so it can be removed. */
+  own: boolean;
 }
 
 export interface LibraryInfo {
@@ -388,6 +392,29 @@ export interface UpdateInfo {
   phase: UpdatePhase;
 }
 
+/** One test of a plain rule: `labels has reminder`, `text any_of [..]`. */
+export interface SimpleCond {
+  field: string;
+  op: string;
+  values: string[];
+}
+
+/** One action of a plain rule and what it is handed. */
+export interface SimpleAct {
+  action: string;
+  args: Record<string, string>;
+}
+
+/** A rule plain enough for the builder: tests that all hold (or any one), and actions. */
+export interface SimpleRule {
+  /** "" for a rule that is not saved yet. */
+  id: string;
+  title: string;
+  any: boolean;
+  conds: SimpleCond[];
+  then: SimpleAct[];
+}
+
 /** A rule as the Rules screen shows it. */
 export interface RuleView {
   id: string;
@@ -400,6 +427,10 @@ export interface RuleView {
   cond: string;
   /** Its actions; `title` is what a plugin calls its action. */
   then: { action: string; title: string | null }[];
+  /** The rule as the builder holds it; null for one with more to it. */
+  simple: SimpleRule | null;
+  /** Made in the app, so the app may change or remove it. */
+  editable: boolean;
   /** Memories it acted on in the last seven days. */
   ran_week: number;
   last_ran: string | null; // RFC 3339
@@ -445,6 +476,8 @@ export interface PluginView {
 export interface PluginList {
   folder: string;
   scripts_folder: string;
+  /** The files in the scripts folder. */
+  scripts: string[];
   plugins: PluginView[];
 }
 
@@ -469,6 +502,12 @@ export interface LakeApi {
   /** Tick a to-do of the memory off (or untick it); `todo` is its text. */
   setDone(id: string, todo: string, done: boolean): Promise<Memory>;
   listRules(): Promise<RuleListing>;
+  /** Save a rule made in the builder: a new one (id ""), or a change to one made there. */
+  saveRule(rule: SimpleRule): Promise<RuleListing>;
+  deleteRule(rule: string): Promise<RuleListing>;
+  /** Make a label of the person's own; without a colour it takes the one used least. */
+  addLabel(name: string, color?: number): Promise<{ id: string; name: string; color: number }>;
+  removeLabel(id: string): Promise<void>;
   setRuleOn(rule: string, on: boolean): Promise<RuleListing>;
   /** What rules did, newest first: to one memory, or anywhere (`id` null). */
   ruleActivity(id: string | null, limit: number): Promise<RuleActivity[]>;

@@ -14,6 +14,8 @@ interface Props {
   grouped: boolean;
   selectedId: string | null;
   progress: Record<string, ProgressEvent>;
+  /** Names of labels that are not Lake's own four, by id. */
+  labelNames: ReadonlyMap<string, string>;
   onSelect: (id: string) => void;
 }
 
@@ -35,10 +37,11 @@ interface RowProps {
   selected: boolean;
   tabbable: boolean;
   progress?: ProgressEvent;
+  names: ReadonlyMap<string, string>;
   onSelect: (id: string) => void;
 }
 
-const MemoryRow = memo(function MemoryRow({ memory, snippet, selected, tabbable, progress, onSelect }: RowProps) {
+const MemoryRow = memo(function MemoryRow({ memory, snippet, selected, tabbable, progress, names, onSelect }: RowProps) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (selected) ref.current?.scrollIntoView({ block: "nearest" });
@@ -47,7 +50,7 @@ const MemoryRow = memo(function MemoryRow({ memory, snippet, selected, tabbable,
   const pending = memory.status === "transcribing" || memory.status === "labelling";
   const failed = memory.status === "failed";
   const done = !pending && !failed;
-  const labelNames = done ? listJoin(memory.labels.map((id) => strings.labelName[id] ?? id)) : "";
+  const labelNames = done ? listJoin(memory.labels.map((id) => strings.labelName[id] ?? names.get(id) ?? id)) : "";
   const facts = [formatTime(memory.when), formatDuration(memory.duration_ms), listJoin(memory.people)].filter(Boolean).join(" · ");
   const className = ["row", selected ? "row--selected" : "", pending ? "row--pending" : "", failed ? "row--failed" : ""]
     .filter(Boolean)
@@ -116,7 +119,7 @@ const MemoryRow = memo(function MemoryRow({ memory, snippet, selected, tabbable,
   );
 });
 
-export function MemoryList({ rows, grouped, selectedId, progress, onSelect }: Props) {
+export function MemoryList({ rows, grouped, selectedId, progress, labelNames, onSelect }: Props) {
   const groups: { key: string; label: string; items: RowItem[] }[] = [];
   if (grouped) {
     for (const row of rows) {
@@ -146,6 +149,7 @@ export function MemoryList({ rows, grouped, selectedId, progress, onSelect }: Pr
                 selected={row.memory.id === selectedId}
                 tabbable={tabbable}
                 progress={progress[row.memory.id]}
+                names={labelNames}
                 onSelect={onSelect}
               />
             );

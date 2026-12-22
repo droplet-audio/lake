@@ -48,7 +48,12 @@ pub fn set_label(
     label: &str,
     on: Option<bool>,
 ) -> Result<Memory> {
-    if crate::labels::def(label).is_none() {
+    let routed = crate::labels::def(label).is_some();
+    if !routed
+        && !crate::labels::all(&lib.config()?.labels)
+            .iter()
+            .any(|l| l.id == label)
+    {
         bail!("unknown label {label}");
     }
     let dir = locate(lib, index, id)?;
@@ -78,6 +83,8 @@ pub fn set_label(
             None => "lake",
         }),
     )?;
+    // the router only knows its own labels
+    let router = router.filter(|_| routed);
     if let (Some(router), Some(t)) = (router, Library::read_transcript(&dir)?) {
         let input = RouteInput {
             transcript: &t,

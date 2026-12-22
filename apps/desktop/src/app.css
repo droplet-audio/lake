@@ -2258,7 +2258,7 @@ button.why__row:hover {
 
 .label-list__row {
   display: grid;
-  grid-template-columns: auto 120px 1fr auto;
+  grid-template-columns: auto 120px 1fr auto 64px;
   align-items: center;
   gap: var(--sp-2);
   padding: var(--sp-2) var(--sp-3);
@@ -2278,6 +2278,33 @@ button.why__row:hover {
 
 .label-list__count {
   color: var(--text-3);
+}
+
+.label-list__row .btn {
+  justify-self: end;
+}
+
+.label-new {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-top: 1px solid var(--hairline);
+}
+
+.label-new .input {
+  width: 200px;
+}
+
+.label-new__says {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+}
+
+.label-new__says[role="alert"] {
+  color: var(--danger);
 }
 
 /* ---------- updates ---------- */
@@ -2853,6 +2880,13 @@ button.gmap__row:hover {
   gap: var(--sp-4);
 }
 
+.rules__top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-4);
+}
+
 .rules__intro,
 .rules__hint {
   color: var(--text-2);
@@ -2899,7 +2933,7 @@ button.gmap__row:hover {
   display: flex;
   align-items: center;
   gap: var(--sp-3);
-  padding: 12px var(--sp-3);
+  padding: 14px var(--sp-3);
   border-top: 1px solid var(--hairline);
 }
 
@@ -2919,6 +2953,7 @@ button.gmap__row:hover {
   font-weight: 500;
 }
 
+/* A rule read as a sentence: WHEN the label is [Reminder] THEN [Show in Needs you]. */
 .rule__says {
   display: flex;
   flex-wrap: wrap;
@@ -2927,34 +2962,143 @@ button.gmap__row:hover {
 }
 
 .rule__word {
+  flex: none;
+  width: 44px;
   font-size: var(--fs-xs);
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--text-3);
 }
 
-.rule__cond,
-.rule__then {
-  padding: 2px 8px;
+.rule__word--then {
+  width: auto;
+  margin-left: var(--sp-2);
+}
+
+.rule__cond {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px var(--sp-2);
+}
+
+.rule__lead,
+.rule__join {
+  color: var(--text-2);
+}
+
+.rule__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
   border-radius: var(--radius-pill);
   background: var(--hover);
-  font-size: var(--fs-sm);
   overflow-wrap: anywhere;
 }
 
+.rule__chip--code {
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+}
+
+/* under the sentence, in line with its first word after WHEN */
 .rule__note {
+  padding-left: calc(44px + var(--sp-2));
   font-size: var(--fs-sm);
   color: var(--text-3);
 }
 
 .rule__note--text {
+  padding-left: 0;
   color: var(--text-2);
   user-select: text;
+}
+
+.rule__title + .rule__note {
+  padding-left: 0;
 }
 
 .rule--off .rule__title,
 .rule--off .rule__says {
   opacity: 0.55;
+}
+
+.rule--editing {
+  display: block;
+  background: var(--bg-raised);
+}
+
+/* The builder: the same sentence, each part a choice. */
+.builder {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.builder__part {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.builder__head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 28px;
+}
+
+.builder__row {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.builder__row > .builder__value ~ .builder__value {
+  grid-column: 2;
+}
+
+.builder__minutes {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  color: var(--text-2);
+}
+
+.builder__minutes .input {
+  width: 80px;
+}
+
+.builder__always {
+  margin: 0;
+  color: var(--text-2);
+}
+
+.builder__add {
+  align-self: flex-start;
+}
+
+.builder__name .input {
+  max-width: 480px;
+}
+
+.builder__foot {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.builder__says {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+}
+
+.builder__says--error {
+  color: var(--danger);
 }
 
 /* What a rule did, on Today and on a memory's page. */

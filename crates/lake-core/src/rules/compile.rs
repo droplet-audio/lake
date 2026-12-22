@@ -13,6 +13,7 @@ use toml::{Table, Value};
 
 use super::fold::fold;
 use crate::events;
+use crate::labels::Label;
 
 /// What a condition or a `{{ … }}` can read.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -297,6 +298,8 @@ impl RuleSet {
 /// Interns what the whole set shares while rules are compiled.
 #[derive(Default)]
 struct Shared {
+    /// The labels a condition may name.
+    labels: Vec<Label>,
     lists: BTreeMap<String, Vec<String>>,
     /// The lists rules name, compiled once however many rules name them.
     list_ids: HashMap<String, u32>,
@@ -483,12 +486,8 @@ fn quantity(field: &Field, v: &Value) -> Result<f64, String> {
     }
 }
 
-fn label(name: &str) -> Result<String, String> {
-    crate::labels::LABELS
-        .iter()
-        .find(|d| d.id.eq_ignore_ascii_case(name) || d.name.eq_ignore_ascii_case(name))
-        .map(|d| d.id.to_string())
-        .ok_or_else(|| format!("Lake has no label {name}"))
+fn label(name: &str, labels: &[Label]) -> Result<String, String> {
+    crate::labels::find(labels, name).ok_or_else(|| format!("Lake has no label {name}"))
 }
 
 fn op(field: &Field, name: &str, v: &Value, shared: &mut Shared) -> Result<Op, String> {
@@ -512,7 +511,7 @@ fn op(field: &Field, name: &str, v: &Value, shared: &mut Shared) -> Result<Op, S
     let entries = |v: &Value| -> Result<Vec<String>, String> {
         let all = strings(v)?;
         match field {
-            Field::Labels => all.iter().map(|l| label(l)).collect(),
+            Field::Labels => all.iter().map(|l| label(l, &shared.labels)).collect(),
             _ => Ok(all),
         }
     };
@@ -744,7 +743,12 @@ fn custom_event(kind: &str) -> Result<(), String> {
     }
 }
 
-fn action(table: &Table, names: &[String], offered: &Offered) -> Result<Action, String> {
+fn action(
+    table: &Table,
+    names: &[String],
+    offered: &Offered,
+    labels: &[Label],
+) -> Result<Action, String> {
     let mut t = table.clone();
     let text = |t: &mut Table, key: &str, of: &str| match t.remove(key) {
         Some(Value::String(s)) if !s.trim().is_empty() => Ok(s),
@@ -786,7 +790,7 @@ fn action(table: &Table, names: &[String], offered: &Offered) -> Result<Action, 
             value: arg(&t.remove("value").ok_or("state.set needs a value")?, names)?,
         },
         "tag.add" => Act::AddTag(template(&text(&mut t, "tag", "tag.add")?, names)?),
-        "label.add" => Act::AddLabel(label(&text(&mut t, "label", "label.add")?)?),
+        "label.add" => Act::AddLabel(label(&text(&mut t, "label", "label.add")?, labels)?),
         other => match offered.get(other) {
             Some(None) => Act::Plugin {
                 id: name.clone(),
@@ -833,7 +837,13 @@ struct RuleDef {
     then: Vec<Table>,
 }
 
-fn rule(def: RuleDef, file: &str, shared: &mut Shared, offered: &Offered) -> Result<Rule, String> {
+fn rule(
+    def: RuleDef,
+    file: &str,
+    shared: &mut Shared,
+    offered: &Offered,
+    labels: &[Label],
+) -> Result<Rule, String> {
     if !is_name(&def.id) {
         return Err("an id is lower-case letters, digits, - and _, with dots between parts".into());
     }
@@ -857,7 +867,9 @@ fn rule(def: RuleDef, file: &str, shared: &mut Shared, offered: &Offered) -> Res
         .then
         .iter()
         .enumerate()
-        .map(|(n, t)| action(t, &names, offered).map_err(|e| format!("action {}: {e}", n + 1)))
+        .map(|(n, t)| {
+            action(t, &names, offered, labels).map_err(|e| format!("action {}: {e}", n + 1))
+        })
         .collect::<Result<_, _>>()?;
     Ok(Rule {
         title: def.title.unwrap_or_else(|| def.id.clone()),
@@ -949,9 +961,11 @@ pub fn compile(
     lists: BTreeMap<String, Vec<String>>,
     off: &[String],
     offered: &Offered,
+    labels: &[Label],
 ) -> RuleSet {
     let mut shared = Shared {
         lists,
+        labels: labels.to_vec(),
         ..Default::default()
     };
     let (mut rules, mut problems): (Vec<Rule>, Vec<Problem>) = (Vec::new(), Vec::new());
@@ -983,7 +997,7 @@ pub fn compile(
             let compiled = Value::Table(table)
                 .try_into::<RuleDef>()
                 .map_err(|e| e.to_string().trim().to_string())
-                .and_then(|def| rule(def, file, &mut shared, offered));
+                .and_then(|def| rule(def, file, &mut shared, offered, labels));
             match compiled {
                 Err(e) => problem(id.as_deref(), true, e),
                 Ok(r) if !ids.insert(r.id.clone()) => {

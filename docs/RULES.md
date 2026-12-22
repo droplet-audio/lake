@@ -106,8 +106,25 @@ to it.
 
 Lake starts every library with three rules: `default.reminders` (a memory labelled
 Reminder shows in Needs you), `default.reading-list` (a memory labelled Research gets a line
-in the note "Reading list") and `default.ideas` (a memory where you say "note to self" is
-tagged `idea` and gets a line in the note "Ideas"). Each can be switched off like any rule.
+in the note "Reading list") and `default.ideas` (a memory where you say "note to self" gets
+the label Notes to self). Each can be switched off like any rule.
+
+`label.add` takes one of Lake's four labels or one of the person's own (`lake labels`,
+kept in `lake.toml` as `[[labels]]`); a label that does not exist is an error in the rule.
+
+## Rules made in the app
+
+The Rules page's New rule writes `rules/app.toml`, and only that file: an ordinary rule file
+that Lake rewrites whole on every save, so it is not the place for rules written by hand.
+The form holds a plain rule: tests of one field each, all joined by "and" or all by "or",
+and actions whose arguments are text. `lake rules save <file|->` takes the same rule as
+JSON (`{ "id": "", "title": "…", "any": false, "conds": [{ "field": "text", "op":
+"any_of", "values": ["buy"] }], "then": [{ "action": "label.add", "args": { "label":
+"shopping" } }] }`; an empty id makes a new rule) and `lake rules remove <rule>` deletes
+one. A save that would not compile is refused and the file is left as it was. A rule on
+labels, tags or the title is also checked when the memory changes, so it sees a label
+another rule or the person gave. Rules in other files are shown on the page as a sentence
+when they are plain enough, but are changed in their file.
 
 Text given to an action may use `{{ … }}`: any field above (`{{ title }}`,
 `{{ state.item }}`, `{{ event.item }}`) or a capture (`{{ match.item }}`). A field without a
