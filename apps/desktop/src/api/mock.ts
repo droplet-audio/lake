@@ -1095,7 +1095,7 @@ export function createMockApi(): LakeApi {
         const count = terms.reduce((n, t) => n + (lower.includes(t) ? 1 : 0), 0);
         if (count < terms.length) continue;
         const snippet = snippetFor(text, terms) ?? s.memory.title;
-        hits.push({ id: s.memory.id, snippet, rank: -count, start_ms: 0, end_ms: 0, speaker: null, score: count, all_words: true, in_title: false, more: [] });
+        hits.push({ id: s.memory.id, snippet, rank: -count, start_ms: 0, end_ms: 0, speaker: null, score: count, all_words: true, in_title: false, near: [], more: [] });
       }
       return hits.sort((a, b) => a.rank - b.rank);
     },

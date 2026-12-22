@@ -374,7 +374,7 @@ impl Index {
     /// The event log is not derived from them and stays.
     pub fn rebuild(&self, lib: &Library) -> Result<usize> {
         self.conn
-            .execute_batch("DELETE FROM memories; DELETE FROM memory_fts; DELETE FROM passages; DELETE FROM passage_fts;")?;
+            .execute_batch("DELETE FROM memories; DELETE FROM memory_fts; DELETE FROM passages; DELETE FROM passage_fts; DELETE FROM passage_tri; DELETE FROM passage_words;")?;
         let mut n = 0;
         for dir in lib.memory_dirs() {
             match Library::read_memory(&dir) {

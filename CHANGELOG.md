@@ -8,6 +8,7 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 ## Unreleased
 
 - Search finds more and says where: a word no longer has to be spelled the way it was said ("promise" finds "promised"), not every word you type has to be there, and each result quotes the sentence that fits best. `lake search` prints the time of each moment in its recording.
+- Search forgives a typo and a name Lake heard differently: a word nobody said the way you typed it finds the nearest spellings instead.
 
 ## 0.2.1 (2026-12-22)
 

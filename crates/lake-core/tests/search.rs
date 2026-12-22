@@ -134,8 +134,8 @@ fn a_memory_that_holds_only_some_of_the_words_is_still_found_after_one_that_hold
     assert_eq!(ids, [both.as_str(), one.as_str()]);
     assert!(hits[0].moment.all_words);
     assert!(!hits[1].moment.all_words);
-    // a word nobody said finds nothing rather than everything
-    assert!(l.index.search("zeppelin", 10).unwrap().is_empty());
+    // a word nobody said, and nothing like it, finds nothing rather than everything
+    assert!(l.index.search("zzzzqqq", 10).unwrap().is_empty());
     assert!(l.index.search("  ", 10).unwrap().is_empty());
 }
 
@@ -192,8 +192,10 @@ fn a_word_being_typed_finds_the_words_that_start_with_it() {
         vec![said("Me", 0, "a moulded silicone gasket for the shell")],
     );
     assert_eq!(l.index.search("gask", 10).unwrap().len(), 1);
-    // a finished word (a space after it) is looked up whole
-    assert!(l.index.search("gask ", 10).unwrap().is_empty());
+    // a finished word (a space after it) is looked up whole: nobody said
+    // "gask", so the nearest spelling stands in and says so
+    let hits = l.index.search("gask ", 10).unwrap();
+    assert_eq!(hits[0].moment.near, ["gasket"]);
 }
 
 #[test]
@@ -232,7 +234,7 @@ fn a_library_indexed_by_an_older_lake_gets_its_passages() {
     );
     // what an older Lake left: the memory in the index, no passages
     let conn = rusqlite::Connection::open(l.lib.index_path()).unwrap();
-    conn.execute_batch("DELETE FROM passages; DELETE FROM passage_fts;")
+    conn.execute_batch("DELETE FROM passages; DELETE FROM passage_fts; DELETE FROM passage_tri;")
         .unwrap();
     assert!(l.index.search("lease", 10).unwrap().is_empty());
     assert_eq!(l.index.without_passages().unwrap().len(), 1);
@@ -252,4 +254,53 @@ fn a_transcript_without_word_times_still_lands_near_the_word() {
     let hits = l.index.search("lease", 10).unwrap();
     // the segment's ten words are spread over its ten seconds
     assert_eq!(hits[0].moment.start_ms, 17_000, "{:?}", hits[0].moment);
+}
+
+#[test]
+fn a_word_nobody_said_as_typed_finds_its_near_spellings() {
+    let l = lake();
+    let lease = l.memory(
+        "Walk home",
+        vec![
+            filler(0, 90),
+            said("Me", 90, "call Santi ago about the lease before the first"),
+        ],
+    );
+    l.memory(
+        "Other",
+        vec![said("Me", 0, "nothing of the kind was said here")],
+    );
+    // a slip of the finger
+    let hits = l.index.search("laese", 10).unwrap();
+    assert_eq!(hits[0].id, lease);
+    assert_eq!(hits[0].moment.near, ["lease"]);
+    assert!(hits[0].snippet.contains("[lease]"), "{}", hits[0].snippet);
+    assert!(!hits[0].moment.all_words, "a near spelling is not the word");
+    // a name the recogniser split in two
+    let hits = l.index.search("santiago", 10).unwrap();
+    assert_eq!(hits[0].id, lease);
+    assert_eq!(hits[0].moment.near, ["Santi ago"]);
+    assert!(
+        hits[0].snippet.contains("[Santi] [ago]"),
+        "{}",
+        hits[0].snippet
+    );
+    assert_eq!(hits[0].moment.start_ms, 90_000);
+    // a word that was said is never looked up by its letters
+    let hits = l.index.search("lease", 10).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert!(hits[0].moment.near.is_empty());
+    assert!(hits[0].moment.all_words);
+    // and letters nothing shares find nothing
+    assert!(l.index.search("zzzzqqq", 10).unwrap().is_empty());
+}
+
+#[test]
+fn near_spellings_follow_the_memory() {
+    let l = lake();
+    let id = l.memory("Walk", vec![said("Me", 0, "ask about the lease")]);
+    l.index.rebuild(&l.lib).unwrap();
+    assert_eq!(l.index.search("laese", 10).unwrap().len(), 1);
+    l.index.remove(&id).unwrap();
+    assert!(l.index.search("laese", 10).unwrap().is_empty());
 }

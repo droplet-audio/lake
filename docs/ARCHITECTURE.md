@@ -37,7 +37,13 @@ what the Droplet did; `lake events` prints the log. A person's change to a memor
 `passage_fts` with the text, stemmed). A memory's title and tags are one more passage, and a
 word of the title counts for every passage of its memory. A search scores each passage by the
 share of the query's words it holds, rare words weighing more, squared, with the keyword rank
-(BM25) ordering passages that hold the same words. The answer is one entry per memory: its best
+(BM25) ordering passages that hold the same words. A typed word no passage holds (a typo, a
+name the recogniser spelled its own way) stands for the words ever said (`passage_words`) that
+are one letter away from it, two for words of seven letters or more, and the passages holding
+those count for 0.8 of its weight. When there is no such word it is looked up by its letter
+triples in `passage_tri`: the 50 passages sharing the most of them count as holding it, the
+first for 0.8 of its weight, the last for nearly none. Either way the word or pair of words
+most like it is marked in the quote and listed in `near`. The answer is one entry per memory: its best
 passage as a moment (a quote of at most 30 words around the matches, its start and end in the
 recording, who said it), then up to three other moments. `Index::upsert` writes a memory's
 passages, `lake reindex` rebuilds them, and `pipeline::backfill_passages` reads the memories an

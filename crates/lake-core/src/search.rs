@@ -4,12 +4,15 @@
 //! Each transcript is cut into overlapping passages (`PASSAGE_WORDS` long, a
 //! new one every `PASSAGE_STRIDE`), kept in `lake.sqlite` with the time of
 //! every word. A memory's title is one more passage. A query is ranked by how
-//! many of its words a passage holds, rare words counting more. Nothing here
+//! many of its words a passage holds, rare words counting more. A word the
+//! library has never heard (a slip of the finger, or a name the recogniser
+//! spelled its own way) stands for the words one or two letters away from it,
+//! or failing that is looked up by its letter triples. Nothing here
 //! is the truth: `lake reindex` rebuilds all of it from the files.
 use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use crate::memory::Memory;
@@ -30,6 +33,20 @@ const MORE_MOMENTS: usize = 3;
 /// The score is `KEYWORD_WEIGHT` x the keyword rank (0..1, best passage 1)
 /// plus the rest x coverage squared.
 const KEYWORD_WEIGHT: f64 = 0.3;
+/// A word no passage holds counts, for `NEAR_WORTH` of its weight, in the
+/// passages that hold a word one letter away from it (two for words of
+/// `TWO_SLIPS` letters or more; a swap of neighbours is one). When no such
+/// word was ever said it is looked up by its letter triples: the
+/// `NEAR_PASSAGES` passages that share the most of them count as holding it,
+/// the first for `NEAR_WORTH` of the word's weight, the last for nearly none.
+const TWO_SLIPS: usize = 7;
+const NEAR_PASSAGES: usize = 50;
+const NEAR_WORTH: f64 = 0.8;
+/// How alike (0..1, shared letter triples) a word of a passage must be to the
+/// typed word to be marked in the quote as the one that was meant.
+const NEAR_ALIKE: f64 = 0.3;
+/// The same for likeness counted in letters changed (1 = the same word).
+const NEAR_LETTERS: f64 = 0.6;
 
 pub(crate) const SCHEMA_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS passages (
@@ -42,6 +59,8 @@ CREATE TABLE IF NOT EXISTS passages (
 );
 CREATE INDEX IF NOT EXISTS passages_memory ON passages(memory_id, seq);
 CREATE VIRTUAL TABLE IF NOT EXISTS passage_fts USING fts5(text, tokenize='porter unicode61 remove_diacritics 2');
+CREATE VIRTUAL TABLE IF NOT EXISTS passage_tri USING fts5(text, tokenize='trigram', detail='none');
+CREATE TABLE IF NOT EXISTS passage_words (word TEXT PRIMARY KEY) WITHOUT ROWID;
 "#;
 
 /// One place in a memory that fits a search.
@@ -63,6 +82,11 @@ pub struct Moment {
     /// The match is the memory's title, not something that was said.
     #[serde(default)]
     pub in_title: bool,
+    /// Words of the quote that stand for a typed word nobody said as typed:
+    /// the nearest spellings ("least" for "lease"). They are marked in the
+    /// snippet like any match.
+    #[serde(default)]
+    pub near: Vec<String>,
 }
 
 /// A memory's time marks for one passage: when each word starts, and where a
@@ -127,10 +151,12 @@ pub(crate) fn index_memory(conn: &Connection, m: &Memory, t: Option<&Transcript>
     } else {
         "memory_id = ?1 AND seq = -1"
     };
-    conn.execute(
-        &format!("DELETE FROM passage_fts WHERE rowid IN (SELECT id FROM passages WHERE {which})"),
-        params![m.id],
-    )?;
+    for table in ["passage_fts", "passage_tri"] {
+        conn.execute(
+            &format!("DELETE FROM {table} WHERE rowid IN (SELECT id FROM passages WHERE {which})"),
+            params![m.id],
+        )?;
+    }
     conn.execute(
         &format!("DELETE FROM passages WHERE {which}"),
         params![m.id],
@@ -140,9 +166,22 @@ pub(crate) fn index_memory(conn: &Connection, m: &Memory, t: Option<&Transcript>
             "INSERT INTO passages (memory_id, seq, start_ms, end_ms, marks) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![m.id, seq, start_ms, end_ms, serde_json::to_string(marks)?],
         )?;
+        let id = conn.last_insert_rowid();
+        // every word ever said, so a typed word can be compared with them
+        // (never pruned: a word no passage holds any more finds nothing)
+        for w in query_words(text) {
+            conn.execute(
+                "INSERT OR IGNORE INTO passage_words (word) VALUES (?1)",
+                params![w],
+            )?;
+        }
         conn.execute(
             "INSERT INTO passage_fts (rowid, text) VALUES (?1, ?2)",
-            params![conn.last_insert_rowid(), text],
+            params![id, text],
+        )?;
+        conn.execute(
+            "INSERT INTO passage_tri (rowid, text) VALUES (?1, ?2)",
+            params![id, text],
         )?;
         Ok(())
     };
@@ -195,10 +234,14 @@ pub(crate) fn index_memory(conn: &Connection, m: &Memory, t: Option<&Transcript>
 }
 
 pub(crate) fn forget_memory(conn: &Connection, id: &str) -> Result<()> {
-    conn.execute(
-        "DELETE FROM passage_fts WHERE rowid IN (SELECT id FROM passages WHERE memory_id = ?1)",
-        params![id],
-    )?;
+    for table in ["passage_fts", "passage_tri"] {
+        conn.execute(
+            &format!(
+                "DELETE FROM {table} WHERE rowid IN (SELECT id FROM passages WHERE memory_id = ?1)"
+            ),
+            params![id],
+        )?;
+    }
     conn.execute("DELETE FROM passages WHERE memory_id = ?1", params![id])?;
     Ok(())
 }
@@ -219,6 +262,69 @@ pub fn query_words(query: &str) -> Vec<String> {
     out
 }
 
+/// The letter triples of a word, each once: what near spellings share.
+fn triples(word: &str) -> Vec<String> {
+    let letters: Vec<char> = word
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect();
+    let mut out: Vec<String> = Vec::new();
+    for w in letters.windows(3) {
+        let t: String = w.iter().collect();
+        if !out.contains(&t) {
+            out.push(t);
+        }
+    }
+    out
+}
+
+/// How alike two words are, 0..1: the share of letter triples they have in
+/// common (Dice). 1 for the same letters, 0 when nothing is shared.
+fn alike(a: &[String], b: &str) -> f64 {
+    let b = triples(b);
+    if a.is_empty() || b.is_empty() {
+        return 0.0;
+    }
+    let shared = a.iter().filter(|t| b.contains(t)).count();
+    2.0 * shared as f64 / (a.len() + b.len()) as f64
+}
+
+/// How many letters must change to turn `a` into `b`: one dropped, added or
+/// wrong, or two neighbours swapped, each count once.
+fn slips(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut d = vec![vec![0usize; b.len() + 1]; a.len() + 1];
+    for (i, row) in d.iter_mut().enumerate() {
+        row[0] = i;
+    }
+    for (j, cell) in d[0].iter_mut().enumerate() {
+        *cell = j;
+    }
+    for i in 1..=a.len() {
+        for j in 1..=b.len() {
+            let same = a[i - 1] == b[j - 1];
+            let mut best = (d[i - 1][j] + 1)
+                .min(d[i][j - 1] + 1)
+                .min(d[i - 1][j - 1] + usize::from(!same));
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                best = best.min(d[i - 2][j - 2] + 1);
+            }
+            d[i][j] = best;
+        }
+    }
+    d[a.len()][b.len()]
+}
+
+/// A word as the index compares it: its letters and digits, lower case.
+fn plain(word: &str) -> String {
+    word.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
 /// A passage that fits, before its quote is cut.
 struct Scored {
     id: i64,
@@ -228,6 +334,8 @@ struct Scored {
     coverage: f64,
     /// Coverage from the passage's own text, without the title's help.
     own: f64,
+    /// The typed words this passage only holds a near spelling of.
+    near: Vec<String>,
 }
 
 /// One memory in the results: its best moment, then others worth a look.
@@ -270,8 +378,58 @@ pub(crate) fn search(conn: &Connection, query: &str, limit: usize) -> Result<Vec
         holders.push(ids);
     }
     let all: f64 = weights.iter().sum();
+    // A word nobody said as typed: the passages that share the most letter
+    // triples with it, the rarer triples counting more, best first.
+    let mut near: Vec<Vec<i64>> = vec![Vec::new(); words.len()];
+    // ... or, before that, the words one or two letters away from it: every
+    // passage holding one counts alike.
+    let mut close: Vec<Vec<i64>> = vec![Vec::new(); words.len()];
+    {
+        let mut said =
+            conn.prepare("SELECT word FROM passage_words WHERE length(word) BETWEEN ?1 AND ?2")?;
+        for (i, w) in words.iter().enumerate() {
+            let len = w.chars().count();
+            if !holders[i].is_empty() || len < 4 {
+                continue;
+            }
+            let most = if len >= TWO_SLIPS { 2 } else { 1 };
+            let candidates: Vec<String> = said
+                .query_map(params![(len - most) as i64, (len + most) as i64], |r| {
+                    r.get::<_, String>(0)
+                })?
+                .collect::<rusqlite::Result<_>>()?;
+            let mut ids: HashSet<i64> = HashSet::new();
+            for c in candidates.iter().filter(|c| slips(w, c) <= most) {
+                ids.extend(
+                    by_word
+                        .query_map(params![format!("\"{c}\"")], |r| r.get::<_, i64>(0))?
+                        .collect::<rusqlite::Result<Vec<_>>>()?,
+                );
+            }
+            close[i] = ids.into_iter().collect();
+        }
+    }
+    {
+        let mut st = conn.prepare(
+            "SELECT rowid FROM passage_tri WHERE passage_tri MATCH ?1 ORDER BY rank LIMIT ?2",
+        )?;
+        for (i, w) in words.iter().enumerate() {
+            let parts = triples(w);
+            if !holders[i].is_empty() || !close[i].is_empty() || parts.is_empty() {
+                continue;
+            }
+            let any = parts
+                .iter()
+                .map(|t| format!("\"{t}\""))
+                .collect::<Vec<_>>()
+                .join(" OR ");
+            near[i] = st
+                .query_map(params![any, NEAR_PASSAGES as i64], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+        }
+    }
     let mut seen: HashSet<i64> = HashSet::new();
-    for ids in &holders {
+    for ids in holders.iter().chain(&near).chain(&close) {
         seen.extend(ids);
     }
     if seen.is_empty() {
@@ -291,6 +449,20 @@ pub(crate) fn search(conn: &Connection, query: &str, limit: usize) -> Result<Vec
     }
     let mut own: HashMap<i64, f64> = HashMap::new();
     let mut lent: HashMap<i64, f64> = HashMap::new();
+    let mut nearly: HashMap<i64, Vec<String>> = HashMap::new();
+    for ((ids, w), word) in near.iter().zip(&weights).zip(&words) {
+        for (place, id) in ids.iter().enumerate() {
+            let fade = 1.0 - place as f64 / NEAR_PASSAGES as f64;
+            *own.entry(*id).or_default() += w * NEAR_WORTH * fade;
+            nearly.entry(*id).or_default().push(word.clone());
+        }
+    }
+    for ((ids, w), word) in close.iter().zip(&weights).zip(&words) {
+        for id in ids {
+            *own.entry(*id).or_default() += w * NEAR_WORTH;
+            nearly.entry(*id).or_default().push(word.clone());
+        }
+    }
     {
         let mut siblings =
             conn.prepare("SELECT id, seq FROM passages WHERE memory_id = ?1 AND seq >= 0")?;
@@ -350,6 +522,7 @@ pub(crate) fn search(conn: &Connection, query: &str, limit: usize) -> Result<Vec
                 score: KEYWORD_WEIGHT * keyword + (1.0 - KEYWORD_WEIGHT) * coverage * coverage,
                 coverage,
                 own,
+                near: nearly.remove(&id).unwrap_or_default(),
             }
         })
         .collect();
@@ -414,27 +587,65 @@ fn moment(conn: &Connection, s: &Scored, any: &str) -> Result<Moment> {
     )?;
     let marks: Marks = serde_json::from_str(&marks).unwrap_or_default();
     // FTS5 marks the words it matched, stems and all; a passage found through
-    // its memory's title has none of its own.
-    let text: String = if s.own > 0.0 {
-        conn.query_row(
+    // its memory's title, or only through near spellings, has none of its own.
+    let marked: Option<String> = conn
+        .query_row(
             "SELECT highlight(passage_fts, 0, char(1), char(2)) FROM passage_fts WHERE rowid = ?1 AND passage_fts MATCH ?2",
             params![s.id, any],
             |r| r.get(0),
-        )?
-    } else {
-        conn.query_row(
+        )
+        .optional()?;
+    let text: String = match marked {
+        Some(text) => text,
+        None => conn.query_row(
             "SELECT text FROM passage_fts WHERE rowid = ?1",
             params![s.id],
             |r| r.get(0),
-        )?
+        )?,
     };
-    let words: Vec<(String, bool)> = text
+    let mut words: Vec<(String, bool)> = text
         .split_whitespace()
         .map(|w| {
             let hit = w.contains(OPEN);
             (w.replace([OPEN, CLOSE], ""), hit)
         })
         .collect();
+    // A typed word nobody said: mark what was most likely meant, one word or
+    // two the recogniser split ("Santi ago").
+    let mut heard: Vec<String> = Vec::new();
+    for typed in &s.near {
+        let parts = triples(typed);
+        let letters = typed.chars().count();
+        let mut best: Option<(f64, usize, usize)> = None;
+        for i in 0..words.len() {
+            for len in 1..=2.min(words.len() - i) {
+                let said: String = words[i..i + len].iter().map(|w| plain(&w.0)).collect();
+                let by_triples = alike(&parts, &said);
+                let longer = letters.max(said.chars().count()).max(1);
+                let by_letters = 1.0 - slips(typed, &said) as f64 / longer as f64;
+                if by_triples < NEAR_ALIKE && by_letters < NEAR_LETTERS {
+                    continue;
+                }
+                let a = by_triples.max(by_letters);
+                if best.is_none_or(|b| a > b.0) {
+                    best = Some((a, i, len));
+                }
+            }
+        }
+        if let Some((_, i, len)) = best {
+            let said: Vec<&str> = words[i..i + len].iter().map(|w| w.0.as_str()).collect();
+            let said = said
+                .join(" ")
+                .trim_matches(|c: char| !c.is_alphanumeric())
+                .to_string();
+            if !heard.contains(&said) {
+                heard.push(said);
+            }
+            for w in &mut words[i..i + len] {
+                w.1 = true;
+            }
+        }
+    }
     let hits = |from: usize, to: usize| words[from..to].iter().filter(|w| w.1).count();
     let show = |from: usize, to: usize| {
         let mut out = String::new();
@@ -468,6 +679,7 @@ fn moment(conn: &Connection, s: &Scored, any: &str) -> Result<Moment> {
             score: s.score,
             all_words,
             in_title: s.seq == TITLE_SEQ,
+            near: heard,
         });
     }
     // The stretch with the most matched words, the earliest such.
@@ -504,5 +716,6 @@ fn moment(conn: &Connection, s: &Scored, any: &str) -> Result<Moment> {
         score: s.score,
         all_words,
         in_title: false,
+        near: heard,
     })
 }
