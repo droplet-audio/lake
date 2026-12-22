@@ -11,6 +11,8 @@ case "$platform" in
     iphonesimulator) target=aarch64-apple-ios-sim ;;
     *) echo "build-core: unknown platform $platform" >&2; exit 1 ;;
 esac
+# set by a caller that built the library already
+[ -n "${LAKE_CORE_SKIP:-}" ] && exit 0
 profile="${LAKE_CORE_PROFILE:-release}"
 flag=""; [ "$profile" = release ] && flag="--release"
 
@@ -18,8 +20,12 @@ flag=""; [ "$profile" = release ] && flag="--release"
 # the parts of the build that run on the Mac. Start from a clean one.
 cargo_home="${CARGO_HOME:-$HOME/.cargo}"
 path="$cargo_home/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-if ! PATH="$path" command -v cargo >/dev/null; then
-    echo "build-core: cargo not found. Install Rust: https://rustup.rs" >&2
+found=""
+for dir in "$cargo_home/bin" /opt/homebrew/bin /usr/local/bin; do
+    [ -x "$dir/cargo" ] && found="$dir/cargo"
+done
+if [ -z "$found" ]; then
+    echo "error: build-core: cargo not found in $cargo_home/bin or Homebrew. Install Rust: https://rustup.rs" >&2
     exit 1
 fi
 run() { env -i HOME="$HOME" PATH="$path" CARGO_HOME="$cargo_home" \
