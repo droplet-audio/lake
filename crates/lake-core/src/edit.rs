@@ -141,11 +141,12 @@ pub fn set_done(lib: &Library, index: &Index, id: &str, todo: &str, done: bool) 
     let dir = locate(lib, index, id)?;
     let mut m = Library::read_memory(&dir)?;
     let todo = todo.trim();
+    let todos = m.todos();
     let text = match todo.parse::<usize>() {
-        Ok(n) => n.checked_sub(1).and_then(|i| m.actions.get(i)),
-        Err(_) => m.actions.iter().find(|a| a.trim() == todo),
+        Ok(n) => n.checked_sub(1).and_then(|i| todos.get(i)),
+        Err(_) => todos.iter().find(|a| **a == todo),
     };
-    let Some(text) = text.map(|a| a.trim().to_string()) else {
+    let Some(text) = text.map(|a| a.to_string()) else {
         bail!("memory {id} has no to-do {todo:?}");
     };
     if m.is_done(&text) == done {

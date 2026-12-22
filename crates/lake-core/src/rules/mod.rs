@@ -19,11 +19,25 @@ use std::time::SystemTime;
 use anyhow::{Context, Result};
 use serde_json::{Map, Value};
 
-pub use compile::{compile, Problem, Rule, RuleSet};
+pub use compile::{compile, Offered, Problem, Rule, RuleSet};
 pub use fold::fold;
-pub use run::{drain, explain, test, Acted, Explained, Fired, Step};
+pub use run::{drain, explain, test, undo, Acted, Explained, Fired, Step};
 
 use crate::library::Library;
+
+/// The file name the rules that ship inside Lake go by.
+pub const BUILT_IN: &str = "built in";
+
+/// The rules every library starts with. They can be switched off
+/// (`lake rules off`), not edited: a rule file of your own does that.
+pub const DEFAULT_RULES: &str = r#"
+[[rule]]
+id = "default.reminders"
+title = "Reminders show in Needs you"
+when = ["memory.ready", "memory.changed"]
+if = { labels.has = "reminder" }
+then = [{ action = "needs-you.add" }]
+"#;
 
 /// The log consumer rules read events as.
 pub const CONSUMER: &str = "rules";
@@ -62,7 +76,7 @@ fn files(dir: &std::path::Path, ending: &str) -> Vec<(PathBuf, SystemTime, u64)>
 }
 
 /// What a compiled set was made from: its files as they were, and the rules switched off.
-type Stamp = (Vec<(PathBuf, SystemTime, u64)>, Vec<String>);
+type Stamp = (Vec<(PathBuf, SystemTime, u64)>, Vec<String>, Offered);
 type Loaded = HashMap<PathBuf, (Stamp, Arc<RuleSet>)>;
 
 /// The library's rules, compiled. Compiled again only when a rule file, a
@@ -72,9 +86,11 @@ pub fn load(lib: &Library) -> Result<Arc<RuleSet>> {
     let rule_files = files(&lib.rules_dir(), "toml");
     let list_files = files(&lib.rule_lists_dir(), "txt");
     let off = lib.config()?.rules.off;
+    let offered = crate::plugins::offered(&crate::plugins::load(lib));
     let stamp: Stamp = (
         rule_files.iter().chain(&list_files).cloned().collect(),
         off.clone(),
+        offered.clone(),
     );
     let mut loaded = LOADED.get_or_init(Mutex::default).lock().unwrap();
     if let Some((was, set)) = loaded.get(&lib.root) {
@@ -88,7 +104,7 @@ pub fn load(lib: &Library) -> Result<Arc<RuleSet>> {
     };
     let read =
         |p: &PathBuf| std::fs::read_to_string(p).with_context(|| format!("read {}", p.display()));
-    let mut sources = Vec::new();
+    let mut sources = vec![(BUILT_IN.to_string(), DEFAULT_RULES.to_string())];
     for (path, ..) in &rule_files {
         sources.push((name(path, false), read(path)?));
     }
@@ -102,7 +118,7 @@ pub fn load(lib: &Library) -> Result<Arc<RuleSet>> {
             .collect();
         lists.insert(name(path, true), phrases);
     }
-    let set = Arc::new(compile(&sources, lists, &off));
+    let set = Arc::new(compile(&sources, lists, &off, &offered));
     loaded.insert(lib.root.clone(), (stamp, set.clone()));
     Ok(set)
 }

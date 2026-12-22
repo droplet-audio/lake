@@ -70,6 +70,9 @@ pub struct Memory {
     /// `rule:<id>/<n>`: a rule's nth action; a rule acts on a memory once.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub runs: BTreeMap<String, Run>,
+    /// What rules put in front of the person for this memory (Needs you).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub needs: Vec<Need>,
     /// Named values rules keep about this memory (`state.set`, docs/RULES.md).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub state: BTreeMap<String, serde_json::Value>,
@@ -178,6 +181,46 @@ pub struct Run {
     /// Why it failed, in a sentence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// What a rule's action added to the memory, so it can be taken back.
+    #[serde(default, skip_serializing_if = "Added::is_empty")]
+    pub added: Added,
+    /// When the person took it back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undone: Option<String>,
+}
+
+/// What one action added to a memory. Undo removes exactly this.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Added {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<String>,
+    /// Texts of Needs-you items.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub needs: Vec<String>,
+    /// Names of properties that were not there before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub properties: Vec<String>,
+    /// What a plugin's program asked to be handed back on undo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo: Option<serde_json::Value>,
+}
+
+impl Added {
+    pub fn is_empty(&self) -> bool {
+        *self == Added::default()
+    }
+}
+
+/// Something a rule put in front of the person (`needs-you.add`). It is
+/// open until its text is ticked in `Memory::done`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Need {
+    pub text: String,
+    /// Who put it there: `rule:<id>`.
+    pub by: String,
+    pub at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -244,6 +287,7 @@ impl Memory {
             actions: Vec::new(),
             done: BTreeMap::new(),
             runs: BTreeMap::new(),
+            needs: Vec::new(),
             state: BTreeMap::new(),
             language: None,
             consent: Consent::Unknown,
@@ -274,6 +318,20 @@ impl Memory {
         self.started_at = Some(at.strftime("%Y-%m-%dT%H:%M:%SZ").to_string());
         self.start_estimated = approx;
         true
+    }
+
+    /// Everything about this memory that can be ticked off: the to-dos Lake
+    /// heard in it, then what rules put in Needs you.
+    pub fn todos(&self) -> Vec<&str> {
+        let heard = self.actions.iter().map(|a| a.trim());
+        let shown = self.needs.iter().map(|n| n.text.as_str());
+        let mut all: Vec<&str> = Vec::new();
+        for todo in heard.chain(shown) {
+            if !all.contains(&todo) {
+                all.push(todo);
+            }
+        }
+        all
     }
 
     /// Whether the person ticked this to-do off.

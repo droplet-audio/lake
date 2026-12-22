@@ -1301,6 +1301,8 @@ fn the_event_log_tells_a_memorys_story() -> Result<()> {
     };
     process(&router)?;
     story.push(ev("memory.changed", "lake", "labels"));
+    // a reminder now: the rule Lake ships with heard that and acted, once
+    story.push(ev("action.ran", "rule:default.reminders", ""));
     assert_eq!(log(&index), story);
     // working on it again with nothing new to do says nothing
     process(&router)?;
@@ -1314,7 +1316,7 @@ fn the_event_log_tells_a_memorys_story() -> Result<()> {
     story.push(ev("memory.changed", "user", "label"));
     story.push(ev("memory.changed", "user", "title"));
     assert_eq!(log(&index), story);
-    let label = &index.events_after(0, 100)?[4];
+    let label = &index.events_after(0, 100)?[5];
     assert_eq!(
         (&label.data["label"], &label.data["on"]),
         (&"research".into(), &true.into())
@@ -1630,7 +1632,11 @@ fn rules_run_when_the_pipeline_is_done_with_a_memory() -> Result<()> {
         m.tags
     );
     assert!(m.tags.contains(&"short".to_string()), "{:?}", m.tags);
-    assert_eq!(m.runs.len(), 2);
+    let acted: Vec<&str> = m.runs.keys().map(String::as_str).collect();
+    assert_eq!(
+        acted,
+        ["rule:default.reminders/1", "rule:early/1", "rule:ready/1"]
+    );
     assert_eq!(
         index.cursor(lake_core::rules::CONSUMER)?,
         index.last_event_seq()?

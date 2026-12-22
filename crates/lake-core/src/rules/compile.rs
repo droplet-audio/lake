@@ -181,6 +181,11 @@ pub(crate) enum Act {
     },
     AddTag(Template),
     AddLabel(String),
+    /// An action a plugin offers, with what the rule hands it.
+    Plugin {
+        id: String,
+        args: Vec<(String, Arg)>,
+    },
 }
 
 pub(crate) struct Action {
@@ -739,7 +744,7 @@ fn custom_event(kind: &str) -> Result<(), String> {
     }
 }
 
-fn action(table: &Table, names: &[String]) -> Result<Action, String> {
+fn action(table: &Table, names: &[String], offered: &Offered) -> Result<Action, String> {
     let mut t = table.clone();
     let text = |t: &mut Table, key: &str, of: &str| match t.remove(key) {
         Some(Value::String(s)) if !s.trim().is_empty() => Ok(s),
@@ -782,11 +787,26 @@ fn action(table: &Table, names: &[String]) -> Result<Action, String> {
         },
         "tag.add" => Act::AddTag(template(&text(&mut t, "tag", "tag.add")?, names)?),
         "label.add" => Act::AddLabel(label(&text(&mut t, "label", "label.add")?)?),
-        other => {
-            return Err(format!(
-                "Lake has no action {other}; there are emit, state.set, tag.add and label.add"
-            ))
-        }
+        other => match offered.get(other) {
+            Some(None) => Act::Plugin {
+                id: name.clone(),
+                args: std::mem::take(&mut t)
+                    .iter()
+                    .map(|(k, v)| Ok((k.clone(), arg(v, names)?)))
+                    .collect::<Result<_, String>>()?,
+            },
+            Some(Some(why)) => return Err(format!("{other} cannot be used: {why}")),
+            None => {
+                let known: Vec<&str> = crate::plugins::CORE_ACTIONS
+                    .into_iter()
+                    .chain(offered.keys().map(String::as_str))
+                    .collect();
+                return Err(format!(
+                    "Lake has no action {other}; there are {}",
+                    known.join(", ")
+                ));
+            }
+        },
     };
     match t.keys().next() {
         Some(extra) => Err(format!("{name} does not take {extra}")),
@@ -813,7 +833,7 @@ struct RuleDef {
     then: Vec<Table>,
 }
 
-fn rule(def: RuleDef, file: &str, shared: &mut Shared) -> Result<Rule, String> {
+fn rule(def: RuleDef, file: &str, shared: &mut Shared, offered: &Offered) -> Result<Rule, String> {
     if !is_name(&def.id) {
         return Err("an id is lower-case letters, digits, - and _, with dots between parts".into());
     }
@@ -837,7 +857,7 @@ fn rule(def: RuleDef, file: &str, shared: &mut Shared) -> Result<Rule, String> {
         .then
         .iter()
         .enumerate()
-        .map(|(n, t)| action(t, &names).map_err(|e| format!("action {}: {e}", n + 1)))
+        .map(|(n, t)| action(t, &names, offered).map_err(|e| format!("action {}: {e}", n + 1)))
         .collect::<Result<_, _>>()?;
     Ok(Rule {
         title: def.title.unwrap_or_else(|| def.id.clone()),
@@ -919,12 +939,16 @@ fn rings(rules: &[Rule], problems: &mut Vec<Problem>) {
     }
 }
 
-/// Compile rule files (name and text), with the word lists they may name
-/// and the ids of the rules that are switched off.
+/// The actions plugins offer (`plugins::offered`).
+pub type Offered = BTreeMap<String, Option<String>>;
+
+/// Compile rule files (name and text), with the word lists they may name,
+/// the ids of the rules that are switched off, and what plugins offer.
 pub fn compile(
     files: &[(String, String)],
     lists: BTreeMap<String, Vec<String>>,
     off: &[String],
+    offered: &Offered,
 ) -> RuleSet {
     let mut shared = Shared {
         lists,
@@ -959,7 +983,7 @@ pub fn compile(
             let compiled = Value::Table(table)
                 .try_into::<RuleDef>()
                 .map_err(|e| e.to_string().trim().to_string())
-                .and_then(|def| rule(def, file, &mut shared));
+                .and_then(|def| rule(def, file, &mut shared, offered));
             match compiled {
                 Err(e) => problem(id.as_deref(), true, e),
                 Ok(r) if !ids.insert(r.id.clone()) => {

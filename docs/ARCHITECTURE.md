@@ -42,10 +42,18 @@ ends: `pipeline::process`, each edit in `edit.rs`, the app's device events and i
 rule did to a memory is in that memory's `runs`; state rules keep is in `memory.json` (`state`)
 and `<library>/state.json`. Contract: docs/RULES.md.
 
+`lake-core/src/plugins.rs`: a plugin is `<library>/plugins/<folder>/plugin.toml` plus programs;
+the ones inside Lake are manifests in `BUILT_IN` with their actions in `built_in`. `offered`
+feeds the rule compiler, so a rule naming an action that is not loaded on this system is a
+reported mistake. A program runs through the hook runner (`hooks::run_one`) and its answer is
+merged by `hooks::apply`, which is what makes "add, never take away" hold. Every action reports
+what it added (`memory::Added`, kept in `runs`), and `rules::undo` removes exactly that.
+`needs.rs` lists what is open across the library. Contract: docs/PLUGINS.md.
+
 ## Library
 
 ```
-<library>/lake.toml, lake.sqlite, state.json, memories/YYYY/MM/DD/<stamp>-<ulid>/, learned/, models/, hooks/<event>/, rules/*.toml, rules/lists/*.txt, trash/, inbox/
+<library>/lake.toml, lake.sqlite, state.json, memories/YYYY/MM/DD/<stamp>-<ulid>/, learned/, models/, hooks/<event>/, rules/*.toml, rules/lists/*.txt, plugins/<folder>/plugin.toml, trash/, inbox/
 ```
 
 `inbox/` holds a recording from the moment Record is pressed until its import succeeds

@@ -204,6 +204,12 @@ enum Cmd {
         #[command(subcommand)]
         cmd: Option<RulesCmd>,
     },
+    /// What is waiting for you: to-dos Lake heard and what your rules put
+    /// in Needs you, until ticked off with `lake done`
+    Needs,
+    /// The plugins Lake knows, what each offers to rules, and how its
+    /// actions last went (docs/PLUGINS.md)
+    Plugins,
     /// The hook scripts installed in <library>/hooks and how each last went
     /// (docs/HOOKS.md)
     Hooks,
@@ -250,6 +256,8 @@ enum RulesCmd {
     Off { rule: String },
     /// Hand the rules every event they have not seen yet
     Run,
+    /// Take back what a rule added to a memory
+    Undo { id: String, rule: String },
 }
 
 #[derive(Subcommand)]
@@ -616,8 +624,61 @@ fn main() -> Result<()> {
                 }
                 Some(RulesCmd::On { rule }) => lake_core::rules::set_on(&lib, rule, true)?,
                 Some(RulesCmd::Off { rule }) => lake_core::rules::set_on(&lib, rule, false)?,
+                Some(RulesCmd::Undo { id, rule }) => {
+                    lake_core::rules::undo(&lib, &index, id, rule)?;
+                    eprintln!("took back what {rule} added to {id}");
+                }
                 Some(RulesCmd::Run) => {
                     println!("{} rules fired", lake_core::rules::drain(&lib, &index)?)
+                }
+            }
+        }
+        Cmd::Needs => {
+            let (lib, _index) = open(&cli)?;
+            let needs = lake_core::needs::open(&lib)?;
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&needs)?);
+            } else if needs.is_empty() {
+                println!("nothing needs you");
+            }
+            for n in needs.iter().filter(|_| !cli.json) {
+                println!("{}  [ ] {}  ({})", n.memory_id, n.text, n.title);
+            }
+        }
+        Cmd::Plugins => {
+            let (lib, index) = open(&cli)?;
+            let plugins = lake_core::plugins::load(&lib);
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&plugins)?);
+            }
+            for p in plugins.iter().filter(|_| !cli.json) {
+                let place = match &p.dir {
+                    None => "inside Lake".to_string(),
+                    Some(dir) => dir.display().to_string(),
+                };
+                let state = match &p.problem {
+                    None => "loaded".to_string(),
+                    Some(why) => format!("NOT LOADED · {why}"),
+                };
+                println!(
+                    "{} {} · {} · {state} · {place}",
+                    p.name,
+                    p.version,
+                    p.os.join(", ")
+                );
+                for a in &p.actions {
+                    let last = match lake_core::plugins::last_run(&index, &a.id) {
+                        None => "never ran".to_string(),
+                        Some(e) if e.kind == lake_core::events::ACTION_RAN => {
+                            format!("ok {}", e.at)
+                        }
+                        Some(e) => format!(
+                            "FAILED {} · {}",
+                            e.at,
+                            e.data["note"].as_str().unwrap_or("")
+                        ),
+                    };
+                    println!("  {:<24} {:<28} {last}", a.id, a.title);
                 }
             }
         }
