@@ -94,7 +94,11 @@ fn a_result_is_the_moment_the_words_were_said() {
     // starts on the sentence, and holds the word
     assert_eq!(hit.moment.start_ms, 200_000);
     assert!(hit.moment.end_ms > 202_000, "{:?}", hit.moment);
-    assert!(hit.snippet.contains("the [lease] runs"), "{}", hit.snippet);
+    assert!(
+        hit.moment.snippet.contains("the [lease] runs"),
+        "{}",
+        hit.moment.snippet
+    );
     assert_eq!(hit.moment.speaker.as_deref(), Some("Santiago"));
     assert!(hit.moment.all_words);
     assert!(!hit.moment.in_title);
@@ -163,7 +167,7 @@ fn a_word_of_the_title_counts_for_every_moment_of_its_memory() {
     let hits = l.index.search("santiago", 10).unwrap();
     assert_eq!(hits.len(), 1);
     assert!(hits[0].moment.in_title);
-    assert_eq!(hits[0].snippet, "Lunch with [Santiago]");
+    assert_eq!(hits[0].moment.snippet, "Lunch with [Santiago]");
 }
 
 #[test]
@@ -275,16 +279,20 @@ fn a_word_nobody_said_as_typed_finds_its_near_spellings() {
     let hits = l.index.search("laese", 10).unwrap();
     assert_eq!(hits[0].id, lease);
     assert_eq!(hits[0].moment.near, ["lease"]);
-    assert!(hits[0].snippet.contains("[lease]"), "{}", hits[0].snippet);
+    assert!(
+        hits[0].moment.snippet.contains("[lease]"),
+        "{}",
+        hits[0].moment.snippet
+    );
     assert!(!hits[0].moment.all_words, "a near spelling is not the word");
     // a name the recogniser split in two
     let hits = l.index.search("santiago", 10).unwrap();
     assert_eq!(hits[0].id, lease);
     assert_eq!(hits[0].moment.near, ["Santi ago"]);
     assert!(
-        hits[0].snippet.contains("[Santi] [ago]"),
+        hits[0].moment.snippet.contains("[Santi] [ago]"),
         "{}",
-        hits[0].snippet
+        hits[0].moment.snippet
     );
     assert_eq!(hits[0].moment.start_ms, 90_000);
     // a word that was said is never looked up by its letters
@@ -385,12 +393,12 @@ fn a_description_finds_a_moment_that_shares_none_of_its_words() {
     assert!(hits[0].moment.by_meaning);
     assert!(!hits[0].moment.all_words);
     assert!(
-        hits[0].snippet.contains("lamb shoulder"),
+        hits[0].moment.snippet.contains("lamb shoulder"),
         "{}",
-        hits[0].snippet
+        hits[0].moment.snippet
     );
     assert!(
-        !hits[0].snippet.contains('['),
+        !hits[0].moment.snippet.contains('['),
         "nothing matched, nothing is marked"
     );
     assert!(hits[0].moment.start_ms >= 60_000, "{:?}", hits[0].moment);
@@ -439,7 +447,11 @@ fn vectors_follow_the_words_they_were_made_from() {
         .index
         .search_with("restaurant", 10, Some(&Topics))
         .unwrap();
-    assert!(hits[0].snippet.contains("noodles"), "{}", hits[0].snippet);
+    assert!(
+        hits[0].moment.snippet.contains("noodles"),
+        "{}",
+        hits[0].moment.snippet
+    );
 
     // another model's vectors are never compared
     assert_eq!(
@@ -453,4 +465,28 @@ fn vectors_follow_the_words_they_were_made_from() {
         .search_with("restaurant", 10, Some(&Topics))
         .unwrap()
         .is_empty());
+}
+
+#[test]
+fn everyday_words_are_not_marked_beside_a_rare_one() {
+    let l = lake();
+    for i in 0..25 {
+        l.memory(
+            "Any",
+            vec![said("Me", 0, &format!("the weather and the news {i}"))],
+        );
+    }
+    l.memory("Lunch", vec![said("Me", 0, "the lease and the landlord")]);
+    let hits = l.index.search("the lease", 10).unwrap();
+    assert_eq!(hits[0].moment.snippet, "the [lease] and the landlord");
+    // alone, an everyday word is what was asked for
+    let hits = l.index.search("the", 10).unwrap();
+    assert!(
+        hits[0].moment.snippet.contains("[the]"),
+        "{}",
+        hits[0].moment.snippet
+    );
+    // one entry in the JSON a script reads, not two
+    let json = serde_json::to_string(&hits[0]).unwrap();
+    assert_eq!(json.matches("\"snippet\"").count(), 1, "{json}");
 }
