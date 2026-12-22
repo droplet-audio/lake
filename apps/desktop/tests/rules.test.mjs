@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fromGroups, missing, needsBrackets, phrasesOf, sayAct, sayCond, sayThen, spokenLength, suggestTitle, toGroups } from "../src/lib/rules.ts";
+import { fieldHow, fromGroups, missing, needsBrackets, phrasesOf, sayAct, sayCond, sayThen, spokenLength, suggestTitle, toGroups, wire } from "../src/lib/rules.ts";
 
 const LABELS = [
   { id: "reminder", name: "Reminder" },
@@ -89,4 +89,37 @@ test("a rule cannot be saved with nothing to do or an empty field", () => {
 
 test("phrases are split at commas and empty ones dropped", () => {
   assert.deepEqual(phrasesOf(" note to self, , remember this,"), ["note to self", "remember this"]);
+});
+
+test("steps are joined up without the person naming anything", () => {
+  const then = wire([
+    act("anthropic.ask", { prompt: "Find deals." }),
+    act("notion.create-page", { database: "ds-deals", fill_hint: " " }),
+    act("anthropic.ask", { prompt: "Shorter." }),
+    act("needs-you.add"),
+  ]);
+  assert.equal(then[0].args.into, "report");
+  // the page takes its text, its name and its fields from the report above, and asks first
+  assert.deepEqual(then[1].args, { database: "ds-deals", into: "page", content: "{{ report }}", title: "{{ report.title }}", fill_from: "report" });
+  assert.deepEqual(then[1].flags, { ask_first: true });
+  assert.equal(then[2].args.into, "report2");
+  assert.deepEqual(then[3], act("needs-you.add"));
+  // with no report above, a page is made of what was said; a switched-off question stays off
+  const alone = wire([{ ...act("notion.create-page", { database: "d", fill_from: "gone" }), flags: { ask_first: false } }]);
+  assert.deepEqual(alone[0].args, { database: "d", into: "page", content: "{{ text }}", title: "{{ title }}" });
+  assert.deepEqual(alone[0].flags, { ask_first: false });
+  // a name the rule already has is kept
+  assert.equal(wire([act("anthropic.ask", { prompt: "x", into: "deals" })])[0].args.into, "deals");
+});
+
+test("a field is filled by Claude unless the rule says otherwise", () => {
+  assert.equal(fieldHow(undefined), "claude");
+  assert.equal(fieldHow({ name: "Shop", always: "Evo" }), "always");
+  assert.equal(fieldHow({ name: "Name", always: "{{ title }}" }), "memory");
+  assert.equal(fieldHow({ name: "Notes", empty: true }), "empty");
+});
+
+test("the new steps read as plain sentences", () => {
+  assert.equal(sayThen([{ ...act("anthropic.ask", { prompt: "x" }), flags: { search: true } }, act("notion.create-page", { database: "d" })], LABELS), "Ask Claude with a web search and make a Notion page");
+  assert.equal(missing({ id: "", title: "t", groups: [], then: [act("anthropic.ask", { prompt: " " })] }), "Fill in the empty field.");
 });

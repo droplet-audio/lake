@@ -621,6 +621,8 @@ fn a_rule_made_in_the_app_is_saved_run_changed_and_removed() {
         values: values.iter().map(|v| v.to_string()).collect(),
     };
     let act = |action: &str, args: &[(&str, &str)]| SimpleAct {
+        flags: Default::default(),
+        fields: Default::default(),
         action: action.into(),
         args: args
             .iter()

@@ -181,6 +181,9 @@ into      = "page"
   waited out and sent again; any other failed write is not sent again by itself, since the
   page may exist.
 - The step reaches only your own Notion, so "Don't ask again" is offered on its card.
+- `lake connect choices notion database` lists the databases the integration can see, and
+  `lake connect choices notion fields:<database>` a database's fields with their ids. The
+  rule builder uses the same two lists.
 
 ## Plugins
 

@@ -16,14 +16,64 @@ export const SUBJECTS: { field: string; input: CondInput; ops: string[] }[] = [
 ];
 
 /** What the builder offers to do: `arg` is the one thing the action is handed. */
-export type ActInput = "none" | "label" | "text" | "script";
+export type ActInput = "none" | "label" | "text" | "script" | "prompt" | "notion";
 export const ACT_KINDS: { action: string; arg: string; input: ActInput }[] = [
   { action: "needs-you.add", arg: "", input: "none" },
   { action: "label.add", arg: "label", input: "label" },
   { action: "note.append", arg: "note", input: "text" },
   { action: "tag.add", arg: "tag", input: "text" },
   { action: "script.run", arg: "script", input: "script" },
+  { action: "anthropic.ask", arg: "prompt", input: "prompt" },
+  { action: "notion.create-page", arg: "database", input: "notion" },
 ];
+
+/** What a step makes, by the name the steps below use for it. */
+export const MAKES: Record<string, string> = { "anthropic.ask": "report", "notion.create-page": "page" };
+
+/** What a prompt or a field can take from the memory. `field` ones are short enough for a field. */
+export const MEMORY_CHIPS: { name: "text" | "title" | "aboutMe"; chip: string; field: boolean }[] = [
+  { name: "title", chip: "{{ title }}", field: true },
+  { name: "text", chip: "{{ text }}", field: true },
+  { name: "aboutMe", chip: "{{ about_me }}", field: false },
+];
+
+export type FieldHow = "claude" | "always" | "memory" | "empty";
+
+/** Who fills a field, from what the rule says about it. */
+export function fieldHow(field: { always?: string; empty?: boolean } | undefined): FieldHow {
+  if (!field) return "claude";
+  if (field.empty) return "empty";
+  return MEMORY_CHIPS.some((m) => m.field && m.chip === field.always) ? "memory" : "always";
+}
+
+/**
+ * The steps with their results joined up, so nobody has to: each step that
+ * makes something gets a name (`into`), and a Notion page takes its text, its
+ * name and its fields from the report above it, or from what was said.
+ */
+export function wire(then: SimpleAct[]): SimpleAct[] {
+  const taken = new Set<string>();
+  let report = "";
+  return then.map((a) => {
+    const base = MAKES[a.action];
+    if (!base) return a;
+    const args = { ...a.args };
+    let name = args.into && !taken.has(args.into) ? args.into : base;
+    for (let n = 2; taken.has(name); n++) name = `${base}${n}`;
+    taken.add(name);
+    args.into = name;
+    if (a.action === "notion.create-page") {
+      args.content = report ? `{{ ${report} }}` : "{{ text }}";
+      args.title = report ? `{{ ${report}.title }}` : "{{ title }}";
+      if (report) args.fill_from = report;
+      else delete args.fill_from;
+      if (!(args.fill_hint ?? "").trim()) delete args.fill_hint;
+      return { ...a, args, flags: { ...a.flags, ask_first: a.flags?.ask_first !== false } };
+    }
+    if (a.action === "anthropic.ask") report = name;
+    return { ...a, args };
+  });
+}
 
 export interface Chip {
   text: string;
@@ -78,6 +128,10 @@ export function sayAct(a: SimpleAct, labels: Names, pluginTitle?: string | null)
       return t.acts.tag(arg("tag"));
     case "script.run":
       return t.acts.script(arg("script"));
+    case "anthropic.ask":
+      return a.flags?.search ? t.acts.askSearch : t.acts.ask;
+    case "notion.create-page":
+      return t.acts.notion;
     default:
       return pluginTitle ?? t.core[a.action] ?? a.action;
   }

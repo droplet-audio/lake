@@ -577,3 +577,77 @@ fn a_page_claude_gave_no_name_takes_the_steps_title_and_a_database_goes_by_its_o
     );
     assert_eq!(page["parent"]["data_source_id"], "ds-deals");
 }
+
+#[test]
+fn the_builder_keeps_a_steps_switches_and_fields_and_the_rule_it_writes_runs() {
+    use rules::{Simple, SimpleAct, SimpleField};
+    let l = lake("");
+    let args = |pairs: &[(&str, &str)]| {
+        let pairs = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string()));
+        pairs.collect::<BTreeMap<_, _>>()
+    };
+    let ask = SimpleAct {
+        action: "anthropic.ask".into(),
+        args: args(&[("prompt", "Find the best deals."), ("into", "report")]),
+        flags: BTreeMap::from([("search".to_string(), true)]),
+        fields: BTreeMap::new(),
+    };
+    let shop = SimpleField {
+        name: "Shop".into(),
+        always: Some("Evo".into()),
+        empty: false,
+    };
+    let notes = SimpleField {
+        name: "Notes".into(),
+        always: None,
+        empty: true,
+    };
+    let page = SimpleAct {
+        action: "notion.create-page".into(),
+        args: args(&[
+            ("database", "ds-deals"),
+            ("content", "{{ report }}"),
+            ("title", "{{ report.title }}"),
+            ("fill_from", "report"),
+            ("into", "page"),
+        ]),
+        flags: BTreeMap::from([("ask_first".to_string(), true)]),
+        fields: BTreeMap::from([("shop".to_string(), shop), ("nts".to_string(), notes)]),
+    };
+    let rule = Simple {
+        id: String::new(),
+        title: "Research lands in Notion".into(),
+        groups: Vec::new(),
+        then: vec![ask, page],
+    };
+    let id = rules::save(&l.lib, &rule).unwrap();
+    let listing = rules::list(&l.lib, &l.index).unwrap();
+    let saved = listing.rules.iter().find(|r| r.id == id).unwrap();
+    let simple = saved.simple.clone().expect("the form can hold it");
+    assert_eq!(simple.then, rule.then);
+    let file = std::fs::read_to_string(l.lib.rules_dir().join(rules::APP_FILE)).unwrap();
+    assert!(
+        file.contains("ask_first = true") && file.contains("search = true"),
+        "{file}"
+    );
+    assert!(
+        file.contains("always = \"Evo\"") && file.contains("empty = true"),
+        "{file}"
+    );
+
+    // and it runs as written: the card waits with the rule's own value in it
+    let memory = l.memory("Skis for case-built please");
+    let m = Library::read_memory(&l.lib.find_dir(&memory).unwrap()).unwrap();
+    let step = &m.runs[&format!("rule:{id}/2")];
+    assert_eq!(step.state.as_deref(), Some("waiting"));
+    let values = made::read_fields(
+        &l.lib.find_dir(&memory).unwrap(),
+        step.values.as_ref().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(value(&values, "Shop").value, json!("Evo"));
+    assert_eq!(value(&values, "Price").value, json!(449.99));
+    let picks = connections::choices(&l.lib, "notion", "fields:ds-deals", None).unwrap();
+    let names: Vec<&str> = picks.iter().map(|c| c.label.as_str()).collect();
+    assert_eq!(names, ["Name", "Bought", "Link", "Notes", "Price", "Shop"]);
+}

@@ -29,6 +29,26 @@ pub struct SimpleAct {
     pub action: String,
     #[serde(default)]
     pub args: BTreeMap<String, String>,
+    /// What it is handed that is yes or no: `ask_first`, `search`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub flags: BTreeMap<String, bool>,
+    /// For an action that fills fields: what the rule says about each, by
+    /// the service's id for it. A field not here is left to Claude.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub fields: BTreeMap<String, SimpleField>,
+}
+
+/// What a rule says about one field: always this value, or always empty.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SimpleField {
+    /// The field's name when the rule was made, for messages.
+    #[serde(default)]
+    pub name: String,
+    /// The value it always gets; may use `{{ … }}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub always: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub empty: bool,
 }
 
 /// A rule plain enough for a form: groups of tests and a list of actions.
@@ -165,16 +185,27 @@ impl Simple {
         let mut then = Vec::new();
         for a in rule.get("then")?.as_array()? {
             let mut args = BTreeMap::new();
+            let mut flags = BTreeMap::new();
+            let mut fields = BTreeMap::new();
             let mut action = None;
             for (k, v) in a.as_table()? {
-                match k.as_str() {
-                    "action" => action = Some(v.as_str()?.to_string()),
-                    _ => drop(args.insert(k.clone(), v.as_str()?.to_string())),
+                match (k.as_str(), v) {
+                    ("action", v) => action = Some(v.as_str()?.to_string()),
+                    ("fields", Value::Table(t)) => {
+                        for (id, how) in t {
+                            let field: SimpleField = how.clone().try_into().ok()?;
+                            fields.insert(id.clone(), field);
+                        }
+                    }
+                    (_, Value::Boolean(b)) => drop(flags.insert(k.clone(), *b)),
+                    (_, v) => drop(args.insert(k.clone(), v.as_str()?.to_string())),
                 }
             }
             then.push(SimpleAct {
                 action: action?,
                 args,
+                flags,
+                fields,
             });
         }
         Some(Simple {
@@ -211,6 +242,14 @@ impl Simple {
                     .iter()
                     .map(|(k, v)| (k.clone(), Value::String(v.clone()))),
             );
+            t.extend(a.flags.iter().map(|(k, v)| (k.clone(), Value::Boolean(*v))));
+            if !a.fields.is_empty() {
+                let fields = a
+                    .fields
+                    .iter()
+                    .filter_map(|(id, how)| Some((id.clone(), Value::try_from(how).ok()?)));
+                t.insert("fields".into(), Value::Table(fields.collect()));
+            }
             Value::Table(t)
         });
         let mut rule = Table::new();
