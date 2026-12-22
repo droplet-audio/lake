@@ -6,7 +6,7 @@ If a rule blocks the task, stop and say so. Do not work around it.
 ## 1. Before you write
 
 - Read the code you will change and the document for it: `docs/ARCHITECTURE.md` first, then
-  HOOKS, ROUTER, SPEAKERS, AUDIO-PREP, UI-API, NETWORK or RELEASING.
+  HOOKS, EVENTS, RULES, ROUTER, SPEAKERS, AUDIO-PREP, UI-API, NETWORK or RELEASING.
 - Make the smallest change that solves the problem. No drive-by refactors, no options nobody
   asked for.
 

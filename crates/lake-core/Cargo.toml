@@ -22,6 +22,9 @@ walkdir = "2"
 tracing = "0.1"
 sha2 = "0.11"
 hex = "0.4"
+aho-corasick = "1"
+regex = "1"
+regex-syntax = "0.8"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

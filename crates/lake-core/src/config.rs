@@ -13,6 +13,7 @@ pub struct Config {
     pub hooks: HooksConfig,
     pub droplet: DropletConfig,
     pub audio: AudioConfig,
+    pub rules: RulesConfig,
 }
 
 /// Cleaning the audio before it is transcribed. The source file is never
@@ -109,6 +110,15 @@ pub struct HooksConfig {
     pub timeout_seconds: u64,
 }
 
+/// Rules live in `<library>/rules/`; only their switches are kept here.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RulesConfig {
+    /// Ids of the rules that are switched off.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub off: Vec<String>,
+}
+
 impl Default for Config {
     fn default() -> Self {
         Config {
@@ -118,6 +128,7 @@ impl Default for Config {
             hooks: HooksConfig::default(),
             droplet: DropletConfig::default(),
             audio: AudioConfig::default(),
+            rules: RulesConfig::default(),
         }
     }
 }

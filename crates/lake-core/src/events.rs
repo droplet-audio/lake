@@ -22,6 +22,9 @@ pub const MEMORY_READY: &str = "memory.ready";
 pub const MEMORY_CHANGED: &str = "memory.changed";
 pub const MEMORY_DELETED: &str = "memory.deleted";
 pub const HOOK_RAN: &str = "hook.ran";
+pub const ACTION_RAN: &str = "action.ran";
+pub const ACTION_FAILED: &str = "action.failed";
+pub const RULE_LOOP: &str = "rule.loop";
 
 /// Who caused an event: Lake's own pipeline or the person. Rules and plugins
 /// name themselves (`rule:<id>`, `plugin:<name>`).
@@ -104,6 +107,45 @@ impl Index {
             );
         }
         self.append(kind, memory_id, by, Some(cause.seq), depth, data)
+    }
+
+    /// Append a record of what handling `cause` did. It is the same step of
+    /// the chain as `cause`, so it can be written however long the chain is.
+    pub fn note_from(
+        &self,
+        cause: &Event,
+        kind: &str,
+        memory_id: Option<&str>,
+        by: &str,
+        data: Value,
+    ) -> Result<Event> {
+        self.append(kind, memory_id, by, Some(cause.seq), cause.depth, data)
+    }
+
+    /// Take `seq` for `consumer`, if no one has: true means it is this
+    /// caller's to handle. An event is handed out once, also when the app
+    /// and `lake` run side by side.
+    pub fn claim(&self, consumer: &str, seq: i64) -> Result<bool> {
+        Ok(self.conn.execute(
+            "INSERT INTO event_cursors (consumer, seq) VALUES (?1, ?2)
+             ON CONFLICT(consumer) DO UPDATE SET seq = excluded.seq WHERE seq < excluded.seq",
+            params![consumer, seq],
+        )? == 1)
+    }
+
+    /// Whether an action of `rule` is on record for the chain that began
+    /// with event `root`, for events that are about no memory.
+    pub fn rule_acted(&self, rule: &str, root: i64) -> Result<bool> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT 1 FROM events WHERE seq > ?1 AND kind IN ('action.ran', 'action.failed')
+                 AND json_extract(data, '$.rule') = ?2 AND json_extract(data, '$.root') = ?1 LIMIT 1",
+                params![root, rule],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some())
     }
 
     fn append(

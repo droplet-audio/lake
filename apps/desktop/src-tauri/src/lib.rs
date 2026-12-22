@@ -1584,6 +1584,18 @@ pub fn run() {
             std::thread::spawn(login_item::refresh);
             let lib2 = app.state::<AppState>().lib.clone();
             std::thread::spawn(move || seek_tables(&lib2));
+            // events the rules have not heard yet, from `lake` or a run cut short
+            let app2 = app.handle().clone();
+            std::thread::spawn(move || {
+                let state = app2.state::<AppState>();
+                let fired = state
+                    .index
+                    .lock()
+                    .is_ok_and(|i| lake_core::rules::settle(&state.lib, &i));
+                if fired {
+                    let _ = app2.emit("lake://memory-updated", "");
+                }
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

@@ -390,10 +390,13 @@ fn log_event(app: &AppHandle, kind: &str, data: serde_json::Value) {
     let state = app.state::<AppState>();
     let logged = state.index.lock().map_err(|e| e.to_string()).and_then(|i| {
         i.emit(kind, None, lake_core::events::BY_LAKE, data)
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())?;
+        Ok(lake_core::rules::settle(&state.lib, &i))
     });
-    if let Err(e) = logged {
-        tracing::warn!("event log: {kind}: {e}");
+    match logged {
+        Ok(true) => drop(app.emit("lake://memory-updated", "")),
+        Ok(false) => {}
+        Err(e) => tracing::warn!("event log: {kind}: {e}"),
     }
 }
 
