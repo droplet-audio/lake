@@ -195,6 +195,32 @@ const connections: ConnectionStatus[] = [
       { name: "plain", label: "questions without a web search a day", cap: 200, today: 0 },
     ],
   },
+  {
+    id: "openai",
+    name: "ChatGPT",
+    about: "Lets your rules ask OpenAI's models, the ones behind ChatGPT, to read a memory and write about it, with a web search when you turn that on.",
+    hosts: ["api.openai.com"],
+    sends: "The words of the one memory a rule picked, the rule's prompt, your About me note if the prompt uses it, and any earlier result the prompt names",
+    never: "Audio, voices, other memories, file paths, or your name unless it is in those words",
+    costs: "Billed by OpenAI to your own API key, apart from any ChatGPT subscription",
+    keeps: "OpenAI keeps requests for up to 30 days to watch for abuse. Lake asks it not to store them as conversations",
+    caps: [
+      { name: "search", label: "questions with a web search a day", default: 20 },
+      { name: "plain", label: "questions without a web search a day", default: 200 },
+    ],
+    on: false,
+    has_key: false,
+    settings: {},
+    setup: [
+      { kind: "key", label: "Paste your key", help: "Make an API key on OpenAI's platform, then paste it here. A ChatGPT subscription does not come with one. Lake keeps it in this computer's keychain and nowhere else.", page: "https://platform.openai.com/api-keys" },
+      { kind: "choose", id: "model", label: "Model", help: "Larger models answer better and cost more.", default: "gpt-6.3-astra" },
+    ],
+    actions: [{ id: "openai.ask", title: "Ask ChatGPT", reach: "inside", makes: "document", slow: true }],
+    used: [
+      { name: "search", label: "questions with a web search a day", cap: 20, today: 0 },
+      { name: "plain", label: "questions without a web search a day", cap: 200, today: 0 },
+    ],
+  },
 ];
 
 const prompts = [{ name: "Deal hunt", text: "Find the three best current deals for what I asked about in {{ text }}. Short pick first, then the options with prices and links." }];
@@ -1244,8 +1270,8 @@ export function createMockApi(): LakeApi {
       return {
         holds: true,
         steps: (found.simple?.then ?? []).map((a) =>
-          a.action === "anthropic.ask"
-            ? { action: a.action, ok: true, note: "asked Claude", into: "report", reused: new Date(Date.now() - 86400000).toISOString(), made: { kind: "document" as const, title: "Powder skis", body: "Pick the Maverick: it is $449.99 at Evo, the lowest price this week.\n\n- Maverick 105, $449.99, Evo\n- Sender 104, $499.00, REI" } }
+          a.action === "anthropic.ask" || a.action === "openai.ask"
+            ? { action: a.action, ok: true, note: a.action === "openai.ask" ? "asked ChatGPT" : "asked Claude", into: "report", reused: new Date(Date.now() - 86400000).toISOString(), made: { kind: "document" as const, title: "Powder skis", body: "Pick the Maverick: it is $449.99 at Evo, the lowest price this week.\n\n- Maverick 105, $449.99, Evo\n- Sender 104, $499.00, REI" } }
             : a.action === "notion.create-page"
               ? {
                   action: a.action, ok: true, note: "would make a page in Notion", into: "page",
@@ -1339,6 +1365,7 @@ export function createMockApi(): LakeApi {
     connectionChoices: async (id, step) => {
       if (id === "notion" && step === "database") return [{ value: "ds-deals", label: "Deals" }, { value: "ds-reading", label: "Reading list" }];
       if (id === "notion") return [{ value: "title", label: "Name" }, { value: "lnk", label: "Link" }, { value: "prc", label: "Price" }, { value: "shop", label: "Shop" }];
+      if (id === "openai") return [{ value: "gpt-6.3-astra", label: "gpt-6.3-astra" }, { value: "gpt-6.1-terra", label: "gpt-6.1-terra" }, { value: "gpt-6-luna", label: "gpt-6-luna" }];
       return [
         { value: "claude-opus-5-6", label: "Claude Opus 5.6" },
         { value: "claude-sonnet-5-6", label: "Claude Sonnet 5.6" },
@@ -1350,7 +1377,7 @@ export function createMockApi(): LakeApi {
       if (!c) throw new Error(`Lake has no connection ${id}`);
       c.on = true;
       c.has_key = c.has_key || key !== null;
-      c.settings = { model: "claude-opus-5-6", ...c.settings, ...settings };
+      c.settings = { model: id === "openai" ? "gpt-6.3-astra" : "claude-opus-5-6", ...c.settings, ...settings };
       c.used = c.used.map((u) => ({ ...u, cap: caps[u.name] ?? u.cap }));
       return "Checked by listing the models it can use.";
     },

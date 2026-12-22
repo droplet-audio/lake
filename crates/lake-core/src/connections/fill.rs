@@ -1,7 +1,7 @@
 //! Filling fields: when an action needs values and the person left them to
-//! Claude. One short, hidden call to the Claude connection, forced into
-//! JSON, and then checked here on the computer whatever Anthropic
-//! promises. A value that fails a check is emptied and says why; it is
+//! a model. One short, hidden call to the connection that wrote the text
+//! (Claude when nothing says), forced into JSON, and then checked here on
+//! the computer whatever the service promises. A value that fails a check is emptied and says why; it is
 //! never sent as it came.
 use serde_json::{json, Map, Value};
 
@@ -47,6 +47,8 @@ pub struct Form {
     pub fill: Vec<Wanted>,
     pub from: String,
     pub hint: String,
+    /// The connection asked to fill them (`fill_with`). Empty is Claude.
+    pub with: String,
 }
 
 fn shape(w: &Wanted) -> Value {
@@ -66,7 +68,7 @@ fn shape(w: &Wanted) -> Value {
     })
 }
 
-/// The request for a fill call: what `anthropic.fill` takes.
+/// The request for a fill call: what `anthropic.fill` and `openai.fill` take.
 fn request(form: &Form) -> Value {
     let mut properties = Map::new();
     let mut asked = String::new();
@@ -220,6 +222,14 @@ fn check(w: &Wanted, value: &Value, source: Option<&str>, from: &str) -> Result<
     }
 }
 
+/// Who filled a field, as `memory.json` and the app say it.
+pub fn by(with: &str) -> &'static str {
+    match with {
+        super::openai::ID => "chatgpt",
+        _ => "claude",
+    }
+}
+
 /// Ask Claude for the fields of `form.fill` and check each answer. Fields
 /// come back in the order asked: filled and marked `claude`, or empty with
 /// the reason in `note`. A needed field left empty stops the step.
@@ -236,7 +246,30 @@ pub fn fill(
         return Err(Stop::failed("there is no text to fill the fields from"));
     }
     let input = request(form);
-    let output = super::call(lib, index, who, anthropic::FILL, &input)?;
+    // the step says who (the service that wrote the text); when it does not,
+    // Claude, or the one model the person has set up
+    let on = |id: &str| {
+        let cfg = lib.config().ok();
+        cfg.is_some_and(|c| c.connections.get(id).is_some_and(|s| s.on))
+    };
+    let others = super::all().into_iter().map(|c| c.declaration().id);
+    let other = || {
+        others
+            .into_iter()
+            .find(|id| on(id) && super::filler(&format!("{id}.fill")).is_some())
+    };
+    let chosen = match form.with.trim() {
+        "" if on(anthropic::ID) => anthropic::ID.to_string(),
+        "" => other().unwrap_or_else(|| anthropic::ID.to_string()),
+        with => with.to_string(),
+    };
+    let with = chosen.as_str();
+    if super::filler(&format!("{with}.fill")).is_none() {
+        return Err(Stop::failed(format!(
+            "fill_with = \"{with}\" names no connection that can fill fields"
+        )));
+    }
+    let output = super::call(lib, index, who, &format!("{with}.fill"), &input)?;
     let answers = match output.made {
         Some(crate::rules::made::Made::Fields { fields }) => fields,
         _ => Vec::new(),
@@ -251,7 +284,7 @@ pub fn fill(
             name: w.name.clone(),
             key: Some(w.key.clone()),
             value: Value::Null,
-            by: Some("claude".into()),
+            by: Some(by(with).into()),
             ..Default::default()
         };
         if value.is_null() {

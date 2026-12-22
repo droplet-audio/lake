@@ -5,10 +5,12 @@
 //! the connection is set up and under its daily cap, lets only declared
 //! hosts through (`http::Guard`), and writes `connector.called` to the log.
 pub mod anthropic;
+pub(crate) mod asker;
 pub mod fill;
 pub mod http;
 pub mod keys;
 pub mod notion;
+pub mod openai;
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -258,7 +260,7 @@ pub fn on_paper(input: &Value) -> Vec<Field> {
     for field in fields_of(input) {
         match (field.name.as_str(), &field.value) {
             // the text the fields are filled from is shown as the content
-            ("fill_from", _) => {}
+            ("fill_from" | "fill_with", _) => {}
             ("fields", Value::Object(named)) => {
                 for (id, how) in named {
                     fields.push(Field {
@@ -277,12 +279,24 @@ pub fn on_paper(input: &Value) -> Vec<Field> {
     if input.get("fill_from").is_some() || input.get("fields").is_some() {
         fields.push(Field {
             name: "Other fields".into(),
-            by: Some("claude".into()),
+            by: Some(fill::by(input["fill_with"].as_str().unwrap_or_default()).into()),
             value: json!("filled when the rule really runs"),
             ..Default::default()
         });
     }
     fields
+}
+
+/// The connection that fills fields from what `action` wrote, when it has
+/// one of its own: a result is read again only by the service that wrote it.
+pub fn filler(action: &str) -> Option<String> {
+    let (id, _) = action.split_once('.')?;
+    let fills = format!("{id}.fill");
+    let c = find(id)?;
+    c.inner()
+        .iter()
+        .any(|a| a.id == fills)
+        .then(|| id.to_string())
 }
 
 type Registry = Mutex<Vec<Arc<dyn Connection>>>;
@@ -296,6 +310,7 @@ fn registry() -> &'static Registry {
 fn built_in() -> Vec<Arc<dyn Connection>> {
     vec![
         Arc::new(anthropic::Anthropic::default()),
+        Arc::new(openai::OpenAi::default()),
         Arc::new(notion::Notion::default()),
     ]
 }

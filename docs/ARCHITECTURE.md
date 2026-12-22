@@ -58,10 +58,12 @@ rules like a plugin's; `run.rs` hands them to `connections::call`, the one door:
 setup in `lake.toml` and the daily cap (counted from `connector.called` events), reads the key
 from the system keychain (`keys.rs`), wraps the transport in `http::Guard`, which refuses any
 host the declaration does not name, and logs the call. An action that takes fields
-(`notion.rs`) hands back a form; `fill.rs` has Claude fill what the rule left open and checks
-every value on the computer before the person sees it. The transport is `lake-ml::net`
+(`notion.rs`) hands back a form; `fill.rs` has a model fill what the rule left open and checks
+every value on the computer before the person sees it. Claude (`anthropic.rs`) and ChatGPT
+(`openai.rs`) hold only their service's request and answer shapes; what a question is made
+of and what is made of the answer is shared in `asker.rs`. The transport is `lake-ml::net`
 (`reqwest`), plugged in by `lake` and the app at start; without it every request is refused.
-A step that takes minutes (`anthropic.ask`) is marked `queued` first. `lake` runs it in
+A step that takes minutes (`anthropic.ask`, `openai.ask`) is marked `queued` first. `lake` runs it in
 place; the app asks for it to be put off (`rules::queue`) and runs `rules::work` on a thread
 with an index of its own. Contract: docs/CONNECTIONS.md.
 

@@ -15,6 +15,8 @@ export interface StepProps {
   fields: Record<string, SimpleField>;
   /** What the steps above make, by the names later steps use. */
   above: string[];
+  /** The model this step asks, or the one that fills its fields. */
+  who: string;
   onChange: (patch: { value?: string; args?: Record<string, string>; flags?: Record<string, boolean>; fields?: Record<string, SimpleField> }) => void;
 }
 
@@ -29,8 +31,8 @@ export function MakesChip({ name }: { name: string }) {
   );
 }
 
-/** Ask Claude: the prompt the person writes, with a menu that drops in what Claude should read. */
-export function PromptStep({ api, value, flags, above, onChange }: StepProps) {
+/** Ask Claude or ChatGPT: the prompt the person writes, with a menu that drops in what Claude should read. */
+export function PromptStep({ api, value, flags, above, who, onChange }: StepProps) {
   const t = strings.rules.steps;
   const box = useRef<HTMLTextAreaElement>(null);
   const [mine, setMine] = useState<SavedPrompt[]>([]);
@@ -71,7 +73,7 @@ export function PromptStep({ api, value, flags, above, onChange }: StepProps) {
       <textarea
         ref={box}
         className="input builder__prompt"
-        aria-label={t.prompt}
+        aria-label={t.prompt(who)}
         rows={5}
         value={value}
         placeholder={t.promptPlaceholder}
@@ -82,6 +84,7 @@ export function PromptStep({ api, value, flags, above, onChange }: StepProps) {
           api={api}
           value={value}
           above={above}
+          who={who}
           onClose={(text) => {
             setEditing(false);
             if (text !== null) onChange({ value: text });
@@ -137,7 +140,7 @@ export function PromptStep({ api, value, flags, above, onChange }: StepProps) {
         )}
         <label className="builder__tick">
           <input type="checkbox" checked={flags.search === true} onChange={(e) => onChange({ flags: { ...flags, search: e.target.checked } })} />
-          {t.search}
+          {t.search(who)}
         </label>
       </div>
       {said && <p className="builder__fills">{said}</p>}
@@ -146,7 +149,7 @@ export function PromptStep({ api, value, flags, above, onChange }: StepProps) {
 }
 
 /** Make a Notion page: the database, and for each of its fields who fills it. */
-export function NotionStep({ api, value, args, flags, fields, above, onChange }: StepProps) {
+export function NotionStep({ api, value, args, flags, fields, above, who, onChange }: StepProps) {
   const t = strings.rules.steps;
   const [databases, setDatabases] = useState<ConnectionChoice[] | null>(null);
   const [loaded, setLoaded] = useState<{ database: string; list: ConnectionChoice[] } | null>(null);
@@ -204,7 +207,7 @@ export function NotionStep({ api, value, args, flags, fields, above, onChange }:
       {value && columns && (
         <>
           <p className="builder__fills">
-            {byClaude.length > 0 ? t.claudeFills(byClaude.join(", "), source) : t.claudeFillsNothing}
+            {byClaude.length > 0 ? t.fills(who, byClaude.join(", "), source) : t.fillsNothing(who)}
             {fixed.map((c) => ` · ${t.always(c.label, fields[c.value].always ?? "")}`).join("")}{" "}
             <button type="button" className="btn btn--quiet btn--small" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
               {open ? t.done : t.change}
@@ -218,7 +221,7 @@ export function NotionStep({ api, value, args, flags, fields, above, onChange }:
                   <div key={c.value} className="builder__field">
                     <span>{c.label}</span>
                     <select className="select select--small" aria-label={c.label} value={how} onChange={(e) => setField(c, e.target.value as FieldHow)}>
-                      <option value="claude">{t.how.claude}</option>
+                      <option value="claude">{t.howModel(who)}</option>
                       <option value="always">{t.how.always}</option>
                       <option value="memory">{t.how.memory}</option>
                       <option value="empty">{t.how.empty}</option>

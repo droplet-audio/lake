@@ -541,6 +541,7 @@ impl Connection for Notion {
         let mut form = Form {
             from: from.to_string(),
             hint: input["fill_hint"].as_str().unwrap_or_default().to_string(),
+            with: input["fill_with"].as_str().unwrap_or_default().to_string(),
             ..Default::default()
         };
         for column in &db.columns {
@@ -558,7 +559,7 @@ impl Connection for Notion {
                 }
                 // left to Claude: the first dozen; the rest stay empty
                 _ if form.fill.len() < MAX_FIELDS && !from.trim().is_empty() => {
-                    field.by = Some("claude".into());
+                    field.by = Some(super::fill::by(&form.with).into());
                     form.fill.push(Wanted {
                         key: column.key(),
                         name: column.name.clone(),

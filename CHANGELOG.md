@@ -7,6 +7,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+- Ask ChatGPT: a rule step can ask OpenAI's models the way Ask Claude asks Claude, with your own OpenAI API key (Settings > Connections, or `lake connect openai`). It is off until you set it up, sends only what Ask Claude would send, and when a Notion page takes its fields from a report ChatGPT wrote, ChatGPT fills them, so the report goes to no second service.
+
 - Writing a prompt for Ask Claude has room now: "Open the editor" gives a large box with bold, italic, heading and list buttons, buttons that drop in what was said, the title or an earlier step's result, and your saved prompts beside it to load, rename, save over or remove.
 
 - Try it: a saved rule can be tried on any memory from the rule builder (`lake rules try <memory> <rule>`). It shows what each step would make and what a step would send, uses the report from the last real run instead of asking Claude again, and sends and changes nothing.

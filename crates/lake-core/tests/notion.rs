@@ -1,11 +1,11 @@
 //! Filling fields and Notion pages (docs/CONNECTIONS.md) against stand-ins
-//! for Anthropic's and Notion's services. Nothing here reaches the real
-//! ones, and no real key exists: the request and answer shapes are the
-//! ones the two document.
+//! for Anthropic's, OpenAI's and Notion's services. Nothing here reaches
+//! the real ones, and no real key exists: the request and answer shapes
+//! are the ones the three document.
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, Once};
 
-use lake_core::connections::{self, anthropic, notion, Http, HttpError, Request, Response};
+use lake_core::connections::{self, anthropic, notion, openai, Http, HttpError, Request, Response};
 use lake_core::events::{BY_LAKE, CONNECTOR_CALLED, MEMORY_READY};
 use lake_core::index::Index;
 use lake_core::memory::{Memory, Run, Source};
@@ -15,6 +15,7 @@ use lake_core::{needs, rules, Library};
 use serde_json::{json, Value};
 
 const KEY: &str = "sk-ant-stand-in-77c1";
+const OPENAI_KEY: &str = "sk-proj-stand-in-52e8";
 const TOKEN: &str = "ntn_stand-in-41d9";
 static WIRE: Mutex<Vec<Request>> = Mutex::new(Vec::new());
 
@@ -134,6 +135,26 @@ impl Http for Standin {
             );
             return answer(200, message("end_turn", &report));
         }
+        if request.url.starts_with("https://api.openai.com/") {
+            assert_eq!(header("authorization"), format!("Bearer {OPENAI_KEY}"));
+            if request.url.ends_with("/v1/models") {
+                return answer(200, json!({ "data": [{ "id": "gpt-6.3-astra" }] }));
+            }
+            let asked = body["input"][1]["content"].clone();
+            let text = match body["text"]["format"].is_null() {
+                true => format!("# Powder skis\n\n{SENTENCE}\n\n({})", case(&text)),
+                // the same answers as Claude's, in OpenAI's shape
+                false => {
+                    let claude = filled(&json!({ "messages": [{ "content": asked }] }), nth);
+                    claude["content"][0]["text"].as_str().unwrap().to_string()
+                }
+            };
+            return answer(
+                200,
+                json!({ "id": "resp_1", "status": "completed", "output": [{ "type": "message", "role": "assistant",
+                        "content": [{ "type": "output_text", "text": text, "annotations": [] }] }] }),
+            );
+        }
         let path = request
             .url
             .strip_prefix("https://api.notion.com")
@@ -237,6 +258,7 @@ fn lake(rule_file: &str) -> Lake {
         connections::set_transport(Box::new(Standin));
         connections::register(Arc::new(anthropic::Anthropic::impatient()));
         connections::register(Arc::new(notion::Notion::impatient()));
+        connections::register(Arc::new(openai::OpenAi::impatient()));
     });
     let tmp = tempfile::tempdir().unwrap();
     let lib = Library::open_or_create(tmp.path().join("Lake")).unwrap();
@@ -250,6 +272,7 @@ fn lake(rule_file: &str) -> Lake {
     assert!(problems.is_empty(), "{problems:?}");
     connections::connect(&lib, "anthropic", Some(KEY), &BTreeMap::new()).unwrap();
     connections::connect(&lib, "notion", Some(TOKEN), &BTreeMap::new()).unwrap();
+    connections::connect(&lib, "openai", Some(OPENAI_KEY), &BTreeMap::new()).unwrap();
     Lake {
         _tmp: tmp,
         lib,
@@ -457,6 +480,57 @@ fn a_report_becomes_a_page_once_the_person_has_seen_the_values() {
         trashed[0].body.as_deref(),
         Some(br#"{"in_trash":true}"#.as_slice())
     );
+}
+
+#[test]
+fn a_report_chatgpt_wrote_has_its_fields_filled_by_chatgpt_and_claude_never_sees_it() {
+    let rule = rule("ds-deals", true).replace("anthropic.ask", "openai.ask");
+    let l = lake(&rule);
+    let id = l.memory("Skis for case-chatgpt please");
+    assert_eq!(l.step(&id, 2).state.as_deref(), Some("waiting"));
+    let values = l.values(&id);
+    let price = value(&values, "Price");
+    assert_eq!(price.value, json!(449.99));
+    assert_eq!(price.by.as_deref(), Some("chatgpt"));
+    assert_eq!(price.source.as_deref(), Some(SENTENCE));
+    assert!(values.iter().all(|f| f.name != "fill_with"));
+    // the fill went to OpenAI, in the form its strict mode takes
+    let fills = sent("/v1/responses", "Fill these fields");
+    let fill = fills
+        .iter()
+        .find(|b| b.to_string().contains("case-chatgpt"))
+        .expect("a fill call to OpenAI");
+    let format = &fill["text"]["format"];
+    assert_eq!(
+        (&format["type"], &format["strict"]),
+        (&json!("json_schema"), &json!(true))
+    );
+    assert_eq!(format["schema"]["additionalProperties"], false);
+    assert_eq!(fill["store"], false);
+    assert!(
+        sent("/v1/messages", "case-chatgpt").is_empty(),
+        "nothing of it went to Anthropic"
+    );
+}
+
+#[test]
+fn with_only_chatgpt_set_up_it_fills_the_fields_from_what_was_said() {
+    let only_notion = rule("ds-deals", true)
+        .replace("fill_from = \"report\"\n", "")
+        .replace("{{ report.title }}", "{{ title }}")
+        .replace("{{ report }}", "{{ text }}");
+    let at = only_notion.find("[[rule.then]]").unwrap();
+    let next = at + only_notion[at + 1..].find("[[rule.then]]").unwrap() + 1;
+    let l = lake(&format!("{}{}", &only_notion[..at], &only_notion[next..]));
+    connections::off(&l.lib, "anthropic").unwrap();
+    let id = l.memory(&format!("{SENTENCE} That is for case-alone."));
+    let m = Library::read_memory(&l.lib.find_dir(&id).unwrap()).unwrap();
+    assert_eq!(m.runs["rule:ski/1"].state.as_deref(), Some("waiting"));
+    let rel = m.runs["rule:ski/1"].values.clone().expect("a values file");
+    let values = made::read_fields(&l.lib.find_dir(&id).unwrap(), &rel).unwrap();
+    assert_eq!(value(&values, "Price").by.as_deref(), Some("chatgpt"));
+    assert_eq!(sent("/v1/responses", "case-alone").len(), 1);
+    assert!(sent("/v1/messages", "case-alone").is_empty());
 }
 
 #[test]

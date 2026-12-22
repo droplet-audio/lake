@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fieldHow, fromGroups, missing, needsBrackets, phrasesOf, sayAct, sayCond, sayThen, spokenLength, suggestTitle, toGroups, wire } from "../src/lib/rules.ts";
+import { byModel, fieldHow, filler, fromGroups, missing, needsBrackets, phrasesOf, sayAct, sayCond, sayThen, spokenLength, suggestTitle, toGroups, wire } from "../src/lib/rules.ts";
 
 const LABELS = [
   { id: "reminder", name: "Reminder" },
@@ -122,4 +122,19 @@ test("a field is filled by Claude unless the rule says otherwise", () => {
 test("the new steps read as plain sentences", () => {
   assert.equal(sayThen([{ ...act("anthropic.ask", { prompt: "x" }), flags: { search: true } }, act("notion.create-page", { database: "d" })], LABELS), "Ask Claude with a web search and make a Notion page");
   assert.equal(missing({ id: "", title: "t", groups: [], then: [act("anthropic.ask", { prompt: " " })] }), "Fill in the empty field.");
+});
+
+test("ChatGPT is asked like Claude, and the model that wrote a report fills from it", () => {
+  const then = wire([act("openai.ask", { prompt: "Find deals." }), act("notion.create-page", { database: "ds-deals" })]);
+  assert.equal(then[0].args.into, "report");
+  assert.equal(then[1].args.fill_from, "report");
+  assert.equal(filler(then, 1), "ChatGPT");
+  // the nearest report above decides; with none it is Claude
+  assert.equal(filler([act("openai.ask"), act("anthropic.ask"), act("notion.create-page")], 2), "Claude");
+  assert.equal(filler([act("notion.create-page"), act("openai.ask")], 0), "Claude");
+  assert.equal(sayThen([act("openai.ask", { prompt: "x" })], LABELS), "Ask ChatGPT");
+  assert.equal(sayThen([{ ...act("openai.ask", { prompt: "x" }), flags: { search: true } }], LABELS), "Ask ChatGPT with a web search");
+  assert.equal(missing({ id: "", title: "t", groups: [], then: [act("openai.ask", { prompt: " " })] }), "Fill in the empty field.");
+  // a value says which model filled it
+  assert.deepEqual([byModel("chatgpt"), byModel("claude"), byModel("rule"), byModel(undefined)], ["ChatGPT", "Claude", null, null]);
 });
