@@ -3113,6 +3113,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "lake-ffi"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "jiff",
+ "lake-audio",
+ "lake-core",
+ "lake-device",
+ "lake-ml",
+ "libc",
+ "opus",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "lake-ml"
 version = "0.2.1"
 dependencies = [

@@ -1,0 +1,26 @@
+[package]
+name = "lake-ffi"
+description = "Lake's core behind a few C functions that pass JSON, for the iOS app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+lake-core = { path = "../lake-core" }
+lake-audio = { path = "../lake-audio" }
+lake-device = { path = "../lake-device" }
+lake-ml = { path = "../lake-ml", default-features = false }
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+jiff = "0.2"
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
+opus = "0.4"

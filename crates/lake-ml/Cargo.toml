@@ -8,8 +8,20 @@ repository.workspace = true
 rust-version.workspace = true
 
 [features]
-default = ["sherpa"]
-sherpa = ["dep:sherpa-onnx"]
+default = ["engines", "sherpa"]
+# The model manager (downloads) and the label router (candle). Without it the
+# crate is the heuristic enricher alone, which is all the iOS bridge
+# (crates/lake-ffi) takes: the phone's recogniser is not one of these.
+engines = [
+    "dep:reqwest",
+    "dep:tar",
+    "dep:bzip2",
+    "dep:candle-core",
+    "dep:candle-nn",
+    "dep:candle-transformers",
+    "dep:tokenizers",
+]
+sherpa = ["engines", "dep:sherpa-onnx"]
 
 [dev-dependencies]
 tempfile = "3"
@@ -24,20 +36,20 @@ tracing = "0.1"
 regex = "1"
 sha2 = "0.11"
 hex = "0.4"
-reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls", "rustls-native-certs"] }
-tar = "0.4"
-bzip2 = "0.6"
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls", "rustls-native-certs"], optional = true }
+tar = { version = "0.4", optional = true }
+bzip2 = { version = "0.6", optional = true }
 sherpa-onnx = { version = "2.0.1", optional = true }
 # The memory router: multilingual-e5-base run with candle (pure Rust, no
 # second ONNX Runtime next to sherpa-onnx's), tokenised with HF tokenizers.
-candle-core = "0.11.1"
-candle-nn = "0.11.1"
-candle-transformers = "0.11.1"
-tokenizers = { version = "0.23", default-features = false, features = ["fancy-regex"] }
+candle-core = { version = "0.11.1", optional = true }
+candle-nn = { version = "0.11.1", optional = true }
+candle-transformers = { version = "0.11.1", optional = true }
+tokenizers = { version = "0.23", default-features = false, features = ["fancy-regex"], optional = true }
 
 # Apple's Accelerate (BLAS on the CPU's matrix units) makes the encoder
 # several times faster on a Mac.
 [target.'cfg(target_os = "macos")'.dependencies]
-candle-core = { version = "0.11.1", features = ["accelerate"] }
-candle-nn = { version = "0.11.1", features = ["accelerate"] }
-candle-transformers = { version = "0.11.1", features = ["accelerate"] }
+candle-core = { version = "0.11.1", features = ["accelerate"], optional = true }
+candle-nn = { version = "0.11.1", features = ["accelerate"], optional = true }
+candle-transformers = { version = "0.11.1", features = ["accelerate"], optional = true }

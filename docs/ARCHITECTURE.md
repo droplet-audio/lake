@@ -9,6 +9,8 @@ crates/lake-cli           `lake`: the same core from a terminal
 crates/lake-ml            engines: sherpa-onnx (Parakeet/Whisper/Moonshine + Silero VAD), label router (candle), enricher, model manager
 crates/lake-core          memory + transcript model, library, SQLite index, event log, pipeline, markdown, export, hooks, edits
 crates/lake-device        the Droplet over USB: clip sync, gesture map, device settings (nusb)
+crates/lake-ffi           the core as a C library (JSON in, JSON out) for the iOS demo app: docs/FFI.md
+apps/ios                  the iOS demo app (Swift): docs/IOS.md. Not in releases, not built by CI
 crates/lake-audio         decode (Symphonia, libopus), resample, peaks, normalise, microphone capture (cpal)
 ```
 

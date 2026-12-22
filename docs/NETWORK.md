@@ -10,6 +10,7 @@ a change to this list is a change to this file first.
 | Update check, each time Lake opens and daily while it stays open, unless the person turned checks off (Settings > Updates; builds made with `LAKE_UPDATE_CONSENT=opt-in` or `ask` start with them off); or Check now | the feed in `LAKE_UPDATE_URL` (default: this repository's `feed` release on `github.com`) | one GET of `stable.json` or `beta.json`; the URL carries Lake's version, OS, CPU type and installer kind, nothing else | on by default, one switch turns it off |
 | Update download, after a check found a newer version (or a signed rollback) | the host named in the feed (default: `github.com` release assets) | the installer for this OS, verified against the release key before it is kept | follows the check |
 | Building from source | `github.com` (sherpa-onnx release assets) | the prebuilt speech-engine library, fetched by the `sherpa-onnx-sys` build script | developers only |
+| Building the iOS demo app (`apps/ios/scripts/fetch-model.sh`, and Xcode resolving the FluidAudio package) | `huggingface.co`, `github.com` | the Parakeet v3 Core ML model at a fixed revision, and the FluidAudio source. The built app makes no network request at all | developers only |
 
 Not present: telemetry, crash reporting, any
 cloud model, any integration that sends text elsewhere (Notion and Google Docs exporters are

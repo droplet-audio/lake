@@ -1,0 +1,66 @@
+# The Xcode project of the iOS demo app, made by XcodeGen:
+#   xcodegen generate --spec apps/ios/project.yml
+# The .xcodeproj is not in git. docs/IOS.md has the whole build.
+name: Droplet
+options:
+  bundleIdPrefix: audio.droplet
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+packages:
+  DropletKit:
+    path: DropletKit
+  DropletSpeech:
+    path: DropletSpeech
+targets:
+  Droplet:
+    type: application
+    platform: iOS
+    scheme: {}
+    sources:
+      - path: Droplet
+      # the speech model and the demo clips: copied in whole, kept out of git
+      - path: Models
+        type: folder
+        buildPhase: resources
+      - path: DemoClips
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - package: DropletKit
+        product: DropletKit
+      - package: DropletKit
+        product: LakeBridge
+      - package: DropletSpeech
+        product: DropletSpeech
+      - sdk: AccessorySetupKit.framework
+      - sdk: CoreBluetooth.framework
+    preBuildScripts:
+      - name: Build Lake's core
+        script: '"$PROJECT_DIR/scripts/build-core.sh"'
+        basedOnDependencyAnalysis: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: audio.droplet.demo
+        PRODUCT_NAME: Droplet
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: YES
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        CODE_SIGN_STYLE: Automatic
+        # liblake_ffi.a, from scripts/build-core.sh
+        LIBRARY_SEARCH_PATHS: "$(inherited) $(PROJECT_DIR)/build/core/$(PLATFORM_NAME)"
+        EXCLUDED_ARCHS[sdk=iphonesimulator*]: x86_64
+    info:
+      path: Droplet/Info.plist
+      properties:
+        CFBundleDisplayName: Droplet
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        # wakes the app for the Droplet's events while it is not on screen
+        UIBackgroundModes: [bluetooth-central]
+        NSAccessorySetupKitSupports: [Bluetooth]
+        NSAccessorySetupBluetoothServices: ["49340001-06F3-487D-88B0-D09F8783301E"]
+        ITSAppUsesNonExemptEncryption: false

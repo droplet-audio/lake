@@ -1,0 +1,12 @@
+# made by xcodegen from project.yml
+/Droplet.xcodeproj/
+/Droplet/Info.plist
+# liblake_ffi.a for the phone, from scripts/build-core.sh
+/build/
+# the speech model, from scripts/fetch-model.sh
+/Models/
+# the person's own recordings, copied in for the simulated Droplet
+/DemoClips/
+.build/
+.swiftpm/
+Package.resolved

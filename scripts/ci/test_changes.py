@@ -29,6 +29,8 @@ class Decide(unittest.TestCase):
         self.assertEqual(jobs("docs/RELEASING.md", "LICENSE", ".gitignore", "apps/desktop/.gitignore"), set())
         self.assertEqual(jobs("crates/lake-core/README.md", "apps/desktop/README.md"), set())
         self.assertEqual(jobs("scripts/bench/where-are-my-clips.sh", "hooks/examples/x.sh", "justfile"), set())
+        # CI does not build the iOS demo app
+        self.assertEqual(jobs("apps/ios/project.yml", "apps/ios/Droplet/AppModel.swift"), set())
 
     def test_the_changelog_is_read_by_the_release_scripts(self):
         self.assertEqual(jobs("CHANGELOG.md"), {"release_scripts"})
@@ -38,13 +40,15 @@ class Decide(unittest.TestCase):
         self.assertEqual(jobs("crates/lake-cli/src/main.rs"), {"rust", "cli"})
         # only the app uses lake-device
         self.assertEqual(jobs("crates/lake-device/src/lib.rs"), {"rust", "desktop"})
+        # nothing in a release uses lake-ffi: the Rust job alone checks it
+        self.assertEqual(jobs("crates/lake-ffi/src/lib.rs"), {"rust"})
         # everything uses lake-audio
         self.assertEqual(jobs("crates/lake-audio/src/lib.rs"), {"rust", "cli", "desktop"})
 
     def test_the_graph_is_cargos(self):
         self.assertEqual(
             changes.dependents(CRATES, {"lake-audio"}),
-            {"lake-audio", "lake-core", "lake-ml", "lake-cli", "lake-desktop"},
+            {"lake-audio", "lake-core", "lake-ml", "lake-cli", "lake-desktop", "lake-ffi"},
         )
         self.assertEqual(changes.dependents(CRATES, {"lake-desktop"}), {"lake-desktop"})
         self.assertEqual(CRATES["lake-desktop"]["dir"], "apps/desktop/src-tauri/")

@@ -71,6 +71,8 @@ UPDATE_TEST = (
 NOTHING = (
     "docs/", "hooks/", "scripts/", "LICENSE", "justfile", "CODEOWNERS", ".github/CODEOWNERS",
     ".github/ISSUE_TEMPLATE/", ".github/PULL_REQUEST_TEMPLATE.md", ".github/dependabot.yml",
+    # the iOS demo app: its own build and checks (docs/IOS.md)
+    "apps/ios/",
 )
 APP = "lake-desktop"
 CLI = "lake-cli"

@@ -7,6 +7,7 @@
 //! bytes, trailer `u32 crc32 | i32 final_status | u32 valid_len`.
 pub mod clips;
 pub mod gestures;
+#[cfg(not(target_os = "ios"))]
 mod usb;
 
 use std::io::{Read, Write};
@@ -14,8 +15,9 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 use serde::Serialize;
 
-pub use clips::{split_records, ClipAudio, ClipInfo, ClipMeta};
+pub use clips::{split_channel, split_records, ChannelAudio, ClipAudio, ClipInfo, ClipMeta};
 pub use gestures::{Colour, Effect, Gesture, Length, Light, MapError, Rule, When};
+#[cfg(not(target_os = "ios"))]
 pub use usb::UsbTransport;
 
 pub const USB_VID: u16 = 0x1915; // Nordic (placeholder until a PID is assigned)
@@ -459,11 +461,13 @@ impl Drop for PipeTransport {
 }
 
 /// Serial numbers of the Droplets on USB, without claiming them.
+#[cfg(not(target_os = "ios"))]
 pub fn present() -> Result<Vec<String>> {
     usb::present(USB_VID, USB_PID)
 }
 
 /// Opens the first Droplet on USB.
+#[cfg(not(target_os = "ios"))]
 pub fn connect() -> Result<Client<UsbTransport>> {
     Ok(Client::new(UsbTransport::open(USB_VID, USB_PID)?))
 }

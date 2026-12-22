@@ -1,0 +1,7 @@
+// crates/lake-ffi from Swift. The library (liblake_ffi.a, built by cargo)
+// is found through the linker's search path.
+module CLakeFFI {
+    header "lake_ffi.h"
+    link "lake_ffi"
+    export *
+}
