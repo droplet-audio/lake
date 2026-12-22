@@ -1485,6 +1485,25 @@ class Workflows(unittest.TestCase):
         for job in ("build", "build-mac"):
             self.assertRegex(jobs[job], r"(?m)^    name: Build \(", f"{job}: wait-for-builds.sh finds builds by this name")
 
+    def test_a_called_workflow_that_reads_secrets_is_passed_them(self):
+        # GitHub hands a called workflow an empty string for every secret its caller does not
+        # pass, without an error (0.2.0's sign job got no key that way)
+        for wf in sorted((ROOT / ".github/workflows").glob("*.yml")):
+            for job, body in self.jobs(wf.name).items():
+                m = re.search(r"\n    uses: \./\.github/workflows/(\S+)\n", "\n" + body)
+                if not m:
+                    continue
+                called = (ROOT / ".github/workflows" / m.group(1)).read_text()
+                reads = [j for j, b in self.jobs(m.group(1)).items()
+                         if "secrets." in "\n".join(l for l in b.splitlines() if not l.lstrip().startswith("#"))]
+                # feed.yml reads secrets only in rollback, which is never called: it needs the action it is given
+                if m.group(1) == "feed.yml" and reads == ["rollback"] and "action: rollback" not in body:
+                    self.assertIn("if: inputs.action == 'rollback'", self.jobs("feed.yml")["rollback"])
+                    continue
+                if reads:
+                    self.assertIn("\n    secrets: inherit\n", body, f"{wf.name} {job} calls {m.group(1)}, whose {reads} read secrets")
+                self.assertIn("workflow_call:", called)
+
     def test_no_expression_is_pasted_into_a_script(self):
         # ${{ }} inside `run:` is text substitution into a shell script; values go through env instead
         import re

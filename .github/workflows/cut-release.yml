@@ -183,6 +183,11 @@ jobs:
     uses: ./.github/workflows/release.yml
     with:
       tag: v${{ needs.plan.outputs.version }}
+    # A called workflow gets no secret its caller does not pass, an
+    # environment's own included: without this the sign job reads an empty
+    # key. Which job may read which secret is still decided in release.yml,
+    # by the environment each job names.
+    secrets: inherit
 
   publish:
     name: Publish
@@ -206,7 +211,7 @@ jobs:
       version: ${{ needs.plan.outputs.version }}
 
   served:
-    name: The ${{ inputs.channel }} channel serves it
+    name: The channel serves it
     needs: [plan, publish, promote]
     # promote is skipped for a beta release
     if: ${{ !cancelled() && needs.publish.result == 'success' && (needs.promote.result == 'success' || needs.promote.result == 'skipped') }}
