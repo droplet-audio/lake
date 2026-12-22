@@ -47,6 +47,7 @@ export const tauriApi: LakeApi = {
   setLabel: (id, label, on) => invoke<Memory>("set_label", { id, label, on }),
   warmRouter: () => invoke<void>("warm_router"),
   setTitle: (id, title) => invoke<Memory>("set_title", { id, title }),
+  setDone: (id, todo, done) => invoke<Memory>("set_done", { id, todo, done }),
   nameSpeaker: (id, speaker, name) => invoke<MemoryDetail>("name_speaker", { id, speaker, name }),
   knownVoices: () => invoke<KnownVoice[]>("known_voices"),
   renameVoice: (voice, name) => invoke<void>("rename_voice", { voice, name }),

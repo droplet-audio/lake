@@ -1094,6 +1094,15 @@ export function createMockApi(): LakeApi {
       touched(id);
       return structuredClone(s.memory);
     },
+    setDone: async (id, todo, done) => {
+      const s = get(id);
+      const ticked = { ...s.memory.done };
+      if (done) ticked[todo] = new Date().toISOString();
+      else delete ticked[todo];
+      s.memory.done = ticked;
+      touched(id);
+      return structuredClone(s.memory);
+    },
     deleteMemory: async (id) => {
       get(id);
       store.delete(id);

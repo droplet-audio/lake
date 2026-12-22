@@ -1330,3 +1330,76 @@ fn the_event_log_tells_a_memorys_story() -> Result<()> {
     assert_eq!(log(&index), story);
     Ok(())
 }
+
+/// A to-do the person ticks is saved in the memory, shows in the note, is one
+/// event, and is still ticked after Lake works the memory out again.
+#[test]
+fn a_ticked_todo_stays_ticked() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let lib = Library::open_or_create(tmp.path().join("Lake"))?;
+    let index = Index::open(&lib)?;
+    let wav = tmp.path().join("memo.wav");
+    write_wav(&wav);
+    let router = FixedRouter::new(&["reminder"]);
+    let m = import(&lib, &index, Some(&router), &wav)?;
+    let dir = lib.find_dir(&m.id).unwrap();
+    let todo = "call Anna about the gasket";
+    assert_eq!(m.actions, [todo]);
+    assert!(!m.is_done(todo));
+    let note = || std::fs::read_to_string(dir.join("memory.md"));
+    assert!(note()?.contains(&format!("- [ ] {todo}")));
+    let events = index.last_event_seq()?;
+
+    // by number, then the same again by text: one change, one event
+    let m = lake_core::edit::set_done(&lib, &index, &m.id, "1", true)?;
+    assert!(m.is_done(todo));
+    lake_core::edit::set_done(&lib, &index, &m.id, todo, true)?;
+    assert!(
+        Library::read_memory(&dir)?.is_done(todo),
+        "saved in memory.json"
+    );
+    assert!(note()?.contains(&format!("- [x] {todo}")));
+    let new = index.events_after(events, 10)?;
+    assert_eq!(new.len(), 1);
+    assert_eq!(
+        (new[0].kind.as_str(), new[0].by.as_str()),
+        ("memory.changed", "user")
+    );
+    assert_eq!(
+        new[0].data,
+        serde_json::json!({ "field": "done", "todo": todo, "done": true })
+    );
+
+    // something that is not one of its to-dos is refused, and changes nothing
+    for bad in ["2", "0", "buy a boat"] {
+        let err = lake_core::edit::set_done(&lib, &index, &m.id, bad, true).unwrap_err();
+        assert!(err.to_string().contains("has no to-do"), "{err}");
+    }
+    assert_eq!(index.events_after(events, 10)?.len(), 1);
+
+    // Lake works the title, summary and to-dos out again: the tick is the person's
+    let mut again = Library::read_memory(&dir)?;
+    for stage in ["transcribe", "route", "enrich", "write"] {
+        again.stages.remove(stage);
+    }
+    Library::write_memory(&dir, &again)?;
+    let mut engines = Engines {
+        transcriber: &FakeTranscriber,
+        router: Some(&router),
+        enricher: &FixedEnricher,
+        diarizer: None,
+    };
+    let mut on = |_p: lake_core::pipeline::Progress| {};
+    let m = lake_core::pipeline::process(&lib, &index, &mut engines, &dir, &mut on)?;
+    assert!(m.is_done(todo));
+    assert!(note()?.contains(&format!("- [x] {todo}")));
+
+    let m = lake_core::edit::set_done(&lib, &index, &m.id, todo, false)?;
+    assert!(!m.is_done(todo));
+    assert!(note()?.contains(&format!("- [ ] {todo}")));
+    assert!(
+        !std::fs::read_to_string(dir.join("memory.json"))?.contains("\"done\":"),
+        "a memory with nothing ticked reads as before"
+    );
+    Ok(())
+}

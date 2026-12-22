@@ -714,6 +714,22 @@ fn set_label(
 }
 
 #[tauri::command]
+fn set_done(
+    app: AppHandle,
+    state: State<AppState>,
+    id: String,
+    todo: String,
+    done: bool,
+) -> CmdResult<Memory> {
+    let m = {
+        let index = state.index.lock().unwrap();
+        lake_core::edit::set_done(&state.lib, &index, &id, &todo, done).map_err(err)?
+    };
+    let _ = app.emit("lake://memory-updated", &id);
+    Ok(m)
+}
+
+#[tauri::command]
 fn set_title(
     app: AppHandle,
     state: State<AppState>,
@@ -1577,6 +1593,7 @@ pub fn run() {
             set_label,
             warm_router,
             set_title,
+            set_done,
             name_speaker,
             known_voices,
             rename_voice,

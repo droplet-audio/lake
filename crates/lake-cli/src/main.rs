@@ -165,6 +165,14 @@ enum Cmd {
     },
     /// Set the title of a memory
     Title { id: String, title: String },
+    /// Tick off one of a memory's to-dos (`lake show` lists them): its number,
+    /// 1 for the first, or its text. --undo unticks it
+    Done {
+        id: String,
+        todo: String,
+        #[arg(long)]
+        undo: bool,
+    },
     /// Delete a memory (it moves to <library>/trash)
     Delete { id: String },
     /// Settings: print lake.toml, or set one key (`config set export.enabled true`)
@@ -508,6 +516,13 @@ fn main() -> Result<()> {
         Cmd::Where { id: Some(id) } => {
             let (lib, index) = open(&cli)?;
             println!("{}", locate(&lib, &index, id)?.display());
+        }
+        Cmd::Done { id, todo, undo } => {
+            let (lib, index) = open(&cli)?;
+            let m = lake_core::edit::set_done(&lib, &index, id, todo, !*undo)?;
+            for a in &m.actions {
+                println!("[{}] {a}", if m.is_done(a) { 'x' } else { ' ' });
+            }
         }
         Cmd::Delete { id } => {
             let (lib, index) = open(&cli)?;

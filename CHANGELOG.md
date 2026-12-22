@@ -7,6 +7,7 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+- A to-do you tick off stays ticked: it is saved with the memory and shows as done in its note. `lake done` does the same from a terminal.
 - `lake events` prints what happened in your library (a memory imported, ready, changed, deleted, a Droplet plugged in) as one JSON line each, for scripts. `--follow` keeps printing as things happen.
 
 ## 0.1.2 (2026-12-21)
