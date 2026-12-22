@@ -261,7 +261,7 @@ fn a_transcript_without_word_times_still_lands_near_the_word() {
 #[test]
 fn everyday_words_are_not_marked_beside_a_rare_one() {
     let l = lake();
-    for i in 0..6 {
+    for i in 0..25 {
         l.memory(
             "Any",
             vec![said("Me", 0, &format!("the weather and the news {i}"))],
