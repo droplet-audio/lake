@@ -7,6 +7,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+## 0.2.1 (2026-12-22)
+
 - When a new version is out, Lake says so in a pop-up: "An update is available", with Close and Update. Update shows the download's progress and restarts Lake into the new version when it is ready. It never opens over Settings, and never restarts Lake while it records or imports.
 
 ## 0.2.0 (2026-12-22)
