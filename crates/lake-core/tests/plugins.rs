@@ -219,9 +219,9 @@ fn a_plugin_from_a_folder_acts_for_a_rule() {
     let listed = plugins::load(&l.lib);
     assert_eq!(
         listed.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
-        ["needs-you", "shelf"]
+        ["needs-you", "notes", "scripts", "shelf"]
     );
-    assert_eq!(listed[1].problem, None);
+    assert_eq!(listed[3].problem, None);
     assert!(rules::load(&l.lib).unwrap().problems.is_empty());
 
     // a dry run names the program and does not start it
@@ -317,15 +317,18 @@ fn a_plugin_for_another_system_is_listed_and_its_actions_are_refused() {
         .iter()
         .map(|p| (p.name.as_str(), p.problem.as_deref()))
         .collect();
-    assert_eq!(state[0], ("needs-you", None));
-    assert_eq!(state[1].0, "broken");
-    assert!(state[1].1.is_some());
-    assert_eq!(state[2], ("system-reminders", Some("not for this system")));
     assert_eq!(
-        state[3],
+        state[..3],
+        [("needs-you", None), ("notes", None), ("scripts", None)]
+    );
+    assert_eq!(state[3].0, "broken");
+    assert!(state[3].1.is_some());
+    assert_eq!(state[4], ("system-reminders", Some("not for this system")));
+    assert_eq!(
+        state[5],
         ("twin", Some("another plugin already offers needs-you.add"))
     );
-    assert_eq!(listed.len(), 4);
+    assert_eq!(listed.len(), 6);
 
     let set = rules::load(&l.lib).unwrap();
     let errors: Vec<&str> = set.errors().map(|p| p.message.as_str()).collect();
@@ -344,4 +347,129 @@ fn a_plugin_for_another_system_is_listed_and_its_actions_are_refused() {
         .unwrap()
         .message
         .contains("Lake has no action reminders.add"));
+}
+
+/// The other two rules Lake starts with, and the note plugin behind them.
+#[test]
+fn research_goes_on_the_reading_list_and_ideas_are_kept() {
+    let l = lake("");
+    let vault = l.lib.root.parent().unwrap().join("vault");
+    let mut cfg = l.lib.config().unwrap();
+    cfg.export.enabled = true;
+    cfg.export.path = vault.to_string_lossy().into_owned();
+    cfg.save(&l.lib.config_path()).unwrap();
+    let mine = l.lib.notes_dir().join("Reading list.md");
+    let theirs = vault.join(&cfg.export.folder).join("Reading list.md");
+    let research = |m: &mut Memory| {
+        m.labels = vec!["research".into()];
+        m.started_at = Some("2026-12-21T10:00:00Z".into());
+    };
+
+    let id = l.memory("Heat pumps for old houses", research);
+    let first = "- Heat pumps for old houses (2026-12-21)";
+    let text = std::fs::read_to_string(&mine).unwrap();
+    assert_eq!(text, format!("# Reading list\n\n{first}\n"));
+    assert_eq!(std::fs::read_to_string(&theirs).unwrap(), text);
+    let run = &l.read(&id).runs["rule:default.reading-list/1"];
+    let kept = &run.added.notes[0];
+    assert_eq!(
+        (kept.note.as_str(), kept.line.as_str()),
+        ("Reading list", first)
+    );
+
+    // the note is the person's too: what they wrote stays, lines are only added
+    std::fs::write(&theirs, format!("# Reading list\n\nMy own words.\n{first}")).unwrap();
+    let second = l.memory("Soil for tomatoes", research);
+    assert_eq!(
+        std::fs::read_to_string(&theirs).unwrap(),
+        format!("# Reading list\n\nMy own words.\n{first}\n- Soil for tomatoes (2026-12-21)\n")
+    );
+
+    // a test run writes to no note
+    let before = std::fs::read_to_string(&mine).unwrap();
+    let dry = rules::test(&l.lib, &l.index, &second, MEMORY_READY).unwrap();
+    assert!(
+        format!("{dry:?}").contains("to the note Reading list"),
+        "{dry:?}"
+    );
+    assert_eq!(std::fs::read_to_string(&mine).unwrap(), before);
+
+    // undo takes the line out of both notes and nothing else
+    rules::undo(&l.lib, &l.index, &id, "default.reading-list").unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&theirs).unwrap(),
+        "# Reading list\n\nMy own words.\n- Soil for tomatoes (2026-12-21)\n"
+    );
+    assert!(!std::fs::read_to_string(&mine)
+        .unwrap()
+        .contains("Heat pumps"));
+
+    // "note to self": tagged and kept, whatever it is labelled
+    let idea = l.memory("Note to self, a lighter case", |_| {});
+    assert_eq!(l.read(&idea).tags, ["idea"]);
+    let ideas = std::fs::read_to_string(l.lib.notes_dir().join("Ideas.md")).unwrap();
+    assert!(
+        ideas.starts_with("# Ideas\n\n- Note to self, a lighter case ("),
+        "{ideas}"
+    );
+    let plain = l.memory("A walk by the river", |_| {});
+    assert!(l.read(&plain).runs.is_empty());
+}
+
+#[test]
+fn a_note_or_a_script_cannot_be_reached_outside_its_folder() {
+    let l = lake(
+        r#"
+        [[rule]]
+        id = "escape"
+        then = [
+          { action = "note.append", note = "../outside", on_error = "continue" },
+          { action = "script.run", script = "/bin/sh", on_error = "continue" },
+          { action = "script.run", script = "missing.sh", on_error = "continue" },
+          { action = "note.append", note = "Log", line = "{{ title }}, again" },
+        ]
+    "#,
+    );
+    let m = l.read(&l.memory("Short one", |_| {}));
+    let error = |n: u8| m.runs[&format!("rule:escape/{n}")].error.clone().unwrap();
+    assert_eq!(error(1), "../outside is not a plain file name");
+    assert_eq!(error(2), "/bin/sh is not a plain file name");
+    assert!(error(3).starts_with("there is no script missing.sh in "));
+    assert!(!l.lib.root.join("outside.md").exists());
+    let log = std::fs::read_to_string(l.lib.notes_dir().join("Log.md")).unwrap();
+    assert!(log.contains("- Short one, again ("), "{log}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_rule_can_run_one_of_the_persons_scripts() {
+    let l = lake(
+        r#"
+        [[rule]]
+        id = "mine"
+        then = [{ action = "script.run", script = "tag.sh", colour = "green" }]
+    "#,
+    );
+    let seen = l.lib.root.join("seen.json");
+    let body = format!(
+        "cat > '{}'\nprintf '%s' '{{\"tags\":[\"scripted\"]}}'",
+        seen.display()
+    );
+    program(&l.lib.scripts_dir(), "tag.sh", &body);
+    let id = l.memory("Anything", |_| {});
+    assert_eq!(l.read(&id).tags, ["scripted"]);
+    let told: serde_json::Value = serde_json::from_slice(&std::fs::read(&seen).unwrap()).unwrap();
+    assert_eq!(told["action"], "script.run");
+    assert_eq!(
+        told["args"],
+        json!({ "script": "tag.sh", "colour": "green" })
+    );
+    assert_eq!(told["rule"], "mine");
+
+    std::fs::remove_file(&seen).unwrap();
+    let dry = rules::test(&l.lib, &l.index, &id, MEMORY_READY).unwrap();
+    assert!(format!("{dry:?}").contains("not run in a test"), "{dry:?}");
+    assert!(!seen.exists());
+    rules::undo(&l.lib, &l.index, &id, "mine").unwrap();
+    assert!(l.read(&id).tags.is_empty());
 }

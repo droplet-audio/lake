@@ -99,6 +99,9 @@ trait Host {
     /// Run the program behind a plugin's action for the world's memory.
     /// `told` goes to the program with the memory.
     fn program(&mut self, action: &str, told: Value, world: &mut World) -> Result<Did, String>;
+    fn lib(&self) -> &Library;
+    /// Nothing outside the world in hand may be touched.
+    fn dry(&self) -> bool;
 }
 
 /// An action with its `{{ … }}` filled in, ready to be done.
@@ -307,20 +310,30 @@ fn handle(set: &RuleSet, host: &mut dyn Host, event: &Event, zone: &TimeZone) ->
         let mut acted = Vec::new();
         for (n, action) in rule.then.iter().enumerate() {
             let did = match plan(action, &world.facts(event, zone), &captures) {
-                Deed::Plugin { id, args } => match &mut world.memory {
-                    None => Err(NO_MEMORY.to_string()),
-                    Some(m) => match crate::plugins::built_in(&id, &args, &by, m) {
+                Deed::Plugin { id, args } => {
+                    let told = json!({ "args": args, "rule": rule.id, "trigger": event });
+                    let inside = match (&world.dir, &mut world.memory) {
+                        (Some(dir), Some(m)) => {
+                            let ctx = plugins::Ctx {
+                                lib: host.lib(),
+                                dir,
+                                by: &by,
+                                dry: host.dry(),
+                                told: &told,
+                            };
+                            plugins::built_in(&id, &args, &ctx, m)
+                        }
+                        _ => Some(Err(NO_MEMORY.to_string())),
+                    };
+                    match inside {
                         Some(done) => done.map(|(note, added)| Did {
                             note,
                             added,
                             ..Default::default()
                         }),
-                        None => {
-                            let told = json!({ "args": args, "rule": rule.id, "trigger": event });
-                            host.program(&id, told, &mut world)
-                        }
-                    },
-                },
+                        None => host.program(&id, told, &mut world),
+                    }
+                }
                 deed => apply(deed, &mut world),
             };
             let (ok, note, added, mut emitted) = match did {
@@ -451,6 +464,14 @@ impl Host for Live<'_> {
         Ok(())
     }
 
+    fn lib(&self) -> &Library {
+        self.lib
+    }
+
+    fn dry(&self) -> bool {
+        false
+    }
+
     fn program(&mut self, id: &str, told: Value, world: &mut World) -> Result<Did, String> {
         let action = plugins::action(&self.plugins, id)
             .ok_or_else(|| format!("the plugin that offers {id} is not installed any more"))?;
@@ -503,14 +524,15 @@ pub fn drain(lib: &Library, index: &Index) -> Result<usize> {
 }
 
 /// One memory's world held in memory, with a log of its own.
-struct Paper {
+struct Paper<'a> {
+    lib: &'a Library,
     world: (Option<PathBuf>, Memory, Option<Transcript>),
     library: Map<String, Value>,
     log: Vec<Event>,
     waiting: VecDeque<Event>,
 }
 
-impl Host for Paper {
+impl Host for Paper<'_> {
     fn world(&mut self, memory_id: Option<&str>) -> Result<World> {
         let (dir, memory, transcript) = self.world.clone();
         Ok(if memory_id == Some(memory.id.as_str()) {
@@ -557,6 +579,14 @@ impl Host for Paper {
         Ok(())
     }
 
+    fn lib(&self) -> &Library {
+        self.lib
+    }
+
+    fn dry(&self) -> bool {
+        true
+    }
+
     fn program(&mut self, id: &str, _told: Value, _world: &mut World) -> Result<Did, String> {
         noted(format!("run {id} (a plugin's program: not run in a test)"))
     }
@@ -582,6 +612,7 @@ pub fn test(lib: &Library, index: &Index, memory_id: &str, kind: &str) -> Result
         data: json!({}),
     };
     let mut paper = Paper {
+        lib,
         world: (live.dir, memory, live.transcript),
         library: live.library,
         log: vec![first.clone()],
@@ -708,6 +739,7 @@ pub fn undo(lib: &Library, index: &Index, memory_id: &str, rule: &str) -> Result
         m.tags.retain(|t| !added.tags.contains(t));
         m.hook_labels.retain(|l| !added.labels.contains(l));
         m.needs.retain(|n| !added.needs.contains(&n.text));
+        plugins::remove_lines(lib, &added.notes);
         m.extra.retain(|name, _| !added.properties.contains(name));
         m.runs.get_mut(&k).expect("listed above").undone = Some(crate::now_rfc3339());
     }

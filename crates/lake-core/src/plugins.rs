@@ -11,10 +11,11 @@ use serde_json::{json, Value};
 
 use crate::hooks;
 use crate::library::Library;
-use crate::memory::{Added, Memory, Need};
+use crate::memory::{Added, Memory, Need, NoteLine};
 
 /// The manifests of the plugins that ship inside Lake.
-const BUILT_IN: [&str; 1] = [r#"
+const BUILT_IN: [&str; 3] = [
+    r#"
 name = "needs-you"
 version = "1"
 os = ["macos", "windows", "linux"]
@@ -22,7 +23,26 @@ os = ["macos", "windows", "linux"]
 [[action]]
 id = "needs-you.add"
 title = "Show in Needs you"
-"#];
+"#,
+    r#"
+name = "notes"
+version = "1"
+os = ["macos", "windows", "linux"]
+
+[[action]]
+id = "note.append"
+title = "Add a line to a note"
+"#,
+    r#"
+name = "scripts"
+version = "1"
+os = ["macos", "windows", "linux"]
+
+[[action]]
+id = "script.run"
+title = "Run one of my scripts"
+"#,
+];
 
 /// The actions rules have without any plugin.
 pub const CORE_ACTIONS: [&str; 4] = ["emit", "state.set", "tag.add", "label.add"];
@@ -87,6 +107,16 @@ pub struct Action {
 impl Library {
     pub fn plugins_dir(&self) -> PathBuf {
         self.root.join("plugins")
+    }
+
+    /// Notes Lake keeps for rules (`note.append`), one file per note.
+    pub fn notes_dir(&self) -> PathBuf {
+        self.root.join("notes")
+    }
+
+    /// The person's own programs that `script.run` may start.
+    pub fn scripts_dir(&self) -> PathBuf {
+        self.root.join("scripts")
     }
 }
 
@@ -234,17 +264,103 @@ pub fn last_run(index: &crate::index::Index, action: &str) -> Option<crate::even
         .max_by_key(|e| e.seq)
 }
 
-/// An action that ships inside Lake, done to the memory in hand. Says what
+/// What an action inside Lake works with besides the memory.
+pub(crate) struct Ctx<'a> {
+    pub lib: &'a Library,
+    /// The memory's folder.
+    pub dir: &'a Path,
+    /// Who acts: `rule:<id>`.
+    pub by: &'a str,
+    /// A test run: say what would be done and touch nothing outside the memory in hand.
+    pub dry: bool,
+    /// What a program is told besides the memory: `args`, `rule`, `trigger`.
+    pub told: &'a Value,
+}
+
+/// A file name the person chose, kept inside one folder: no path in it.
+fn plain_name<'a>(args: &'a Value, key: &str, of: &str) -> Result<&'a str, String> {
+    let name = args
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    if name.is_empty() {
+        return Err(format!("{of} needs {key} = \"…\""));
+    }
+    if name.starts_with('.') || name.contains(['/', '\\', ':']) {
+        return Err(format!("{name} is not a plain file name"));
+    }
+    Ok(name)
+}
+
+/// Where a note Lake keeps is written: in the library, and in the notes
+/// folder too when exporting is on.
+fn note_files(lib: &Library, note: &str) -> Vec<PathBuf> {
+    let mut files = vec![lib.notes_dir().join(format!("{note}.md"))];
+    if let Ok(cfg) = lib.config() {
+        if cfg.export.enabled && !cfg.export.path.trim().is_empty() {
+            let folder = Path::new(&cfg.export.path).join(&cfg.export.folder);
+            files.push(folder.join(format!("{note}.md")));
+        }
+    }
+    files
+}
+
+/// Add `line` to the end of a note unless it is there, starting the note
+/// with its name as the heading. What else is in the file is left alone.
+fn append_line(file: &Path, note: &str, line: &str) -> Result<(), String> {
+    let old = std::fs::read_to_string(file).unwrap_or_default();
+    if old.lines().any(|l| l == line) {
+        return Ok(());
+    }
+    let mut text = if old.is_empty() {
+        format!("# {note}\n\n")
+    } else {
+        old
+    };
+    if !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str(line);
+    text.push('\n');
+    let write = || {
+        std::fs::create_dir_all(file.parent().unwrap_or(Path::new(".")))?;
+        crate::library::write_atomic(file, text.as_bytes())
+    };
+    write().map_err(|e| format!("{}: {e:#}", file.display()))
+}
+
+/// Take lines Lake appended out of their notes again.
+pub(crate) fn remove_lines(lib: &Library, lines: &[NoteLine]) {
+    for l in lines {
+        for file in note_files(lib, &l.note) {
+            let Ok(old) = std::fs::read_to_string(&file) else {
+                continue;
+            };
+            let kept: String = old
+                .lines()
+                .filter(|x| *x != l.line)
+                .map(|x| format!("{x}\n"))
+                .collect();
+            if kept != old {
+                let _ = crate::library::write_atomic(&file, kept.as_bytes());
+            }
+        }
+    }
+}
+
+/// An action that ships inside Lake, done for the memory in hand. Says what
 /// it did and what it added.
 pub(crate) fn built_in(
     id: &str,
     args: &Value,
-    by: &str,
+    ctx: &Ctx,
     m: &mut Memory,
 ) -> Option<Result<(String, Added), String>> {
-    match id {
-        "needs-you.add" => Some((|| {
-            let text = match args.get("text").and_then(Value::as_str).map(str::trim) {
+    let text = |key: &str| args.get(key).and_then(Value::as_str).map(str::trim);
+    Some(match id {
+        "needs-you.add" => (|| {
+            let text = match text("text") {
                 Some(text) if !text.is_empty() => text.to_string(),
                 Some(_) => return Err("the text came out empty".to_string()),
                 // no text asked for: the memory itself, unless what Lake
@@ -265,7 +381,7 @@ pub(crate) fn built_in(
             }
             m.needs.push(Need {
                 text: text.clone(),
-                by: by.to_string(),
+                by: ctx.by.to_string(),
                 at: crate::now_rfc3339(),
             });
             let added = Added {
@@ -273,9 +389,66 @@ pub(crate) fn built_in(
                 ..Default::default()
             };
             Ok((format!("showed \"{text}\" in Needs you"), added))
-        })()),
-        _ => None,
-    }
+        })(),
+        "note.append" => (|| {
+            let note = plain_name(args, "note", "note.append")?;
+            let said = match text("line") {
+                Some("") => return Err("the line came out empty".to_string()),
+                Some(line) => line.to_string(),
+                None => m.title.trim().to_string(),
+            };
+            let day = m.when().get(..10).unwrap_or("").to_string();
+            let line = format!("- {} ({day})", said.replace(['\n', '\r'], " "));
+            if !ctx.dry {
+                for file in note_files(ctx.lib, note) {
+                    append_line(&file, note, &line)?;
+                }
+            }
+            let added = Added {
+                notes: vec![NoteLine {
+                    note: note.to_string(),
+                    line,
+                }],
+                ..Default::default()
+            };
+            Ok((format!("added \"{said}\" to the note {note}"), added))
+        })(),
+        "script.run" => (|| {
+            let name = plain_name(args, "script", "script.run")?;
+            let program = ctx.lib.scripts_dir().join(name);
+            if !program.is_file() {
+                return Err(format!(
+                    "there is no script {name} in {}",
+                    ctx.lib.scripts_dir().display()
+                ));
+            }
+            if ctx.dry {
+                return Ok((
+                    format!("run scripts/{name} (not run in a test)"),
+                    Added::default(),
+                ));
+            }
+            let action = Action {
+                id: id.to_string(),
+                title: String::new(),
+                run: Some(program.clone()),
+                undo: None,
+            };
+            let seconds = ctx.lib.config().map_or(60, |c| c.hooks.timeout_seconds);
+            let timeout = Duration::from_secs(seconds);
+            let (_, added) = run_program(
+                ctx.lib,
+                &action,
+                &program,
+                ctx.told.clone(),
+                ctx.dir,
+                m,
+                timeout,
+            )?;
+            Ok((format!("ran scripts/{name}"), added))
+        })(),
+        _ => return None,
+    })
 }
 
 /// Run a plugin's program for a memory and merge what it answers, the way a
@@ -321,6 +494,7 @@ pub(crate) fn run_program(
         tags: new(&m.tags, &before.0),
         labels: new(&m.labels, &before.1),
         needs: Vec::new(),
+        notes: Vec::new(),
         properties: m
             .extra
             .keys()

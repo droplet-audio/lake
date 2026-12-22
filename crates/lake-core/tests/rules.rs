@@ -23,7 +23,7 @@ fn lake(rule_file: &str) -> Lake {
     std::fs::create_dir_all(lib.rule_lists_dir()).unwrap();
     // these tests are about the rules they write: Lake's own stay out of the way
     let mut cfg = lib.config().unwrap();
-    cfg.rules.off = vec!["default.reminders".into()];
+    cfg.rules.off = rules::DEFAULT_IDS.map(String::from).to_vec();
     cfg.save(&lib.config_path()).unwrap();
     std::fs::write(lib.rules_dir().join("mine.toml"), rule_file).unwrap();
     Lake {
@@ -405,7 +405,10 @@ fn a_broken_rule_or_a_switched_off_one_does_not_run_and_the_rest_do() {
         ["fine", "off"],
         "by id when priorities tie"
     );
-    assert_eq!(l.lib.config().unwrap().rules.off, ["default.reminders"]);
+    assert_eq!(
+        l.lib.config().unwrap().rules.off.len(),
+        rules::DEFAULT_IDS.len()
+    );
 }
 
 #[test]
@@ -462,7 +465,14 @@ fn testing_a_rule_writes_nothing_and_explaining_says_why() {
 
     // nothing acted yet: explain shows the rules that hold, and any rule asked for
     let held = rules::explain(&l.lib, &l.index, &id, None).unwrap();
-    assert_eq!(held.len(), 2, "ideas, and count, which has no condition");
+    let on: Vec<&str> = held
+        .iter()
+        .filter(|e| e.on)
+        .map(|e| e.rule.as_str())
+        .collect();
+    assert_eq!(on, ["count", "ideas"], "count has no condition");
+    // a rule that is off is shown too, as off
+    assert_eq!(held.iter().filter(|e| !e.on).count(), 1);
     assert!(held[0].holds && held[0].ran.is_empty());
     let long = &rules::explain(&l.lib, &l.index, &id, Some("long")).unwrap()[0];
     assert!(!long.holds);

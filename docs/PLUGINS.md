@@ -103,8 +103,54 @@ then = [{ action = "needs-you.add" }]
 
 `lake rules off default.reminders` switches it off.
 
+### notes
+
+`note.append` ("Add a line to a note") keeps a running note: one line per memory.
+
+```toml
+then = [{ action = "note.append", note = "Reading list", line = "{{ title }}" }]
+```
+
+`note` is a plain name, no folders in it. The line, the memory's title unless `line` says
+otherwise, is written as `- <line> (<day>)` at the end of `<library>/notes/<note>.md`, and of
+`<notes folder>/<export folder>/<note>.md` too when exporting to a notes folder is on. A
+line that is already there is not added twice. The note is yours as well: Lake only adds
+lines to it and never rewrites what is there. `lake rules undo` takes the line out again.
+
+Two rules ship switched on and use it:
+
+```toml
+[[rule]]
+id = "default.reading-list"
+title = "Research goes on the Reading list"
+when = ["memory.ready", "memory.changed"]
+if = { labels.has = "research" }
+then = [{ action = "note.append", note = "Reading list" }]
+
+[[rule]]
+id = "default.ideas"
+title = "\"Note to self\" is kept as an idea"
+if = { text.any_of = ["note to self"] }
+then = [{ action = "tag.add", tag = "idea" }, { action = "note.append", note = "Ideas" }]
+```
+
+### scripts
+
+`script.run` ("Run one of my scripts") starts a program of yours without a manifest.
+
+```toml
+then = [{ action = "script.run", script = "to-calendar.sh", calendar = "Home" }]
+```
+
+Only a file directly inside `<library>/scripts/` can be named. It gets and may answer what a
+plugin's program does (above), within the hooks time limit, and Lake takes back what it
+added on undo. On Windows it must be an `.exe`, `.cmd` or `.bat`.
+
+`lake rules test` writes to no note and starts no script: it says what would be done.
+
 ## Not there yet
 
 - The app has no plugins list; `lake plugins` shows it.
 - On Windows a plugin cannot be a PowerShell or Python script by itself: wrap it in a `.cmd`.
-- A program is only started for an event about a memory.
+- A program is only started, and a note only added to, for an event about a memory.
+- No plugin for a reminders app (Apple Reminders and the like) yet.

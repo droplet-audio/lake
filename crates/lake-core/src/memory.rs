@@ -199,12 +199,22 @@ pub struct Added {
     /// Texts of Needs-you items.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub needs: Vec<String>,
+    /// Lines appended to notes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<NoteLine>,
     /// Names of properties that were not there before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub properties: Vec<String>,
     /// What a plugin's program asked to be handed back on undo.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undo: Option<serde_json::Value>,
+}
+
+/// A line Lake appended to one of the notes it keeps.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NoteLine {
+    pub note: String,
+    pub line: String,
 }
 
 impl Added {

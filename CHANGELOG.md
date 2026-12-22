@@ -7,6 +7,7 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+- Two more rules are on from the start: a memory labelled Research gets a line in a note called "Reading list", and a memory where you say "note to self" is tagged `idea` and gets a line in a note called "Ideas". The notes are in `notes/` in your library and in your notes folder when exporting is on. Rules of your own can add to any note (`note.append`) or run one of your scripts from `scripts/` in your library (`script.run`).
 - Needs you: a memory labelled Reminder is put in front of you until you tick it off (`lake needs`, `lake done`), by a rule you can switch off (`lake rules off default.reminders`). Rules of your own can do the same with the `needs-you.add` action, and `lake rules undo` takes back what a rule added.
 - Plugins: a folder in `plugins/` in your library can offer rules new actions, with a program per operating system. Lake does not load a plugin that is not for your system (docs/PLUGINS.md).
 - Rules: files in `rules/` in your library say what Lake should do when something happens to a memory, for example tag every memory where you say "note to self". Conditions combine word lists, regular expressions, labels, tags, length and time of day with and, or and not; rules can keep state and set each other off. `lake rules` lists, checks, tests and explains them (docs/RULES.md).

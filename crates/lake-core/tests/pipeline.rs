@@ -1314,6 +1314,8 @@ fn the_event_log_tells_a_memorys_story() -> Result<()> {
     lake_core::edit::set_title(&lib, &index, &m.id, "Milk")?;
     lake_core::edit::set_title(&lib, &index, &m.id, "Milk")?;
     story.push(ev("memory.changed", "user", "label"));
+    // research now: the rule that keeps the reading list heard that
+    story.push(ev("action.ran", "rule:default.reading-list", ""));
     story.push(ev("memory.changed", "user", "title"));
     assert_eq!(log(&index), story);
     let label = &index.events_after(0, 100)?[5];
