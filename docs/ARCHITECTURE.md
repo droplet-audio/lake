@@ -6,7 +6,7 @@ This file tracks what exists.
 apps/desktop/src          React UI: views, tokens, strings; talks to the backend only through docs/UI-API.md
 apps/desktop/src-tauri    Tauri 2 backend: commands, one worker thread, events
 crates/lake-cli           `lake`: the same core from a terminal
-crates/lake-ml            engines: sherpa-onnx (Parakeet/Whisper/Moonshine + Silero VAD), label router (candle), enricher, model manager
+crates/lake-ml            engines: sherpa-onnx (Parakeet/Whisper/Moonshine + Silero VAD), label router (candle), enricher, title model (titler, pure Rust), model manager
 crates/lake-core          memory + transcript model, library, SQLite index, event log, pipeline, markdown, export, hooks, edits
 crates/lake-device        the Droplet over USB: clip sync, gesture map, device settings (nusb)
 crates/lake-audio         decode (Symphonia, libopus), resample, peaks, normalise, microphone capture (cpal)
@@ -17,7 +17,7 @@ crates/lake-audio         decode (Symphonia, libopus), resample, peaks, normalis
 `import_file` → `copy` (source into the memory dir) → `decode` (peaks, duration) → `transcribe`
 (16 kHz mono, RMS-normalised, VAD regions, recogniser) → `route` (labels, see docs/ROUTER.md;
 stays pending without its model and runs later, without holding the memory back) → `enrich` (title,
-summary, actions; media parts left out) →
+summary, actions; media parts left out; see Titles below) →
 `write` (memory.md, index) → `export` (optional, never fatal; an `on-export` hook can hold it
 back) → `hooks` (on-memory, see docs/HOOKS.md; the other hook events run where they happen,
 and a resume tries the failed ones again here). Stage
@@ -83,3 +83,23 @@ Lake had said removes the example. Corrections are also logged in the index (`co
 
 Native audio playback, local LLM summaries, Notion/Google Docs exporters, WASM plugins, an MCP
 server, a tray agent, firmware updates from the Droplet tab.
+
+## Titles
+
+A title is the clip's first sentence that says something (`lake-ml/src/enrich.rs`). When the
+title model is downloaded (`[models] titler` in `lake.toml`, default `titler-v2`: 5.8 million
+parameters, one 4 MB file, English only, run on the CPU by the pure-Rust `titler` crate),
+`lake-ml/src/title.rs` asks it instead, for clips in English with at least 40 of the wearer's
+own words:
+
+1. The words are tidied (sentences that are only "Yeah." or "Mm-hmm." and hesitations go) and
+   the model titles the first 170 of them.
+2. The title is refused if it holds a name or a number that was never said in the clip, a filler
+   word, or one word twice. A word nobody said passes only when it is an ordinary English word
+   (`ordinary_words.txt`, 11,000 words that real captions write in lower case; names are not in it).
+3. After a refusal the model titles up to four 110-word passages spread over the clip, and the
+   first title that passes is taken. If none passes, the first sentence stays.
+
+`provenance.enricher` says which wrote the title: `heuristic-v2`, or `heuristic-v2+titler-v2`.
+Memories made before the model was downloaded keep their titles; a title typed by hand is never
+replaced. About 0.3 s a title on one core.

@@ -15,7 +15,7 @@ use lake_core::library::{Library, MEMORY_MD, PEAKS_JSON};
 use lake_core::memory::Memory;
 use lake_core::transcript::Transcript;
 use lake_core::Index;
-use lake_ml::{E5Router, HeuristicEnricher, ModelManager};
+use lake_ml::{E5Router, ModelManager, TitlingEnricher};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -1190,7 +1190,9 @@ fn worker(
     // the speaker models are fetched once per run, quietly, when missing
     let mut speaker_models_fetching = false;
     let mut backfilled = false;
-    let enricher = HeuristicEnricher::new();
+    // first-sentence titles until the title model is found installed
+    let mut enricher = TitlingEnricher::new(None);
+    let mut titled = false;
     // jobs that could not run because the speech model was missing
     let mut pending: Vec<Job> = Vec::new();
     let mut backlog: std::collections::VecDeque<Job> = std::collections::VecDeque::new();
@@ -1331,6 +1333,16 @@ fn worker(
             }
         }
         let router = router_of(&lib, &router_slot);
+        if !titled {
+            let model = lib.config().ok().and_then(|cfg| {
+                let mm = ModelManager::new(lib.models_dir()).ok()?;
+                lake_ml::title::load(&mm, &cfg.models.titler)
+            });
+            if model.is_some() {
+                enricher = TitlingEnricher::new(model);
+                titled = true;
+            }
+        }
         let none = NoTranscriber;
         let mut engines = Engines {
             transcriber: match &transcriber {

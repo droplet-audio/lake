@@ -7,7 +7,7 @@ use lake_core::engines::Engines;
 use lake_core::engines::Router;
 use lake_core::transcript::duration_text;
 use lake_core::{Index, Library};
-use lake_ml::{E5Router, HeuristicEnricher, ModelManager};
+use lake_ml::{E5Router, ModelManager, TitlingEnricher};
 
 #[derive(Parser)]
 #[command(
@@ -418,6 +418,16 @@ fn load_router(lib: &Library) -> Result<Option<E5Router>> {
         return Ok(None);
     }
     Ok(Some(E5Router::open(&mm.path(id), &lib.learned_dir())?))
+}
+
+/// The enricher: first-sentence titles, or the title model's when it is
+/// downloaded.
+fn load_enricher(lib: &Library) -> TitlingEnricher {
+    let model = lib.config().ok().and_then(|cfg| {
+        let mm = ModelManager::new(lib.models_dir()).ok()?;
+        lake_ml::title::load(&mm, &cfg.models.titler)
+    });
+    TitlingEnricher::new(model)
 }
 
 fn labels_text(labels: &[String]) -> String {
@@ -858,7 +868,7 @@ fn main() -> Result<()> {
             let (lib, index) = open(&cli)?;
             let transcriber = load_transcriber(&lib, model.as_deref())?;
             let router = load_router(&lib)?;
-            let enricher = HeuristicEnricher::new();
+            let enricher = load_enricher(&lib);
             let diarizer = load_diarizer(&lib);
             let files = collect_files(paths);
             if files.is_empty() {
@@ -956,7 +966,7 @@ fn main() -> Result<()> {
             }
             let transcriber = load_transcriber(&lib, None)?;
             let router = load_router(&lib)?;
-            let enricher = HeuristicEnricher::new();
+            let enricher = load_enricher(&lib);
             let diarizer = load_diarizer(&lib);
             let mut engines = Engines {
                 transcriber: transcriber.as_ref(),
@@ -980,7 +990,7 @@ fn main() -> Result<()> {
             let dir = locate(&lib, &index, id)?;
             let transcriber = load_transcriber(&lib, None)?;
             let router = load_router(&lib)?;
-            let enricher = HeuristicEnricher::new();
+            let enricher = load_enricher(&lib);
             let diarizer = load_diarizer(&lib);
             let mut engines = Engines {
                 transcriber: transcriber.as_ref(),
@@ -1009,7 +1019,7 @@ fn main() -> Result<()> {
             }
             let transcriber = load_transcriber(&lib, None)?;
             let router = load_router(&lib)?;
-            let enricher = HeuristicEnricher::new();
+            let enricher = load_enricher(&lib);
             let diarizer = load_diarizer(&lib);
             let mut engines = Engines {
                 transcriber: transcriber.as_ref(),
@@ -1350,7 +1360,7 @@ fn main() -> Result<()> {
                     .map(|id| locate(&lib, &index, id))
                     .collect::<Result<_>>()?
             };
-            let enricher = HeuristicEnricher::new();
+            let enricher = load_enricher(&lib);
             // routing needs no speech model: a stand-in that is never called,
             // since every memory routed here is already transcribed
             let none = NoTranscriber;
@@ -1655,7 +1665,7 @@ fn speakers_cmd(
         // a memory: run its speakers stage again
         let dir = locate(lib, index, target)?;
         let transcriber = load_transcriber(lib, None)?;
-        let enricher = HeuristicEnricher::new();
+        let enricher = load_enricher(lib);
         let mut engines = Engines {
             transcriber: transcriber.as_ref(),
             // only the speakers stage runs again; the labels stay

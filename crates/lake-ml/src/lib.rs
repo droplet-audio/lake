@@ -1,7 +1,8 @@
 //! lake-ml: the engines behind Lake. Speech recognition through sherpa-onnx
 //! (Parakeet, Whisper, Moonshine) with Silero VAD, the memory router
 //! (multilingual-e5-base with trained heads, learns from corrections), a
-//! heuristic enricher, speaker diarization, and the model manager.
+//! heuristic enricher, titles from a tiny language model, speaker
+//! diarization, and the model manager.
 #[cfg(feature = "sherpa")]
 pub mod diarize;
 pub mod enrich;
@@ -11,7 +12,9 @@ pub mod ort;
 pub mod router;
 #[cfg(feature = "sherpa")]
 pub mod sherpa;
+pub mod title;
 
 pub use enrich::HeuristicEnricher;
 pub use models::{ModelManager, ModelSpec};
 pub use router::E5Router;
+pub use title::{Titler, TitlingEnricher};
