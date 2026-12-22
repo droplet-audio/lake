@@ -56,6 +56,8 @@ export interface Memory extends Omit<MemorySummary, "dir" | "when" | "status" | 
   actions: string[];
   /** To-dos the person ticked off: text to when. Absent when none are. */
   done?: Record<string, string>;
+  /** What rules put in Needs you for this memory. Absent when nothing. */
+  needs?: { text: string; by: string; at: string }[];
   consent: "unknown" | "announced" | "oneparty";
   stages: Record<string, StageRecord>;
   provenance: {
@@ -386,6 +388,66 @@ export interface UpdateInfo {
   phase: UpdatePhase;
 }
 
+/** A rule as the Rules screen shows it. */
+export interface RuleView {
+  id: string;
+  title: string;
+  /** The file it is in, or "built in". */
+  file: string;
+  on: boolean;
+  when: string[];
+  /** Its condition on one line, as written; empty when it always holds. */
+  cond: string;
+  /** Its actions; `title` is what a plugin calls its action. */
+  then: { action: string; title: string | null }[];
+  /** Memories it acted on in the last seven days. */
+  ran_week: number;
+  last_ran: string | null; // RFC 3339
+}
+
+export interface RuleProblem {
+  file: string;
+  rule: string | null;
+  /** false: a warning, the rule still runs. */
+  error: boolean;
+  message: string;
+}
+
+export interface RuleListing {
+  folder: string;
+  rules: RuleView[];
+  problems: RuleProblem[];
+}
+
+/** One time a rule acted. */
+export interface RuleActivity {
+  at: string; // RFC 3339
+  memory_id: string | null;
+  memory_title: string;
+  rule: string;
+  rule_title: string;
+  did: { action: string; ok: boolean; note: string }[];
+  undone: boolean;
+  can_undo: boolean;
+}
+
+export interface PluginView {
+  name: string;
+  version: string;
+  os: string[];
+  /** Its folder; null for a plugin that ships inside Lake. */
+  dir: string | null;
+  actions: { id: string; title: string }[];
+  /** Why Lake does not load it, if it does not. */
+  problem: string | null;
+}
+
+export interface PluginList {
+  folder: string;
+  scripts_folder: string;
+  plugins: PluginView[];
+}
+
 export interface LakeApi {
   // Commands
   libraryInfo(): Promise<LibraryInfo>;
@@ -406,6 +468,13 @@ export interface LakeApi {
   setTitle(id: string, title: string): Promise<Memory>;
   /** Tick a to-do of the memory off (or untick it); `todo` is its text. */
   setDone(id: string, todo: string, done: boolean): Promise<Memory>;
+  listRules(): Promise<RuleListing>;
+  setRuleOn(rule: string, on: boolean): Promise<RuleListing>;
+  /** What rules did, newest first: to one memory, or anywhere (`id` null). */
+  ruleActivity(id: string | null, limit: number): Promise<RuleActivity[]>;
+  /** Take back what a rule added to a memory. */
+  undoRule(id: string, rule: string): Promise<Memory>;
+  listPlugins(): Promise<PluginList>;
   /** A memory is open: load the sorting model in the background if it was unloaded while idle. */
   warmRouter(): Promise<void>;
   /** Says who a speaker is ("me" for the wearer, "" to unname). Lake remembers the voice. */
