@@ -117,7 +117,7 @@ otherwise, is written as `- <line> (<day>)` at the end of `<library>/notes/<note
 line that is already there is not added twice. The note is yours as well: Lake only adds
 lines to it and never rewrites what is there. `lake rules undo` takes the line out again.
 
-Two rules ship switched on and use it:
+One rule ships switched on and uses it:
 
 ```toml
 [[rule]]
@@ -126,12 +126,6 @@ title = "Research goes on the Reading list"
 when = ["memory.ready", "memory.changed"]
 if = { labels.has = "research" }
 then = [{ action = "note.append", note = "Reading list" }]
-
-[[rule]]
-id = "default.ideas"
-title = "\"Note to self\" is labelled Notes to self"
-if = { text.any_of = ["note to self"] }
-then = [{ action = "label.add", label = "notes-to-self" }]
 ```
 
 ### scripts

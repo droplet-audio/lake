@@ -405,13 +405,15 @@ export interface SimpleAct {
   args: Record<string, string>;
 }
 
-/** A rule plain enough for the builder: tests that all hold (or any one), and actions. */
+/**
+ * A rule plain enough for the builder. Every test of a group must hold and one
+ * group is enough: `a and b or c` is the groups `[a, b]` and `[c]`.
+ */
 export interface SimpleRule {
   /** "" for a rule that is not saved yet. */
   id: string;
   title: string;
-  any: boolean;
-  conds: SimpleCond[];
+  groups: SimpleCond[][];
   then: SimpleAct[];
 }
 

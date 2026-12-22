@@ -266,8 +266,9 @@ enum RulesCmd {
     /// Take back what a rule added to a memory
     Undo { id: String, rule: String },
     /// Save a rule the way the Rules page does, from JSON in a file or on
-    /// standard input (-): {"title", "any", "conds": [{"field", "op",
-    /// "values"}], "then": [{"action", "args"}]}. With "id" it replaces that rule
+    /// standard input (-): {"title", "groups": [[{"field", "op", "values"}]],
+    /// "then": [{"action", "args"}]}. The tests of a group must all hold and
+    /// one group is enough. With "id" it replaces that rule
     Save { file: String },
     /// Remove a rule made on the Rules page or with `save`
     Remove { rule: String },

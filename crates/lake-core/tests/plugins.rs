@@ -116,6 +116,34 @@ fn a_reminder_shows_in_needs_you_until_it_is_ticked_off() {
     assert_eq!(l.read(&late).needs[0].text, "Water the plants");
 }
 
+/// Rules chain: one labels the memory, and the rule about that label acts on it.
+#[test]
+fn saying_remind_me_labels_a_reminder_and_that_shows_it_in_needs_you() {
+    let l = lake("");
+    let id = l.memory("Remind me to call the dentist", |m| {
+        m.labels = vec!["memory".into()]
+    });
+    let m = l.read(&id);
+    assert!(m.labels.contains(&"reminder".to_string()), "{:?}", m.labels);
+    assert_eq!(
+        m.runs["rule:default.remind-me/1"].added.labels,
+        ["reminder"]
+    );
+    assert_eq!(
+        l.open(),
+        ["Remind me to call the dentist · rule:default.reminders"]
+    );
+
+    // the person's "not a reminder" stands, whatever was said
+    let no = l.memory("Don't let me forget the keys", |m| {
+        m.label_overrides.insert("reminder".into(), false);
+    });
+    assert!(!l.read(&no).labels.contains(&"reminder".to_string()));
+    assert_eq!(l.open().len(), 1);
+    let plain = l.memory("A walk by the river", |_| {});
+    assert!(!l.read(&plain).labels.contains(&"reminder".to_string()));
+}
+
 #[test]
 fn what_a_rule_added_can_be_taken_back_and_stays_away() {
     let l = lake(
@@ -507,6 +535,7 @@ fn the_rule_list_and_what_rules_did_can_be_shown() {
             "mine",
             "default.ideas",
             "default.reading-list",
+            "default.remind-me",
             "default.reminders",
             "two"
         ]
@@ -601,10 +630,16 @@ fn a_rule_made_in_the_app_is_saved_run_changed_and_removed() {
     let mut rule = Simple {
         id: String::new(),
         title: "Groceries go on the Shopping list".into(),
-        any: true,
-        conds: vec![
-            cond("text", "any_of", &["buy", "we are out of"]),
-            cond("labels", "has", &["reminder"]),
+        // (buy … and not "sell") or it is a reminder that is not a conversation
+        groups: vec![
+            vec![
+                cond("text", "any_of", &["buy", "we are out of"]),
+                cond("text", "none_of", &["sell"]),
+            ],
+            vec![
+                cond("labels", "has", &["reminder"]),
+                cond("labels", "has", &["memory"]),
+            ],
         ],
         then: vec![
             act("tag.add", &[("tag", "shopping")]),
@@ -635,13 +670,21 @@ fn a_rule_made_in_the_app_is_saved_run_changed_and_removed() {
     assert!(!by_hand.editable && by_hand.simple.is_some());
     let defaults = listed.rules.iter().filter(|r| r.file == "built in");
     assert!(
-        defaults.clone().count() == 3
+        defaults.clone().count() == 4
             && defaults
                 .into_iter()
                 .all(|r| r.simple.is_some() && !r.editable)
     );
     let m = l.read(&l.memory("We are out of oat milk", |_| {}));
     assert!(m.tags.contains(&"shopping".to_string()));
+    // and binds tighter than or: half of a group is not enough
+    let m = l.read(&l.memory("We are out of things to sell", |_| {}));
+    assert!(!m.tags.contains(&"shopping".to_string()));
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        text.contains("[[rule.if.any]]") && text.contains("[[rule.if.any.all]]"),
+        "one field asked twice is written as all: {text}"
+    );
     let note = std::fs::read_to_string(l.lib.notes_dir().join("Shopping list.md")).unwrap();
     assert!(note.contains("- We are out of oat milk ("), "{note}");
 
@@ -655,8 +698,7 @@ fn a_rule_made_in_the_app_is_saved_run_changed_and_removed() {
     )
     .unwrap();
     assert_eq!(twin, format!("{id}-2"));
-    rule.any = false;
-    rule.conds.truncate(1);
+    rule.groups = vec![vec![cond("text", "any_of", &["buy", "we are out of"])]];
     rule.title = "Groceries".into();
     assert_eq!(rules::save(&l.lib, &rule).unwrap(), id);
     let listed = rules::list(&l.lib, &l.index).unwrap();
@@ -728,7 +770,7 @@ fn only_a_plain_rule_is_offered_to_the_form() {
         r#"
         [[rule]]
         id = "nested"
-        if = { any = [{ tags.has = "a" }, { all = [{ tags.has = "b" }, { duration.gt = "5m" }] }] }
+        if = { all = [{ any = [{ tags.has = "a" }, { tags.has = "b" }] }, { duration.gt = "5m" }] }
         then = [{ action = "tag.add", tag = "x" }]
 
         [[rule]]

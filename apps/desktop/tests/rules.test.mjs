@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { missing, phrasesOf, sayAct, sayCond, sayThen, spokenLength, suggestTitle } from "../src/lib/rules.ts";
+import { fromGroups, missing, needsBrackets, phrasesOf, sayAct, sayCond, sayThen, spokenLength, suggestTitle, toGroups } from "../src/lib/rules.ts";
 
 const LABELS = [
   { id: "reminder", name: "Reminder" },
@@ -20,11 +20,13 @@ test("a test reads as a lead-in and its values, a label by its name and colour",
   });
   assert.deepEqual(sayCond(cond("duration", "gt", "5m"), LABELS).chips, [{ text: "5 minutes" }]);
   assert.deepEqual(sayCond(cond("source", "is", "droplet"), LABELS).chips, [{ text: "your Droplet" }]);
+  assert.equal(sayCond(cond("duration", "gt", "5m"), LABELS).lead, "The clip length is longer than");
 });
 
 test("a label that is gone and a test the form does not offer are still said", () => {
   assert.deepEqual(sayCond(cond("labels", "has", "shopping"), LABELS).chips, [{ text: "shopping", label: "shopping" }]);
   assert.equal(sayCond(cond("words", "gt", "40"), LABELS).lead, "words gt");
+  assert.equal(sayCond(cond("tags", "has", "idea"), LABELS).lead, "The tag is");
 });
 
 test("a length is said in words and left alone when it is not one", () => {
@@ -45,17 +47,43 @@ test("actions read as one phrase", () => {
   );
 });
 
-test("a rule without a name is named after what it does", () => {
-  const rule = { id: "", title: "", any: true, conds: [cond("text", "any_of", "buy"), cond("labels", "has", "reminder")], then: [act("note.append", { note: "Shopping" })] };
+test("a rule without a name is named after what it does, with brackets where an or needs them", () => {
+  const buy = cond("text", "any_of", "buy");
+  const reminder = cond("labels", "has", "reminder");
+  const short = cond("duration", "lt", "2m");
+  const rule = { id: "", title: "", groups: [[buy], [reminder]], then: [act("note.append", { note: "Shopping" })] };
   assert.equal(suggestTitle(rule, LABELS), "The words contain “buy” or the label is Reminder: add to the note “Shopping”");
-  assert.equal(suggestTitle({ ...rule, conds: [] }, LABELS), "Add to the note “Shopping”");
+  assert.equal(
+    suggestTitle({ ...rule, groups: [[buy], [reminder, short]] }, LABELS),
+    "The words contain “buy” or (the label is Reminder and the clip length is shorter than 2 minutes): add to the note “Shopping”",
+  );
+  assert.equal(suggestTitle({ ...rule, groups: [] }, LABELS), "Add to the note “Shopping”");
+});
+
+test("and binds tighter than or: a row of joined tests and its groups are the same thing", () => {
+  const rows = [
+    { join: "and", cond: "a" },
+    { join: "and", cond: "b" },
+    { join: "or", cond: "c" },
+    { join: "and", cond: "d" },
+    { join: "or", cond: "e" },
+  ];
+  const groups = [["a", "b"], ["c", "d"], ["e"]];
+  assert.deepEqual(toGroups(rows), groups);
+  assert.deepEqual(fromGroups(groups), rows);
+  // the first test joins nothing, whatever it says
+  assert.deepEqual(toGroups([{ join: "or", cond: "a" }]), [["a"]]);
+  assert.deepEqual(toGroups([]), []);
+  assert.equal(needsBrackets(groups), true);
+  assert.equal(needsBrackets([["a"], ["b"]]), false);
+  assert.equal(needsBrackets([["a", "b"]]), false);
 });
 
 test("a rule cannot be saved with nothing to do or an empty field", () => {
-  const rule = { id: "", title: "", any: false, conds: [cond("text", "any_of", "buy")], then: [act("needs-you.add")] };
+  const rule = { id: "", title: "", groups: [[cond("text", "any_of", "buy")]], then: [act("needs-you.add")] };
   assert.equal(missing(rule), null);
   assert.equal(missing({ ...rule, then: [] }), "Pick what the rule should do.");
-  assert.equal(missing({ ...rule, conds: [cond("text", "any_of")] }), "Fill in the empty field.");
+  assert.equal(missing({ ...rule, groups: [[cond("text", "any_of")]] }), "Fill in the empty field.");
   assert.equal(missing({ ...rule, then: [act("label.add", { label: " " })] }), "Fill in the empty field.");
 });
 

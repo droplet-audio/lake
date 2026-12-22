@@ -31,18 +31,17 @@ pub struct SimpleAct {
     pub args: BTreeMap<String, String>,
 }
 
-/// A rule plain enough for a form: tests that must all hold, or any one of
-/// them, and a list of actions.
+/// A rule plain enough for a form: groups of tests and a list of actions.
+/// Every test of a group must hold, and one group is enough: `a and b or c`
+/// is the groups `[a, b]` and `[c]`. No group at all is always true.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Simple {
     /// Empty for a rule that is not saved yet.
     #[serde(default)]
     pub id: String,
     pub title: String,
-    /// One test is enough (`any`), instead of all of them.
     #[serde(default)]
-    pub any: bool,
-    pub conds: Vec<SimpleCond>,
+    pub groups: Vec<Vec<SimpleCond>>,
     pub then: Vec<SimpleAct>,
 }
 
@@ -87,6 +86,56 @@ fn tests(table: &Table) -> Option<Vec<SimpleCond>> {
     Some(out)
 }
 
+/// Tests that must all hold: `{ a.is = 1, b.has = 2 }`, or `{ all = [..] }`
+/// of such tables when one field is asked the same thing twice.
+fn group(table: &Table) -> Option<Vec<SimpleCond>> {
+    match table.get("all") {
+        Some(Value::Array(items)) if table.len() == 1 => {
+            let mut out = Vec::new();
+            for item in items {
+                out.append(&mut tests(item.as_table()?)?);
+            }
+            Some(out)
+        }
+        _ => tests(table),
+    }
+}
+
+fn group_table(group: &[SimpleCond]) -> Table {
+    let single = |c: &SimpleCond| {
+        let value = if LISTS.contains(&c.op.as_str()) {
+            Value::Array(c.values.iter().cloned().map(Value::String).collect())
+        } else {
+            Value::String(c.values.first().cloned().unwrap_or_default())
+        };
+        Table::from_iter([(c.op.clone(), value)])
+    };
+    let twice = group.iter().enumerate().any(|(i, c)| {
+        group[..i]
+            .iter()
+            .any(|d| d.field == c.field && d.op == c.op)
+    });
+    if twice {
+        let each = group.iter().map(|c| {
+            Value::Table(Table::from_iter([(
+                c.field.clone(),
+                Value::Table(single(c)),
+            )]))
+        });
+        return Table::from_iter([("all".to_string(), Value::Array(each.collect()))]);
+    }
+    let mut out = Table::new();
+    for c in group {
+        if let Value::Table(ops) = out
+            .entry(c.field.clone())
+            .or_insert_with(|| Value::Table(Table::new()))
+        {
+            ops.extend(single(c));
+        }
+    }
+    out
+}
+
 impl Simple {
     /// A rule as written, if a form can hold all of it.
     pub fn from_table(rule: &Table) -> Option<Simple> {
@@ -102,21 +151,14 @@ impl Simple {
                     && a.iter().any(|e| e.as_str() == Some(READY)) => {}
             Some(_) => return None,
         }
-        let (any, conds) = match rule.get("if") {
-            None => (false, Vec::new()),
+        let groups = match rule.get("if") {
+            None => Vec::new(),
             Some(Value::Table(t)) => match t.get("any") {
-                Some(Value::Array(items)) if t.len() == 1 => {
-                    let mut all = Vec::new();
-                    for item in items {
-                        let mut one = tests(item.as_table()?)?;
-                        if one.len() != 1 {
-                            return None;
-                        }
-                        all.append(&mut one);
-                    }
-                    (true, all)
-                }
-                _ => (false, tests(t)?),
+                Some(Value::Array(items)) if t.len() == 1 => items
+                    .iter()
+                    .map(|item| group(item.as_table()?))
+                    .collect::<Option<_>>()?,
+                _ => vec![group(t)?],
             },
             Some(_) => return None,
         };
@@ -142,42 +184,26 @@ impl Simple {
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_string(),
-            any,
-            conds,
+            groups,
             then,
         })
     }
 
     fn to_table(&self) -> Table {
-        let test = |c: &SimpleCond| {
-            let value = if LISTS.contains(&c.op.as_str()) {
-                Value::Array(c.values.iter().cloned().map(Value::String).collect())
-            } else {
-                Value::String(c.values.first().cloned().unwrap_or_default())
-            };
-            (c.field.clone(), c.op.clone(), value)
+        let mut groups: Vec<Value> = self
+            .groups
+            .iter()
+            .filter(|g| !g.is_empty())
+            .map(|g| Value::Table(group_table(g)))
+            .collect();
+        let cond = match groups.len() {
+            0 => None,
+            1 => groups.pop(),
+            _ => Some(Value::Table(Table::from_iter([(
+                "any".to_string(),
+                Value::Array(groups),
+            )]))),
         };
-        let mut cond = Table::new();
-        if self.any && self.conds.len() > 1 {
-            let each = self.conds.iter().map(|c| {
-                let (field, op, value) = test(c);
-                Value::Table(Table::from_iter([(
-                    field,
-                    Value::Table(Table::from_iter([(op, value)])),
-                )]))
-            });
-            cond.insert("any".into(), Value::Array(each.collect()));
-        } else {
-            for c in &self.conds {
-                let (field, op, value) = test(c);
-                let ops = cond
-                    .entry(field)
-                    .or_insert_with(|| Value::Table(Table::new()));
-                if let Value::Table(ops) = ops {
-                    ops.insert(op, value);
-                }
-            }
-        }
         let then = self.then.iter().map(|a| {
             let mut t = Table::from_iter([("action".to_string(), Value::String(a.action.clone()))]);
             t.extend(
@@ -190,16 +216,13 @@ impl Simple {
         let mut rule = Table::new();
         rule.insert("id".into(), Value::String(self.id.clone()));
         rule.insert("title".into(), Value::String(self.title.clone()));
-        if self
-            .conds
-            .iter()
-            .any(|c| CHANGING.contains(&c.field.as_str()))
-        {
+        let mut conds = self.groups.iter().flatten();
+        if conds.any(|c| CHANGING.contains(&c.field.as_str())) {
             let when = [READY, CHANGED].map(|e| Value::String(e.into()));
             rule.insert("when".into(), Value::Array(when.to_vec()));
         }
-        if !cond.is_empty() {
-            rule.insert("if".into(), Value::Table(cond));
+        if let Some(cond) = cond {
+            rule.insert("if".into(), cond);
         }
         rule.insert("then".into(), Value::Array(then.collect()));
         rule
