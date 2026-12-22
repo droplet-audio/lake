@@ -3156,10 +3156,6 @@ button.gmap__row:hover {
 
 /* What a rule did, on Today and on a memory's page. */
 
-.today__ranhead {
-  margin-top: var(--sp-3);
-}
-
 .ranlist {
   list-style: none;
   margin: 0;
@@ -3196,3 +3192,273 @@ button.gmap__row:hover {
   color: var(--text-3);
 }
 
+
+/* ---------- menu entries with an icon, a tick, or that take away ---------- */
+
+.menu__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.menu__item .icon {
+  flex: none;
+}
+
+.menu__tick {
+  flex: none;
+  display: inline-flex;
+  width: 14px;
+}
+
+.menu__item--danger {
+  color: var(--danger);
+}
+
+.menu__split {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--hairline);
+}
+
+/* ---------- several memories picked ---------- */
+
+.row--picked,
+.row--picked:hover {
+  background: var(--accent-soft);
+  box-shadow: none;
+}
+
+.row--picked.row--selected {
+  box-shadow: inset 0 0 0 1px var(--hairline-strong);
+}
+
+.pickbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px var(--sp-1);
+  min-height: 34px;
+  padding: 2px 4px 2px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  background: var(--bg-raised);
+  font-size: var(--fs-sm);
+}
+
+.pickbar__count {
+  margin-right: auto;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.pickbar .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pickbar__chevron {
+  transform: rotate(90deg);
+}
+
+.pickbar__clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-3);
+}
+
+.pickbar__clear:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.pickbar__confirm {
+  flex-wrap: wrap;
+  padding: 2px 0;
+}
+
+.pickbar__confirm {
+  flex: 1;
+  justify-content: space-between;
+}
+
+/* the two answers stay side by side when the question takes the line */
+.pickbar__buttons {
+  display: inline-flex;
+  gap: var(--sp-1);
+  margin-left: auto;
+}
+
+/* ---------- tags ---------- */
+
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 1px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+
+.tag:hover,
+.tag--on {
+  border-color: var(--hairline-strong);
+  background: var(--bg-raised);
+  color: var(--text);
+}
+
+.tag__count {
+  color: var(--text-3);
+}
+
+/* ---------- Today: the to-dos already dealt with ---------- */
+
+.today__donehead {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: var(--sp-3) 0 4px;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--text-3);
+}
+
+.donelist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.donerow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 26px;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+
+.donerow .icon {
+  flex: none;
+  color: var(--text-3);
+}
+
+.donerow__text {
+  flex: 1;
+  min-width: 0;
+}
+
+.donerow__when {
+  flex: none;
+  color: var(--text-3);
+}
+
+/* ---------- Rules: what a label or a tag does, and the runs ---------- */
+
+.builder__hint {
+  margin: -2px 0 2px;
+  /* under the action's menu: past the column the joining word sits in */
+  padding-left: calc(72px + var(--sp-2));
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+}
+
+.runs {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: var(--fs-sm);
+}
+
+.runs th,
+.runs td {
+  padding: 7px var(--sp-2);
+  text-align: left;
+  vertical-align: top;
+}
+
+.runs th:first-child,
+.runs td:first-child {
+  padding-left: var(--sp-3);
+}
+
+.runs thead th {
+  font-weight: 500;
+  color: var(--text-3);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.runs thead th:nth-child(1) { width: 92px; }
+.runs thead th:nth-child(2) { width: 22%; }
+.runs thead th:nth-child(3) { width: 26%; }
+.runs thead th:nth-child(5) { width: 76px; }
+
+.runs__day th {
+  padding-top: 12px;
+  padding-bottom: 4px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.runs tbody tr:not(.runs__day) + tr:not(.runs__day) td {
+  border-top: 1px solid var(--hairline);
+}
+
+.runs__when {
+  color: var(--text-3);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.runs__rule,
+.runs__did {
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.runs__open {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: inherit;
+  text-align: left;
+}
+
+.runs__open:hover {
+  text-decoration: underline;
+}
+
+.runs__undo {
+  padding-top: 3px !important;
+  padding-bottom: 3px !important;
+  text-align: right !important;
+}
+
+.runs__none {
+  padding: var(--sp-3);
+  color: var(--text-2);
+}
+
+.runs__more {
+  padding: var(--sp-2) var(--sp-3) var(--sp-3);
+}

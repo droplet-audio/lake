@@ -24,6 +24,8 @@ interface Props {
   onNameSpeaker: (id: string, speaker: string, name: string) => Promise<void>;
   onRenameVoice: (voice: string, name: string) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
+  /** A tag was clicked: list every memory that carries it. */
+  onTag: (tag: string) => void;
   onResume: (id: string) => Promise<void>;
   onReveal: (path: string) => void;
   /** Tick a to-do of the memory off, or untick it. */
@@ -281,7 +283,7 @@ function Details({ memory, transcript, dir }: { memory: Memory; transcript: Memo
   );
 }
 
-export function Detail({ detail, summary, labels, models, audioUrl, playbackAudio, player, onSetTitle, onSetLabel, voices, onNameSpeaker, onRenameVoice, onDelete, onResume, onReveal, onDone, ran, onUndoRule }: Props) {
+export function Detail({ detail, summary, labels, models, audioUrl, playbackAudio, player, onSetTitle, onSetLabel, voices, onNameSpeaker, onRenameVoice, onDelete, onTag, onResume, onReveal, onDone, ran, onUndoRule }: Props) {
   const { memory, transcript, peaks, audio_path, dir } = detail;
   const todos = todosOf(memory);
   const speakers = detail.speakers ?? [];
@@ -369,6 +371,15 @@ export function Detail({ detail, summary, labels, models, audioUrl, playbackAudi
         </div>
         {transcript && (
           <LabelBar memory={memory} labels={labels} busy={busy} onSet={(l, on) => void run(() => onSetLabel(memory.id, l, on))} />
+        )}
+        {memory.tags.length > 0 && (
+          <div className="tags" role="group" aria-label={strings.tags.label}>
+            {memory.tags.map((tag) => (
+              <button key={tag} type="button" className="tag" title={strings.tags.search(tag)} onClick={() => onTag(tag)}>
+                #{tag}
+              </button>
+            ))}
+          </div>
         )}
         <SpeakerChips speakers={speakers} colors={colors} active={naming?.speaker.id ?? null} onOpen={openSpeaker} />
       </header>

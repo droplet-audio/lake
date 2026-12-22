@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { doneForYou, groupByLabel, latestDay, needsYou, todosOf, undoLeavesScript } from "../src/lib/today.ts";
+import { completed, groupByLabel, latestDay, needsYou, todosOf, undoLeavesScript } from "../src/lib/today.ts";
 
 const day = (iso) => iso.slice(0, 10);
 const ORDER = ["conversation", "reminder", "research", "memory"];
@@ -30,7 +30,7 @@ test("a memory sits under one label, the first in Lake's order, and unfinished o
   ]);
 });
 
-const base = { status: "done", actions: [], needs: [], done: [] };
+const base = { status: "done", actions: [], needs: [], done: {} };
 
 test("Needs you lists failures first, then open to-dos Lake heard and those a rule added, never a voice to name", () => {
   const needs = needsYou([
@@ -50,27 +50,29 @@ test("Needs you lists failures first, then open to-dos Lake heard and those a ru
 
 test("what the memory holds as ticked off leaves Needs you, and only that", () => {
   const inputs = [
-    { ...base, id: "m1", actions: ["Order the gaskets", "Send the files"], done: ["Order the gaskets"] },
-    { ...base, id: "m2", needs: [{ text: "Dentist", by: "rule:default.reminders" }], done: ["Dentist"] },
+    { ...base, id: "m1", actions: ["Order the gaskets", "Send the files"], done: { "Order the gaskets": "2026-12-21T10:00:00Z" } },
+    { ...base, id: "m2", needs: [{ text: "Dentist", by: "rule:default.reminders" }], done: { Dentist: "2026-12-21T12:00:00Z" } },
   ];
   assert.deepEqual(needsYou(inputs).map((n) => n.text), ["Send the files"]);
   assert.deepEqual(todosOf({ actions: ["a"], needs: [{ text: "b" }] }), ["a", "b"]);
   assert.deepEqual(todosOf({ actions: ["a"] }), ["a"]);
 });
 
-test("Done for you is what rules did for the day's memories beyond showing them in Needs you", () => {
-  const ran = (memory_id, ...actions) => ({ memory_id, did: actions.map((action) => ({ action, ok: true })) });
-  const activity = [
-    ran("m1", "note.append"),
-    ran("m1", "needs-you.add"),
-    ran("m2", "needs-you.add", "tag.add"),
-    ran("old", "note.append"),
-    ran(null, "state.set"),
+test("Done lists the day's ticked-off to-dos, the latest first", () => {
+  const inputs = [
+    { ...base, id: "m1", actions: ["Order the gaskets", "Send the files"], done: { "Order the gaskets": "2026-12-21T10:00:00Z" } },
+    { ...base, id: "m2", needs: [{ text: "Dentist", by: "rule:default.reminders" }], done: { Dentist: "2026-12-21T12:00:00Z" } },
+    // a tick on a to-do the memory no longer has says nothing
+    { ...base, id: "m3", actions: ["Call Tom"], done: { "An old to-do": "2026-12-21T13:00:00Z" } },
+    { ...base, id: "m4", status: "failed", actions: ["x"], done: { x: "2026-12-21T14:00:00Z" } },
   ];
-  assert.deepEqual(doneForYou(activity, new Set(["m1", "m2"])), [activity[0], activity[2]]);
-  // taken back: it is gone from the list, not struck through
-  activity[0].undone = true;
-  assert.deepEqual(doneForYou(activity, new Set(["m1", "m2"])), [activity[2]]);
+  assert.deepEqual(completed(inputs).map((c) => [c.memoryId, c.text]), [
+    ["m2", "Dentist"],
+    ["m1", "Order the gaskets"],
+  ]);
+  // nothing is in both lists
+  const open = new Set(needsYou(inputs).map((n) => n.key));
+  assert.ok(completed(inputs).every((c) => !open.has(c.key)));
 });
 
 test("Undo says so when a script's work would stay", () => {

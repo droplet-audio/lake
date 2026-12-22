@@ -16,6 +16,15 @@ test("selected text can be copied, a memory opened, copied or shown in its folde
   assert.deepEqual(menuFor({ editable: false, selection: true, memory: true }), ["copy", "open", "copyTitle", "reveal"]);
 });
 
+test("a row in the Timeline or a label's list can be deleted from the menu, a card in Today cannot", () => {
+  assert.deepEqual(menuFor({ editable: false, selection: false, memory: true, deletes: 1 }), ["open", "copyTitle", "reveal", "delete"]);
+  assert.deepEqual(menuFor({ editable: false, selection: false, memory: true, deletes: 0 }), ["open", "copyTitle", "reveal"]);
+});
+
+test("with several memories picked the menu offers what applies to all of them", () => {
+  assert.deepEqual(menuFor({ editable: false, selection: false, memory: true, deletes: 3 }), ["delete"]);
+});
+
 test("a menu opened near an edge stays inside the window", () => {
   assert.deepEqual(placeMenu(100, 100, 180, 90, 1180, 760), { left: 100, top: 100 });
   assert.deepEqual(placeMenu(1170, 750, 180, 90, 1180, 760), { left: 994, top: 664 });

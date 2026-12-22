@@ -7,7 +7,11 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
-- Rules has its own page (the bolt in the rail): every rule with a switch and how often it ran this week, what is wrong in a rule file, and the plugins rules can use. Today lists what rules did under "Done for you", and a memory's page under "What rules did", each with Undo.
+- Rules has its own page (the bolt in the rail): every rule with a switch and how often it ran this week, what is wrong in a rule file, and the plugins rules can use. Rule runs at the bottom of the page lists every time a rule acted, the latest first, and a memory's page lists them under "What rules did", each with Undo.
+- Today no longer has "Done for you". A to-do you tick off moves into a short Done list under Needs you, one thin line each.
+- Right-click a memory in the Timeline or a label's list for Delete. Lake asks once before it goes.
+- Pick several memories in the list with Cmd-click (Ctrl-click on Windows and Linux) or Shift-click, then label them or delete them together. Esc lets go of them.
+- Tags are findable: a memory's page shows its tags, a click on one lists every memory with it, and so does typing `#idea` in Search (`lake list --tag idea`). The rule builder says what a label does and what a tag does where you choose between them.
 - Needs you now holds what rules put there, and a to-do ticked off on Today or on a memory's page stays ticked after a restart.
 - Lake has a new look: the colours of its icon (a dark pond at night, paper by day), and a slim rail down the left instead of the top bar and sidebar. The round button on its edge opens it to show the names beside the icons; while open, drag the edge to make it wider.
 - A new Today view opens first. It shows the newest day's memories as cards sorted by label, and a Needs you column with what still wants an answer: things to do, reminders and memories that failed.
@@ -20,7 +24,7 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 - The Rules page reads each rule as a sentence, and New rule makes one without writing a file: pick what a condition is about (the words, the label, a tag, the clip length, the source), what to ask of it, and what to do. Conditions chain with AND and OR, where AND binds tighter. Rules made this way are kept in `rules/app.toml` and can be changed or deleted on the page (`lake rules save`, `lake rules remove`).
 - Labels of your own: add one in Settings or while making a rule (`lake labels add "Shopping"`). It shows in the rail and on a memory like Lake's four, and is put on a memory by you or by a rule; Lake does not sort into it by itself.
 - Saying "remind me", "set a reminder" or "don't let me forget" labels the memory Reminder for certain, by a rule you can switch off (`lake rules off default.remind-me`). Lake's own sorting still finds reminders said in other words.
-- What you take back with Undo leaves Done for you and the memory's page instead of staying there struck through.
+- What you take back with Undo leaves Rule runs and the memory's page instead of staying there struck through.
 - Two more rules are on from the start: a memory labelled Research gets a line in a note called "Reading list", and a memory where you say "note to self" gets the label Notes to self. The notes are in `notes/` in your library and in your notes folder when exporting is on. Rules of your own can add to any note (`note.append`) or run one of your scripts from `scripts/` in your library (`script.run`).
 - Needs you: a memory labelled Reminder is put in front of you until you tick it off (`lake needs`, `lake done`), by a rule you can switch off (`lake rules off default.reminders`). Rules of your own can do the same with the `needs-you.add` action, and `lake rules undo` takes back what a rule added.
 - Plugins: a folder in `plugins/` in your library can offer rules new actions, with a program per operating system. Lake does not load a plugin that is not for your system (docs/PLUGINS.md).

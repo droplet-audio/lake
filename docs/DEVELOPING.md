@@ -62,13 +62,15 @@ from a terminal (or by an agent) and the UI alone can be checked in a browser:
 | Import…, drag and drop | `lake import FILE…` |
 | Today, Timeline, labels | `lake list` (Today is the newest day) |
 | Search | `lake search QUERY` |
+| `#tag` in Search, a tag on a memory's page | `lake list --tag TAG` |
 | Detail pane | `lake show ID`, `lake where ID` |
 | Label toggles, Let Lake decide | `lake label ID LABEL on\|off\|auto` |
 | Sort again (after a model download) | `lake route ID… \| --all` |
 | Your clips and labels as a test set | `lake dataset FILE [--checked]` |
 | Title edit | `lake title ID TEXT` |
 | Tick a to-do | `lake done ID NUMBER\|TEXT [--undo]` |
-| Delete | `lake delete ID` |
+| Delete (on a memory's page, by right click, or for several picked in the list) | `lake delete ID`, once per memory |
+| Label for several picked in the list | `lake label ID LABEL on\|off`, once per memory |
 | Try again | `lake resume ID` |
 | Settings | `lake config`, `lake config set KEY VALUE` (e.g. `export.enabled true`) |
 | Export all now | `lake export [--to DIR]` |
@@ -76,7 +78,7 @@ from a terminal (or by an agent) and the UI alone can be checked in a browser:
 | Model download card | `lake models pull ID` |
 | Status pill | `lake doctor` |
 | Rules: the list, a rule's switch, Show folder | `lake rules`, `lake rules on <rule>`, `lake rules off <rule>` |
-| Done for you, What rules did, Undo | `lake rules log [<memory>]`, `lake rules undo <memory> <rule>` |
+| Rule runs, What rules did, Undo | `lake rules log [<memory>]`, `lake rules undo <memory> <rule>` |
 | Plugins list | `lake plugins` |
 | Rules: New rule, Edit, Save rule, Delete rule | `lake rules save <file\|->`, `lake rules remove <rule>` |
 | Settings: Add label, Remove | `lake labels add <name>`, `lake labels remove <id>`, `lake labels` |

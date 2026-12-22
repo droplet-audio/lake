@@ -127,6 +127,9 @@ enum Cmd {
     List {
         #[arg(long, default_value_t = 50)]
         limit: usize,
+        /// Only the memories that carry this tag (in the app: `#tag` in search)
+        #[arg(long)]
+        tag: Option<String>,
     },
     /// Show one memory (the note, or --json for the record)
     Show { id: String },
@@ -1241,9 +1244,12 @@ fn main() -> Result<()> {
                 "total", "", tot_before, tot_after
             );
         }
-        Cmd::List { limit } => {
+        Cmd::List { limit, tag } => {
             let (_lib, index) = open(&cli)?;
-            let rows = index.list(*limit)?;
+            let rows = match tag {
+                Some(tag) => index.with_tag(tag.trim_start_matches('#'), *limit)?,
+                None => index.list(*limit)?,
+            };
             if cli.json {
                 println!("{}", serde_json::to_string_pretty(&rows)?);
             } else {
