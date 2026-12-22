@@ -24,6 +24,9 @@ without Tauri) the UI runs against a mock that implements the same contract.
 | `set_title` | `{ id, title }` | `Memory` |
 | `set_done` | `{ id, todo, done: boolean }` | `Memory`; ticks one of its to-dos (`actions`, and the `needs` rules put there) off or unticks it. `todo` is the to-do's text. Saved in `memory.json` as `done`, so it holds across restarts and computers |
 | `list_rules` | none | `RuleListing`: `{ folder, rules: RuleView[], problems }`. Every rule that loaded, in the order they are tried, with its condition on one line, its actions, and how many memories it acted on in the last seven days. `simple` is the rule as the form holds it (`null` when it is not plain enough) and `editable` says it lives in `rules/app.toml` |
+| `list_prompts` | none | `SavedPrompt[]` (`name`, `text`): the prompts kept in `<library>/prompts/`, by name. |
+| `save_prompt` | `{ name, text }` | `SavedPrompt[]`; keeps the text under the name, in place of the one that had it. |
+| `remove_prompt` | `{ name }` | `SavedPrompt[]` |
 | `save_rule` | `{ rule: SimpleRule }` | `RuleListing`; writes a rule made in the form to `rules/app.toml` (an empty `id` makes a new one). A step holds its `action`, its text `args`, its yes-or-no `flags` (`ask_first`, `search`) and, for a step that fills fields, `fields` by the service's id (`{ name, always }` or `{ name, empty: true }`; one not named is left to Claude). The form lists what a step can pick from with `connection_choices` (`database`, `fields:<database>`). Refused with the reason when it would not compile or the rule lives in another file. `SimpleRule` is `{ id, title, groups: [[{ field, op, values }]], then: [{ action, args }] }`: every test of a group must hold and one group is enough |
 | `delete_rule` | `{ rule }` | `RuleListing`; deletes a rule that is in `rules/app.toml` |
 | `add_label` | `{ name, color?: 1..6 }` | `LabelInfo`; a label of the person's own, kept in `lake.toml` |

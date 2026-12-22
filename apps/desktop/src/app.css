@@ -3741,3 +3741,7 @@ button.gmap__row:hover {
   padding-left: 0;
   color: var(--danger, #b3261e);
 }
+
+.builder__prompt-name {
+  width: 200px;
+}

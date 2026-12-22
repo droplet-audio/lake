@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import type { ConnectionChoice, LakeApi, SimpleField } from "../api/types";
+import type { ConnectionChoice, LakeApi, SavedPrompt, SimpleField } from "../api/types";
 import { errorMessage } from "../lib/format";
 import { MEMORY_CHIPS, fieldHow, type FieldHow } from "../lib/rules";
 import { strings } from "../strings";
 
 /** A step of the builder that a connection does: what it needs beyond the one row. */
 export interface StepProps {
-  api: Pick<LakeApi, "connectionChoices">;
+  api: Pick<LakeApi, "connectionChoices" | "listPrompts" | "savePrompt">;
   /** The step's main value: the prompt, or the database. */
   value: string;
   args: Record<string, string>;
@@ -29,9 +29,34 @@ export function MakesChip({ name }: { name: string }) {
 }
 
 /** Ask Claude: the prompt the person writes, with a menu that drops in what Claude should read. */
-export function PromptStep({ value, flags, above, onChange }: StepProps) {
+export function PromptStep({ api, value, flags, above, onChange }: StepProps) {
   const t = strings.rules.steps;
   const box = useRef<HTMLTextAreaElement>(null);
+  const [mine, setMine] = useState<SavedPrompt[]>([]);
+  // the name being typed for "Save to my prompts"; null when not saving
+  const [naming, setNaming] = useState<string | null>(null);
+  const [said, setSaid] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    api
+      .listPrompts()
+      .then((list) => live && setMine(list))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [api]);
+  const keep = () => {
+    const name = (naming ?? "").trim();
+    api
+      .savePrompt(name, value)
+      .then((list) => {
+        setMine(list);
+        setNaming(null);
+        setSaid(t.savedAs(name));
+      })
+      .catch((e) => setSaid(errorMessage(e)));
+  };
   const insert = (chip: string) => {
     const at = box.current?.selectionStart ?? value.length;
     onChange({ value: `${value.slice(0, at)}${chip}${value.slice(at)}` });
@@ -62,11 +87,42 @@ export function PromptStep({ value, flags, above, onChange }: StepProps) {
             </option>
           ))}
         </select>
+        <select
+          className="select select--small"
+          aria-label={t.myPrompts}
+          value=""
+          disabled={mine.length === 0}
+          onChange={(e) => {
+            // a copy: changing the saved prompt later changes no rule
+            const picked = mine.find((p) => p.name === e.target.value);
+            if (picked) onChange({ value: picked.text });
+          }}
+        >
+          <option value="">{mine.length === 0 ? t.noPrompts : t.myPrompts}</option>
+          {mine.map((p) => (
+            <option key={p.name} value={p.name}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+        {naming === null ? (
+          <button type="button" className="btn btn--quiet btn--small" disabled={!value.trim()} onClick={() => setNaming("")}>
+            {t.savePrompt}
+          </button>
+        ) : (
+          <>
+            <input className="input builder__prompt-name" autoFocus aria-label={t.promptName} placeholder={t.promptName} value={naming} onChange={(e) => setNaming(e.target.value)} />
+            <button type="button" className="btn btn--small" disabled={!naming.trim()} onClick={keep}>
+              {t.save}
+            </button>
+          </>
+        )}
         <label className="builder__tick">
           <input type="checkbox" checked={flags.search === true} onChange={(e) => onChange({ flags: { ...flags, search: e.target.checked } })} />
           {t.search}
         </label>
       </div>
+      {said && <p className="builder__fills">{said}</p>}
     </div>
   );
 }

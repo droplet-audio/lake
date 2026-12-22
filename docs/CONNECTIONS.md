@@ -102,6 +102,10 @@ Short pick first, then the options with prices and links."""
   ask back, list what you assumed), then your prompt with its `{{ … }}` filled in. A prompt
   that names nothing of the memory gets what was said added under a heading.
   `{{ about_me }}` is the text of `<library>/about-me.md`, which you write.
+- **My prompts.** A prompt can be kept under a name, one Markdown file each in
+  `<library>/prompts/` (`lake prompts`, `lake prompts show <name>`, `lake prompts save <name>`
+  with the text on standard input, `lake prompts remove <name>`). The rule builder copies one
+  in; a rule keeps its own text, so changing the file later changes no rule.
 - **What comes back** is a document: the title is the answer's first heading (else the
   memory's title), the text is Markdown, the sources are the pages Claude cites, and what it
   listed under "Assumptions" is kept as what it assumed.

@@ -233,6 +233,10 @@ enum Cmd {
     /// The plugins Lake knows, what each offers to rules, and how its
     /// actions last went (docs/PLUGINS.md)
     Plugins,
+    /// Prompts you keep to start a rule's prompt from, one file each in the
+    /// library's prompts folder. Alone: list them. Also `show <name>`,
+    /// `save <name>` (the text on standard input) and `remove <name>`
+    Prompts { words: Vec<String> },
     /// The hook scripts installed in <library>/hooks and how each last went
     /// (docs/HOOKS.md)
     Hooks,
@@ -1029,6 +1033,31 @@ fn main() -> Result<()> {
         Cmd::Connect { words, set } => {
             let (lib, index) = open(&cli)?;
             connect(&lib, &index, words, set, cli.json)?;
+        }
+        Cmd::Prompts { words } => {
+            let (lib, _) = open(&cli)?;
+            let words: Vec<&str> = words.iter().map(String::as_str).collect();
+            match words[..] {
+                [] | ["list"] => {
+                    let all = lake_core::prompts::list(&lib)?;
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&all)?);
+                    } else {
+                        all.iter().for_each(|p| println!("{}", p.name));
+                    }
+                }
+                ["show", name] => print!("{}", lake_core::prompts::show(&lib, name)?.text),
+                ["save", name] => {
+                    let mut text = String::new();
+                    std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)?;
+                    let saved = lake_core::prompts::save(&lib, name, &text)?;
+                    println!("saved {}", saved.name);
+                }
+                ["remove", name] => lake_core::prompts::remove(&lib, name)?,
+                _ => anyhow::bail!(
+                    "usage: lake prompts [list | show <name> | save <name> | remove <name>]"
+                ),
+            }
         }
         Cmd::Plugins => {
             let (lib, index) = open(&cli)?;

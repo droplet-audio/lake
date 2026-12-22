@@ -104,7 +104,7 @@ function toRule(draft: Draft, made: ReadonlyMap<string, string>): SimpleRule {
 }
 
 interface EditorProps {
-  api: Pick<LakeApi, "connectionChoices">;
+  api: Pick<LakeApi, "connectionChoices" | "listPrompts" | "savePrompt">;
   rule: SimpleRule | null;
   labels: LabelInfo[];
   scripts: string[];
