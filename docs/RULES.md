@@ -99,12 +99,14 @@ look-around and no back-references. Write `(?i)` to ignore case. A named group
 | `state.set` | stores a value about this memory, or about the library with `scope = "library"` | `key`, `value`, `scope` |
 | `emit` | says something happened, for other rules to pick up | `event`, `data` |
 
-Plugins offer more actions (docs/PLUGINS.md): `needs-you.add` ships inside Lake, and
-`lake plugins` lists the rest. Whatever else a rule writes beside a plugin's action is handed
+Plugins offer more actions (docs/PLUGINS.md): `needs-you.add`, `note.append` and
+`script.run` ship inside Lake, and `lake plugins` lists the rest. Whatever else a rule writes beside a plugin's action is handed
 to it.
 
-Lake starts every library with one rule, `default.reminders`: a memory labelled Reminder
-shows in Needs you. It can be switched off like any rule.
+Lake starts every library with three rules: `default.reminders` (a memory labelled
+Reminder shows in Needs you), `default.reading-list` (a memory labelled Research gets a line
+in the note "Reading list") and `default.ideas` (a memory where you say "note to self" is
+tagged `idea` and gets a line in the note "Ideas"). Each can be switched off like any rule.
 
 Text given to an action may use `{{ … }}`: any field above (`{{ title }}`,
 `{{ state.item }}`, `{{ event.item }}`) or a capture (`{{ match.item }}`). A field without a
@@ -168,5 +170,4 @@ That is a state machine: `library.mode` is the state, each rule a transition.
 ## Not there yet
 
 - The app has no screen for rules; `lake rules` does everything.
-- Actions for notes and scripts arrive with more plugins.
 - No timers: a rule cannot wait or run later.

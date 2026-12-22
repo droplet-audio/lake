@@ -53,7 +53,7 @@ what it added (`memory::Added`, kept in `runs`), and `rules::undo` removes exact
 ## Library
 
 ```
-<library>/lake.toml, lake.sqlite, state.json, memories/YYYY/MM/DD/<stamp>-<ulid>/, learned/, models/, hooks/<event>/, rules/*.toml, rules/lists/*.txt, plugins/<folder>/plugin.toml, trash/, inbox/
+<library>/lake.toml, lake.sqlite, state.json, memories/YYYY/MM/DD/<stamp>-<ulid>/, learned/, models/, hooks/<event>/, rules/*.toml, rules/lists/*.txt, plugins/<folder>/plugin.toml, notes/<note>.md, scripts/, trash/, inbox/
 ```
 
 `inbox/` holds a recording from the moment Record is pressed until its import succeeds

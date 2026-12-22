@@ -37,7 +37,23 @@ title = "Reminders show in Needs you"
 when = ["memory.ready", "memory.changed"]
 if = { labels.has = "reminder" }
 then = [{ action = "needs-you.add" }]
+
+[[rule]]
+id = "default.reading-list"
+title = "Research goes on the Reading list"
+when = ["memory.ready", "memory.changed"]
+if = { labels.has = "research" }
+then = [{ action = "note.append", note = "Reading list" }]
+
+[[rule]]
+id = "default.ideas"
+title = "\"Note to self\" is kept as an idea"
+if = { text.any_of = ["note to self"] }
+then = [{ action = "tag.add", tag = "idea" }, { action = "note.append", note = "Ideas" }]
 "#;
+
+/// The ids of the rules in `DEFAULT_RULES`.
+pub const DEFAULT_IDS: [&str; 3] = ["default.reminders", "default.reading-list", "default.ideas"];
 
 /// The log consumer rules read events as.
 pub const CONSUMER: &str = "rules";
