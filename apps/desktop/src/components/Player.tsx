@@ -9,7 +9,19 @@ export interface PlayerHandle {
   seek(ms: number): void;
 }
 
+/** A stretch of the recording where one person speaks, for the strip under the waveform. */
+export interface StripPart {
+  start_ms: number;
+  end_ms: number;
+  color: string;
+}
+
+const RATES = [1, 1.25, 1.5, 2];
+const SKIP_MS = 15_000;
+
 interface Props {
+  /** Who spoke when; empty when Lake has not told the voices apart. */
+  strip: StripPart[];
   src: string | null;
   peaks: Peaks | null;
   durationMs: number;
@@ -61,13 +73,14 @@ function drawWave(canvas: HTMLCanvasElement, peaks: Peaks | null, progress: numb
   }
 }
 
-export function Player({ src, peaks, durationMs, onTime, ref }: Props) {
+export function Player({ strip, src, peaks, durationMs, onTime, ref }: Props) {
   const audioRef = useRef<HTMLAudioElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const [playing, setPlaying] = useState(false);
   const [timeMs, setTimeMs] = useState(0);
   const [failed, setFailed] = useState(false);
+  const [rate, setRate] = useState(1);
   const lastBucket = useRef(-1);
 
   const report = useCallback(
@@ -118,6 +131,13 @@ export function Player({ src, peaks, durationMs, onTime, ref }: Props) {
       a.pause();
     }
   }, [src, failed]);
+
+  const skip = (ms: number) => seek((audioRef.current?.currentTime ?? 0) * 1000 + ms);
+  const nextRate = () => {
+    const next = RATES[(RATES.indexOf(rate) + 1) % RATES.length];
+    setRate(next);
+    if (audioRef.current) audioRef.current.playbackRate = next;
+  };
 
   useImperativeHandle(ref, () => ({ toggle, seek }), [toggle, seek]);
 
@@ -176,37 +196,64 @@ export function Player({ src, peaks, durationMs, onTime, ref }: Props) {
     }
   };
 
+  const ready = !!src && !failed;
   return (
     <div className="player">
-      <div className="player__bar">
-        <button
-          type="button"
-          className="btn player__button"
-          aria-label={playing ? strings.detail.pause : strings.detail.play}
-          disabled={!src || failed}
-          onClick={toggle}
-        >
-          {playing ? <PauseIcon /> : <PlayIcon />}
-        </button>
-        <span className="player__time mono">
-          {formatDuration(timeMs)} / {formatDuration(durationMs)}
-        </span>
-        {(!src || failed) && <span className="faint">{strings.detail.audioUnavailable}</span>}
-      </div>
-      <div
-        ref={wrapRef}
-        className="player__wave-wrap"
-        role="slider"
-        tabIndex={0}
-        aria-label={strings.detail.waveformLabel}
-        aria-valuemin={0}
-        aria-valuemax={Math.round(durationMs / 1000)}
-        aria-valuenow={Math.round(timeMs / 1000)}
-        aria-valuetext={formatDuration(timeMs)}
-        onClick={onWaveClick}
-        onKeyDown={onWaveKey}
+      <button
+        type="button"
+        className="player__button"
+        aria-label={playing ? strings.detail.pause : strings.detail.play}
+        disabled={!ready}
+        onClick={toggle}
       >
-        <canvas ref={canvasRef} className="player__wave" />
+        {playing ? <PauseIcon /> : <PlayIcon />}
+      </button>
+      <div className="player__main">
+        <div
+          ref={wrapRef}
+          className="player__wave-wrap"
+          role="slider"
+          tabIndex={0}
+          aria-label={strings.detail.waveformLabel}
+          aria-valuemin={0}
+          aria-valuemax={Math.round(durationMs / 1000)}
+          aria-valuenow={Math.round(timeMs / 1000)}
+          aria-valuetext={formatDuration(timeMs)}
+          onClick={onWaveClick}
+          onKeyDown={onWaveKey}
+        >
+          <canvas ref={canvasRef} className="player__wave" />
+        </div>
+        {strip.length > 0 && durationMs > 0 && (
+          <div className="player__strip" title={strings.detail.whoSpoke} aria-hidden="true">
+            {strip.map((p, i) => (
+              <span
+                key={i}
+                style={{
+                  left: `${(p.start_ms / durationMs) * 100}%`,
+                  width: `${(Math.max(0, p.end_ms - p.start_ms) / durationMs) * 100}%`,
+                  background: p.color,
+                }}
+              />
+            ))}
+          </div>
+        )}
+        <div className="player__bar">
+          <span className="player__time mono">
+            {formatDuration(timeMs)} / {formatDuration(durationMs)}
+          </span>
+          {!ready && <span className="faint">{strings.detail.audioUnavailable}</span>}
+          <span className="player__spacer" />
+          <button type="button" className="player__step" aria-label={strings.detail.back15} disabled={!ready} onClick={() => skip(-SKIP_MS)}>
+            {strings.detail.back15Short}
+          </button>
+          <button type="button" className="player__step" aria-label={strings.detail.forward15} disabled={!ready} onClick={() => skip(SKIP_MS)}>
+            {strings.detail.forward15Short}
+          </button>
+          <button type="button" className="player__step" title={strings.detail.speedHint} disabled={!ready} onClick={nextRate}>
+            {strings.detail.speed(rate)}
+          </button>
+        </div>
       </div>
       {src && (
         <audio
@@ -222,7 +269,11 @@ export function Player({ src, peaks, durationMs, onTime, ref }: Props) {
               draw();
             }
           }}
-          onLoadedMetadata={draw}
+          onLoadedMetadata={(e) => {
+            // a new file starts at normal speed unless the person chose another
+            e.currentTarget.playbackRate = rate;
+            draw();
+          }}
           onError={() => setFailed(true)}
         />
       )}

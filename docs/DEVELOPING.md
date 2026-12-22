@@ -20,6 +20,7 @@ cargo build -p lake-cli                     # the CLI at target/debug/lake
 cargo test --workspace                      # unit tests (no models needed)
 cd apps/desktop && pnpm install && pnpm tauri dev   # the desktop app
 cd apps/desktop && pnpm dev                 # the UI alone in a browser, against a mock backend
+cd apps/desktop && pnpm test                # the UI's own tests (Node's test runner, no browser)
 ```
 
 The app's program is called `Lake` on macOS and Windows (`mainBinaryName` in
@@ -59,7 +60,7 @@ from a terminal (or by an agent) and the UI alone can be checked in a browser:
 |---|---|
 | Record / Stop | `lake record [--seconds N] [--device NAME] [--list-devices] [--no-import]` |
 | Import…, drag and drop | `lake import FILE…` |
-| Timeline, labels | `lake list` |
+| Today, Timeline, labels | `lake list` (Today is the newest day) |
 | Search | `lake search QUERY` |
 | Detail pane | `lake show ID`, `lake where ID` |
 | Label toggles, Let Lake decide | `lake label ID LABEL on\|off\|auto` |

@@ -18,19 +18,31 @@ import type {
   UpdateInfo,
 } from "./api/types";
 import { Detail } from "./components/Detail";
+import { Divider } from "./components/Divider";
 import { Droplet } from "./components/Droplet";
 import { DropOverlay, EmptyState } from "./components/EmptyState";
 import { MemoryList, type RowItem } from "./components/MemoryList";
 import { ModelCard } from "./components/ModelCard";
 import type { PlayerHandle } from "./components/Player";
+import { Rail, type View } from "./components/Rail";
+import { SearchField } from "./components/SearchField";
 import { Settings } from "./components/Settings";
-import { Sidebar, type View } from "./components/Sidebar";
-import { TopBar } from "./components/TopBar";
+import { StatusPill } from "./components/StatusPill";
+import { Today } from "./components/Today";
+import { UpdateChip } from "./components/UpdateChip";
 import { UpdatePrompt } from "./components/UpdatePrompt";
-import { errorMessage, formatDuration } from "./lib/format";
+import { dayKey, errorMessage, formatDuration, weekday } from "./lib/format";
+import {
+  DEFAULT_LAYOUT, LIST_MAX, LIST_MIN, RAIL_MAX, RAIL_MIN_OPEN,
+  clampList, clampRail, loadLayout, railWidth, saveLayout, type Layout,
+} from "./lib/layout";
+import { latestDay, needsYou, type NeedInput } from "./lib/today";
 import { currentPlatform } from "./lib/platform";
 import { useEvent } from "./lib/useEvent";
 import { strings } from "./strings";
+import { ContextMenu, type MenuEntry } from "./components/ContextMenu";
+import { ChevronIcon } from "./components/Icons";
+import { menuFor } from "./lib/menu";
 
 export default function App() {
   const [api, setApi] = useState<LakeApi | null>(null);
@@ -46,6 +58,9 @@ function isEditable(target: EventTarget | null): boolean {
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
 }
 
+/** Opening a memory from a view that has no list lands on the timeline. */
+const withList = (v: View): View => (v.kind === "timeline" || v.kind === "label" ? v : { kind: "timeline" });
+
 function Shell({ api }: { api: LakeApi }) {
   const platform = useMemo(() => currentPlatform(), []);
   const [info, setInfo] = useState<LibraryInfo | null>(null);
@@ -55,7 +70,26 @@ function Shell({ api }: { api: LakeApi }) {
   const [models, setModels] = useState<ModelStatus[]>([]);
   const [modelProgress, setModelProgress] = useState<ModelProgressEvent | null>(null);
   const [progress, setProgress] = useState<Record<string, ProgressEvent>>({});
-  const [view, setView] = useState<View>({ kind: "timeline" });
+  const [view, setView] = useState<View>({ kind: "today" });
+  const [layout, setLayoutState] = useState<Layout>(loadLayout);
+  const setLayout = useCallback((patch: Partial<Layout>) => {
+    setLayoutState((cur) => {
+      const next = { ...cur, ...patch };
+      saveLayout(next);
+      return next;
+    });
+  }, []);
+  const [done, setDoneState] = useState<Set<string>>(() => new Set());
+  const setDone = useCallback((key: string, on: boolean) => {
+    setDoneState((cur) => {
+      const next = new Set(cur);
+      if (on) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  }, []);
+  // What the newest day's memories hold, read once the Today view asks for it.
+  const [dayDetails, setDayDetails] = useState<{ sig: string; inputs: NeedInput[] } | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<MemoryDetail | null>(null);
   const [detailTick, setDetailTick] = useState(0);
@@ -74,6 +108,8 @@ function Shell({ api }: { api: LakeApi }) {
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const [loginItem, setLoginItem] = useState<LoginItem | null>(null);
   const [dropletConnected, setDropletConnected] = useState<boolean | null>(null);
+  // USB could not be asked at all: the rail shows a red dot, not "not connected"
+  const [dropletError, setDropletError] = useState(false);
 
   const searchRef = useRef<HTMLInputElement>(null);
   const player = useRef<PlayerHandle | null>(null);
@@ -115,7 +151,7 @@ function Shell({ api }: { api: LakeApi }) {
     api.updateInfo().then(setUpdate).catch(fail);
     api.loginItem().then(setLoginItem).catch(fail);
     // the sidebar says whether a Droplet is plugged in without the tab being open
-    api.devicePresent().then(setDropletConnected).catch(() => undefined);
+    api.devicePresent().then(setDropletConnected).catch(() => setDropletError(true));
     return () => window.clearTimeout(refreshTimer.current);
   }, [api, refresh, loadModels, fail]);
 
@@ -184,7 +220,7 @@ function Shell({ api }: { api: LakeApi }) {
 
   const select = useCallback((id: string) => {
     setSelectedId(id);
-    setView((v) => (v.kind === "settings" || v.kind === "droplet" ? { kind: "timeline" } : v));
+    setView(withList);
   }, []);
 
   // ---------- search ----------
@@ -254,7 +290,7 @@ function Shell({ api }: { api: LakeApi }) {
         // show the take at once; the host confirms when audio is flowing
         setRecording({ state: "starting" });
         setRecordLevels([]);
-        setView((v) => (v.kind === "settings" || v.kind === "droplet" ? { kind: "timeline" } : v));
+        setView(withList);
         const s = await api.startRecording();
         setRecording((cur) => (cur.state === "starting" ? s : cur));
       }
@@ -305,6 +341,35 @@ function Shell({ api }: { api: LakeApi }) {
   );
 
   const reveal = useCallback((path: string) => api.reveal(path).catch(fail), [api, fail]);
+
+  // Lake's own right-click menu, in place of the webview's Reload and Inspect.
+  const [menu, setMenu] = useState<{ x: number; y: number; entries: MenuEntry[] } | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
+  useEffect(() => {
+    const onContextMenu = (e: MouseEvent) => {
+      const el = e.target instanceof Element ? e.target : null;
+      const picked = window.getSelection()?.toString() ?? "";
+      const id = el?.closest<HTMLElement>("[data-memory]")?.dataset.memory;
+      const memory = id ? memories.find((m) => m.id === id) : undefined;
+      const items = menuFor({
+        editable: !!el?.closest("input, textarea, [contenteditable=true]"),
+        selection: picked.trim() !== "",
+        memory: !!memory,
+      });
+      if (items === null) return;
+      e.preventDefault();
+      const copy = (text: string) => void navigator.clipboard.writeText(text).catch(fail);
+      const entries = items.map((item): MenuEntry =>
+        item === "copy" ? { id: item, label: strings.menu.copy, run: () => copy(picked) }
+        : item === "open" ? { id: item, label: strings.menu.open, run: () => select(memory!.id) }
+        : item === "copyTitle" ? { id: item, label: strings.menu.copyTitle, run: () => copy(memory!.title) }
+        : { id: item, label: strings.sidebar.showIn[platform], run: () => void reveal(memory!.dir) },
+      );
+      setMenu(entries.length > 0 ? { x: e.clientX, y: e.clientY, entries } : null);
+    };
+    document.addEventListener("contextmenu", onContextMenu);
+    return () => document.removeEventListener("contextmenu", onContextMenu);
+  }, [memories, platform, select, reveal, fail]);
 
   const setTitle = useCallback(
     async (id: string, title: string) => {
@@ -489,7 +554,13 @@ function Shell({ api }: { api: LakeApi }) {
     scheduleRefresh();
   });
   useEvent(api.onUpdate, setUpdate);
-  useEvent(api.onDevicePresent, setDropletConnected);
+  useEvent(
+    api.onDevicePresent,
+    useCallback((present: boolean) => {
+      setDropletError(false);
+      setDropletConnected(present);
+    }, []),
+  );
 
   // ---------- updates ----------
 
@@ -556,14 +627,55 @@ function Shell({ api }: { api: LakeApi }) {
     }
   });
 
+  // ---------- today ----------
+
+  const today = useMemo(() => latestDay(memories, dayKey), [memories]);
+  const dayMemories = useMemo(() => memories.filter((m) => dayKey(m.when) === today), [memories, today]);
+  // Reading every memory of the day again is only worth it when one of them changed.
+  const daySig = dayMemories.map((m) => `${m.id}:${m.status}:${m.labels.join("+")}:${m.people.join("+")}`).join("|");
+  const dayRef = useRef(dayMemories);
+  useEffect(() => {
+    dayRef.current = dayMemories;
+  }, [dayMemories]);
+  useEffect(() => {
+    if (view.kind !== "today") return;
+    const req = { live: true };
+    const list = dayRef.current;
+    Promise.all(
+      list.map(async (m): Promise<NeedInput> => {
+        const bare = { id: m.id, status: m.status, labels: m.labels, actions: [], reminder: null };
+        if (m.status !== "done") return bare;
+        // one memory that cannot be read must not hide the rest of the day
+        const d = await api.getMemory(m.id).catch(() => null);
+        if (!d) return bare;
+        return {
+          ...bare,
+          actions: d.memory.actions,
+          reminder: d.memory.routing.find((r) => r.label === "reminder" && r.on)?.evidence?.text ?? null,
+        };
+      }),
+    ).then((inputs) => {
+      if (req.live) setDayDetails({ sig: daySig, inputs });
+    });
+    return () => {
+      req.live = false;
+    };
+  }, [api, view.kind, daySig, detailTick]);
+  const needsReady = dayDetails?.sig === daySig;
+  const needs = useMemo(() => needsYou(dayDetails?.inputs ?? [], done), [dayDetails, done]);
+
   // ---------- keyboard ----------
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        searchRef.current?.focus();
-        searchRef.current?.select();
+        // the search field lives above the list
+        setView(withList);
+        window.setTimeout(() => {
+          searchRef.current?.focus();
+          searchRef.current?.select();
+        }, 0);
         return;
       }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -600,9 +712,8 @@ function Shell({ api }: { api: LakeApi }) {
   // ---------- render ----------
 
   const libraryEmpty = loaded && memories.length === 0;
-  const showSettings = view.kind === "settings";
-  const showDroplet = view.kind === "droplet" && !searching;
   const selectedSummary = activeId ? byId.get(activeId) : undefined;
+  const collapsed = !layout.railOpen;
 
   // The first-run card stays up while the sorting model follows the speech model.
   const routerDownloading = modelDownloading && !!routerId && modelProgress?.id === routerId;
@@ -619,7 +730,11 @@ function Shell({ api }: { api: LakeApi }) {
   );
 
   const listPane = (
-    <section className="list">
+    <section className="listpane" style={{ width: layout.list }}>
+      <header className="listpane__head">
+        <SearchField query={query} onQueryChange={setQuery} searchRef={searchRef} platform={platform} />
+      </header>
+      <div className="list">
       {modelCard}
       {rows.length === 0 ? (
         <div className="list__note">
@@ -630,12 +745,12 @@ function Shell({ api }: { api: LakeApi }) {
       ) : (
         <MemoryList rows={rows} grouped={!searching} selectedId={activeId} progress={progress} onSelect={select} />
       )}
+      </div>
     </section>
   );
 
-  const detailPane = (
+  const settingsPane = info && (
     <section className="detail">
-      {showSettings && info ? (
         <Settings
           config={info.config}
           labels={info.labels}
@@ -661,7 +776,12 @@ function Shell({ api }: { api: LakeApi }) {
           voices={voices}
           onForgetVoice={forgetVoice}
         />
-      ) : currentDetail ? (
+    </section>
+  );
+
+  const detailPane = (
+    <section className="detail">
+      {currentDetail ? (
         <Detail
           key={currentDetail.memory.id}
           detail={currentDetail}
@@ -679,6 +799,8 @@ function Shell({ api }: { api: LakeApi }) {
           onDelete={deleteMemory}
           onResume={resume}
           onReveal={reveal}
+          done={done}
+          onDone={setDone}
         />
       ) : (
         !activeId && <div className="detail__placeholder">{strings.detail.placeholder}</div>
@@ -686,26 +808,59 @@ function Shell({ api }: { api: LakeApi }) {
     </section>
   );
 
+  // every page's name sits in the same place, in the bar above it
+  const pageTitle =
+    view.kind === "droplet" ? strings.droplet.title
+    : view.kind === "settings" ? strings.settings.title
+    : view.kind === "label" ? (strings.labelPlural[view.id] ?? info?.labels.find((l) => l.id === view.id)?.name ?? strings.sidebar.timeline)
+    : view.kind === "timeline" ? strings.sidebar.timeline
+    : today ? strings.today.title(weekday(today))
+    : strings.rail.today;
+
+  const body =
+    view.kind === "droplet" ? (
+      <section className="device-pane">
+        <Droplet api={api} onConnected={setDropletConnected} />
+      </section>
+    ) : view.kind === "settings" ? (
+      settingsPane
+    ) : libraryEmpty && !searching ? (
+      <section className="empty-pane">
+        {modelCard}
+        <EmptyState onRecord={() => void toggleRecord()} onPrimeRecord={primeRecord} onImport={() => void onImport()} />
+      </section>
+    ) : view.kind === "today" && today ? (
+      <section className="today-pane">
+        {modelCard}
+        <Today
+          day={today}
+          memories={dayMemories}
+          labels={info?.labels ?? []}
+          needs={needs}
+          needsReady={needsReady}
+          onOpen={select}
+          onDone={(key) => setDone(key, true)}
+          onResume={(id) => void resume(id)}
+        />
+      </section>
+    ) : (
+      <>
+        {listPane}
+        <Divider
+          label={strings.rail.resizeList}
+          value={layout.list}
+          min={LIST_MIN}
+          max={LIST_MAX}
+          clamp={clampList}
+          onChange={(list) => setLayout({ list })}
+          onReset={() => setLayout({ list: DEFAULT_LAYOUT.list })}
+        />
+        {detailPane}
+      </>
+    );
+
   return (
     <div className="app">
-      <TopBar
-        status={status}
-        actionBusy={actionBusy || modelDownloading}
-        onStatusAction={onStatusAction}
-        recording={recording}
-        recordLevels={recordLevels}
-        recordBusy={recordBusy}
-        onToggleRecord={() => void toggleRecord()}
-        onPrimeRecord={primeRecord}
-        onImport={() => void onImport()}
-        query={query}
-        onQueryChange={setQuery}
-        searchRef={searchRef}
-        platform={platform}
-        update={update}
-        updateBusyReason={updateBusyReason}
-        onUpdateRestart={updateRestart}
-      />
       {notice ? (
         <div className="notice" role={notice.transient ? "status" : "alert"}>
           <span className="notice__text">{notice.text}</span>
@@ -718,34 +873,68 @@ function Shell({ api }: { api: LakeApi }) {
       ) : (
         <div />
       )}
-      <div className="main">
-        <Sidebar
-          view={view}
-          total={info?.count ?? memories.length}
-          labels={info?.labels ?? []}
-          libraryPath={info?.path ?? ""}
-          dropletConnected={dropletConnected}
-          onSelect={(v) => {
-            setView(v);
-            if (v.kind !== "settings") setQuery("");
-          }}
-        />
-        {showDroplet ? (
-          <section className="device-pane">
-            <Droplet api={api} onConnected={setDropletConnected} />
-          </section>
-        ) : libraryEmpty && !showSettings && !searching ? (
-          <section className="empty-pane">
-            {modelCard}
-            <EmptyState onRecord={() => void toggleRecord()} onPrimeRecord={primeRecord} onImport={() => void onImport()} />
-          </section>
+      <div className="shell">
+        <div className="shell__rail" style={{ width: railWidth(layout) }}>
+          <Rail
+            view={view}
+            collapsed={collapsed}
+            total={info?.count ?? memories.length}
+            labels={info?.labels ?? []}
+            libraryPath={info?.path ?? ""}
+            dropletConnected={dropletConnected}
+            dropletError={dropletError}
+            recording={recording}
+            recordLevels={recordLevels}
+            recordBusy={recordBusy}
+            onToggleRecord={() => void toggleRecord()}
+            onPrimeRecord={primeRecord}
+            onImport={() => void onImport()}
+            onSelect={(v) => {
+              setView(v);
+              setQuery("");
+            }}
+          />
+        </div>
+        {/* The rail's edge: a line that drags while the rail is open, and the
+            button that opens and shuts it. */}
+        {layout.railOpen ? (
+          <Divider
+            label={strings.rail.resize}
+            value={layout.rail}
+            min={RAIL_MIN_OPEN}
+            max={RAIL_MAX}
+            clamp={clampRail}
+            onChange={(rail) => setLayout({ rail })}
+            onReset={() => setLayout({ rail: DEFAULT_LAYOUT.rail })}
+          />
         ) : (
-          <>
-            {listPane}
-            {detailPane}
-          </>
+          <div className="divider divider--fixed" />
         )}
+        <button
+          type="button"
+          className="railtoggle"
+          style={{ left: `calc(var(--titlebar-inset) + ${railWidth(layout)}px)` }}
+          aria-expanded={layout.railOpen}
+          aria-label={layout.railOpen ? strings.rail.shut : strings.rail.open}
+          title={layout.railOpen ? strings.rail.shut : strings.rail.open}
+          onClick={() => setLayout({ railOpen: !layout.railOpen })}
+        >
+          <ChevronIcon className={`icon railtoggle__icon${layout.railOpen ? " railtoggle__icon--open" : ""}`} />
+        </button>
+        <div className="stage">
+          {/* The same on every page: the name at the left, and at the right what
+              Lake is doing, only while it is doing something. */}
+          <header className="statusbar">
+            <h1 className="statusbar__title ellipsis">{pageTitle}</h1>
+            <div className="statusbar__status">
+              <StatusPill status={status} busy={actionBusy || modelDownloading} onAction={onStatusAction} />
+              <UpdateChip update={update} busyReason={updateBusyReason} onRestart={updateRestart} />
+            </div>
+          </header>
+          <div className="stage__body">{body}</div>
+        </div>
       </div>
+      {menu && <ContextMenu x={menu.x} y={menu.y} entries={menu.entries} onClose={closeMenu} />}
       <DropOverlay active={dropActive} />
     </div>
   );

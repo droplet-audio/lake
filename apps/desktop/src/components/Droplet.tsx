@@ -71,7 +71,6 @@ export function Droplet({ api, onConnected }: { api: LakeApi; onConnected?: (con
   return (
     <div className="settings droplet">
       <header className="settings__header">
-        <h1>{s.title}</h1>
         {state && (
           <span className={`droplet__pill${connected ? " droplet__pill--on" : ""}`} role="status">
             <span className="droplet__dot" aria-hidden />

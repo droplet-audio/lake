@@ -7,8 +7,8 @@
 
   /* Type */
   --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-  /* the wordmark only; the same face as the name on dropletaudio.com */
-  --font-display: "Instrument Serif", "Iowan Old Style", Palatino, Georgia, serif;
+  /* the wordmark and the big headings */
+  --font-display: "Space Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
   --fs-xs: 11px;
   --fs-sm: 12px;
@@ -25,6 +25,8 @@
   --sp-4: 24px;
   --sp-5: 32px;
   --sp-6: 48px;
+  /* where every page starts, so the name and the headings line up */
+  --page-x: 24px;
 
   /* Shape */
   --radius-sm: 6px;
@@ -32,39 +34,39 @@
   --radius-pill: 999px;
 
   /* Colour */
-  --bg: #ffffff;
-  --bg-sunken: #f6f6f8;
+  /* Paper and ink by day, the pond and the moon by night (the app icon's colours).
+     The accent is the ink itself, so a selection is a quiet lift, never a colour;
+     colour is kept for labels, voices and the record button. */
+  --bg: #fbfaf6;
+  --bg-sunken: #f3f0e7;
   --bg-raised: #ffffff;
-  --text: #1d1d1f;
+  --text: #1c211f;
   --text-2: color-mix(in srgb, var(--text) 62%, transparent);
   --text-3: color-mix(in srgb, var(--text) 42%, transparent);
   --hover: color-mix(in srgb, var(--text) 5%, transparent);
-  --accent: #2f7fd1;
-  --on-accent: #ffffff;
+  --accent: #26302b;
+  --on-accent: #fbfaf6;
   --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
   --accent-soft-strong: color-mix(in srgb, var(--accent) 24%, transparent);
-  --danger: #d1403a;
-  --warn: #b8760f;
-  --success: #2f9e5f;
+  --danger: #c23a2c;
+  --warn: #9a6410;
+  --success: #2e7b50;
   --hairline: color-mix(in srgb, var(--text) 12%, transparent);
   --hairline-strong: color-mix(in srgb, var(--text) 22%, transparent);
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
   --wave-alpha: 0.28;
 
   /* Labels (crates/lake-core/src/labels.rs): one hue each, used for dots and tints */
-  --label-conversation: #3478f6;
-  --label-reminder: #e8820c;
-  --label-memory: #1f9d8b;
-  --label-research: #8e5cd9;
+  --label-conversation: #2f6da8;
+  --label-reminder: #b5700f;
+  --label-memory: #2e7b50;
+  --label-research: #6d4fa6;
 
   /* Motion */
   --dur: 120ms;
   --ease: cubic-bezier(0.2, 0.6, 0.2, 1);
 
-  /* Layout */
-  --sidebar-w: 208px;
-  --list-w: 336px;
-  --topbar-h: 48px;
+  /* Layout: the widths of the rail and the list are the person's (lib/layout.ts) */
   --titlebar-inset: 0px;
 }
 
@@ -72,41 +74,41 @@
    or when the user chose dark; data-theme is set from Settings > Appearance. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #1e1e20;
-    --bg-sunken: #19191b;
-    --bg-raised: #27272a;
-    --text: #f2f2f4;
-    --accent: #4a9eff;
-    --on-accent: #0b1a2b;
-    --danger: #ff6b63;
-    --warn: #e8a33a;
-    --success: #5bc98a;
+    --bg: #0e1312;
+    --bg-sunken: #090d0c;
+    --bg-raised: #171d1c;
+    --text: #ece7da;
+    --accent: #e9e3d3;
+    --on-accent: #121615;
+    --danger: #f0705f;
+    --warn: #e0a458;
+    --success: #7fc29b;
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
     --wave-alpha: 0.34;
-    --label-conversation: #4a9eff;
-    --label-reminder: #ff9f2e;
-    --label-memory: #4fd1bd;
-    --label-research: #b18cff;
+    --label-conversation: #6fa8dc;
+    --label-reminder: #e0a458;
+    --label-memory: #7fc29b;
+    --label-research: #b79ce0;
       }
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #1e1e20;
-  --bg-sunken: #19191b;
-  --bg-raised: #27272a;
-  --text: #f2f2f4;
-  --accent: #4a9eff;
-  --on-accent: #0b1a2b;
-  --danger: #ff6b63;
-  --warn: #e8a33a;
-  --success: #5bc98a;
+  --bg: #0e1312;
+  --bg-sunken: #090d0c;
+  --bg-raised: #171d1c;
+  --text: #ece7da;
+  --accent: #e9e3d3;
+  --on-accent: #121615;
+  --danger: #f0705f;
+  --warn: #e0a458;
+  --success: #7fc29b;
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
   --wave-alpha: 0.34;
-  --label-conversation: #4a9eff;
-  --label-reminder: #ff9f2e;
-  --label-memory: #4fd1bd;
-  --label-research: #b18cff;
+  --label-conversation: #6fa8dc;
+  --label-reminder: #e0a458;
+  --label-memory: #7fc29b;
+  --label-research: #b79ce0;
 }
 
 :root[data-theme="light"] {
