@@ -473,3 +473,95 @@ fn a_rule_can_run_one_of_the_persons_scripts() {
     rules::undo(&l.lib, &l.index, &id, "mine").unwrap();
     assert!(l.read(&id).tags.is_empty());
 }
+
+/// What the Rules screen and "Done for you" are drawn from.
+#[test]
+fn the_rule_list_and_what_rules_did_can_be_shown() {
+    let l = lake(
+        r#"
+        [[rule]]
+        id = "mine"
+        title = "Long ideas"
+        priority = 5
+        if = { any = [{ tags.has = "idea" }, { duration.gt = "5m" }], not = { labels.has = "reminder" } }
+        then = [{ action = "tag.add", tag = "long" }]
+
+        [[rule]]
+        id = "broken"
+        then = [{ action = "no.such" }]
+    "#,
+    );
+    let idea = l.memory("Note to self, a lighter case", |_| {});
+    let plain = l.memory("A walk by the river", |_| {});
+
+    let listing = rules::list(&l.lib, &l.index).unwrap();
+    let ids: Vec<&str> = listing.rules.iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            "mine",
+            "default.ideas",
+            "default.reading-list",
+            "default.reminders"
+        ]
+    );
+    let mine = &listing.rules[0];
+    assert_eq!(
+        mine.cond,
+        "(tags has \"idea\" or duration gt \"5m\") and not labels has \"reminder\""
+    );
+    assert_eq!(
+        (mine.ran_week, &mine.last_ran, mine.file.as_str()),
+        (0, &None, "mine.toml")
+    );
+    let ideas = &listing.rules[1];
+    assert_eq!(
+        (ideas.ran_week, ideas.on, ideas.file.as_str()),
+        (1, true, "built in")
+    );
+    assert!(ideas.last_ran.is_some());
+    let titles: Vec<_> = ideas
+        .then
+        .iter()
+        .map(|t| (t.action.as_str(), t.title.as_deref()))
+        .collect();
+    assert_eq!(
+        titles,
+        [
+            ("tag.add", None),
+            ("note.append", Some("Add a line to a note"))
+        ]
+    );
+    assert_eq!(listing.problems.len(), 1);
+    assert_eq!(listing.problems[0].rule.as_deref(), Some("broken"));
+
+    // one entry per time a rule acted, its actions in order, newest first
+    let all = rules::activity(&l.lib, &l.index, None, 10).unwrap();
+    assert_eq!(all.len(), 1);
+    let a = &all[0];
+    assert_eq!(
+        (a.memory_id.as_deref(), a.memory_title.as_str()),
+        (Some(idea.as_str()), "Note to self, a lighter case")
+    );
+    assert_eq!(
+        (a.rule.as_str(), a.rule_title.as_str()),
+        ("default.ideas", "\"Note to self\" is kept as an idea")
+    );
+    let did: Vec<_> = a.did.iter().map(|d| (d.action.as_str(), d.ok)).collect();
+    assert_eq!(did, [("tag.add", true), ("note.append", true)]);
+    assert!(a.can_undo && !a.undone);
+    assert!(rules::activity(&l.lib, &l.index, Some(&plain), 10)
+        .unwrap()
+        .is_empty());
+
+    // taken back: still told, as undone
+    rules::undo(&l.lib, &l.index, &idea, "default.ideas").unwrap();
+    let a = &rules::activity(&l.lib, &l.index, Some(&idea), 10).unwrap()[0];
+    assert!(a.undone && !a.can_undo);
+
+    // a memory that is gone is not told about
+    lake_core::edit::delete(&l.lib, &l.index, &idea).unwrap();
+    assert!(rules::activity(&l.lib, &l.index, None, 10)
+        .unwrap()
+        .is_empty());
+}

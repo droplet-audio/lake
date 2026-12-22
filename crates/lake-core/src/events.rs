@@ -195,6 +195,32 @@ impl Index {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// What rules did, newest first: every `action.ran` and `action.failed`,
+    /// about one memory or about anything.
+    pub fn actions(&self, memory: Option<&str>, limit: usize) -> Result<Vec<Event>> {
+        let sql = format!(
+            "SELECT {COLS} FROM events WHERE kind IN ('action.ran', 'action.failed')
+             AND (?1 IS NULL OR memory_id = ?1) ORDER BY seq DESC LIMIT ?2"
+        );
+        let mut st = self.conn.prepare_cached(&sql)?;
+        let rows = st.query_map(params![memory, limit as i64], row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Per rule: how many memories (or events without one) it acted on since
+    /// `since`, and when it last did.
+    pub fn rule_counts(&self, since: &str) -> Result<Vec<(String, usize, String)>> {
+        let mut st = self.conn.prepare_cached(
+            "SELECT json_extract(data, '$.rule'),
+                    COUNT(DISTINCT COALESCE(memory_id, json_extract(data, '$.root'), cause)), MAX(at)
+             FROM events WHERE kind = 'action.ran' AND at >= ?1 GROUP BY 1",
+        )?;
+        let rows = st.query_map(params![since], |r| {
+            Ok((r.get(0)?, r.get::<_, i64>(1)? as usize, r.get(2)?))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// The newest event's place in the log, 0 when the log is empty.
     pub fn last_event_seq(&self) -> Result<i64> {
         Ok(self

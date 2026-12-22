@@ -258,6 +258,12 @@ enum RulesCmd {
     Run,
     /// Take back what a rule added to a memory
     Undo { id: String, rule: String },
+    /// Show what rules did, newest first. With a memory's id, to that memory
+    Log {
+        id: Option<String>,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
 }
 
 #[derive(Subcommand)]
@@ -627,6 +633,23 @@ fn main() -> Result<()> {
                 Some(RulesCmd::Undo { id, rule }) => {
                     lake_core::rules::undo(&lib, &index, id, rule)?;
                     eprintln!("took back what {rule} added to {id}");
+                }
+                Some(RulesCmd::Log { id, limit }) => {
+                    let log = lake_core::rules::activity(&lib, &index, id.as_deref(), *limit)?;
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&log)?);
+                    } else if log.is_empty() {
+                        println!("no rule has acted");
+                    }
+                    for a in log.iter().filter(|_| !cli.json) {
+                        let state = if a.undone { " · taken back" } else { "" };
+                        let on = a.memory_id.as_deref().unwrap_or("-");
+                        println!("{}  {}  {on}  {}{state}", a.at, a.rule, a.memory_title);
+                        for d in &a.did {
+                            let ok = if d.ok { "" } else { "FAILED: " };
+                            println!("    {} · {ok}{}", d.action, d.note);
+                        }
+                    }
                 }
                 Some(RulesCmd::Run) => {
                     println!("{} rules fired", lake_core::rules::drain(&lib, &index)?)

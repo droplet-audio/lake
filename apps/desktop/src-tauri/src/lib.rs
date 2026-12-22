@@ -729,6 +729,74 @@ fn set_done(
     Ok(m)
 }
 
+/// The rules, in the order they are tried, and what is wrong in the files.
+#[tauri::command]
+fn list_rules(state: State<AppState>) -> CmdResult<lake_core::rules::Listing> {
+    // the folder is shown from the screen, so it has to be there
+    let _ = std::fs::create_dir_all(state.lib.rules_dir());
+    let index = state.index.lock().unwrap();
+    lake_core::rules::list(&state.lib, &index).map_err(err)
+}
+
+#[tauri::command]
+fn set_rule_on(
+    state: State<AppState>,
+    rule: String,
+    on: bool,
+) -> CmdResult<lake_core::rules::Listing> {
+    lake_core::rules::set_on(&state.lib, &rule, on).map_err(err)?;
+    let index = state.index.lock().unwrap();
+    lake_core::rules::list(&state.lib, &index).map_err(err)
+}
+
+/// What rules did, newest first: to one memory, or anywhere.
+#[tauri::command]
+fn rule_activity(
+    state: State<AppState>,
+    id: Option<String>,
+    limit: usize,
+) -> CmdResult<Vec<lake_core::rules::Activity>> {
+    let index = state.index.lock().unwrap();
+    lake_core::rules::activity(&state.lib, &index, id.as_deref(), limit).map_err(err)
+}
+
+/// Take back what a rule added to a memory.
+#[tauri::command]
+fn undo_rule(
+    app: AppHandle,
+    state: State<AppState>,
+    id: String,
+    rule: String,
+) -> CmdResult<Memory> {
+    let m = {
+        let index = state.index.lock().unwrap();
+        lake_core::rules::undo(&state.lib, &index, &id, &rule).map_err(err)?
+    };
+    let _ = app.emit("lake://memory-updated", &id);
+    Ok(m)
+}
+
+#[derive(Serialize)]
+pub struct PluginList {
+    folder: String,
+    scripts_folder: String,
+    plugins: Vec<lake_core::plugins::Plugin>,
+}
+
+#[tauri::command]
+fn list_plugins(state: State<AppState>) -> PluginList {
+    let folders = [state.lib.plugins_dir(), state.lib.scripts_dir()];
+    for folder in &folders {
+        let _ = std::fs::create_dir_all(folder);
+    }
+    let [folder, scripts_folder] = folders.map(|f| f.to_string_lossy().into_owned());
+    PluginList {
+        folder,
+        scripts_folder,
+        plugins: lake_core::plugins::load(&state.lib),
+    }
+}
+
 #[tauri::command]
 fn set_title(
     app: AppHandle,
@@ -1622,6 +1690,11 @@ pub fn run() {
             models_status,
             pull_model,
             get_config,
+            list_rules,
+            set_rule_on,
+            rule_activity,
+            undo_rule,
+            list_plugins,
             set_config,
             export_all,
             reindex,
