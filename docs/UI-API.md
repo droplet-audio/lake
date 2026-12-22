@@ -22,6 +22,7 @@ without Tauri) the UI runs against a mock that implements the same contract.
 | `set_label` | `{ id, label, on: boolean \| null }` | `Memory`; `null` hands the label back to Lake (Lake learns from corrections) |
 | `warm_router` | – | – (a memory is open: loads the sorting model in the background if it was let go after 10 min idle) |
 | `set_title` | `{ id, title }` | `Memory` |
+| `set_done` | `{ id, todo, done: boolean }` | `Memory`; ticks one of its to-dos (`actions`) off or unticks it. `todo` is the to-do's text. Saved in `memory.json` as `done`, so it holds across restarts and computers |
 | `delete_memory` | `{ id }` | – |
 | `models_status` | – | `[{ spec: ModelSpec, installed, path }]` |
 | `pull_model` | `{ id }` | – (progress by events) |
@@ -99,7 +100,7 @@ interface Memory extends Omit<MemorySummary, "dir" | "when" | "status" | "source
   start_estimated: boolean;
   routing: { label: string; score: number; on: boolean; evidence?: { text: string; start_ms: number | null } }[];
   label_overrides: Record<string, boolean>; hook_labels: string[];
-  actions: string[]; consent: "unknown" | "announced" | "oneparty";
+  actions: string[]; done?: Record<string, string>; consent: "unknown" | "announced" | "oneparty";
   stages: Record<string, { state: "pending" | "done" | "failed"; at: string; error?: string }>;
   provenance: { lake_version: string; transcriber?: string; transcriber_model?: string; router?: string; route_ms?: number; enricher?: string; transcribe_seconds?: number };
   exports: { target: string; path: string; at: string; sha256: string }[];

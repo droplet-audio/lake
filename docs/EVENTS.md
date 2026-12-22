@@ -36,8 +36,9 @@ lake events --follow              # keep running and print events as they happen
 | `memory.imported` | A memory enters the library, before any model runs | `source`: `droplet` or `file` |
 | `memory.transcribed` | Its words are there (again, after `lake retranscribe`) | |
 | `memory.ready` | Lake has finished with it: transcript, speakers, labels if the sorting model is installed, title, note. Once per memory | |
-| `memory.changed` | by `user`: the person changed it. `field` is `label` (with `label` and `on`: true, false or null for "back to Lake"), `title`, `tags` or `speaker` (with `speaker`). by `lake`: its labels came out different when Lake worked on it again (`field`: `labels`), for example once the sorting model was installed | `field`, … |
+| `memory.changed` | by `user`: the person changed it. `field` is `label` (with `label` and `on`: true, false or null for "back to Lake"), `title`, `tags`, `speaker` (with `speaker`) or `done` (a to-do ticked: `todo`, its text, and `done`: true or false). by `lake`: its labels came out different when Lake worked on it again (`field`: `labels`), for example once the sorting model was installed | `field`, … |
 | `memory.deleted` | The person moved it to the trash | |
+| `hook.ran` | A hook script finished, or was stopped (docs/HOOKS.md) | `hook` (`<event>/<file>`), `ok`, `exit`, `seconds`, `error` |
 
 Asking for what is already so (the same title again, a memory deleted twice, the same file
 imported twice) is not an event.

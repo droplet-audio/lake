@@ -10,16 +10,22 @@ another app. The code is `crates/lake-core/src/hooks.rs`; examples are in
 `<library>/hooks/<event>/` (the library is `~/Lake` unless set otherwise). Every executable
 file in the folder runs, one after another in file-name order, so `10-tag.sh` runs before
 `20-copy.py`. To install a hook, copy it there and `chmod +x` it. To switch one off, remove
-the executable bit.
+the executable bit. On Windows there is no such bit: files ending in `.exe`, `.cmd` or `.bat`
+run and everything else in the folder is left alone.
 
 | Event | When | What Lake does with the answer |
 |---|---|---|
-| `on-transcript` | each time a memory has been transcribed, before speakers, labels and the note | nothing: the hook can read, its answer is ignored |
-| `on-memory` | once per memory, after the note is written and exported | merges it into the memory (below) |
-| `on-import`, `on-export` | never: the folders are made, nothing runs them yet | |
+| `on-import` | once per memory, when its audio is in the library, before any model runs | merges it into the memory (below) |
+| `on-transcript` | each time a memory has been transcribed, before speakers, labels and the note | merges it |
+| `on-export` | each time Lake is about to write the memory's note to your notes folder | merges it; exit 2 holds the note back |
+| `on-memory` | once per memory, after the note is written and exported | merges it |
 
 `[hooks]` in `lake.toml` holds `enabled` (default true) and `timeout_seconds` (default 60);
 `lake config set hooks.enabled false` turns every hook off.
+
+`lake hooks` lists the installed hooks and how each last went. A hook that failed for a memory
+is tried again by `lake resume <id>` (Try again in the app); hooks that worked are not run
+again by it.
 
 ## What a hook gets
 
@@ -45,10 +51,10 @@ It runs with the memory's folder as its working directory and with `LAKE_EVENT`,
 | Exit | Meaning |
 |---|---|
 | 0 | Fine. JSON on stdout, if any, is merged into the memory. |
-| 2 | Reserved for "do not export this memory". Not a failure; see the gaps below. |
+| 2 | From an `on-export` hook: do not export this memory. Not a failure. Elsewhere it means nothing more than 0 without an answer. |
 | anything else, or no exit within the time limit | A failure: logged as a warning, nothing merged. |
 
-The JSON an `on-memory` hook may print, every field optional:
+The JSON a hook may print, every field optional:
 
 ```json
 { "tags": ["from-hook"], "labels": ["reminder"], "properties": { "reviewed": "no" } }
@@ -67,7 +73,8 @@ CI fails when one stops being true.
 
 1. **A hook can never break a memory.** Whatever a hook does (fails, hangs, prints rubbish,
    cannot start), the memory is finished and every other hook still runs.
-2. **A hook has a time limit.** Past `timeout_seconds` it is killed and counts as a failure.
+2. **A hook has a time limit.** Past `timeout_seconds` it is stopped, with every program it
+   started (macOS and Linux), and counts as a failure.
 3. **Only a clean exit changes anything.** Output is merged only on exit 0 with valid JSON.
 4. **A hook can add, never take away.** It cannot remove a tag or a label, or edit the
    transcript or title through its answer.
@@ -75,6 +82,13 @@ CI fails when one stops being true.
 6. **Only the person's own scripts run.** Lake runs executable files from the library's hooks
    folder and nothing else. It never downloads, installs or updates a hook.
 7. **The same input for every hook**: the JSON above, the four variables, the memory's folder.
+8. **Every run is on record.** How a hook went for a memory is kept in its `memory.json`
+   (`runs`, under `hook:<event>/<file>`) and in the event log (`hook.ran`, docs/EVENTS.md).
+   A failure never marks the memory as failed.
+9. **An `on-export` hook can hold a memory back.** Exit 2 and the note is not written, however
+   the export was asked for: after import, after an edit, or by Export all. A note written
+   before the hook said no stays where it is. The hook is asked each time, so it can run more
+   than once for a memory.
 
 A hook is still an ordinary program with the person's full rights: it can read and change any
 file and use the network. Lake's promise that nothing leaves the computer
@@ -96,13 +110,6 @@ people's scripts depend on it. A change to any of them
 Known gaps between the intended contract and the code. Do not rely on these until they are
 fixed, and remove a line here in the pull request that fixes it.
 
-- **Exit 2 does not stop the export.** `on-memory` runs after the export, and the pipeline
-  does not act on a veto. The export has already happened.
-- **`on-import` and `on-export` never fire**, and an `on-transcript` answer is ignored, with
-  its failures not even logged.
-- **Failures are only in the log.** The app shows neither which hooks are installed nor that
-  one failed; `lake doctor` only counts them.
-- **`on-memory` runs once.** A hook that failed is not tried again by `lake resume`.
-- **A killed hook's children survive.** The time limit stops the script, not programs it
-  started.
-- **On Windows every file in the folder counts as executable**, and there is no test there.
+- **The app does not show hooks yet.** `lake hooks` and `memory.json` do.
+- **On Windows the time limit stops the hook but not programs it started**, and a hook cannot
+  be a PowerShell or Python script by itself: wrap it in a `.cmd`.

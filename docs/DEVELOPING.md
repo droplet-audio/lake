@@ -66,6 +66,7 @@ from a terminal (or by an agent) and the UI alone can be checked in a browser:
 | Sort again (after a model download) | `lake route ID… \| --all` |
 | Your clips and labels as a test set | `lake dataset FILE [--checked]` |
 | Title edit | `lake title ID TEXT` |
+| Tick a to-do | `lake done ID NUMBER\|TEXT [--undo]` |
 | Delete | `lake delete ID` |
 | Try again | `lake resume ID` |
 | Settings | `lake config`, `lake config set KEY VALUE` (e.g. `export.enabled true`) |
@@ -73,6 +74,7 @@ from a terminal (or by an agent) and the UI alone can be checked in a browser:
 | Rebuild index | `lake reindex` |
 | Model download card | `lake models pull ID` |
 | Status pill | `lake doctor` |
+| (no screen yet) what happened, installed hooks | `lake events`, `lake hooks` |
 
 The UI itself runs against a browser mock with `pnpm dev`; the mock simulates imports,
 model downloads and recording, so screenshots of every state can be taken headlessly:

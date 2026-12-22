@@ -165,6 +165,14 @@ enum Cmd {
     },
     /// Set the title of a memory
     Title { id: String, title: String },
+    /// Tick off one of a memory's to-dos (`lake show` lists them): its number,
+    /// 1 for the first, or its text. --undo unticks it
+    Done {
+        id: String,
+        todo: String,
+        #[arg(long)]
+        undo: bool,
+    },
     /// Delete a memory (it moves to <library>/trash)
     Delete { id: String },
     /// Settings: print lake.toml, or set one key (`config set export.enabled true`)
@@ -190,6 +198,9 @@ enum Cmd {
     },
     /// Print the library folder, or the folder of one memory
     Where { id: Option<String> },
+    /// The hook scripts installed in <library>/hooks and how each last went
+    /// (docs/HOOKS.md)
+    Hooks,
     /// What happened in the library, one JSON line per event, oldest first
     /// (docs/EVENTS.md)
     Events {
@@ -475,6 +486,23 @@ fn main() -> Result<()> {
                 file.display()
             );
         }
+        Cmd::Hooks => {
+            let (lib, index) = open(&cli)?;
+            let hooks = lake_core::hooks::installed(&lib, &index)?;
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&hooks)?);
+            } else if hooks.is_empty() {
+                println!("no hooks in {}", lib.hooks_dir().display());
+            }
+            for h in hooks.iter().filter(|_| !cli.json) {
+                let last = match &h.last {
+                    None => "never ran".to_string(),
+                    Some(l) if l.ok => format!("ok {}", l.at),
+                    Some(l) => format!("FAILED {} · {}", l.at, l.error.as_deref().unwrap_or("")),
+                };
+                println!("{:<32} {last}", h.hook);
+            }
+        }
         Cmd::Events {
             after,
             kind,
@@ -508,6 +536,13 @@ fn main() -> Result<()> {
         Cmd::Where { id: Some(id) } => {
             let (lib, index) = open(&cli)?;
             println!("{}", locate(&lib, &index, id)?.display());
+        }
+        Cmd::Done { id, todo, undo } => {
+            let (lib, index) = open(&cli)?;
+            let m = lake_core::edit::set_done(&lib, &index, id, todo, !*undo)?;
+            for a in &m.actions {
+                println!("[{}] {a}", if m.is_done(a) { 'x' } else { ' ' });
+            }
         }
         Cmd::Delete { id } => {
             let (lib, index) = open(&cli)?;
@@ -1077,13 +1112,24 @@ fn main() -> Result<()> {
             for dir in lib.memory_dirs() {
                 let mut m = Library::read_memory(&dir)?;
                 let t = Library::read_transcript(&dir)?;
-                match lake_core::export::export_memory(&dir, &cfg.export, &mut m, t.as_ref()) {
+                let exported = lake_core::pipeline::export_unless_held(
+                    &lib,
+                    &index,
+                    &cfg,
+                    &dir,
+                    &mut m,
+                    t.as_ref(),
+                );
+                match exported {
                     Ok(rec) => {
-                        println!("{}", rec.path);
-                        m.mark("export", "done", None);
+                        match &rec {
+                            Some(rec) => println!("{}", rec.path),
+                            None => eprintln!("{}: held back by a hook", m.id),
+                        }
+                        m.mark("export", if rec.is_some() { "done" } else { "held" }, None);
                         Library::write_memory(&dir, &m)?;
                         index.upsert(&dir, &m, t.as_ref())?;
-                        n += 1;
+                        n += rec.is_some() as usize;
                     }
                     Err(e) => eprintln!("{}: {e:#}", m.id),
                 }

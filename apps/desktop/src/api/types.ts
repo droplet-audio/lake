@@ -54,6 +54,8 @@ export interface Memory extends Omit<MemorySummary, "dir" | "when" | "status" | 
   /** Labels added by hook scripts. */
   hook_labels: string[];
   actions: string[];
+  /** To-dos the person ticked off: text to when. Absent when none are. */
+  done?: Record<string, string>;
   consent: "unknown" | "announced" | "oneparty";
   stages: Record<string, StageRecord>;
   provenance: {
@@ -402,6 +404,8 @@ export interface LakeApi {
   /** Turn a label on or off by hand, or hand it back to Lake with `null`. */
   setLabel(id: string, label: string, on: boolean | null): Promise<Memory>;
   setTitle(id: string, title: string): Promise<Memory>;
+  /** Tick a to-do of the memory off (or untick it); `todo` is its text. */
+  setDone(id: string, todo: string, done: boolean): Promise<Memory>;
   /** A memory is open: load the sorting model in the background if it was unloaded while idle. */
   warmRouter(): Promise<void>;
   /** Says who a speaker is ("me" for the wearer, "" to unname). Lake remembers the voice. */

@@ -125,6 +125,37 @@ pub fn set_tags(lib: &Library, index: &Index, id: &str, tags: Vec<String>) -> Re
     Ok(m)
 }
 
+/// Tick one of a memory's to-dos off, or untick it. `todo` is its text, or
+/// its number in the list (1 is the first).
+pub fn set_done(lib: &Library, index: &Index, id: &str, todo: &str, done: bool) -> Result<Memory> {
+    let dir = locate(lib, index, id)?;
+    let mut m = Library::read_memory(&dir)?;
+    let todo = todo.trim();
+    let text = match todo.parse::<usize>() {
+        Ok(n) => n.checked_sub(1).and_then(|i| m.actions.get(i)),
+        Err(_) => m.actions.iter().find(|a| a.trim() == todo),
+    };
+    let Some(text) = text.map(|a| a.trim().to_string()) else {
+        bail!("memory {id} has no to-do {todo:?}");
+    };
+    if m.is_done(&text) == done {
+        return Ok(m); // ticked twice: nothing changed
+    }
+    if done {
+        m.done.insert(text.clone(), crate::now_rfc3339());
+    } else {
+        m.done.remove(&text);
+    }
+    after_edit(lib, index, &dir, &mut m)?;
+    index.emit(
+        MEMORY_CHANGED,
+        Some(id),
+        BY_USER,
+        json!({ "field": "done", "todo": text, "done": done }),
+    )?;
+    Ok(m)
+}
+
 /// Remove a memory from the library (its directory goes to `trash/`).
 /// Deleting one that is already gone succeeds: the outcome asked for holds.
 pub fn delete(lib: &Library, index: &Index, id: &str) -> Result<()> {

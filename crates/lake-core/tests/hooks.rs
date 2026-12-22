@@ -212,3 +212,71 @@ fn an_event_without_scripts_runs_nothing() {
     assert!(run(&f, Duration::from_secs(10)).is_empty());
     assert!(hooks::scripts(&f.lib, "no-such-event").is_empty());
 }
+
+#[test]
+fn the_time_limit_also_stops_what_the_hook_started() {
+    let f = fixture();
+    let survived = f.dir.join("survived");
+    script(
+        &f.lib,
+        "10-spawns.sh",
+        &format!(
+            "cat >/dev/null; (sleep 2; touch '{}') & sleep 30",
+            survived.display()
+        ),
+        0o755,
+    );
+    let started = Instant::now();
+    let results = run(&f, Duration::from_secs(1));
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "did not wait for the child"
+    );
+    assert!(results[0].stderr.starts_with("timed out after 1 s"));
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(!survived.exists(), "the program it started was stopped too");
+}
+
+#[test]
+fn how_each_hook_went_is_noted_in_the_memory() {
+    let mut f = fixture();
+    script(&f.lib, "10-ok.sh", "cat >/dev/null", 0o755);
+    script(
+        &f.lib,
+        "20-fails.sh",
+        "cat >/dev/null; echo no disk >&2; exit 3",
+        0o755,
+    );
+    script(&f.lib, "30-veto.sh", "cat >/dev/null; exit 2", 0o755);
+    let results = run(&f, Duration::from_secs(10));
+    hooks::record(&mut f.memory, EVENT, &results);
+
+    let runs = &f.memory.runs;
+    assert_eq!(runs.len(), 3);
+    assert!(runs["hook:on-memory/10-ok.sh"].ok);
+    assert!(
+        runs["hook:on-memory/30-veto.sh"].ok,
+        "holding a memory back is not a failure"
+    );
+    let failed = &runs["hook:on-memory/20-fails.sh"];
+    assert!(!failed.ok);
+    assert_eq!(
+        failed.error.as_deref(),
+        Some("20-fails.sh exited 3: no disk")
+    );
+    assert_eq!(
+        hooks::first_failure(&f.memory).as_deref(),
+        failed.error.as_deref()
+    );
+
+    // only the failed one is there to try again, while it is installed
+    let again = hooks::failed(&f.lib, &f.memory);
+    assert_eq!(again.len(), 1);
+    assert_eq!(again[0].0, EVENT);
+    assert!(again[0].1.ends_with("on-memory/20-fails.sh"));
+    std::fs::remove_file(&again[0].1).unwrap();
+    assert!(hooks::failed(&f.lib, &f.memory).is_empty());
+    hooks::forget_removed(&f.lib, &mut f.memory);
+    assert_eq!(f.memory.runs.len(), 2, "its failure is forgotten with it");
+    assert_eq!(hooks::first_failure(&f.memory), None);
+}

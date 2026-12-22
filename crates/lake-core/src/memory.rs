@@ -61,6 +61,14 @@ pub struct Memory {
     pub summary: Option<String>,
     #[serde(default)]
     pub actions: Vec<String>,
+    /// The to-dos the person ticked off: the to-do's text, and when. Kept
+    /// when Lake works the actions out again, so a tick is never undone.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub done: BTreeMap<String, String>,
+    /// How each hook last went for this memory, by `hook:<event>/<file>`.
+    /// One that failed is tried again by a resume; the others are not.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub runs: BTreeMap<String, Run>,
     #[serde(default)]
     pub language: Option<String>,
     #[serde(default)]
@@ -158,6 +166,16 @@ pub struct StageState {
     pub error: Option<String>,
 }
 
+/// One entry of `Memory::runs`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Run {
+    pub at: String,
+    pub ok: bool,
+    /// Why it failed, in a sentence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Provenance {
     #[serde(default)]
@@ -220,6 +238,8 @@ impl Memory {
             people: Vec::new(),
             summary: None,
             actions: Vec::new(),
+            done: BTreeMap::new(),
+            runs: BTreeMap::new(),
             language: None,
             consent: Consent::Unknown,
             stages: BTreeMap::new(),
@@ -249,6 +269,11 @@ impl Memory {
         self.started_at = Some(at.strftime("%Y-%m-%dT%H:%M:%SZ").to_string());
         self.start_estimated = approx;
         true
+    }
+
+    /// Whether the person ticked this to-do off.
+    pub fn is_done(&self, todo: &str) -> bool {
+        self.done.contains_key(todo.trim())
     }
 
     pub fn stage_done(&self, stage: &str) -> bool {
@@ -325,8 +350,8 @@ impl Memory {
     /// "labelling", "done" or "failed".
     pub fn status(&self) -> &'static str {
         for (stage, st) in &self.stages {
-            // speaker labels are extra: a memory without them is still whole
-            if st.state == "failed" && stage != "speakers" {
+            // speaker labels and hooks are extra: a memory is whole without them
+            if st.state == "failed" && stage != "speakers" && stage != "hooks" {
                 return "failed";
             }
         }

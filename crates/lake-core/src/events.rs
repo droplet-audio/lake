@@ -21,6 +21,7 @@ pub const MEMORY_TRANSCRIBED: &str = "memory.transcribed";
 pub const MEMORY_READY: &str = "memory.ready";
 pub const MEMORY_CHANGED: &str = "memory.changed";
 pub const MEMORY_DELETED: &str = "memory.deleted";
+pub const HOOK_RAN: &str = "hook.ran";
 
 /// Who caused an event: Lake's own pipeline or the person. Rules and plugins
 /// name themselves (`rule:<id>`, `plugin:<name>`).
@@ -142,6 +143,14 @@ impl Index {
     pub fn event(&self, seq: i64) -> Result<Option<Event>> {
         let sql = format!("SELECT {COLS} FROM events WHERE seq = ?1");
         Ok(self.conn.query_row(&sql, params![seq], row).optional()?)
+    }
+
+    /// Up to `limit` events of one kind, newest first.
+    pub fn events_of(&self, kind: &str, limit: usize) -> Result<Vec<Event>> {
+        let sql = format!("SELECT {COLS} FROM events WHERE kind = ?1 ORDER BY seq DESC LIMIT ?2");
+        let mut st = self.conn.prepare_cached(&sql)?;
+        let rows = st.query_map(params![kind, limit as i64], row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// The newest event's place in the log, 0 when the log is empty.
