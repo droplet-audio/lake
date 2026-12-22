@@ -231,6 +231,8 @@ export interface Moment {
   /** Every word of the search is in this passage or in the memory's title. */
   all_words: boolean;
   in_title: boolean;
+  /** No word of the search is in the quote: the passage is close to it in meaning. */
+  by_meaning: boolean;
   /** Words of the quote that stand for a typed word nobody said as typed (the nearest spelling). */
   near: string[];
 }

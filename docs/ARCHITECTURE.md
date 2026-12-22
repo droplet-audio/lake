@@ -43,7 +43,21 @@ are one letter away from it, two for words of seven letters or more, and the pas
 those count for 0.8 of its weight. When there is no such word it is looked up by its letter
 triples in `passage_tri`: the 50 passages sharing the most of them count as holding it, the
 first for 0.8 of its weight, the last for nearly none. Either way the word or pair of words
-most like it is marked in the quote and listed in `near`. The answer is one entry per memory: its best
+most like it is marked in the quote and listed in `near`.
+
+Meaning: where the label router's model (multilingual-e5-base) is installed, every passage also
+gets a vector from it (`engines::Embedder`, implemented by `lake-ml`'s `E5Router` with the
+model's "passage: " and "query: " prefixes), kept as one signed byte per value in
+`passage_vectors` beside a hash of the passage's text. `pipeline::process` makes a memory's
+vectors when it is done, the app's worker and `lake reindex` make the ones that are missing
+(about 30 s per hour of speech on four cores), and `lake reindex` keeps a vector whose passage
+still says the same, since only the model can make it again. A search with an embedder compares
+the query's vector with all of them: the 200 closest passages become candidates, and closeness
+(1 for the closest, 0 for the 200th) takes the keyword rank's place in the score. A passage with
+none of the query's words is `by_meaning`; its quote is the half of the passage that its closer
+neighbour shares. Without the model, or for passages without a vector, search works by words.
+The app's `search` uses the model while it is in memory and loads it in the background when it
+is not, so the first search after a pause answers by words. The answer is one entry per memory: its best
 passage as a moment (a quote of at most 30 words around the matches, its start and end in the
 recording, who said it), then up to three other moments. `Index::upsert` writes a memory's
 passages, `lake reindex` rebuilds them, and `pipeline::backfill_passages` reads the memories an
