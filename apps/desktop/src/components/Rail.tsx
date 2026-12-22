@@ -41,14 +41,12 @@ interface ItemProps {
   label: string;
   /** Said after the name, small: a count, or whether the Droplet is plugged in. */
   note?: string;
-  /** The note is words, not a count: it goes first when the rail is too narrow for both. */
-  wordNote?: boolean;
   title?: string;
   active?: boolean;
   onClick: () => void;
 }
 
-function Item({ icon, label, note, wordNote, title, active, onClick }: ItemProps) {
+function Item({ icon, label, note, title, active, onClick }: ItemProps) {
   return (
     <li>
       <button
@@ -61,7 +59,7 @@ function Item({ icon, label, note, wordNote, title, active, onClick }: ItemProps
       >
         {icon}
         <span className="rail__label">{label}</span>
-        {note && <span className={`rail__note${wordNote ? " rail__note--word" : ""}`}>{note}</span>}
+        {note && <span className="rail__note">{note}</span>}
       </button>
     </li>
   );
@@ -114,7 +112,6 @@ export function Rail({
             }
             label={strings.droplet.nav}
             note={droplet}
-            wordNote
             active={isActive(view, { kind: "droplet" })}
             onClick={() => onSelect({ kind: "droplet" })}
           />

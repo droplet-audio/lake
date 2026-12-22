@@ -276,7 +276,6 @@ p {
   flex: none;
   min-height: 0;
   overflow: hidden;
-  container-type: inline-size;
   /* the button animates it open and shut; a drag follows the pointer exactly */
   transition: width 220ms var(--ease);
 }
@@ -620,13 +619,6 @@ p {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-/* a note in words gives way before the name does */
-@container (max-width: 228px) {
-  .rail__note--word {
-    display: none;
-  }
 }
 
 .rail__note {

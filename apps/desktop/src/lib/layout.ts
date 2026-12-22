@@ -3,8 +3,9 @@
 // kept in localStorage like the theme (the library's lake.toml is about memories).
 
 export const RAIL_COLLAPSED = 56;
-export const RAIL_MIN_OPEN = 168;
-export const RAIL_MAX = 280;
+// the narrowest open rail still fits "Droplet" and "Not connected" side by side
+export const RAIL_MIN_OPEN = 248;
+export const RAIL_MAX = 360;
 export const LIST_MIN = 260;
 export const LIST_MAX = 640;
 
@@ -16,7 +17,7 @@ export interface Layout {
   list: number;
 }
 
-export const DEFAULT_LAYOUT: Layout = { railOpen: false, rail: 208, list: 360 };
+export const DEFAULT_LAYOUT: Layout = { railOpen: false, rail: RAIL_MIN_OPEN, list: 360 };
 
 const clamp = (v: number, min: number, max: number) => Math.round(Math.max(min, Math.min(max, v)));
 

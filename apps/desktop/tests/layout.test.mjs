@@ -7,17 +7,17 @@ import {
 
 test("the rail is shut until it is opened, and reopens at the width it was left", () => {
   assert.equal(railWidth(DEFAULT_LAYOUT), RAIL_COLLAPSED);
-  const open = { ...DEFAULT_LAYOUT, railOpen: true, rail: 240 };
-  assert.equal(railWidth(open), 240);
+  const open = { ...DEFAULT_LAYOUT, railOpen: true, rail: 300 };
+  assert.equal(railWidth(open), 300);
   // shutting it keeps the width for the next time
   const shut = { ...open, railOpen: false };
   assert.equal(railWidth(shut), RAIL_COLLAPSED);
-  assert.equal(railWidth({ ...shut, railOpen: true }), 240);
+  assert.equal(railWidth({ ...shut, railOpen: true }), 300);
 });
 
 test("the open rail drags between the width that fits the names and its limit", () => {
   assert.equal(clampRail(0), RAIL_MIN_OPEN);
-  assert.equal(clampRail(200.4), 200);
+  assert.equal(clampRail(300.4), 300);
   assert.equal(clampRail(9999), RAIL_MAX);
 });
 
@@ -28,7 +28,7 @@ test("the list stays within its limits", () => {
 });
 
 test("a stored layout is read back, and a broken one falls back to the defaults", () => {
-  assert.deepEqual(parseLayout(JSON.stringify({ railOpen: true, rail: 210, list: 500 })), { railOpen: true, rail: 210, list: 500 });
+  assert.deepEqual(parseLayout(JSON.stringify({ railOpen: true, rail: 310, list: 500 })), { railOpen: true, rail: 310, list: 500 });
   assert.deepEqual(parseLayout(null), DEFAULT_LAYOUT);
   assert.deepEqual(parseLayout("{not json"), DEFAULT_LAYOUT);
   assert.deepEqual(parseLayout(JSON.stringify({ rail: "wide", list: null, railOpen: "yes" })), DEFAULT_LAYOUT);
