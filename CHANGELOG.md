@@ -7,6 +7,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+- Writing a prompt for Ask Claude has room now: "Open the editor" gives a large box with bold, italic, heading and list buttons, buttons that drop in what was said, the title or an earlier step's result, and your saved prompts beside it to load, rename, save over or remove.
+
 - Try it: a saved rule can be tried on any memory from the rule builder (`lake rules try <memory> <rule>`). It shows what each step would make and what a step would send, uses the report from the last real run instead of asking Claude again, and sends and changes nothing.
 
 - My prompts: save a prompt you wrote for Ask Claude under a name and start another rule from it. Each is a file in your library's `prompts` folder (`lake prompts`), and a rule keeps its own copy, so changing a saved prompt changes no rule.
