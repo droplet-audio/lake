@@ -58,7 +58,7 @@ rules like a plugin's; `run.rs` hands them to `connections::call`, the one door:
 setup in `lake.toml` and the daily cap (counted from `connector.called` events), reads the key
 from the system keychain (`keys.rs`), wraps the transport in `http::Guard`, which refuses any
 host the declaration does not name, and logs the call. An action that takes fields
-(`notion.rs`) hands back a form; `fill.rs` has a model fill what the rule left open and checks
+hands back a form (none ships now; the tests keep one); `fill.rs` has a model fill what the rule left open and checks
 every value on the computer before the person sees it. Claude (`anthropic.rs`) and ChatGPT
 (`openai.rs`) hold only their service's request and answer shapes; what a question is made
 of and what is made of the answer is shared in `asker.rs`. The transport is `lake-ml::net`

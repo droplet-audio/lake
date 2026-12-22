@@ -3716,27 +3716,6 @@ button.gmap__row:hover {
   color: var(--text-2);
 }
 
-.builder__fields {
-  display: grid;
-  gap: var(--sp-1);
-  padding: var(--sp-2);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius, 8px);
-}
-
-.builder__field {
-  display: grid;
-  grid-template-columns: 120px 170px minmax(0, 1fr);
-  align-items: center;
-  gap: var(--sp-2);
-  font-size: var(--fs-sm);
-}
-
-.builder__field--hint {
-  grid-template-columns: 120px minmax(0, 1fr);
-  margin-top: var(--sp-1);
-}
-
 .builder__hint--error {
   padding-left: 0;
   color: var(--danger, #b3261e);

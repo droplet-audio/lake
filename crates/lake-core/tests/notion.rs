@@ -1,11 +1,16 @@
-//! Filling fields and Notion pages (docs/CONNECTIONS.md) against stand-ins
+//! Filling fields (docs/CONNECTIONS.md) for a destination that takes them:
+//! the Notion connection Lake no longer ships, kept in `support/notion.rs`
+//! and registered here by hand. Against stand-ins
 //! for Anthropic's, OpenAI's and Notion's services. Nothing here reaches
 //! the real ones, and no real key exists: the request and answer shapes
 //! are the ones the three document.
+#[path = "support/notion.rs"]
+mod notion;
+
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, Once};
 
-use lake_core::connections::{self, anthropic, notion, openai, Http, HttpError, Request, Response};
+use lake_core::connections::{self, anthropic, openai, Http, HttpError, Request, Response};
 use lake_core::events::{BY_LAKE, CONNECTOR_CALLED, MEMORY_READY};
 use lake_core::index::Index;
 use lake_core::memory::{Memory, Run, Source};

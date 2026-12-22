@@ -118,7 +118,6 @@ Connections offer actions that reach a service you set up ([CONNECTIONS.md](CONN
 |---|---|---|---|
 | `anthropic.ask` | asks Claude and keeps the answer | `prompt` (what Claude should do, with `{{ … }}` for what it should read; a prompt that names nothing of the memory gets what was said added under it), `search = true` to let Claude search the web | a document: title, Markdown text, the pages it cites, what it assumed |
 | `openai.ask` | asks ChatGPT (OpenAI's models, with your own API key) and keeps the answer | the same as `anthropic.ask` | the same kind of document |
-| `notion.create-page` | makes a page in a Notion database, with fields the model that wrote an earlier result fills from it and Lake checks | `database`, `content` (Markdown), `title`, `fill_from` (the result to fill fields from), `fill_hint`, `fill_with` (`anthropic` or `openai`, when you want to say which), and a `fields` table by column id: `{ always = … }`, `{ empty = true }` or left to Claude | `page`: its `url` and each field by column name |
 
 Plugins offer more actions (docs/PLUGINS.md): `needs-you.add`, `note.append` and
 `script.run` ship inside Lake, and `lake plugins` lists the rest. Whatever else a rule writes beside a plugin's action is handed

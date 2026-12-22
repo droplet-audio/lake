@@ -1,4 +1,8 @@
-//! Notion: make a page in one of the person's databases.
+//! A destination that takes fields, for the tests of field filling: the
+//! Notion connection Lake had until the person said they do not use it
+//! (December 2026). Lake itself has no such connection now; this keeps the
+//! form, fill and finish path of `lake_core::connections` exercised, and
+//! is where to start if a destination with fields is wanted again.
 //!
 //! Set up with an internal integration token the person makes in Notion
 //! and shares databases with. Every run reads the database's columns
@@ -8,13 +12,13 @@ use std::time::Duration;
 
 use serde_json::{json, Map, Value};
 
-use super::fill::{Form, Kind, Wanted, MAX_FIELDS, UNCONFIRMED};
-use super::{
+use lake_core::connections::fill::{self, Form, Kind, Wanted, MAX_FIELDS, UNCONFIRMED};
+use lake_core::connections::{
     ActionInfo, Cap, Choice, Connection, Ctx, Declaration, Makes, Output, Request, Response,
     SetupStep, Stop,
 };
-use crate::plugins::Reach;
-use crate::rules::made::{Field, Made};
+use lake_core::plugins::Reach;
+use lake_core::rules::made::{Field, Made};
 
 pub const ID: &str = "notion";
 pub const CREATE_PAGE: &str = "notion.create-page";
@@ -155,7 +159,7 @@ impl Notion {
                     last = said(&r);
                 }
                 Ok(r) => return Err(turned_down(&r)),
-                Err(e @ super::HttpError::Refused(_)) => return Err(e.into()),
+                Err(e @ lake_core::connections::HttpError::Refused(_)) => return Err(e.into()),
                 Err(e) if reads => last = e.to_string(),
                 Err(e) => return Err(e.into()),
             }
@@ -383,7 +387,7 @@ fn property(column: &Column, value: &Value) -> Result<Value, Stop> {
             _ => return Err(wrong("a link")),
         },
         "date" => {
-            let day = super::fill::day(&text(), jiff::Zoned::now().date());
+            let day = fill::day(&text(), jiff::Zoned::now().date());
             let day = day.ok_or_else(|| wrong("a day"))?;
             json!({ "date": { "start": day.to_string() } })
         }
@@ -559,7 +563,7 @@ impl Connection for Notion {
                 }
                 // left to Claude: the first dozen; the rest stay empty
                 _ if form.fill.len() < MAX_FIELDS && !from.trim().is_empty() => {
-                    field.by = Some(super::fill::by(&form.with).into());
+                    field.by = Some(fill::by(&form.with).into());
                     form.fill.push(Wanted {
                         key: column.key(),
                         name: column.name.clone(),

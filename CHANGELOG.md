@@ -7,7 +7,7 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
-- Ask ChatGPT: a rule step can ask OpenAI's models the way Ask Claude asks Claude, with your own OpenAI API key (Settings > Connections, or `lake connect openai`). It is off until you set it up, sends only what Ask Claude would send, and when a Notion page takes its fields from a report ChatGPT wrote, ChatGPT fills them, so the report goes to no second service.
+- Ask ChatGPT: a rule step can ask OpenAI's models the way Ask Claude asks Claude, with your own OpenAI API key (Settings > Connections, or `lake connect openai`). It is off until you set it up and sends only what Ask Claude would send.
 
 - Writing a prompt for Ask Claude has room now: "Open the editor" gives a large box with bold, italic, heading and list buttons, buttons that drop in what was said, the title or an earlier step's result, and your saved prompts beside it to load, rename, save over or remove.
 
@@ -15,13 +15,11 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 - My prompts: save a prompt you wrote for Ask Claude under a name and start another rule from it. Each is a file in your library's `prompts` folder (`lake prompts`), and a rule keeps its own copy, so changing a saved prompt changes no rule.
 
-- The rule builder can make rules with Ask Claude and Make a Notion page: steps are numbered, each shows what it makes, a page takes its text and fields from the report above it without you naming anything, and for each Notion field you choose whether Claude fills it, it always gets a value, it comes from the memory, or it stays empty.
-
-- Notion: a rule can make a page in one of your Notion databases (`notion.create-page`), with the fields filled by Claude from an earlier step's report. Lake checks every filled value against the report before you see it, shows the sentence each one came from, and empties a value it cannot confirm, saying why. Set it up with a Notion integration token in Settings > Connections or `lake connect notion`.
+- The rule builder can make rules with Ask Claude: steps are numbered, each shows what it makes, and a later step takes the report above it without you naming anything.
 
 - Ask Claude: a rule can hand a memory to Claude with a prompt you write and keep the answer as a report (`anthropic.ask`), with a web search if you turn it on. Set it up with your own Anthropic key in Settings > Connections or `lake connect anthropic`. Nothing is sent until you do, and Lake's privacy wording now says so: nothing leaves your computer unless you connect a service.
 
-- Lake can keep connections to outside services, each with your own key in the system keychain (Settings > Connections, `lake connect`). A connection can only reach the service it names, has a daily limit, and every call is on the record. None ships yet: this is the groundwork for Ask Claude and Notion.
+- Lake can keep connections to outside services, each with your own key in the system keychain (Settings > Connections, `lake connect`). A connection can only reach the service it names, has a daily limit, and every call is on the record. None ships yet: this is the groundwork for Ask Claude.
 
 - A rule's step that sends something out can ask first (`ask_first = true`): it waits in Needs you showing the exact values, with Send, Edit, Don't send and "Don't ask again for this step" (`lake rules approve`, `lake rules reject`). Rule runs lists the values each step sent.
 

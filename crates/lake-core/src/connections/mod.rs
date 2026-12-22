@@ -9,7 +9,6 @@ pub(crate) mod asker;
 pub mod fill;
 pub mod http;
 pub mod keys;
-pub mod notion;
 pub mod openai;
 
 use std::collections::BTreeMap;
@@ -311,7 +310,6 @@ fn built_in() -> Vec<Arc<dyn Connection>> {
     vec![
         Arc::new(anthropic::Anthropic::default()),
         Arc::new(openai::OpenAi::default()),
-        Arc::new(notion::Notion::default()),
     ]
 }
 
