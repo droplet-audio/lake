@@ -93,7 +93,11 @@ fn a_result_is_the_moment_the_words_were_said() {
     // starts on the sentence, and holds the word
     assert_eq!(hit.moment.start_ms, 200_000);
     assert!(hit.moment.end_ms > 202_000, "{:?}", hit.moment);
-    assert!(hit.snippet.contains("the [lease] runs"), "{}", hit.snippet);
+    assert!(
+        hit.moment.snippet.contains("the [lease] runs"),
+        "{}",
+        hit.moment.snippet
+    );
     assert_eq!(hit.moment.speaker.as_deref(), Some("Santiago"));
     assert!(hit.moment.all_words);
     assert!(!hit.moment.in_title);
@@ -162,7 +166,7 @@ fn a_word_of_the_title_counts_for_every_moment_of_its_memory() {
     let hits = l.index.search("santiago", 10).unwrap();
     assert_eq!(hits.len(), 1);
     assert!(hits[0].moment.in_title);
-    assert_eq!(hits[0].snippet, "Lunch with [Santiago]");
+    assert_eq!(hits[0].moment.snippet, "Lunch with [Santiago]");
 }
 
 #[test]
@@ -252,4 +256,28 @@ fn a_transcript_without_word_times_still_lands_near_the_word() {
     let hits = l.index.search("lease", 10).unwrap();
     // the segment's ten words are spread over its ten seconds
     assert_eq!(hits[0].moment.start_ms, 17_000, "{:?}", hits[0].moment);
+}
+
+#[test]
+fn everyday_words_are_not_marked_beside_a_rare_one() {
+    let l = lake();
+    for i in 0..6 {
+        l.memory(
+            "Any",
+            vec![said("Me", 0, &format!("the weather and the news {i}"))],
+        );
+    }
+    l.memory("Lunch", vec![said("Me", 0, "the lease and the landlord")]);
+    let hits = l.index.search("the lease", 10).unwrap();
+    assert_eq!(hits[0].moment.snippet, "the [lease] and the landlord");
+    // alone, an everyday word is what was asked for
+    let hits = l.index.search("the", 10).unwrap();
+    assert!(
+        hits[0].moment.snippet.contains("[the]"),
+        "{}",
+        hits[0].moment.snippet
+    );
+    // one entry in the JSON a script reads, not two
+    let json = serde_json::to_string(&hits[0]).unwrap();
+    assert_eq!(json.matches("\"snippet\"").count(), 1, "{json}");
 }

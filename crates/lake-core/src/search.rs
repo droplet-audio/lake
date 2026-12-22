@@ -9,7 +9,7 @@
 use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use crate::memory::Memory;
@@ -30,6 +30,11 @@ const MORE_MOMENTS: usize = 3;
 /// The score is `KEYWORD_WEIGHT` x the keyword rank (0..1, best passage 1)
 /// plus the rest x coverage squared.
 const KEYWORD_WEIGHT: f64 = 0.3;
+/// A word of the search that more than this share of all passages hold
+/// ("the", "and") is not marked in a quote when the search has rarer words.
+const EVERYDAY: f64 = 0.2;
+/// ... and at least this many passages, so a small library has none.
+const EVERYDAY_AT_LEAST: f64 = 20.0;
 
 pub(crate) const SCHEMA_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS passages (
@@ -317,6 +322,15 @@ pub(crate) fn search(conn: &Connection, query: &str, limit: usize) -> Result<Vec
 
     // The keyword rank (BM25) orders passages that hold the same words.
     let any = (0..words.len()).map(term).collect::<Vec<_>>().join(" OR ");
+    // What a quote marks: the same, without the everyday words.
+    let rare: Vec<usize> = (0..words.len())
+        .filter(|i| (holders[*i].len() as f64) <= (EVERYDAY * total).max(EVERYDAY_AT_LEAST))
+        .collect();
+    let marked = if rare.is_empty() {
+        any.clone()
+    } else {
+        rare.into_iter().map(term).collect::<Vec<_>>().join(" OR ")
+    };
     let mut bm25: HashMap<i64, f64> = HashMap::new();
     {
         let mut st = conn.prepare(
@@ -392,11 +406,11 @@ pub(crate) fn search(conn: &Connection, query: &str, limit: usize) -> Result<Vec
                 continue;
             }
             taken.push(s.seq);
-            more.push(moment(conn, s, &any)?);
+            more.push(moment(conn, s, &marked)?);
         }
         out.push(Found {
             memory_id,
-            best: moment(conn, group[0], &any)?,
+            best: moment(conn, group[0], &marked)?,
             more,
         });
     }
@@ -414,19 +428,21 @@ fn moment(conn: &Connection, s: &Scored, any: &str) -> Result<Moment> {
     )?;
     let marks: Marks = serde_json::from_str(&marks).unwrap_or_default();
     // FTS5 marks the words it matched, stems and all; a passage found through
-    // its memory's title has none of its own.
-    let text: String = if s.own > 0.0 {
-        conn.query_row(
+    // its memory's title, or by everyday words alone, has none to mark.
+    let marked: Option<String> = conn
+        .query_row(
             "SELECT highlight(passage_fts, 0, char(1), char(2)) FROM passage_fts WHERE rowid = ?1 AND passage_fts MATCH ?2",
             params![s.id, any],
             |r| r.get(0),
-        )?
-    } else {
-        conn.query_row(
+        )
+        .optional()?;
+    let text: String = match marked {
+        Some(text) => text,
+        None => conn.query_row(
             "SELECT text FROM passage_fts WHERE rowid = ?1",
             params![s.id],
             |r| r.get(0),
-        )?
+        )?,
     };
     let words: Vec<(String, bool)> = text
         .split_whitespace()
