@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -1353,7 +1354,10 @@ sys.stdout.write(subprocess.run(["jq", "-r", a[a.index("--jq") + 1]], input=json
 
     @staticmethod
     def job(name, status="completed", conclusion="success"):
-        return {"name": name, "status": status, "conclusion": conclusion if status == "completed" else None}
+        if conclusion == "starved":  # what GitHub leaves of a job no machine turned up for
+            return {"name": name, "status": "completed", "conclusion": "cancelled", "runner_id": 0, "steps": []}
+        return {"name": name, "status": status, "conclusion": conclusion if status == "completed" else None,
+                "runner_id": 7, "steps": [{"name": "Set up job"}]}
 
     def builds(self, *states, prefix=""):
         names = ("Windows x64", "Linux x64", "macOS Apple silicon", "macOS Intel")
@@ -1385,7 +1389,41 @@ sys.stdout.write(subprocess.run(["jq", "-r", a[a.index("--jq") + 1]], input=json
                          + [self.job("Publish", "queued"), self.job("Rebuild (not a release build)", "completed", "failure")])
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
-    def test_a_build_that_failed_or_got_no_machine_stops_the_signing_at_once(self):
+    def test_a_build_that_got_no_machine_is_waited_for_while_it_is_built_again(self):
+        ok, run, starved = ("completed", "success"), ("in_progress",), ("completed", "starved")
+        lister = "Build and sign / Which builds got no machine"
+        again = "Build and sign / Build again (macOS Apple silicon)"
+        first = self.builds(ok, ok, starved, ok, prefix="Build and sign / ")
+        unused = self.job("Build and sign / Build again (${{ matrix.name }})", "completed", "skipped")
+        r, asked = self.wait(
+            self.builds(ok, run, starved, run, prefix="Build and sign / "),  # the other builds are still running
+            first,                                                           # nothing has looked at it yet
+            first + [self.job(lister, "in_progress")],
+            first + [self.job(lister), unused, self.job(again, "queued")],
+            first + [self.job(lister), unused, self.job(again, "in_progress")],
+            first + [self.job(lister), unused, self.job(again)])
+        self.assertEqual((r.returncode, asked), (0, 6), r.stdout + r.stderr)
+        self.assertIn("no machine yet for Build and sign / Build (macOS Apple silicon), which gets one more try", r.stdout)
+        self.assertIn("All 4 builds succeeded.", r.stdout)
+
+    def test_a_second_try_that_fails_or_cannot_start_stops_the_signing(self):
+        ok, starved = ("completed", "success"), ("completed", "starved")
+        first = self.builds(ok, ok, starved, ok)
+        for more, why in (
+                ([self.job("Which builds got no machine"), self.job("Build again (macOS Apple silicon)", "completed", "failure")],
+                 "Build again (macOS Apple silicon): failure"),
+                ([self.job("Which builds got no machine"), self.job("Build again (macOS Apple silicon)", "completed", "starved")],
+                 "Build again (macOS Apple silicon): cancelled"),
+                ([self.job("Which builds got no machine", "completed", "failure")],
+                 "Build (macOS Apple silicon): got no machine and was not started again"),
+                ([self.job("Which builds got no machine", "completed", "skipped")],
+                 "Build (macOS Apple silicon): got no machine and was not started again")):
+            (self.d / "asked").unlink(missing_ok=True)
+            r, asked = self.wait(first + more, self.builds(ok, ok, ok, ok))
+            self.assertEqual((r.returncode, asked), (1, 1), why + r.stdout)
+            self.assertIn(why, r.stdout)
+
+    def test_a_build_that_failed_or_was_cancelled_stops_the_signing_at_once(self):
         ok, run = ("completed", "success"), ("in_progress",)
         for how in ("failure", "cancelled", "skipped", "timed_out"):
             (self.d / "asked").unlink(missing_ok=True)
@@ -1402,6 +1440,103 @@ sys.stdout.write(subprocess.run(["jq", "-r", a[a.index("--jq") + 1]], input=json
     def test_bad_arguments(self):
         r = subprocess.run(["bash", str(HERE / "wait-for-builds.sh")], capture_output=True, text=True, env={"PATH": os.environ["PATH"]})
         self.assertEqual(r.returncode, 2)
+
+
+class StarvedBuilds(unittest.TestCase):
+    """starved-builds.sh against the same stand-in gh."""
+
+    MATRIX = [{"name": "macOS Apple silicon", "target": "aarch64-apple-darwin"}, {"name": "macOS Intel", "target": "x86_64-apple-darwin"}]
+
+    GH = WaitForBuilds.GH
+
+    def setUp(self):
+        WaitForBuilds.setUp(self)
+
+    def starved(self, jobs, matrix=None):
+        (self.d / "answers.json").write_text(json.dumps([jobs]))
+        r = subprocess.run(["bash", str(HERE / "starved-builds.sh"), json.dumps(self.MATRIX if matrix is None else matrix)],
+                           capture_output=True, text=True, env={
+            "PATH": f"{self.d / 'bin'}:{os.environ['PATH']}", "GH_STATE": str(self.d), "GH_REPO": "someone/lake", "RUN_ID": "7"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.count("\n"), 1, "one line, or it cannot be a job output")
+        return json.loads(r.stdout)
+
+    def test_only_a_build_that_never_got_a_machine_is_listed(self):
+        job = WaitForBuilds.job
+        jobs = [job("Build and sign / Build (Windows x64)"),
+                job("Build and sign / Build (Linux x64)", "completed", "starved"),      # not in this matrix
+                job("Build and sign / Build (macOS Apple silicon)", "completed", "starved"),
+                job("Build and sign / Build (macOS Intel)", "completed", "cancelled"),  # ran, then someone cancelled it
+                job("Build and sign / Sign, manifest and checksums", "in_progress")]
+        self.assertEqual(self.starved(jobs), [self.MATRIX[0]])
+        self.assertEqual((self.d / "path").read_text(), "repos/someone/lake/actions/runs/7/jobs?per_page=100&filter=latest")
+        # started by hand, release.yml's jobs carry no prefix
+        self.assertEqual(self.starved([job("Build (macOS Intel)", "completed", "starved")]), [self.MATRIX[1]])
+
+    def test_failed_builds_and_second_tries_are_not_listed(self):
+        job = WaitForBuilds.job
+        self.assertEqual(self.starved([job("Build (macOS Apple silicon)", "completed", "failure"),
+                                       job("Build again (macOS Intel)", "completed", "starved"),
+                                       job("Build (macOS Intel)")]), [])
+
+    def test_bad_arguments(self):
+        r = subprocess.run(["bash", str(HERE / "starved-builds.sh")], capture_output=True, text=True, env={"PATH": os.environ["PATH"]})
+        self.assertEqual(r.returncode, 2)
+
+
+class RetryRelease(unittest.TestCase):
+    """retry-release.yml's script against a stand-in gh: when a failed run is started again."""
+
+    GH = r"""#!/usr/bin/env python3
+import json, os, subprocess, sys
+from pathlib import Path
+S = Path(os.environ["GH_STATE"]); a = sys.argv[1:]
+if a[1] == "-X":
+    (S / "posted").write_text(" ".join(a[1:])); sys.exit(0)
+assert a[1] == "repos/someone/lake/actions/runs/7/attempts/1/jobs?per_page=100", a[1]
+sys.stdout.write(subprocess.run(["jq", "-r", a[a.index("--jq") + 1]], input=(S / "jobs.json").read_text(), capture_output=True, text=True, check=True).stdout)
+"""
+
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.d)
+        (self.d / "bin").mkdir()
+        (self.d / "bin/gh").write_text(self.GH)
+        (self.d / "bin/gh").chmod(0o755)
+        text = (ROOT / ".github/workflows/retry-release.yml").read_text()
+        run = text[text.index("        run: |\n") + 16:]
+        (self.d / "retry.sh").write_text("set -euo pipefail\n" + textwrap.dedent(run))
+
+    def retried(self, *jobs):
+        (self.d / "jobs.json").write_text(json.dumps({"jobs": list(jobs)}))
+        (self.d / "posted").unlink(missing_ok=True)
+        r = subprocess.run(["bash", str(self.d / "retry.sh")], capture_output=True, text=True, env={
+            "PATH": f"{self.d / 'bin'}:{os.environ['PATH']}", "GH_STATE": str(self.d), "GH_REPO": "someone/lake", "RUN": "7",
+            "ATTEMPT": "1", "GITHUB_STEP_SUMMARY": str(self.d / "summary")})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        posted = (self.d / "posted").read_text() if (self.d / "posted").exists() else ""
+        self.assertIn(posted, ("", "-X POST repos/someone/lake/actions/runs/7/rerun-failed-jobs"))
+        return bool(posted)
+
+    def test_when_a_failed_release_run_is_started_again(self):
+        job = WaitForBuilds.job
+        p = "Build and sign / "
+        starved = job(p + "Build (macOS Apple silicon)", "completed", "starved")
+        sign, again = p + "Sign, manifest and checksums", p + "Build again (macOS Apple silicon)"
+        # the second try starved as well, so nothing was signed
+        self.assertTrue(self.retried(starved, job(again, "completed", "starved"), job(sign, "completed", "failure"),
+                                     job("Publish", "completed", "skipped")))
+        # built again, signed and published: only the first try is red
+        self.assertFalse(self.retried(starved, job(again), job(sign), job("Publish / publish 0.3.0"),
+                                      job("Publish / rollback ${{ inputs.version }}", "completed", "skipped"), job("Promote / promote 0.3.0")))
+        # release.yml started by hand has nothing to publish
+        self.assertFalse(self.retried(job("Build (macOS Intel)", "completed", "starved"), job("Build again (macOS Intel)"),
+                                      job("Sign, manifest and checksums")))
+        # signed, but the publishing did not happen: the rest of the run is still owed
+        self.assertTrue(self.retried(starved, job(again), job(sign), job("Publish", "completed", "skipped")))
+        # a build that ran and broke, or a failure elsewhere, is nobody's to retry
+        self.assertFalse(self.retried(job(p + "Build (Linux x64)", "completed", "failure"), job(sign, "completed", "failure")))
+        self.assertFalse(self.retried(job(p + "Build (Linux x64)"), job(sign, "completed", "failure")))
 
 
 class Workflows(unittest.TestCase):
@@ -1480,10 +1615,49 @@ class Workflows(unittest.TestCase):
         self.assertLess(wait, key, "nothing is signed before the builds are done")
         self.assertIn("actions: read", sign)
         # the number it waits for is the number of builds there are
-        matrix = len(re.findall(r"(?m)^          - name: ", jobs["build"] + jobs["build-mac"]))
-        self.assertEqual(matrix, 4)
-        for job in ("build", "build-mac"):
+        lists = dict(re.findall(r"(?m)^            echo '(builds|mac)=(\[.*\])'$", jobs["prepare"]))
+        self.assertEqual(sum(len(json.loads(v)) for v in lists.values()), 4)
+        for job, key in (("build", "builds"), ("build-mac", "mac-builds")):
             self.assertRegex(jobs[job], r"(?m)^    name: Build \(", f"{job}: wait-for-builds.sh finds builds by this name")
+            self.assertIn("include: ${{ fromJSON(needs.prepare.outputs.%s) }}" % key, jobs[job])
+
+    def test_a_build_without_a_machine_gets_a_second_try_under_the_same_approval(self):
+        jobs = self.jobs("release.yml")
+        starved = jobs["starved"]
+        self.assertIn("needs: [prepare, build, build-mac]", starved)
+        # a run someone cancelled leaves builds that look starved: nothing is built after a cancel
+        self.assertIn("if: ${{ !cancelled() && ", starved)
+        self.assertNotIn("secrets.", starved)
+        self.assertNotIn("environment:", starved)
+        for first, again, key, steps in (("build", "build-again", "builds", "build_steps"),
+                                         ("build-mac", "build-mac-again", "mac-builds", "mac_steps")):
+            a, b = jobs[first], jobs[again]
+            self.assertRegex(b, r"(?m)^    name: Build again \(", "wait-for-builds.sh finds second tries by this name")
+            # the same steps, not a copy that can drift
+            self.assertIn(f"\n    steps: &{steps}\n", a)
+            self.assertTrue(b.rstrip().endswith(f"\n    steps: *{steps}"), again)
+            self.assertIn("include: ${{ fromJSON(needs.starved.outputs.%s) }}" % key, b)
+            self.assertIn("if: ${{ !cancelled() && needs.starved.result == 'success' && needs.starved.outputs.%s != '[]' }}" % key, b)
+            # and the same rights: what is above the steps differs only in name, needs, if and the list
+            def rest(body):
+                head = body[:body.index("    steps:")]
+                return [l for l in head.splitlines() if l.strip() and not l.lstrip().startswith("#")
+                        and not re.match(r"    (name|needs|if): |        include: ", l)]
+            self.assertEqual(rest(a), rest(b))
+        # the sign job, approved once, is still not waiting for anything through `needs`
+        self.assertIn("\n    needs: prepare\n", "\n" + jobs["sign"])
+
+    def test_cut_release_publishes_what_was_signed_whatever_became_of_a_first_try(self):
+        # a starved first try stays in the run as a cancelled job, so "Build and sign" as a whole is not a success
+        release = (ROOT / ".github/workflows/release.yml").read_text()
+        self.assertIn("        value: ${{ jobs.sign.outputs.signed }}\n", release)
+        sign = self.jobs("release.yml")["sign"]
+        self.assertIn("      signed: ${{ steps.upload.outputs.signed }}\n", sign)
+        upload = sign[sign.index("        id: upload\n"):sign.index("      - name: Summary")]
+        self.assertTrue(upload.rstrip().endswith('echo "signed=true" >> "$GITHUB_OUTPUT"'), "said last, after the upload")
+        cut = self.jobs("cut-release.yml")
+        self.assertIn("if: ${{ !cancelled() && needs.release.outputs.signed == 'true' }}", cut["publish"])
+        self.assertIn("if: ${{ !cancelled() && needs.publish.result == 'success' && inputs.channel == 'stable' }}", cut["promote"])
 
     def test_a_called_workflow_that_reads_secrets_is_passed_them(self):
         # GitHub hands a called workflow an empty string for every secret its caller does not
