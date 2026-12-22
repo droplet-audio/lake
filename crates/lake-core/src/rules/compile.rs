@@ -197,6 +197,8 @@ pub(crate) struct Action {
     pub keep_going: bool,
     /// The name its result goes by in the steps after it.
     pub into: Option<String>,
+    /// Wait for the person's yes before it sends anything.
+    pub ask_first: bool,
     pub act: Act,
 }
 
@@ -218,7 +220,7 @@ impl Rule {
     /// (docs/RULES.md, "Steps and results"). A rule that names no result
     /// runs as rules always have.
     pub fn stepped(&self) -> bool {
-        self.then.iter().any(|a| a.into.is_some())
+        self.then.iter().any(|a| a.into.is_some() || a.ask_first)
     }
 
     /// How many steps it has.
@@ -848,6 +850,11 @@ fn action(
     let mut t = table.clone();
     let into = result_name(&t)?;
     t.remove("into");
+    let ask_first = match t.remove("ask_first") {
+        None => false,
+        Some(Value::Boolean(b)) => b,
+        Some(v) => return Err(format!("ask_first is true or false, not {v}")),
+    };
     let text = |t: &mut Table, key: &str, of: &str| match t.remove(key) {
         Some(Value::String(s)) if !s.trim().is_empty() => Ok(s),
         _ => Err(format!("{of} needs {key} = \"…\"")),
@@ -915,12 +922,18 @@ fn action(
             "{name} makes nothing, so there is nothing for into = \"{into}\" to name"
         ));
     }
+    if ask_first && crate::plugins::reach(&name) == crate::plugins::Reach::Inside {
+        return Err(format!(
+            "{name} sends nothing outside Lake, so there is nothing to ask before (ask_first)"
+        ));
+    }
     match t.keys().next() {
         Some(extra) => Err(format!("{name} does not take {extra}")),
         None => Ok(Action {
             name,
             keep_going,
             into,
+            ask_first,
             act,
         }),
     }

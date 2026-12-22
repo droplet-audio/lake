@@ -38,15 +38,43 @@ export interface NeedInput {
   /** Things to do that Lake heard in the memory. */
   actions: string[];
   /** What rules put in Needs you for it; `by` is `rule:<id>`. */
-  needs: { text: string; by: string }[];
+  needs: { text: string; by: string; ask?: Ask }[];
   /** The to-dos already ticked off: the to-do's text, and when (RFC 3339). */
   done: Record<string, string>;
 }
 
+/** A step of a rule that stopped for the person: why, which rule, which step (from 1). */
+export interface Ask {
+  kind: "approve" | "failed" | "unknown" | "edited";
+  rule: string;
+  step: number;
+  reach?: "own" | "others";
+}
+
 export type Need =
   | { kind: "failed"; key: string; memoryId: string }
-  /** `rule` is the id of the rule that put it here; null for what Lake heard. */
-  | { kind: "action"; key: string; memoryId: string; text: string; rule: string | null };
+  /** `rule` is the id of the rule that put it here; null for what Lake heard. `ask` when a step of that rule waits for an answer. */
+  | { kind: "action"; key: string; memoryId: string; text: string; rule: string | null; ask?: Ask };
+
+/** A step waiting for a yes is ticked "Don't ask again" from the start only when it stays in the person's own space. */
+export function stopAskingByDefault(ask: Ask): boolean {
+  return ask.kind === "approve" && ask.reach === "own";
+}
+
+/** A value as the card shows it: text as it is, anything else as JSON, nothing for an empty one. */
+export function showValue(value: unknown): string {
+  if (value === null || value === undefined) return "";
+  return typeof value === "string" ? value : JSON.stringify(value);
+}
+
+/** What the person typed, as the value to send: a number or true/false when the old value was one and the text still reads as one. */
+export function typedValue(text: string, was: unknown): unknown {
+  const t = text.trim();
+  if (t === "") return null;
+  if (typeof was === "number" && t !== "" && Number.isFinite(Number(t))) return Number(t);
+  if (typeof was === "boolean" && (t === "true" || t === "false")) return t === "true";
+  return text;
+}
 
 /** A to-do's key in a list: its memory and its text. */
 export function actionKey(memoryId: string, text: string): string {
@@ -56,11 +84,12 @@ export function actionKey(memoryId: string, text: string): string {
 /**
  * What still wants the person: a memory that failed, then every to-do not
  * ticked off, both those Lake heard and those a rule put here. Failures come
- * first. Voices without a name are not here: people are named when the person
+ * first, then steps of rules that wait for an answer. Voices without a name are not here: people are named when the person
  * wants to, on the memory's page.
  */
 export function needsYou(inputs: NeedInput[]): Need[] {
   const failed: Need[] = [];
+  const asking: Need[] = [];
   const rest: Need[] = [];
   for (const m of inputs) {
     if (m.status === "failed") {
@@ -69,14 +98,16 @@ export function needsYou(inputs: NeedInput[]): Need[] {
     }
     if (m.status !== "done") continue;
     const todos = [
-      ...m.actions.map((text) => ({ text, rule: null as string | null })),
-      ...m.needs.map((n) => ({ text: n.text, rule: n.by.replace(/^rule:/, "") })),
+      ...m.actions.map((text) => ({ text, rule: null as string | null, ask: undefined as Ask | undefined })),
+      ...m.needs.map((n) => ({ text: n.text, rule: n.by.replace(/^rule:/, ""), ask: n.ask })),
     ];
-    for (const { text, rule } of todos) {
-      if (!(text in m.done)) rest.push({ kind: "action", key: actionKey(m.id, text), memoryId: m.id, text, rule });
+    for (const { text, rule, ask } of todos) {
+      if (text in m.done) continue;
+      const need: Need = { kind: "action", key: actionKey(m.id, text), memoryId: m.id, text, rule, ...(ask ? { ask } : {}) };
+      (ask ? asking : rest).push(need);
     }
   }
-  return [...failed, ...rest];
+  return [...failed, ...asking, ...rest];
 }
 
 /** A memory's to-dos in the order they show: what Lake heard, then what rules added. */

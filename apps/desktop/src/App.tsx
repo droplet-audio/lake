@@ -32,6 +32,7 @@ import { Settings } from "./components/Settings";
 import { StatusPill } from "./components/StatusPill";
 import { Rules } from "./components/Rules";
 import { Today } from "./components/Today";
+import type { StepActions } from "./components/StepCard";
 import { UpdateChip } from "./components/UpdateChip";
 import { UpdatePrompt } from "./components/UpdatePrompt";
 import { dayKey, errorMessage, formatDuration, weekday } from "./lib/format";
@@ -763,6 +764,18 @@ function Shell({ api }: { api: LakeApi }) {
     (id: string, todo: string, on: boolean) => void api.setDone(id, todo, on).then(applied).catch(fail),
     [api, applied, fail],
   );
+  const steps = useMemo<StepActions>(
+    () => ({
+      values: (id, rule) => api.stepValues(id, rule),
+      setValue: (id, rule, name, value) => api.setStepValue(id, rule, name, value),
+      answer: (id, rule, answer, opts) =>
+        api.answerStep(id, rule, answer, opts).then((m) => {
+          applied(m);
+          scheduleRefresh();
+        }),
+    }),
+    [api, applied, scheduleRefresh],
+  );
   const undoRule = useCallback(
     (id: string, rule: string) =>
       api
@@ -1036,6 +1049,7 @@ function Shell({ api }: { api: LakeApi }) {
           onOpen={select}
           completed={dealtWith}
           ruleTitles={ruleTitles}
+          steps={steps}
           onDone={(id, text) => setDone(id, text, true)}
           onResume={(id) => void resume(id)}
         />

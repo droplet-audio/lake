@@ -200,7 +200,7 @@ impl Index {
     /// about one memory or about anything.
     pub fn actions(&self, memory: Option<&str>, limit: usize) -> Result<Vec<Event>> {
         let sql = format!(
-            "SELECT {COLS} FROM events WHERE kind IN ('action.ran', 'action.failed')
+            "SELECT {COLS} FROM events WHERE kind IN ('action.ran', 'action.failed', 'action.waiting')
              AND (?1 IS NULL OR memory_id = ?1) ORDER BY seq DESC LIMIT ?2"
         );
         let mut st = self.conn.prepare_cached(&sql)?;

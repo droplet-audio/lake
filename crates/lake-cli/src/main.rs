@@ -281,6 +281,23 @@ enum RulesCmd {
     /// Say that a step which may have been done when Lake stopped was
     /// done, and go on with the step after it
     Done { id: String, rule: String },
+    /// Say yes to a step that waits before it sends (`lake needs` lists
+    /// them): it sends the values shown and the rule goes on
+    Approve {
+        id: String,
+        rule: String,
+        /// Change a value first: --set "Name=value" (the value as JSON, or as text)
+        #[arg(long)]
+        set: Vec<String>,
+        /// This step of this rule need not ask again
+        #[arg(long)]
+        stop_asking: bool,
+    },
+    /// Say no to a step that waits before it sends. The rule ends there
+    /// for this memory and what it made so far is kept
+    Reject { id: String, rule: String },
+    /// Make a step ask before it sends again, after `approve --stop-asking`
+    Ask { rule: String, step: usize },
     /// Save a rule the way the Rules page does, from JSON in a file or on
     /// standard input (-): {"title", "groups": [[{"field", "op", "values"}]],
     /// "then": [{"action", "args"}]}. The tests of a group must all hold and
@@ -715,6 +732,31 @@ fn main() -> Result<()> {
                     lake_core::rules::mark_done(&lib, &index, id, rule)?;
                     eprintln!("marked as done; {rule} went on for {id}");
                 }
+                Some(RulesCmd::Approve {
+                    id,
+                    rule,
+                    set,
+                    stop_asking,
+                }) => {
+                    for pair in set {
+                        let (name, value) = pair
+                            .split_once('=')
+                            .ok_or_else(|| anyhow::anyhow!("--set takes Name=value, not {pair}"))?;
+                        let value = serde_json::from_str(value)
+                            .unwrap_or_else(|_| serde_json::Value::String(value.to_string()));
+                        lake_core::rules::set_value(&lib, id, rule, name, value)?;
+                    }
+                    lake_core::rules::approve(&lib, &index, id, rule, *stop_asking)?;
+                    eprintln!("sent; {rule} went on for {id}");
+                }
+                Some(RulesCmd::Reject { id, rule }) => {
+                    lake_core::rules::reject(&lib, &index, id, rule)?;
+                    eprintln!("not sent; {rule} ended for {id}");
+                }
+                Some(RulesCmd::Ask { rule, step }) => {
+                    lake_core::rules::ask_again(&lib, rule, *step)?;
+                    eprintln!("step {step} of {rule} asks before it sends again");
+                }
                 Some(RulesCmd::Run) => {
                     let fired = lake_core::rules::drain(&lib, &index)?;
                     let steps = lake_core::rules::resume(&lib, &index)?;
@@ -757,6 +799,24 @@ fn main() -> Result<()> {
             }
             for n in needs.iter().filter(|_| !cli.json) {
                 println!("{}  [ ] {}  ({})", n.memory_id, n.text, n.title);
+                // a step waiting for a yes: what it would send, and how to answer
+                let Some(ask) = n.ask.as_ref().filter(|a| a.kind == "approve") else {
+                    continue;
+                };
+                let values = lake_core::rules::waiting_values(&lib, &n.memory_id, &ask.rule);
+                for f in values.unwrap_or_default() {
+                    let by =
+                        f.by.as_deref()
+                            .map_or(String::new(), |by| format!("  ({by})"));
+                    println!("      {}: {}{by}", f.name, f.value);
+                    if let Some(source) = &f.source {
+                        println!("        from: \"{source}\"");
+                    }
+                }
+                println!(
+                    "      lake rules approve {0} {1}   or   lake rules reject {0} {1}",
+                    n.memory_id, ask.rule
+                );
             }
         }
         Cmd::Plugins => {

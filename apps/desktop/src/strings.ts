@@ -51,6 +51,28 @@ export const strings = {
     open: "Open",
   },
 
+  steps: {
+    kindApprove: "Waiting for your yes",
+    kindStopped: "A rule stopped",
+    kindCheck: "Check this",
+    send: "Send",
+    edit: "Edit",
+    editDone: "Done editing",
+    dontSend: "Don’t send",
+    stopAsking: "Don’t ask again for this step",
+    retryFrom: (step: number) => `Retry from step ${step}`,
+    markDone: "Mark as done",
+    empty: "left empty",
+    emptyBecause: (why: string) => `left empty, ${why}`,
+    filledByClaude: "Filled by Claude",
+    legend: "✦ filled by Claude",
+    source: (sentence: string) => `From: “${sentence}”`,
+    stateWaiting: "Waiting for your yes",
+    stateDeclined: "Not sent: you said no",
+    sent: "Sent",
+    wouldSend: "Would send",
+  },
+
   rules: {
     title: "Rules",
     intro: "When a memory arrives, Lake checks it against these and does what they say. Every rule runs once per memory, and what it did shows on the memory.",

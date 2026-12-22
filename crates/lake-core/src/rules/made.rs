@@ -259,6 +259,29 @@ pub fn write(dir: &Path, rel: &str, made: &Made, was: Option<&str>) -> Result<Wr
     })
 }
 
+/// Write a file that is Lake's own record (the values a step sends),
+/// replacing what was there.
+pub fn save(dir: &Path, rel: &str, made: &Made) -> Result<()> {
+    let path = dir.join(rel);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
+    }
+    write_atomic(&path, &made.bytes()?)
+}
+
+/// Where step `n` of `rule` lists the values it sends.
+pub fn values_path(rule: &str, n: usize) -> String {
+    format!("runs/{rule}/{n}-values.json")
+}
+
+/// The fields of a file of values.
+pub fn read_fields(dir: &Path, rel: &str) -> Result<Vec<Field>> {
+    match read(dir, rel)? {
+        Made::Fields { fields } => Ok(fields),
+        Made::Document(_) => anyhow::bail!("{rel} is not a list of values"),
+    }
+}
+
 pub struct Written {
     pub rel: String,
     pub sha256: String,
@@ -289,9 +312,18 @@ pub fn read(dir: &Path, rel: &str) -> Result<Made> {
 /// Remove a result file Lake wrote, unless the person changed it since.
 /// Says whether it is gone.
 pub fn remove(dir: &Path, rel: &str, was: Option<&str>) -> bool {
+    remove_if(dir, rel, |now| Some(sha256_bytes(now).as_str()) == was)
+}
+
+/// Remove one of Lake's own records, whatever is in it.
+pub fn remove_record(dir: &Path, rel: &str) -> bool {
+    remove_if(dir, rel, |_| true)
+}
+
+fn remove_if(dir: &Path, rel: &str, ours: impl Fn(&[u8]) -> bool) -> bool {
     let path = dir.join(rel);
     match std::fs::read(&path) {
-        Ok(now) if Some(sha256_bytes(&now).as_str()) == was => {
+        Ok(now) if ours(&now) => {
             let gone = std::fs::remove_file(&path).is_ok();
             // the rule's folder and `runs`, when this was the last file in them
             for parent in path.ancestors().skip(1).take(2) {

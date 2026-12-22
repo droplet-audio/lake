@@ -81,3 +81,19 @@ test("Undo says so when a script's work would stay", () => {
   assert.equal(undoLeavesScript({ memory_id: "m", did: [did("label.add"), did("script.run", false)] }), false);
   assert.equal(undoLeavesScript({ memory_id: "m", did: [did("note.append")] }), false);
 });
+
+test("a step of a rule that asks carries what it asks, and only an own-space step starts with Don't ask again ticked", async () => {
+  const { showValue, stopAskingByDefault, typedValue } = await import("../src/lib/today.ts");
+  const ask = { kind: "approve", rule: "skis", step: 2, reach: "own" };
+  const needs = needsYou([
+    { ...base, id: "m1", needs: [{ text: "Ski deals wants to send step 2", by: "rule:skis", ask }, { text: "Dentist", by: "rule:default.reminders" }] },
+  ]);
+  assert.deepEqual(needs[0].ask, ask);
+  assert.equal("ask" in needs[1], false);
+  assert.equal(stopAskingByDefault(ask), true);
+  assert.equal(stopAskingByDefault({ ...ask, reach: "others" }), false);
+  assert.equal(stopAskingByDefault({ ...ask, kind: "failed" }), false);
+  // values show as the person would write them, and what they type keeps its kind
+  assert.deepEqual([showValue("Evo"), showValue(449.99), showValue(null), showValue(true)], ["Evo", "449.99", "", "true"]);
+  assert.deepEqual([typedValue("399", 449.99), typedValue("cheap", 449.99), typedValue("399", "449"), typedValue(" ", "x"), typedValue("false", true)], [399, "cheap", "399", null, false]);
+});

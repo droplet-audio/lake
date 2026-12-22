@@ -54,6 +54,37 @@ pub fn makes(action: &str) -> bool {
     !CORE_ACTIONS.contains(&action) && !["needs-you.add", "note.append"].contains(&action)
 }
 
+/// Where what an action sends can end up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reach {
+    /// Nowhere: it only writes inside Lake.
+    Inside,
+    /// The person's own space in a service, such as their Notion.
+    Own,
+    /// Anywhere, other people included.
+    Others,
+}
+
+impl Reach {
+    pub fn name(self) -> Option<&'static str> {
+        match self {
+            Reach::Inside => None,
+            Reach::Own => Some("own"),
+            Reach::Others => Some("others"),
+        }
+    }
+}
+
+/// Where an action reaches. A program can do anything with what it is
+/// handed, so every action that runs one counts as reaching others.
+pub fn reach(action: &str) -> Reach {
+    if makes(action) {
+        Reach::Others
+    } else {
+        Reach::Inside
+    }
+}
+
 /// What an action came to: what it did in words, what it added, and what
 /// its program handed back as a result.
 pub(crate) type Outcome = (String, Added, Option<Value>);
