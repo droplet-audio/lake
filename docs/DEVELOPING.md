@@ -98,6 +98,11 @@ The recorder needs a microphone: on macOS the app bundle declares
 `NSMicrophoneUsageDescription` (`apps/desktop/src-tauri/Info.plist`) and the system asks once;
 a bare dev binary inherits the permission of the terminal that launched it.
 
+Whether a search finds a moment again, and the detail said in it, is measured on real
+recordings through `lake import` and `lake search`: `scripts/recall-bench/bench.sh`
+([RECALL.md](RECALL.md)). It runs any build, so a change to search or to transcription can be
+compared before and after.
+
 ## Layout and rules
 
 - Files are the truth: a memory is a directory with `source.<ext>`, `peaks.json`,

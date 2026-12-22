@@ -1,0 +1,129 @@
+# Recall: measuring whether Lake finds things again
+
+Lake is a memory, so the question that matters is whether a person gets back to a moment they
+recorded, and to the detail that was said in it: the price, the date, the name. This is
+measured by `scripts/recall-bench/` on real recordings, through the same two commands a person
+has: `lake import` and `lake search`. Nothing in it reads Lake's files or links its code, so
+any build can be measured against any other, and a change to search comes with its numbers.
+
+```sh
+scripts/recall-bench/bench.sh                                   # both sets, the lake in target/release
+LAKE_BIN=/path/to/lake LABEL=mine scripts/recall-bench/bench.sh # another build, same library
+```
+
+The first run downloads 9.3 GB into `~/.cache/lake-recall-bench` (`$BENCH`) and sends 15 hours
+of audio through `lake import`: an hour or two on four cores. After that a run takes a minute
+or two, because the library is kept and only the searches run again.
+
+## What is searched for
+
+Every search is made from the **human** transcript of a recording, never from what Lake's
+recogniser wrote. That is the point: a person remembers what was said, not how it was spelled
+in the transcript.
+
+**A detail.** A question whose answer was said in the clip and is not in the question: a
+number, a price, a date, a name, a place. Each one is written by hand in two ways, as a person
+would ask it ("how much a day would they pay her to run her boat") and as the words remembered
+from around it ("run boat pay per day"). 112 details, 224 searches.
+
+**A clip**, in five ways:
+
+| What is typed | Where it comes from |
+|---|---|
+| Two words you remember | by rule: the two rarest words of a 14 s stretch of talk |
+| Three words you remember | by rule: its three rarest words |
+| Three ordinary words | by rule: three words of middling rarity from it |
+| Two words, one mistyped | by rule: the two rarest, with one slip of the finger in the longer one |
+| A description of the moment | by hand: one line about what happens there, in other words than were said |
+
+The rule picks two such stretches per clip (at least 20 words, three of them said in few other
+clips) with a fixed seed, so the searches are the same on every run: 745 stretches, 2,980
+rule-made searches, and 216 descriptions.
+
+## What counts
+
+For a detail, with the first three results in view:
+
+- **clip in first 3**: the clip that holds the answer is one of them.
+- **detail in first 3**: one of them is that clip, and playing it from the moment Lake shows
+  reaches the answer within 30 seconds (the sentence with the answer starts no later than 30 s
+  after the moment's start and ends no earlier than 3 s before it, or the moment covers it).
+  This is the number that says a detail was recovered.
+- **in the quote**: the moment shown overlaps the sentence with the answer, so the answer is on
+  the screen without playing anything.
+- **with other moments**: as "detail in first 3", also counting the other moments Lake lists
+  under those results.
+
+For a clip: **first** (it is the first result), **in first 5**, **nothing** (the search came
+back empty) and **moment** (it is first, and the moment shown overlaps the 14 s stretch).
+
+A result's moment is read from `start_ms` and `end_ms` of an entry of `lake search --json`
+(ignored when `in_title` is set), other moments from its `more` list, the memory from `id`. A
+Lake whose results carry no times, as 0.2.1's do not, shows "no times" in those columns.
+
+## The recordings
+
+| Set | What it is | Clips | Licence |
+|---|---|---|---|
+| `conversations` | The first 10 minutes of each of the 60 recordings of the Santa Barbara Corpus of Spoken American English: everyday talk recorded where it happened (kitchens, a bank, a classroom, a town meeting, a guided tour), with overlap, laughter and background noise. As packaged in `dklement/SBCSAE` on Hugging Face. | 240 | CC BY-ND 3.0 |
+| `videos` | The first 7.5 minutes of 50 YouTube videos under a Creative Commons licence whose captions were typed by their uploaders (lectures, tutorials, interviews, vlogs), from YODAS2 (`espnet/yodas2.1`, subset `en000`). | 133 | CC BY 4.0 |
+
+Each recording is cut into clips of 150 s, and a clip with fewer than 60 transcribed words is
+left out. The audio is written as published, so Lake does its own decoding, cleaning and
+transcribing. The transcripts are used as they are, minus what cannot be heard as words (notes
+such as laughter, names replaced by pseudonyms, words cut off mid-way).
+
+The 50 videos are the ones left of the 60 in the first two shards that pass a caption check
+(150 s or longer, at least 300 words of captions covering 70% of the video or more, 90 to 230
+words a minute, plain English text, no rolling repeats): six were dropped because their captions are not a transcript
+of the audio (Lake's recogniser heard under 12% of their distinctive words; the ones kept are
+all above 35%), four because the text is machine narration. Their ids are in
+`sets/videos/videos.txt`.
+
+**Recordings and transcripts are never committed.** They are downloaded into `$BENCH` and stay
+there. The repository holds only `sets/<set>/described.json` and `details.json`: the
+hand-written searches, each with the recording and time it points at, and for a detail which
+words of that transcript line are the answer. `prepare.py` refuses a question that contains its
+own answer, and a phrase that repeats five words in a row of a transcript.
+
+## Your own recordings
+
+`recall.py` takes any folder that looks like a set:
+
+```
+myset/
+  clips/            audio files, anything `lake import` reads
+  questions.json    hand-written searches (optional)
+  reference.json    a human transcript of each clip, with times (optional: makes the rule-made searches)
+```
+
+```json
+[{"kind": "detail", "clip": "tuesday.wav", "start": 81.0, "end": 84.5,
+  "ask": "what did the plumber quote for the boiler", "key": "plumber boiler quote"},
+ {"kind": "described", "clip": "tuesday.wav", "start": 20.0, "end": 34.0,
+  "ask": "talking about moving the appointment"}]
+```
+
+`start` and `end` are seconds into the clip: for a detail the sentence that holds the answer,
+for a description the stretch it describes. `reference.json` is
+`{"tuesday.wav": {"seconds": 150, "segments": [{"start": 0.4, "end": 3.1, "text": "…"}]}}`.
+The library is made in `myset/library`; your `~/Lake` is not touched. The rule-made searches
+assume English.
+
+```sh
+python3 scripts/recall-bench/recall.py --misses 10 myset
+```
+
+## What this does not show
+
+- **A worn Droplet.** The recordings come from table and camera microphones. Audio from a
+  necklace under clothing, in a street or a car, will transcribe worse.
+- **A real owner's searches.** The rule-made searches come from the right words by
+  construction, and the hand-written ones are one person's guess at how people ask.
+- **A large library.** 373 clips, searched one set at a time. Years of use make thousands.
+- **Other languages.** Everything here is English.
+- **Timing to the second.** Caption times in the videos follow reading, not speech, and can be
+  a second or two off, which is why a detail gets 3 s of slack.
+
+`python3 scripts/recall-bench/selftest.py` checks the scoring and the rule-made searches on an
+invented set with a stand-in for `lake`; `bench.sh` runs it before it measures.
