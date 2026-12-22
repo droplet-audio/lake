@@ -190,6 +190,19 @@ enum Cmd {
     },
     /// Print the library folder, or the folder of one memory
     Where { id: Option<String> },
+    /// What happened in the library, one JSON line per event, oldest first
+    /// (docs/EVENTS.md)
+    Events {
+        /// Only events after this number (`seq` of the last one you saw)
+        #[arg(long, default_value_t = 0)]
+        after: i64,
+        /// Only events of this kind, e.g. memory.ready
+        #[arg(long)]
+        kind: Option<String>,
+        /// Keep running and print new events as they happen
+        #[arg(long)]
+        follow: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -461,6 +474,32 @@ fn main() -> Result<()> {
                 "{n} memories, {by_hand} with labels set by hand, written to {}",
                 file.display()
             );
+        }
+        Cmd::Events {
+            after,
+            kind,
+            follow,
+        } => {
+            use std::io::Write;
+            let (_lib, index) = open(&cli)?;
+            let mut seen = *after;
+            let mut out = std::io::stdout().lock();
+            loop {
+                let page = index.events_after(seen, 500)?;
+                for e in &page {
+                    seen = e.seq;
+                    if kind.as_deref().is_none_or(|k| k == e.kind) {
+                        writeln!(out, "{}", serde_json::to_string(e)?)?;
+                    }
+                }
+                out.flush()?;
+                if page.is_empty() {
+                    if !*follow {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(250));
+                }
+            }
         }
         Cmd::Where { id: None } => {
             let (lib, _index) = open(&cli)?;

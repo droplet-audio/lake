@@ -1244,3 +1244,89 @@ fn a_known_person_is_one_speaker_and_a_new_diarizer_labels_again() -> Result<()>
     assert_eq!(labels, ["Anna", "Speaker 1"]);
     Ok(())
 }
+
+/// What happened to a memory, as `(kind, by, data.field)`.
+fn log(index: &Index) -> Vec<(String, String, String)> {
+    index
+        .events_after(0, 100)
+        .unwrap()
+        .into_iter()
+        .map(|e| {
+            let field = e.data["field"].as_str().unwrap_or("").to_string();
+            (e.kind, e.by, field)
+        })
+        .collect()
+}
+
+/// The event log says what happened, once each, in order: Lake's own work,
+/// then every change the person makes. Doing nothing adds nothing.
+#[test]
+fn the_event_log_tells_a_memorys_story() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let lib = Library::open_or_create(tmp.path().join("Lake"))?;
+    let index = Index::open(&lib)?;
+    let wav = tmp.path().join("memo.wav");
+    write_wav(&wav);
+    let ev =
+        |kind: &str, by: &str, field: &str| (kind.to_string(), by.to_string(), field.to_string());
+
+    // imported without the sorting model: ready, with no labels yet
+    let m = import(&lib, &index, None, &wav)?;
+    let mut story = vec![
+        ev("memory.imported", "lake", ""),
+        ev("memory.transcribed", "lake", ""),
+        ev("memory.ready", "lake", ""),
+    ];
+    assert_eq!(log(&index), story);
+    let first = &index.events_after(0, 1)?[0];
+    assert_eq!(first.memory_id.as_deref(), Some(m.id.as_str()));
+    assert_eq!(first.data["source"], "file");
+
+    // the same file again is the same memory: nothing happened
+    import(&lib, &index, None, &wav)?;
+    assert_eq!(log(&index), story);
+
+    // the model arrives: it is ready once, but its labels changed
+    let dir = lib.find_dir(&m.id).unwrap();
+    let router = FixedRouter::new(&["reminder"]);
+    let process = |router: &FixedRouter| {
+        let mut engines = Engines {
+            transcriber: &FakeTranscriber,
+            router: Some(router),
+            enricher: &FixedEnricher,
+            diarizer: None,
+        };
+        let mut on = |_p: lake_core::pipeline::Progress| {};
+        lake_core::pipeline::process(&lib, &index, &mut engines, &dir, &mut on)
+    };
+    process(&router)?;
+    story.push(ev("memory.changed", "lake", "labels"));
+    assert_eq!(log(&index), story);
+    // working on it again with nothing new to do says nothing
+    process(&router)?;
+    assert_eq!(log(&index), story);
+
+    // the person's changes, and only real ones
+    lake_core::edit::set_label(&lib, &index, None, &m.id, "research", Some(true))?;
+    lake_core::edit::set_label(&lib, &index, None, &m.id, "research", Some(true))?;
+    lake_core::edit::set_title(&lib, &index, &m.id, "Milk")?;
+    lake_core::edit::set_title(&lib, &index, &m.id, "Milk")?;
+    story.push(ev("memory.changed", "user", "label"));
+    story.push(ev("memory.changed", "user", "title"));
+    assert_eq!(log(&index), story);
+    let label = &index.events_after(0, 100)?[4];
+    assert_eq!(
+        (&label.data["label"], &label.data["on"]),
+        (&"research".into(), &true.into())
+    );
+
+    lake_core::edit::delete(&lib, &index, &m.id)?;
+    lake_core::edit::delete(&lib, &index, &m.id)?;
+    story.push(ev("memory.deleted", "user", ""));
+    assert_eq!(log(&index), story);
+
+    // the log is not derived from the files: a reindex keeps it
+    index.rebuild(&lib)?;
+    assert_eq!(log(&index), story);
+    Ok(())
+}

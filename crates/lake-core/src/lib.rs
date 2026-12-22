@@ -4,6 +4,7 @@ pub mod clip_note;
 pub mod config;
 pub mod edit;
 pub mod engines;
+pub mod events;
 pub mod export;
 pub mod hooks;
 pub mod index;

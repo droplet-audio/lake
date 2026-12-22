@@ -3,7 +3,10 @@ use std::path::Path;
 
 use anyhow::{anyhow, bail, Result};
 
+use serde_json::json;
+
 use crate::engines::{RouteInput, Router};
+use crate::events::{BY_USER, MEMORY_CHANGED, MEMORY_DELETED};
 use crate::index::Index;
 use crate::library::Library;
 use crate::memory::Memory;
@@ -78,6 +81,12 @@ pub fn set_label(
         router.save()?;
     }
     after_edit(lib, index, &dir, &mut m)?;
+    index.emit(
+        MEMORY_CHANGED,
+        Some(id),
+        BY_USER,
+        json!({ "field": "label", "label": label, "on": on }),
+    )?;
     Ok(m)
 }
 
@@ -92,6 +101,12 @@ pub fn set_title(lib: &Library, index: &Index, id: &str, title: &str) -> Result<
     m.title = title.to_string();
     m.title_by = Some("user".into());
     after_edit(lib, index, &dir, &mut m)?;
+    index.emit(
+        MEMORY_CHANGED,
+        Some(id),
+        BY_USER,
+        json!({ "field": "title" }),
+    )?;
     Ok(m)
 }
 
@@ -101,6 +116,12 @@ pub fn set_tags(lib: &Library, index: &Index, id: &str, tags: Vec<String>) -> Re
     index.record_correction(id, "tags", Some(&m.tags.join(",")), Some(&tags.join(",")))?;
     m.tags = tags;
     after_edit(lib, index, &dir, &mut m)?;
+    index.emit(
+        MEMORY_CHANGED,
+        Some(id),
+        BY_USER,
+        json!({ "field": "tags" }),
+    )?;
     Ok(m)
 }
 
@@ -120,6 +141,7 @@ pub fn delete(lib: &Library, index: &Index, id: &str) -> Result<()> {
         .unwrap_or_default();
     std::fs::rename(&dir, trash.join(name))?;
     index.remove(id)?;
+    index.emit(MEMORY_DELETED, Some(id), BY_USER, json!({}))?;
     Ok(())
 }
 
@@ -205,6 +227,12 @@ pub fn name_speaker(
     book.save(&lib.root)?;
     save_speakers(lib, index, dir, &mut m, &sp)?;
     index.record_correction(&m.id, "speaker", Some(&old), Some(&sp.speakers[i].label))?;
+    index.emit(
+        MEMORY_CHANGED,
+        Some(&m.id),
+        BY_USER,
+        json!({ "field": "speaker", "speaker": sp.speakers[i].id }),
+    )?;
     // teach the rest of the library
     let mut changed = 0;
     for other in lib.memory_dirs() {

@@ -10,7 +10,7 @@ use crate::memory::Memory;
 use crate::transcript::Transcript;
 
 pub struct Index {
-    conn: Connection,
+    pub(crate) conn: Connection,
 }
 
 /// What a list needs, without opening files.
@@ -110,7 +110,11 @@ impl Index {
         conn.execute_batch(
             "CREATE INDEX IF NOT EXISTS memories_source_sha256 ON memories(source_sha256)",
         )?;
-        Ok(Index { conn })
+        conn.execute_batch(crate::events::SCHEMA_SQL)
+            .context("create the event log")?;
+        let index = Index { conn };
+        index.prune_events()?;
+        Ok(index)
     }
 
     pub fn upsert(&self, dir: &Path, m: &Memory, t: Option<&Transcript>) -> Result<()> {
@@ -333,7 +337,8 @@ impl Index {
         Ok(counts)
     }
 
-    /// Drop everything and rebuild from the files in the library.
+    /// Drop what is derived from the files in the library and rebuild it.
+    /// The event log is not derived from them and stays.
     pub fn rebuild(&self, lib: &Library) -> Result<usize> {
         self.conn
             .execute_batch("DELETE FROM memories; DELETE FROM memory_fts;")?;

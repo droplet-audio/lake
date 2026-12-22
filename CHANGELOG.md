@@ -7,6 +7,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+- `lake events` prints what happened in your library (a memory imported, ready, changed, deleted, a Droplet plugged in) as one JSON line each, for scripts. `--follow` keeps printing as things happen.
+
 ## 0.1.2 (2026-12-21)
 
 - Lake checks for an update every time you open it, not only once a day.
