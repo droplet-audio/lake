@@ -132,8 +132,15 @@ enum Cmd {
     Show { id: String },
     /// Full-text search
     Search { query: String },
+    /// List the labels, or make or remove one of your own: `lake labels add
+    /// "Shopping list"`, `lake labels remove shopping-list`
+    Labels {
+        #[command(subcommand)]
+        cmd: Option<LabelsCmd>,
+    },
     /// Turn a label on or off on a memory (Lake learns from it), or `auto` to
-    /// hand it back to Lake. Labels: memory, conversation, reminder, research
+    /// hand it back to Lake. Labels: memory, conversation, reminder, research,
+    /// notes-to-self and your own (`lake labels`)
     Label {
         id: String,
         label: String,
@@ -270,6 +277,19 @@ enum RulesCmd {
         #[arg(long, default_value_t = 20)]
         limit: usize,
     },
+}
+
+#[derive(Subcommand)]
+enum LabelsCmd {
+    /// Make a label of your own
+    Add {
+        name: String,
+        /// Which of the app's label colours it wears, from 1 to 6
+        #[arg(long)]
+        color: Option<u8>,
+    },
+    /// Remove a label of your own. Memories that carry it are not rewritten
+    Remove { id: String },
 }
 
 #[derive(Subcommand)]
@@ -672,6 +692,28 @@ fn main() -> Result<()> {
                 }
                 Some(RulesCmd::Run) => {
                     println!("{} rules fired", lake_core::rules::drain(&lib, &index)?)
+                }
+            }
+        }
+        Cmd::Labels { cmd } => {
+            let (lib, index) = open(&cli)?;
+            match cmd {
+                Some(LabelsCmd::Add { name, color }) => {
+                    let label = lake_core::labels::add(&lib, name, *color)?;
+                    println!("{}", label.id);
+                }
+                Some(LabelsCmd::Remove { id }) => lake_core::labels::remove(&lib, id)?,
+                None => {
+                    let labels = lake_core::labels::all(&lib.config()?.labels);
+                    let counts = index.label_counts()?;
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&labels)?);
+                    }
+                    for l in labels.iter().filter(|_| !cli.json) {
+                        let n = counts.iter().find(|(id, _)| *id == l.id).map_or(0, |c| c.1);
+                        let whose = if l.own { "yours" } else { "Lake's" };
+                        println!("{:<20} {:<20} {n:>5}  {whose}", l.id, l.name);
+                    }
                 }
             }
         }

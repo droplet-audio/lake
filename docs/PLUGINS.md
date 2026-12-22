@@ -129,9 +129,9 @@ then = [{ action = "note.append", note = "Reading list" }]
 
 [[rule]]
 id = "default.ideas"
-title = "\"Note to self\" is kept as an idea"
+title = "\"Note to self\" is labelled Notes to self"
 if = { text.any_of = ["note to self"] }
-then = [{ action = "tag.add", tag = "idea" }, { action = "note.append", note = "Ideas" }]
+then = [{ action = "label.add", label = "notes-to-self" }]
 ```
 
 ### scripts

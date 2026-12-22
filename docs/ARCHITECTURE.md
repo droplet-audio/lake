@@ -69,6 +69,11 @@ they were trained and how well they do is in docs/ROUTER.md. `memory.json` keeps
 (`routing`, with the passage behind each label that is on), the user's `label_overrides` (they
 always win) and `hook_labels`; `labels` is what the three settle to.
 
+Beside the four there are labels the router does not sort into: `notes-to-self`, which ships
+with Lake, and the person's own (`[[labels]]` in `lake.toml`, `labels::add`, `lake labels`).
+A rule's `label.add` or the person puts them on a memory, and they sit beside whatever the
+router decided. Removing one from the list does not rewrite memories that carry it.
+
 `learned/router.json`: one example per correction (the memory's text vector, the label, on or
 off). A new clip within cosine 0.88 of an example is pulled towards it, more the closer it is,
 so a correction moves similar memories and leaves the rest alone. Setting a label back to what

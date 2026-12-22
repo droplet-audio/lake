@@ -255,6 +255,15 @@ fn rewrite(lib: &Library, change: impl FnOnce(&mut Vec<Table>) -> Result<()>) ->
         all.remove(i);
     }
     change(&mut rules)?;
+    if rules.is_empty() {
+        // no rule left: no file left, rather than one that says nothing
+        return match std::fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                Err(e).with_context(|| format!("remove {}", path.display()))
+            }
+            _ => Ok(()),
+        };
+    }
     let file = Table::from_iter([(
         "rule".to_string(),
         Value::Array(rules.into_iter().map(Value::Table).collect()),

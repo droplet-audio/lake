@@ -714,6 +714,12 @@ fn a_rule_made_in_the_app_is_saved_run_changed_and_removed() {
     let listed = rules::list(&l.lib, &l.index).unwrap();
     assert!(!listed.rules.iter().any(|r| r.id == id) && listed.rules.iter().any(|r| r.id == twin));
     assert!(!l.lib.config().unwrap().rules.off.contains(&id));
+
+    // the last one takes the file with it; the hand-written file stays
+    assert!(l.lib.rules_dir().join(rules::APP_FILE).exists());
+    rules::delete(&l.lib, &twin).unwrap();
+    assert!(!l.lib.rules_dir().join(rules::APP_FILE).exists());
+    assert!(l.lib.rules_dir().join("mine.toml").exists());
 }
 
 #[test]

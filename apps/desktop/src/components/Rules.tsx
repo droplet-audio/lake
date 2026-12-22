@@ -1,35 +1,332 @@
 import { useCallback, useEffect, useState } from "react";
-import type { LakeApi, PluginList, RuleListing, RuleView } from "../api/types";
+import type { LabelInfo, LakeApi, PluginList, RuleListing, RuleView, SimpleRule } from "../api/types";
+import { errorMessage } from "../lib/format";
+import { ACT_KINDS, COND_KINDS, missing, phrasesOf, sayCond, sayThen, suggestTitle } from "../lib/rules";
 import { strings } from "../strings";
 
 interface Props {
   api: LakeApi;
+  labels: LabelInfo[];
   onReveal: (path: string) => void;
   onError: (e: unknown) => void;
+  /** A label was made here: the rail and the pickers need the new list. */
+  onLabelsChanged: () => void;
 }
 
-function Row({ rule, busy, onToggle }: { rule: RuleView; busy: boolean; onToggle: (on: boolean) => void }) {
+const NEW_LABEL = "\u0000new";
+const LIST_OPS = ["in", "has_any", "has_all", "any_of", "all_of", "none_of"];
+
+/** A test as the form holds it: `key` is `field.op`, `text` what was typed or picked. */
+interface CondRow {
+  key: string;
+  text: string;
+}
+/** An action as the form holds it; `fresh` is the name of a label to make. */
+interface ActRow {
+  action: string;
+  /** The other things the action was handed, kept as they were. */
+  args: Record<string, string>;
+  value: string;
+  fresh: string;
+}
+interface Draft {
+  id: string;
+  title: string;
+  any: boolean;
+  conds: CondRow[];
+  then: ActRow[];
+}
+
+const inputOf = (key: string) => COND_KINDS.find((k) => k.key === key)?.input ?? "phrases";
+const argOf = (action: string) => ACT_KINDS.find((k) => k.action === action)?.arg ?? "";
+
+function toDraft(rule: SimpleRule | null): Draft {
+  if (!rule) {
+    return { id: "", title: "", any: false, conds: [{ key: "text.any_of", text: "" }], then: [{ action: "needs-you.add", args: {}, value: "", fresh: "" }] };
+  }
+  return {
+    id: rule.id,
+    title: rule.title,
+    any: rule.any,
+    conds: rule.conds.map((c) => {
+      const key = `${c.field}.${c.op}`;
+      const text = inputOf(key) === "minutes" ? (c.values[0] ?? "").replace(/m$/, "") : c.values.join(", ");
+      return { key, text };
+    }),
+    then: rule.then.map((a) => ({ action: a.action, args: a.args, value: a.args[argOf(a.action)] ?? "", fresh: "" })),
+  };
+}
+
+/** The rule a draft stands for. A label still to be made is named by `made`. */
+function toRule(draft: Draft, made: ReadonlyMap<string, string>): SimpleRule {
+  return {
+    id: draft.id,
+    title: draft.title.trim(),
+    any: draft.any,
+    conds: draft.conds.map((c) => {
+      const at = c.key.lastIndexOf(".");
+      const [field, op] = [c.key.slice(0, at), c.key.slice(at + 1)];
+      const input = inputOf(c.key);
+      const values = input === "minutes" ? [`${c.text.trim()}m`] : LIST_OPS.includes(op) ? phrasesOf(c.text) : [c.text.trim()];
+      return { field, op, values };
+    }),
+    then: draft.then.map((a) => {
+      const arg = argOf(a.action);
+      const value = a.value === NEW_LABEL ? (made.get(a.fresh.trim()) ?? a.fresh.trim()) : a.value.trim();
+      return { action: a.action, args: arg ? { ...a.args, [arg]: value } : a.args };
+    }),
+  };
+}
+
+interface EditorProps {
+  rule: SimpleRule | null;
+  labels: LabelInfo[];
+  scripts: string[];
+  onSave: (draft: Draft) => Promise<void>;
+  onCancel: () => void;
+  onDelete?: () => void;
+}
+
+/** The builder: tests, actions and a name, each a row of plain choices. */
+function Editor({ rule, labels, scripts, onSave, onCancel, onDelete }: EditorProps) {
+  const t = strings.rules;
+  const [draft, setDraft] = useState(() => toDraft(rule));
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const setCond = (i: number, patch: Partial<CondRow>) =>
+    setDraft((d) => ({ ...d, conds: d.conds.map((c, n) => (n === i ? { ...c, ...patch } : c)) }));
+  const setAct = (i: number, patch: Partial<ActRow>) =>
+    setDraft((d) => ({ ...d, then: d.then.map((a, n) => (n === i ? { ...a, ...patch } : a)) }));
+  const asRule = toRule(draft, new Map());
+  const lacks = missing(asRule) ?? (draft.then.some((a) => a.value === NEW_LABEL && !a.fresh.trim()) ? t.needsValue : null);
+  const suggested = lacks ? "" : suggestTitle(asRule, labels);
+  const save = () => {
+    setSaving(true);
+    setError(null);
+    onSave({ ...draft, title: draft.title.trim() || suggested })
+      .catch((e) => setError(errorMessage(e)))
+      .finally(() => setSaving(false));
+  };
+  return (
+    <form
+      className="builder"
+      aria-label={rule ? t.editing : t.creating}
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!lacks) save();
+      }}
+    >
+      <div className="builder__part">
+        <div className="builder__head">
+          <span className="rule__word">{t.when}</span>
+          {draft.conds.length > 1 && (
+            <select className="select" value={draft.any ? "any" : "all"} onChange={(e) => setDraft((d) => ({ ...d, any: e.target.value === "any" }))}>
+              <option value="all">{t.allOf}</option>
+              <option value="any">{t.anyOf}</option>
+            </select>
+          )}
+        </div>
+        {draft.conds.length === 0 && <p className="builder__always">{t.always}</p>}
+        {draft.conds.map((c, i) => {
+          const input = inputOf(c.key);
+          return (
+            <div key={i} className="builder__row">
+              <select
+                className="select"
+                value={c.key}
+                onChange={(e) => setCond(i, { key: e.target.value, text: inputOf(e.target.value) === "source" ? "droplet" : "" })}
+              >
+                {!COND_KINDS.some((k) => k.key === c.key) && <option value={c.key}>{t.conds[c.key] ?? c.key}</option>}
+                {COND_KINDS.map((k) => (
+                  <option key={k.key} value={k.key}>
+                    {t.conds[k.key]}
+                  </option>
+                ))}
+              </select>
+              {input === "label" ? (
+                <select className="select builder__value" value={c.text} onChange={(e) => setCond(i, { text: e.target.value })}>
+                  <option value="" disabled />
+                  {labels.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.name}
+                    </option>
+                  ))}
+                </select>
+              ) : input === "source" ? (
+                <select className="select builder__value" value={c.text} onChange={(e) => setCond(i, { text: e.target.value })}>
+                  {Object.entries(t.sources).map(([id, name]) => (
+                    <option key={id} value={id}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              ) : input === "minutes" ? (
+                <span className="builder__value builder__minutes">
+                  <input className="input" type="number" min={1} value={c.text} onChange={(e) => setCond(i, { text: e.target.value })} />
+                  {t.minutesSuffix}
+                </span>
+              ) : (
+                <input
+                  className="input builder__value"
+                  value={c.text}
+                  placeholder={input === "phrases" ? t.phrasesPlaceholder : t.tagPlaceholder}
+                  title={input === "phrases" ? t.phrasesHint : undefined}
+                  onChange={(e) => setCond(i, { text: e.target.value })}
+                />
+              )}
+              <button type="button" className="btn btn--quiet btn--small" onClick={() => setDraft((d) => ({ ...d, conds: d.conds.filter((_, n) => n !== i) }))}>
+                {t.remove}
+              </button>
+            </div>
+          );
+        })}
+        <button type="button" className="link builder__add" onClick={() => setDraft((d) => ({ ...d, conds: [...d.conds, { key: "labels.has", text: "" }] }))}>
+          {t.addCond}
+        </button>
+      </div>
+
+      <div className="builder__part">
+        <div className="builder__head">
+          <span className="rule__word">{t.then}</span>
+        </div>
+        {draft.then.map((a, i) => {
+          const input = ACT_KINDS.find((k) => k.action === a.action)?.input ?? "none";
+          return (
+            <div key={i} className="builder__row">
+              <select className="select" value={a.action} onChange={(e) => setAct(i, { action: e.target.value, args: {}, value: "", fresh: "" })}>
+                {!ACT_KINDS.some((k) => k.action === a.action) && <option value={a.action}>{a.action}</option>}
+                {ACT_KINDS.map((k) => (
+                  <option key={k.action} value={k.action}>
+                    {t.actKinds[k.action]}
+                  </option>
+                ))}
+              </select>
+              {input === "label" ? (
+                <>
+                  <select className="select builder__value" value={a.value} onChange={(e) => setAct(i, { value: e.target.value })}>
+                    <option value="" disabled />
+                    {labels.map((l) => (
+                      <option key={l.id} value={l.id}>
+                        {l.name}
+                      </option>
+                    ))}
+                    <option value={NEW_LABEL}>{t.newLabel}</option>
+                  </select>
+                  {a.value === NEW_LABEL && (
+                    <input className="input builder__value" autoFocus value={a.fresh} placeholder={t.newLabelPlaceholder} onChange={(e) => setAct(i, { fresh: e.target.value })} />
+                  )}
+                </>
+              ) : input === "script" ? (
+                <select className="select builder__value" value={a.value} onChange={(e) => setAct(i, { value: e.target.value })}>
+                  <option value="" disabled>
+                    {scripts.length === 0 ? t.noScripts : ""}
+                  </option>
+                  {scripts.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+              ) : input === "text" ? (
+                <input
+                  className="input builder__value"
+                  value={a.value}
+                  placeholder={a.action === "note.append" ? t.notePlaceholder : t.tagPlaceholder}
+                  onChange={(e) => setAct(i, { value: e.target.value })}
+                />
+              ) : (
+                <span className="builder__value" />
+              )}
+              {draft.then.length > 1 && (
+                <button type="button" className="btn btn--quiet btn--small" onClick={() => setDraft((d) => ({ ...d, then: d.then.filter((_, n) => n !== i) }))}>
+                  {t.remove}
+                </button>
+              )}
+            </div>
+          );
+        })}
+        <button
+          type="button"
+          className="link builder__add"
+          onClick={() => setDraft((d) => ({ ...d, then: [...d.then, { action: "label.add", args: {}, value: "", fresh: "" }] }))}
+        >
+          {t.addAct}
+        </button>
+      </div>
+
+      <label className="builder__part builder__name">
+        <span className="rule__word">{t.name}</span>
+        <input className="input" value={draft.title} placeholder={suggested || t.namePlaceholder} onChange={(e) => setDraft((d) => ({ ...d, title: e.target.value }))} />
+      </label>
+
+      <div className="builder__foot">
+        <span className={`builder__says${error ? " builder__says--error" : ""}`} role={error ? "alert" : undefined}>
+          {error ?? lacks ?? (rule ? "" : t.fromNowOn)}
+        </span>
+        {onDelete && (
+          <button type="button" className="btn btn--quiet btn--danger btn--small" disabled={saving} onClick={onDelete}>
+            {t.deleteRule}
+          </button>
+        )}
+        <button type="button" className="btn btn--small" disabled={saving} onClick={onCancel}>
+          {t.cancel}
+        </button>
+        <button type="submit" className="btn btn--primary btn--small" disabled={saving || lacks !== null}>
+          {t.save}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function Row({ rule, labels, busy, onToggle, onEdit }: { rule: RuleView; labels: LabelInfo[]; busy: boolean; onToggle: (on: boolean) => void; onEdit?: () => void }) {
   const t = strings.rules;
   const ran = !rule.on ? t.off : rule.ran_week === 0 ? t.notThisWeek : t.ranThisWeek(rule.ran_week);
-  const from = rule.file === "built in" ? t.builtIn : rule.file;
+  const from = rule.editable ? null : rule.file === "built in" ? t.builtIn : t.fromFile(rule.file);
+  const simple = rule.simple;
   return (
     <li className={`rule${rule.on ? "" : " rule--off"}`}>
       <div className="rule__main">
-        <div className="rule__title">{rule.title || rule.id}</div>
-        <div className="rule__says" title={t.whenEvents(rule.when.join(", "))}>
+        <div className="rule__says" title={rule.title || rule.id}>
           <span className="rule__word">{t.when}</span>
-          <code className="rule__cond">{rule.cond || t.always}</code>
-          <span className="rule__word">{t.then}</span>
-          {rule.then.map((a, i) => (
-            <span key={i} className="rule__then">
-              {a.title ?? t.core[a.action] ?? a.action}
-            </span>
-          ))}
+          {simple ? (
+            simple.conds.length === 0 ? (
+              <span className="rule__lead">{t.always}</span>
+            ) : (
+              simple.conds.map((c, i) => {
+                const said = sayCond(c, labels);
+                return (
+                  <span key={i} className="rule__cond">
+                    {i > 0 && <span className="rule__join">{simple.any ? t.or : t.and}</span>}
+                    <span className="rule__lead">{said.lead}</span>
+                    {said.chips.map((chip, n) => (
+                      <span key={n} className="rule__chip">
+                        {chip.label && <span className={`label-dot label-dot--${chip.label}`} aria-hidden="true" />}
+                        {chip.text}
+                      </span>
+                    ))}
+                  </span>
+                );
+              })
+            )
+          ) : (
+            <>
+              <span className="rule__lead">{rule.title || rule.id}</span>
+              <code className="rule__chip rule__chip--code">{rule.cond || t.always}</code>
+            </>
+          )}
+          <span className="rule__word rule__word--then">{t.then}</span>
+          <span className="rule__chip rule__chip--then">
+            {simple ? sayThen(simple.then, labels) : rule.then.map((a) => a.title ?? t.core[a.action] ?? a.action).join(t.and)}
+          </span>
         </div>
-        <div className="rule__note">
-          {ran} · {from}
-        </div>
+        <div className="rule__note">{[ran, from].filter(Boolean).join(" · ")}</div>
       </div>
+      {onEdit && (
+        <button type="button" className="btn btn--quiet btn--small" onClick={onEdit}>
+          {t.edit}
+        </button>
+      )}
       <input
         type="checkbox"
         className="switch"
@@ -42,12 +339,14 @@ function Row({ rule, busy, onToggle }: { rule: RuleView; busy: boolean; onToggle
   );
 }
 
-/** The rules Lake follows, each with a switch, and the plugins that give them things to do. */
-export function Rules({ api, onReveal, onError }: Props) {
+/** The rules Lake follows, each with a switch, a builder for new ones, and the plugins that give them things to do. */
+export function Rules({ api, labels, onReveal, onError, onLabelsChanged }: Props) {
   const t = strings.rules;
   const [listing, setListing] = useState<RuleListing | null>(null);
   const [plugins, setPlugins] = useState<PluginList | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  // The rule in the builder: its id, "" for a new one, null when the builder is shut.
+  const [editing, setEditing] = useState<string | null>(null);
   useEffect(() => {
     api.listRules().then(setListing).catch(onError);
     api.listPlugins().then(setPlugins).catch(onError);
@@ -63,9 +362,50 @@ export function Rules({ api, onReveal, onError }: Props) {
     },
     [api, onError],
   );
+  const save = useCallback(
+    async (draft: Draft) => {
+      // labels the rule asks for are made first, so the rule can name them
+      const made = new Map<string, string>();
+      for (const a of draft.then) {
+        const name = a.fresh.trim();
+        if (a.value === NEW_LABEL && !made.has(name)) made.set(name, (await api.addLabel(name)).id);
+      }
+      if (made.size > 0) onLabelsChanged();
+      setListing(await api.saveRule(toRule(draft, made)));
+      setEditing(null);
+    },
+    [api, onLabelsChanged],
+  );
+  const remove = useCallback(
+    (rule: string) => {
+      api
+        .deleteRule(rule)
+        .then((l) => {
+          setListing(l);
+          setEditing(null);
+        })
+        .catch(onError);
+    },
+    [api, onError],
+  );
+  const editor = (rule: SimpleRule | null) => (
+    <Editor
+      rule={rule}
+      labels={labels}
+      scripts={plugins?.scripts ?? []}
+      onSave={save}
+      onCancel={() => setEditing(null)}
+      onDelete={rule ? () => remove(rule.id) : undefined}
+    />
+  );
   return (
     <article className="rules" aria-label={t.title}>
-      <p className="rules__intro">{t.intro}</p>
+      <header className="rules__top">
+        <p className="rules__intro">{t.intro}</p>
+        <button type="button" className="btn btn--primary" disabled={editing !== null} onClick={() => setEditing("")}>
+          {t.newRule}
+        </button>
+      </header>
       <section className="panel" aria-label={t.yours}>
         <div className="rules__head">
           <h2 className="panel__title">{t.yours}</h2>
@@ -76,9 +416,23 @@ export function Rules({ api, onReveal, onError }: Props) {
           )}
         </div>
         <ul className="rules__list">
-          {listing?.rules.map((r) => (
-            <Row key={r.id} rule={r} busy={busy === r.id} onToggle={(on) => toggle(r.id, on)} />
-          ))}
+          {editing === "" && <li className="rule rule--editing">{editor(null)}</li>}
+          {listing?.rules.map((r) =>
+            editing === r.id && r.simple ? (
+              <li key={r.id} className="rule rule--editing">
+                {editor(r.simple)}
+              </li>
+            ) : (
+              <Row
+                key={r.id}
+                rule={r}
+                labels={labels}
+                busy={busy === r.id}
+                onToggle={(on) => toggle(r.id, on)}
+                onEdit={r.editable && r.simple && editing === null ? () => setEditing(r.id) : undefined}
+              />
+            ),
+          )}
         </ul>
         <p className="rules__hint">{t.filesHint}</p>
       </section>

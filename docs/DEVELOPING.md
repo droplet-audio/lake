@@ -78,6 +78,8 @@ from a terminal (or by an agent) and the UI alone can be checked in a browser:
 | Rules: the list, a rule's switch, Show folder | `lake rules`, `lake rules on <rule>`, `lake rules off <rule>` |
 | Done for you, What rules did, Undo | `lake rules log [<memory>]`, `lake rules undo <memory> <rule>` |
 | Plugins list | `lake plugins` |
+| Rules: New rule, Edit, Save rule, Delete rule | `lake rules save <file\|->`, `lake rules remove <rule>` |
+| Settings: Add label, Remove | `lake labels add <name>`, `lake labels remove <id>`, `lake labels` |
 | Needs you, Done | `lake needs`, `lake done <memory> "<text>"` |
 | (no screen yet) what happened, installed hooks, checking and testing rules | `lake events`, `lake hooks`, `lake rules check`, `test`, `explain`, `run` |
 

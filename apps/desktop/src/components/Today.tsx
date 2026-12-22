@@ -126,7 +126,9 @@ export function RanItem({ ran, onUndo }: { ran: RuleActivity; onUndo: (memoryId:
 export function Today({ day, memories, labels, needs, needsReady, ran, ruleTitles, onOpen, onDone, onUndo, onResume }: Props) {
   const t = strings.today;
   const byId = new Map(memories.map((m) => [m.id, m]));
-  const groups = groupByLabel(memories, labels.map((l) => l.id));
+  // A label a rule or the person gave says more than the one Lake sorted it under, so it groups first.
+  const groups = groupByLabel(memories, [...labels.filter((l) => l.color > 0), ...labels.filter((l) => l.color === 0)].map((l) => l.id));
+  const names = new Map(labels.map((l) => [l.id, l.name]));
   const total = memories.reduce((sum, m) => sum + m.duration_ms, 0);
   const fromDroplet = memories.filter((m) => m.source_kind === "droplet").length;
   return (
@@ -172,7 +174,7 @@ export function Today({ day, memories, labels, needs, needsReady, ran, ruleTitle
             <section key={g.label} className="section">
               <h2 className="section__heading">
                 {g.label !== "" && <span className={`label-dot label-dot--${g.label}`} aria-hidden="true" />}
-                {g.label === "" ? t.stillWorking : (strings.labelPlural[g.label] ?? g.label)}
+                {g.label === "" ? t.stillWorking : (strings.labelPlural[g.label] ?? names.get(g.label) ?? g.label)}
                 <span className="section__count">{g.items.length}</span>
               </h2>
               <ul className="today__cards">

@@ -1,0 +1,128 @@
+// How a plain rule reads on the Rules page and in the builder: each test as a
+// lead-in and its values, each action as a few words. The wording itself is
+// in strings.ts; this decides which wording goes with what.
+import type { SimpleAct, SimpleCond, SimpleRule } from "../api/types.ts";
+import { strings } from "../strings.ts";
+
+/** What the builder offers for a test: `key` is `field.op`. */
+export type CondInput = "label" | "phrases" | "text" | "minutes" | "source";
+export const COND_KINDS: { key: string; input: CondInput }[] = [
+  { key: "labels.has", input: "label" },
+  { key: "text.any_of", input: "phrases" },
+  { key: "text.all_of", input: "phrases" },
+  { key: "text.none_of", input: "phrases" },
+  { key: "tags.has", input: "text" },
+  { key: "duration.gt", input: "minutes" },
+  { key: "duration.lt", input: "minutes" },
+  { key: "source.is", input: "source" },
+];
+
+/** What the builder offers to do: `arg` is the one thing the action is handed. */
+export type ActInput = "none" | "label" | "text" | "script";
+export const ACT_KINDS: { action: string; arg: string; input: ActInput }[] = [
+  { action: "needs-you.add", arg: "", input: "none" },
+  { action: "label.add", arg: "label", input: "label" },
+  { action: "note.append", arg: "note", input: "text" },
+  { action: "tag.add", arg: "tag", input: "text" },
+  { action: "script.run", arg: "script", input: "script" },
+];
+
+export interface Chip {
+  text: string;
+  /** A label's id, when the chip names one: it wears the label's colour. */
+  label?: string;
+}
+
+export interface Said {
+  lead: string;
+  chips: Chip[];
+}
+
+type Names = { id: string; name: string }[];
+
+const keyOf = (c: SimpleCond) => `${c.field}.${c.op}`;
+
+/** `5m` as "5 minutes", `90s` as "90 seconds"; anything else as written. */
+export function spokenLength(value: string): string {
+  const t = strings.rules;
+  const m = /^(\d+)(s|m|h)?$/.exec(value.trim());
+  if (!m) return value;
+  const n = Number(m[1]);
+  return m[2] === "m" ? t.minutes(n) : m[2] === "h" ? t.hours(n) : t.seconds(n);
+}
+
+/** One test in words: "The label is" + [Reminder]. */
+export function sayCond(c: SimpleCond, labels: Names): Said {
+  const t = strings.rules;
+  const key = keyOf(c);
+  const lead = t.conds[key] ?? `${c.field} ${c.op.replace(/_/g, " ")}`;
+  const chips = c.values.map((v): Chip => {
+    if (c.field === "labels") return { text: labels.find((l) => l.id === v)?.name ?? v, label: v };
+    if (c.field === "text" || c.field === "title") return { text: t.quoted(v) };
+    if (c.field === "duration") return { text: spokenLength(v) };
+    if (c.field === "source") return { text: t.sources[v] ?? v };
+    return { text: v };
+  });
+  return { lead, chips };
+}
+
+/** One action in words: "Add to the note “Reading list”". */
+export function sayAct(a: SimpleAct, labels: Names, pluginTitle?: string | null): string {
+  const t = strings.rules;
+  const arg = (name: string) => a.args[name] ?? "";
+  switch (a.action) {
+    case "needs-you.add":
+      return arg("text") ? t.acts.needsText(arg("text")) : t.acts.needs;
+    case "label.add":
+      return t.acts.label(labels.find((l) => l.id === arg("label"))?.name ?? arg("label"));
+    case "note.append":
+      return t.acts.note(arg("note"));
+    case "tag.add":
+      return t.acts.tag(arg("tag"));
+    case "script.run":
+      return t.acts.script(arg("script"));
+    default:
+      return pluginTitle ?? t.core[a.action] ?? a.action;
+  }
+}
+
+/** A rule's actions as one phrase: "Tag it idea and add to the note “Ideas”". */
+export function sayThen(then: SimpleAct[], labels: Names): string {
+  const parts = then.map((a) => sayAct(a, labels));
+  const lower = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
+  return [parts[0] ?? "", ...parts.slice(1).map(lower)].filter(Boolean).join(strings.rules.and);
+}
+
+/** The name a rule gets when the person gives none: what it does, in a few words. */
+export function suggestTitle(rule: SimpleRule, labels: Names): string {
+  const t = strings.rules;
+  const when = rule.conds
+    .map((c, i) => {
+      const said = sayCond(c, labels);
+      const lead = i === 0 ? said.lead : said.lead.charAt(0).toLowerCase() + said.lead.slice(1);
+      return `${lead} ${said.chips.map((x) => x.text).join(", ")}`;
+    })
+    .join(rule.any ? t.or : t.and);
+  const then = sayThen(rule.then, labels);
+  return when ? t.titleOf(when, then) : then;
+}
+
+/** What is still missing before a rule can be saved; null when nothing is. */
+export function missing(rule: SimpleRule): string | null {
+  const t = strings.rules;
+  if (rule.then.length === 0) return t.needsAction;
+  for (const c of rule.conds) if (c.values.every((v) => v.trim() === "")) return t.needsValue;
+  for (const a of rule.then) {
+    const kind = ACT_KINDS.find((k) => k.action === a.action);
+    if (kind && kind.arg && !(a.args[kind.arg] ?? "").trim()) return t.needsValue;
+  }
+  return null;
+}
+
+/** "buy, we are out of" as the phrases it lists. */
+export function phrasesOf(text: string): string[] {
+  return text
+    .split(",")
+    .map((p) => p.trim())
+    .filter(Boolean);
+}

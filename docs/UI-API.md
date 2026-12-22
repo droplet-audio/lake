@@ -8,7 +8,7 @@ without Tauri) the UI runs against a mock that implements the same contract.
 
 | Command | Arguments | Returns |
 |---|---|---|
-| `library_info` | – | `{ path, count, labels: [{id, name, description, count}], config: Config, status: Status, version }` |
+| `library_info` | – | `{ path, count, labels: [{id, name, description, count, color, own}] (`color` 0 for Lake's four, 1 to 6 for the others; `own` for those the person made), config: Config, status: Status, version }` |
 | `list_memories` | `{ limit?: number }` | `MemorySummary[]` newest first |
 | `get_memory` | `{ id }` | `{ memory: Memory, transcript: Transcript \| null, peaks: Peaks \| null, audio_path: string \| null, note: string, dir: string }` |
 | `playback_audio` | `{ id }` | `string \| null`: the file the player plays for this memory. Its own audio when that is WAV; otherwise a 16-bit WAV copy (same rate and channels) in Lake's cache folder (`<app cache>/playback/<id>.wav`), made on first use, which can take seconds for a long recording. The folder is kept under 1 GB, oldest copies first. `null` when the memory has no audio |
@@ -23,11 +23,15 @@ without Tauri) the UI runs against a mock that implements the same contract.
 | `warm_router` | – | – (a memory is open: loads the sorting model in the background if it was let go after 10 min idle) |
 | `set_title` | `{ id, title }` | `Memory` |
 | `set_done` | `{ id, todo, done: boolean }` | `Memory`; ticks one of its to-dos (`actions`, and the `needs` rules put there) off or unticks it. `todo` is the to-do's text. Saved in `memory.json` as `done`, so it holds across restarts and computers |
-| `list_rules` | none | `RuleListing`: `{ folder, rules: RuleView[], problems }`. Every rule that loaded, in the order they are tried, with its condition on one line, its actions, and how many memories it acted on in the last seven days |
+| `list_rules` | none | `RuleListing`: `{ folder, rules: RuleView[], problems }`. Every rule that loaded, in the order they are tried, with its condition on one line, its actions, and how many memories it acted on in the last seven days. `simple` is the rule as the form holds it (`null` when it is not plain enough) and `editable` says it lives in `rules/app.toml` |
+| `save_rule` | `{ rule: SimpleRule }` | `RuleListing`; writes a rule made in the form to `rules/app.toml` (an empty `id` makes a new one). Refused with the reason when it would not compile or the rule lives in another file. `SimpleRule` is `{ id, title, any, conds: [{ field, op, values }], then: [{ action, args }] }` |
+| `delete_rule` | `{ rule }` | `RuleListing`; deletes a rule that is in `rules/app.toml` |
+| `add_label` | `{ name, color?: 1..6 }` | `LabelInfo`; a label of the person's own, kept in `lake.toml` |
+| `remove_label` | `{ id }` | nothing; takes one of the person's own labels off the list (memories keep it) |
 | `set_rule_on` | `{ rule, on: boolean }` | `RuleListing`; switches a rule on or off (kept in `lake.toml`, the rule file is not touched) |
 | `rule_activity` | `{ id: string \| null, limit }` | `RuleActivity[]`, newest first: each time a rule acted on that memory, or on any (`null`), with what it did and whether it can still be taken back |
 | `undo_rule` | `{ id, rule }` | `Memory`; takes back what the rule added to the memory. Emits `lake://memory-updated` |
-| `list_plugins` | none | `PluginList`: `{ folder, scripts_folder, plugins }`, the plugins inside Lake and in the library, each with its actions and, when it is not loaded, why |
+| `list_plugins` | none | `PluginList`: `{ folder, scripts_folder, scripts, plugins }`, the scripts a rule can run and the plugins inside Lake and in the library, each with its actions and, when it is not loaded, why |
 | `delete_memory` | `{ id }` | – |
 | `models_status` | – | `[{ spec: ModelSpec, installed, path }]` |
 | `pull_model` | `{ id }` | – (progress by events) |
