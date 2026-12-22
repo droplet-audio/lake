@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Wait until this run's release builds are done. Used by release.yml's sign job.
+#
+# The sign job holds the updater key, so GitHub asks for an approval before it
+# starts. It does not list the builds under `needs`: it starts as soon as it is
+# approved, which can be while they are still running, and waits for them here.
+# So the approval can be given at the start of a release, not 20 minutes in.
+#
+#   wait-for-builds.sh <number of builds>
+#
+# Needs gh (GH_TOKEN, with actions: read), GH_REPO and RUN_ID. Exits 0 when
+# that many jobs named "Build (...)" have succeeded, 1 as soon as one of them
+# has ended any other way, or after WAIT_MINUTES (default 90).
+set -euo pipefail
+
+want="${1:-}"
+[[ "$want" =~ ^[1-9][0-9]*$ && -n "${GH_REPO:-}" && -n "${RUN_ID:-}" ]] \
+  || { echo "usage: GH_REPO=owner/name RUN_ID=<run> $0 <number of builds>" >&2; exit 2; }
+every="${POLL_SECONDS:-30}"
+deadline=$((SECONDS + ${WAIT_MINUTES:-90} * 60))
+
+while :; do
+  # filter=latest: after "Re-run failed jobs", each job's newest result
+  if state="$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?per_page=100&filter=latest" --jq '
+      [.jobs[] | select(.name | test("(^|/ )Build \\("))]
+      | [length,
+         (map(select(.status == "completed" and .conclusion == "success")) | length),
+         (map(select(.status == "completed" and .conclusion != "success") | "\(.name): \(.conclusion)") | join("; "))]
+      | @tsv')"; then
+    IFS=$'\t' read -r total good bad <<<"$state"
+    if [[ -n "$bad" ]]; then
+      echo "::error::a build did not succeed, so nothing is signed ($bad)"
+      exit 1
+    fi
+    if (( good >= want )); then
+      echo "All $good builds succeeded."
+      exit 0
+    fi
+    echo "$good of $want builds are done (${total:-0} started)"
+  else
+    echo "could not ask GitHub about the builds; trying again"
+  fi
+  if (( SECONDS >= deadline )); then
+    echo "::error::the builds did not finish in ${WAIT_MINUTES:-90} minutes"
+    exit 1
+  fi
+  sleep "$every"
+done

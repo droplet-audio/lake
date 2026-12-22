@@ -1328,6 +1328,82 @@ class CutRelease(unittest.TestCase):
         self.assertEqual(self.remote("tag"), "")
 
 
+class WaitForBuilds(unittest.TestCase):
+    """wait-for-builds.sh against a stand-in gh that answers with a list of jobs, through the real jq."""
+
+    GH = r"""#!/usr/bin/env python3
+import json, os, subprocess, sys
+from pathlib import Path
+S = Path(os.environ["GH_STATE"]); a = sys.argv[1:]
+n = int((S / "asked").read_text()) if (S / "asked").exists() else 0
+(S / "asked").write_text(str(n + 1))
+(S / "path").write_text(a[1])
+answers = json.loads((S / "answers.json").read_text())
+answer = answers[min(n, len(answers) - 1)]
+if answer is None: sys.exit(1)
+sys.stdout.write(subprocess.run(["jq", "-r", a[a.index("--jq") + 1]], input=json.dumps({"jobs": answer}), capture_output=True, text=True, check=True).stdout)
+"""
+
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.d)
+        (self.d / "bin").mkdir()
+        (self.d / "bin/gh").write_text(self.GH)
+        (self.d / "bin/gh").chmod(0o755)
+
+    @staticmethod
+    def job(name, status="completed", conclusion="success"):
+        return {"name": name, "status": status, "conclusion": conclusion if status == "completed" else None}
+
+    def builds(self, *states, prefix=""):
+        names = ("Windows x64", "Linux x64", "macOS Apple silicon", "macOS Intel")
+        jobs = [self.job(prefix + "Check the tag and open a draft"), self.job(prefix + "Sign, manifest and checksums", "in_progress")]
+        return jobs + [self.job(f"{prefix}Build ({n})", *s) for n, s in zip(names, states)]
+
+    def wait(self, *answers, minutes="1"):
+        (self.d / "answers.json").write_text(json.dumps(list(answers)))
+        r = subprocess.run(["bash", str(HERE / "wait-for-builds.sh"), "4"], capture_output=True, text=True, env={
+            "PATH": f"{self.d / 'bin'}:{os.environ['PATH']}", "GH_STATE": str(self.d), "GH_REPO": "someone/lake", "RUN_ID": "7",
+            "POLL_SECONDS": "0", "WAIT_MINUTES": minutes})
+        return r, int((self.d / "asked").read_text())
+
+    def test_waits_until_every_build_has_succeeded(self):
+        ok, run = ("completed", "success"), ("in_progress",)
+        r, asked = self.wait(
+            self.builds(),                          # the matrix has not started yet
+            None,                                   # GitHub did not answer
+            self.builds(ok, run, ("queued",), run),
+            self.builds(ok, ok, ok, run),
+            self.builds(ok, ok, ok, ok))
+        self.assertEqual((r.returncode, asked), (0, 5), r.stdout + r.stderr)
+        self.assertIn("All 4 builds succeeded.", r.stdout)
+        self.assertEqual((self.d / "path").read_text(), "repos/someone/lake/actions/runs/7/jobs?per_page=100&filter=latest")
+
+    def test_called_from_cut_release_the_jobs_carry_its_name(self):
+        ok = ("completed", "success")
+        r, _ = self.wait(self.builds(ok, ok, ok, ok, prefix="Build and sign / ")
+                         + [self.job("Publish", "queued"), self.job("Rebuild (not a release build)", "completed", "failure")])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_a_build_that_failed_or_got_no_machine_stops_the_signing_at_once(self):
+        ok, run = ("completed", "success"), ("in_progress",)
+        for how in ("failure", "cancelled", "skipped", "timed_out"):
+            (self.d / "asked").unlink(missing_ok=True)
+            r, asked = self.wait(self.builds(ok, run, ("completed", how), run), self.builds(ok, ok, ok, ok))
+            self.assertEqual((r.returncode, asked), (1, 1), how)
+            self.assertIn(f"Build (macOS Apple silicon): {how}", r.stdout)
+
+    def test_three_builds_are_not_four_and_waiting_ends(self):
+        ok = ("completed", "success")
+        r, _ = self.wait(self.builds(ok, ok, ok), minutes="0")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("did not finish", r.stdout)
+
+    def test_bad_arguments(self):
+        r = subprocess.run(["bash", str(HERE / "wait-for-builds.sh")], capture_output=True, text=True, env={"PATH": os.environ["PATH"]})
+        self.assertEqual(r.returncode, 2)
+
+
 class Workflows(unittest.TestCase):
     """Rules the workflows must keep, read from their text."""
 
@@ -1392,6 +1468,22 @@ class Workflows(unittest.TestCase):
         for job in ("publish", "promote"):
             self.assertIn("uses: ./.github/workflows/feed.yml", cut[job])
         self.assertIn("needs: [plan, release]", cut["publish"], "nothing is published before it is signed")
+
+    def test_the_sign_job_is_approved_early_and_signs_late(self):
+        jobs = self.jobs("release.yml")
+        sign = jobs["sign"]
+        # it does not wait for the builds through `needs`, so its approval is asked for when they start
+        self.assertIn("\n    needs: prepare\n", "\n" + sign)
+        steps = sign[sign.index("    steps:\n"):]
+        wait, key = steps.index("scripts/release/wait-for-builds.sh 4"), steps.index("secrets.TAURI_SIGNING_PRIVATE_KEY")
+        self.assertLess(wait, steps.index("download-artifact"), "nothing is fetched before the builds are done")
+        self.assertLess(wait, key, "nothing is signed before the builds are done")
+        self.assertIn("actions: read", sign)
+        # the number it waits for is the number of builds there are
+        matrix = len(re.findall(r"(?m)^          - name: ", jobs["build"] + jobs["build-mac"]))
+        self.assertEqual(matrix, 4)
+        for job in ("build", "build-mac"):
+            self.assertRegex(jobs[job], r"(?m)^    name: Build \(", f"{job}: wait-for-builds.sh finds builds by this name")
 
     def test_no_expression_is_pasted_into_a_script(self):
         # ${{ }} inside `run:` is text substitution into a shell script; values go through env instead

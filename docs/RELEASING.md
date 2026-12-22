@@ -13,7 +13,7 @@ scripts/release/setup-apple.sh …         # when the Apple Developer membership
 
 # every release: Actions > Cut release > Run workflow, or
 just release patch                       # 0.1.2 -> 0.1.3, built, signed, published, on Stable
-#   approve the signing job when GitHub asks (it waits for you); the rest runs by itself
+#   approve the signing job when GitHub asks, a minute in; the rest runs by itself
 
 # a release you want to try before everyone gets it
 just release minor beta                  # the same, but only Beta gets it
@@ -48,7 +48,7 @@ version), and `stable` or `beta`.
 |---|---|---|
 | Version and notes | Works out the version, moves the **Unreleased** notes under it and shows them in the run's summary. Stops here, with nothing pushed, when Unreleased is empty or the version exists. | |
 | Commit and tag on main | Pushes the release commit (`chore: release X`) and the tag `vX`, both or neither. Stops if `main` moved meanwhile: run it again. | |
-| Build and sign | `release.yml`: four builds, then the sign job. | **Approve the sign job.** |
+| Build and sign | `release.yml`: four builds, and the sign job, which GitHub asks you to approve as the builds start. Approve then or later: it signs only once all four builds have succeeded (`wait-for-builds.sh`). | **Approve the sign job**, any time from the first minute. |
 | Publish | `feed.yml publish`: the draft is checked again and becomes public; Beta gets it. | |
 | Promote | `feed.yml promote`: Stable gets it. Skipped for `beta`. | |
 | The channel serves it | Asks the feed the way Lake does and fails unless it answers with the new version. | |
@@ -190,7 +190,10 @@ every build; release.yml refuses to finish if any installer does not verify agai
 third-party packages, and anything a job can read, they can read. So:
 
 - The key is a secret of the `release` environment and of nothing else. Only release tags and
-  `main` may use that environment, and each run that asks for it waits for your approval.
+  `main` may use that environment, and each run that asks for it waits for an approval, by
+  any one of the environment's reviewers. The sign job asks when the builds start and waits
+  for them itself, so the approval does not have to come at the end; if a build fails after
+  that, nothing is signed, and running the failed jobs again asks again.
 - Only two jobs name that environment: release.yml's `sign` and feed.yml's `rollback`. Neither
   compiles anything; they install the locked Tauri CLI without running any package's install
   script, and sign. `test_release.py` fails if a job that builds ever names the key.
