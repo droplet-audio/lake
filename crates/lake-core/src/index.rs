@@ -5,6 +5,7 @@ use anyhow::{Context, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
+use crate::engines::Embedder;
 use crate::library::Library;
 use crate::memory::Memory;
 use crate::search::{self, Moment};
@@ -279,7 +280,19 @@ impl Index {
     /// said ("promised" finds "promise"), and not every word has to be there:
     /// what holds more of them, and the rarer ones, comes first.
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<SearchHit>> {
-        let found = search::search(&self.conn, query, limit)?;
+        self.search_with(query, limit, None)
+    }
+
+    /// The same, and with an embedder also by meaning: a passage that says
+    /// what the query describes is found though it shares none of its words.
+    /// Only passages that have a vector (`embed_passages`) can be.
+    pub fn search_with(
+        &self,
+        query: &str,
+        limit: usize,
+        embedder: Option<&dyn Embedder>,
+    ) -> Result<Vec<SearchHit>> {
+        let found = search::search(&self.conn, query, limit, embedder)?;
         Ok(found
             .into_iter()
             .map(|f| SearchHit {
@@ -290,6 +303,23 @@ impl Index {
                 more: f.more,
             })
             .collect())
+    }
+
+    /// Make the vectors search by meaning compares: for the passages of one
+    /// memory, or of every memory (`None`), that have none from this
+    /// embedder. Returns how many were made; `tick` hears (done, of).
+    pub fn embed_passages(
+        &self,
+        embedder: &dyn Embedder,
+        memory_id: Option<&str>,
+        tick: &mut dyn FnMut(usize, usize),
+    ) -> Result<usize> {
+        search::embed_passages(&self.conn, embedder, memory_id, tick)
+    }
+
+    /// How many passages have no vector from this embedder yet.
+    pub fn passages_without_vectors(&self, embedder: &str) -> Result<usize> {
+        search::without_vectors(&self.conn, embedder)
     }
 
     /// `(id, dir)` of memories the passage index has not read yet: those an
@@ -371,7 +401,9 @@ impl Index {
     }
 
     /// Drop what is derived from the files in the library and rebuild it.
-    /// The event log is not derived from them and stays.
+    /// The event log is not derived from them and stays. So do the passages'
+    /// vectors, which only the meaning model can make again: `embed_passages`
+    /// keeps those whose passage still says the same and replaces the rest.
     pub fn rebuild(&self, lib: &Library) -> Result<usize> {
         self.conn
             .execute_batch("DELETE FROM memories; DELETE FROM memory_fts; DELETE FROM passages; DELETE FROM passage_fts; DELETE FROM passage_tri; DELETE FROM passage_words;")?;

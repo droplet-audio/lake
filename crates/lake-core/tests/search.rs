@@ -1,4 +1,5 @@
 //! Search end to end, against a real library on disk: a result is a moment.
+use lake_core::engines::Embedder;
 use lake_core::index::Index;
 use lake_core::memory::{Memory, Source};
 use lake_core::transcript::{Segment, Transcript, Word};
@@ -293,6 +294,8 @@ fn a_word_nobody_said_as_typed_finds_its_near_spellings() {
     assert!(hits[0].moment.all_words);
     // and letters nothing shares find nothing
     assert!(l.index.search("zzzzqqq", 10).unwrap().is_empty());
+    // nor does a word that only shares a few letters with what was said
+    assert!(l.index.search("restaurant", 10).unwrap().is_empty());
 }
 
 #[test]
@@ -303,4 +306,151 @@ fn near_spellings_follow_the_memory() {
     assert_eq!(l.index.search("laese", 10).unwrap().len(), 1);
     l.index.remove(&id).unwrap();
     assert!(l.index.search("laese", 10).unwrap().is_empty());
+}
+
+/// Stands in for the meaning model: a text points along "home" when it is
+/// about a home, along "food" when about food, and a little along a third
+/// axis so that no vector is empty.
+struct Topics;
+
+impl Topics {
+    fn vector(text: &str) -> Vec<f32> {
+        let t = text.to_lowercase();
+        let has = |words: &[&str]| words.iter().filter(|w| t.contains(*w)).count() as f32;
+        let v = [
+            has(&["lease", "landlord", "rent", "flat", "apartment"]),
+            has(&["restaurant", "lamb", "dinner", "eat", "noodle"]),
+            0.1,
+        ];
+        let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+        v.iter().map(|x| x / norm).collect()
+    }
+}
+
+impl Embedder for Topics {
+    fn id(&self) -> &str {
+        "topics"
+    }
+    fn embed_passages(&self, texts: &[&str]) -> anyhow::Result<Vec<Vec<f32>>> {
+        Ok(texts.iter().map(|t| Self::vector(t)).collect())
+    }
+    fn embed_query(&self, text: &str) -> anyhow::Result<Vec<f32>> {
+        Ok(Self::vector(text))
+    }
+}
+
+#[test]
+fn a_description_finds_a_moment_that_shares_none_of_its_words() {
+    let l = lake();
+    let dinner = l.memory(
+        "Saturday",
+        vec![
+            filler(0, 90),
+            said("Maya", 90, "you have to try the lamb shoulder there"),
+        ],
+    );
+    let flat = l.memory(
+        "Monday",
+        vec![said("Me", 0, "the landlord wants more rent")],
+    );
+    // by words alone a description of the dinner finds nothing
+    assert!(l.index.search("restaurant", 10).unwrap().is_empty());
+    // no vectors yet: an embedder has nothing to compare
+    assert!(l
+        .index
+        .search_with("restaurant", 10, Some(&Topics))
+        .unwrap()
+        .is_empty());
+    assert_eq!(l.index.passages_without_vectors("topics").unwrap(), 4);
+
+    let mut seen = (0, 0);
+    let made = l
+        .index
+        .embed_passages(&Topics, None, &mut |done, of| seen = (done, of))
+        .unwrap();
+    assert_eq!((made, seen), (4, (4, 4)));
+    assert_eq!(l.index.passages_without_vectors("topics").unwrap(), 0);
+    assert_eq!(
+        l.index
+            .embed_passages(&Topics, None, &mut |_, _| {})
+            .unwrap(),
+        0
+    );
+
+    let hits = l
+        .index
+        .search_with("restaurant", 10, Some(&Topics))
+        .unwrap();
+    assert_eq!(hits[0].id, dinner);
+    assert!(hits[0].moment.by_meaning);
+    assert!(!hits[0].moment.all_words);
+    assert!(
+        hits[0].snippet.contains("lamb shoulder"),
+        "{}",
+        hits[0].snippet
+    );
+    assert!(
+        !hits[0].snippet.contains('['),
+        "nothing matched, nothing is marked"
+    );
+    assert!(hits[0].moment.start_ms >= 60_000, "{:?}", hits[0].moment);
+    // the other memory is further away, and comes after
+    assert_eq!(hits.last().unwrap().id, flat);
+
+    // a word that was said still leads: meaning orders what holds the same words
+    let hits = l.index.search_with("landlord", 10, Some(&Topics)).unwrap();
+    assert_eq!(hits[0].id, flat);
+    assert!(!hits[0].moment.by_meaning);
+    assert!(hits[0].moment.all_words);
+}
+
+#[test]
+fn vectors_follow_the_words_they_were_made_from() {
+    let l = lake();
+    let id = l.memory(
+        "Monday",
+        vec![said("Me", 0, "the landlord wants more rent")],
+    );
+    l.index
+        .embed_passages(&Topics, None, &mut |_, _| {})
+        .unwrap();
+    let dir = std::path::PathBuf::from(l.index.dir_of(&id).unwrap().unwrap());
+    let m = Library::read_memory(&dir).unwrap();
+
+    // reindex keeps a vector whose passage still says the same
+    l.index.rebuild(&l.lib).unwrap();
+    assert_eq!(l.index.passages_without_vectors("topics").unwrap(), 0);
+    assert_eq!(
+        l.index.search_with("apartment", 10, Some(&Topics)).unwrap()[0].id,
+        id
+    );
+
+    // new words: the old vector is not used for them, and is made again
+    let mut t = Transcript::new("test", "test");
+    t.segments = vec![said("Me", 0, "we had noodles for dinner")];
+    l.index.upsert(&dir, &m, Some(&t)).unwrap();
+    assert_eq!(
+        l.index
+            .embed_passages(&Topics, Some(&id), &mut |_, _| {})
+            .unwrap(),
+        1
+    );
+    let hits = l
+        .index
+        .search_with("restaurant", 10, Some(&Topics))
+        .unwrap();
+    assert!(hits[0].snippet.contains("noodles"), "{}", hits[0].snippet);
+
+    // another model's vectors are never compared
+    assert_eq!(
+        l.index.passages_without_vectors("another-model").unwrap(),
+        1
+    );
+
+    l.index.remove(&id).unwrap();
+    assert!(l
+        .index
+        .search_with("restaurant", 10, Some(&Topics))
+        .unwrap()
+        .is_empty());
 }

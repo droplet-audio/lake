@@ -8,7 +8,7 @@ use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
 
 use lake_core::config::Config;
-use lake_core::engines::Router;
+use lake_core::engines::{Embedder, Router};
 use lake_core::engines::{Engines, Transcriber};
 use lake_core::index::{MemorySummary, SearchHit};
 use lake_core::library::{Library, MEMORY_MD, PEAKS_JSON};
@@ -674,7 +674,29 @@ fn resume_memory(state: State<AppState>, id: String) -> CmdResult<()> {
 
 #[tauri::command]
 fn search(state: State<AppState>, query: String) -> CmdResult<Vec<SearchHit>> {
-    state.index.lock().unwrap().search(&query, 50).map_err(err)
+    // By meaning too while the model is in memory. When it is not, this
+    // search answers by words at once and the model loads for the next one.
+    let router = {
+        let mut cell = state.router.lock().unwrap();
+        if cell.router.is_some() {
+            cell.used = Some(std::time::Instant::now());
+        }
+        cell.router.clone()
+    };
+    if router.is_none() && router_installed(&state.lib) {
+        let lib = state.lib.clone();
+        let slot = state.router.clone();
+        std::thread::spawn(move || {
+            router_of(&lib, &slot);
+        });
+    }
+    let embedder = router.as_deref().map(|r| r as &dyn Embedder);
+    state
+        .index
+        .lock()
+        .unwrap()
+        .search_with(&query, 50, embedder)
+        .map_err(err)
 }
 
 /// A memory is open, so a label click may follow: load the sorting model now
@@ -1191,6 +1213,23 @@ fn worker(
         Ok(n) => tracing::info!("indexed the moments of {n} older memories"),
         Err(e) => tracing::warn!("passage index: {e:#}"),
     }
+    // And their vectors, so search finds them by meaning: only when some are
+    // missing is the model loaded for it (about 12 s per hour of speech).
+    if router_installed(&lib) {
+        let missing = lib
+            .config()
+            .ok()
+            .and_then(|cfg| index.passages_without_vectors(&cfg.models.router).ok())
+            .unwrap_or(0);
+        if missing > 0 {
+            if let Some(router) = router_of(&lib, &router_slot) {
+                match index.embed_passages(router.as_ref(), None, &mut |_, _| {}) {
+                    Ok(n) => tracing::info!("made the search vectors of {n} passages"),
+                    Err(e) => tracing::warn!("search vectors: {e:#}"),
+                }
+            }
+        }
+    }
     let mut transcriber: Option<Box<dyn Transcriber>> = None;
     let mut diarizer: Option<Box<dyn lake_core::speakers::Diarizer>> = None;
     // the speaker models are fetched once per run, quietly, when missing
@@ -1346,6 +1385,7 @@ fn worker(
             router: router.as_deref().map(|r| r as &dyn Router),
             enricher: &enricher,
             diarizer: diarizer.as_deref(),
+            embedder: router.as_deref().map(|r| r as &dyn Embedder),
         };
         let app2 = app.clone();
         let status2 = status.clone();

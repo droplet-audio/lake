@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{anyhow, bail, Context, Result};
 use clap::{Parser, Subcommand};
 use lake_core::engines::Engines;
-use lake_core::engines::Router;
+use lake_core::engines::{Embedder, Router};
 use lake_core::transcript::duration_text;
 use lake_core::{Index, Library};
 use lake_ml::{E5Router, HeuristicEnricher, ModelManager};
@@ -141,6 +141,10 @@ enum Cmd {
         /// How many memories to list
         #[arg(long, default_value_t = 30)]
         limit: usize,
+        /// Match words only, not meaning (the meaning model takes a second
+        /// or two to load)
+        #[arg(long)]
+        words_only: bool,
     },
     /// List the labels, or make or remove one of your own: `lake labels add
     /// "Shopping list"`, `lake labels remove shopping-list`
@@ -425,6 +429,20 @@ fn load_router(lib: &Library) -> Result<Option<E5Router>> {
         return Ok(None);
     }
     Ok(Some(E5Router::open(&mm.path(id), &lib.learned_dir())?))
+}
+
+/// The meaning model for search, if it is installed. Nothing is said when it
+/// is not: search works by words without it.
+fn load_embedder(lib: &Library) -> Result<Option<E5Router>> {
+    let cfg = lib.config()?;
+    let mm = ModelManager::new(lib.models_dir())?;
+    if !mm.installed(&cfg.models.router) {
+        return Ok(None);
+    }
+    Ok(Some(E5Router::open(
+        &mm.path(&cfg.models.router),
+        &lib.learned_dir(),
+    )?))
 }
 
 fn labels_text(labels: &[String]) -> String {
@@ -881,6 +899,7 @@ fn main() -> Result<()> {
                     router: router.as_ref().map(|r| r as &dyn Router),
                     enricher: &enricher,
                     diarizer: diarizer.as_deref(),
+                    embedder: router.as_ref().map(|r| r as &dyn Embedder),
                 };
                 let mut last = String::new();
                 let mut on = |p: lake_core::pipeline::Progress| {
@@ -970,6 +989,7 @@ fn main() -> Result<()> {
                 router: router.as_ref().map(|r| r as &dyn Router),
                 enricher: &enricher,
                 diarizer: diarizer.as_deref(),
+                embedder: router.as_ref().map(|r| r as &dyn Embedder),
             };
             let mut on =
                 |p: lake_core::pipeline::Progress| eprintln!("  {} {}", p.stage, p.message);
@@ -994,6 +1014,7 @@ fn main() -> Result<()> {
                 router: router.as_ref().map(|r| r as &dyn Router),
                 enricher: &enricher,
                 diarizer: diarizer.as_deref(),
+                embedder: router.as_ref().map(|r| r as &dyn Embedder),
             };
             let mut on =
                 |p: lake_core::pipeline::Progress| eprintln!("  {} {}", p.stage, p.message);
@@ -1023,6 +1044,7 @@ fn main() -> Result<()> {
                 router: router.as_ref().map(|r| r as &dyn Router),
                 enricher: &enricher,
                 diarizer: diarizer.as_deref(),
+                embedder: router.as_ref().map(|r| r as &dyn Embedder),
             };
             for id in &ids {
                 let dir = locate(&lib, &index, id)?;
@@ -1286,11 +1308,22 @@ fn main() -> Result<()> {
                 );
             }
         }
-        Cmd::Search { query, limit } => {
-            let (_lib, index) = open(&cli)?;
+        Cmd::Search {
+            query,
+            limit,
+            words_only,
+        } => {
+            let (lib, index) = open(&cli)?;
             // a library an older Lake indexed has no passages yet
             lake_core::pipeline::backfill_passages(&index)?;
-            let hits = index.search(query, *limit)?;
+            // by meaning too, where the model is installed and has been at work
+            let router = if *words_only {
+                None
+            } else {
+                load_embedder(&lib)?
+            };
+            let embedder = router.as_ref().map(|r| r as &dyn Embedder);
+            let hits = index.search_with(query, *limit, embedder)?;
             if cli.json {
                 println!("{}", serde_json::to_string_pretty(&hits)?);
             } else {
@@ -1394,6 +1427,7 @@ fn main() -> Result<()> {
                     router: Some(&router as &dyn Router),
                     enricher: &enricher,
                     diarizer: None,
+                    embedder: Some(&router as &dyn Embedder),
                 };
                 let mut on = |_p: lake_core::pipeline::Progress| {};
                 let m = lake_core::pipeline::process(&lib, &index, &mut engines, &dir, &mut on)?;
@@ -1453,6 +1487,15 @@ fn main() -> Result<()> {
             let (lib, index) = open(&cli)?;
             let n = index.rebuild(&lib)?;
             println!("{n} memories indexed");
+            // the vectors search by meaning compares, where the model is installed
+            if let Some(router) = load_embedder(&lib)? {
+                let made = index.embed_passages(&router, None, &mut |done, of| {
+                    eprint!("\r  meaning: {done} of {of} passages");
+                })?;
+                if made > 0 {
+                    eprintln!();
+                }
+            }
         }
         Cmd::Doctor => {
             let (lib, index) = open(&cli)?;
@@ -1688,6 +1731,7 @@ fn speakers_cmd(
             router: None,
             enricher: &enricher,
             diarizer: Some(&d),
+            embedder: None,
         };
         let mut m = Library::read_memory(&dir)?;
         m.stages.remove("speakers");

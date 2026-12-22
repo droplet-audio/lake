@@ -7,7 +7,9 @@
 //! many of its words a passage holds, rare words counting more. A word the
 //! library has never heard (a slip of the finger, or a name the recogniser
 //! spelled its own way) stands for the words one or two letters away from it,
-//! or failing that is looked up by its letter triples. Nothing here
+//! or failing that is looked up by its letter triples. Where the meaning
+//! model is installed every passage also has a vector, so a description finds
+//! a moment that shares none of its words. Nothing here
 //! is the truth: `lake reindex` rebuilds all of it from the files.
 use std::collections::{HashMap, HashSet};
 
@@ -15,6 +17,7 @@ use anyhow::Result;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
+use crate::engines::Embedder;
 use crate::memory::Memory;
 use crate::transcript::Transcript;
 
@@ -30,9 +33,15 @@ const QUOTE_WORDS: usize = 30;
 const SNAP_WORDS: usize = 8;
 /// Other moments of the same memory listed under its best one.
 const MORE_MOMENTS: usize = 3;
-/// The score is `KEYWORD_WEIGHT` x the keyword rank (0..1, best passage 1)
-/// plus the rest x coverage squared.
+/// The score is `KEYWORD_WEIGHT` x closeness (0..1, best passage 1) plus the
+/// rest x coverage squared. Closeness is closeness in meaning where passages
+/// have vectors, and the keyword rank where they do not.
 const KEYWORD_WEIGHT: f64 = 0.3;
+/// How many of the passages closest in meaning are candidates. The last of
+/// them has closeness 0.
+const CLOSEST: usize = 200;
+/// Passages embedded in one go.
+const EMBED_BATCH: usize = 64;
 /// A word no passage holds counts, for `NEAR_WORTH` of its weight, in the
 /// passages that hold a word one letter away from it (two for words of
 /// `TWO_SLIPS` letters or more; a swap of neighbours is one). When no such
@@ -61,6 +70,14 @@ CREATE INDEX IF NOT EXISTS passages_memory ON passages(memory_id, seq);
 CREATE VIRTUAL TABLE IF NOT EXISTS passage_fts USING fts5(text, tokenize='porter unicode61 remove_diacritics 2');
 CREATE VIRTUAL TABLE IF NOT EXISTS passage_tri USING fts5(text, tokenize='trigram', detail='none');
 CREATE TABLE IF NOT EXISTS passage_words (word TEXT PRIMARY KEY) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS passage_vectors (
+    memory_id TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    text_hash INTEGER NOT NULL,
+    embedder TEXT NOT NULL,
+    vec BLOB NOT NULL,
+    PRIMARY KEY (memory_id, seq)
+) WITHOUT ROWID;
 "#;
 
 /// One place in a memory that fits a search.
@@ -82,6 +99,9 @@ pub struct Moment {
     /// The match is the memory's title, not something that was said.
     #[serde(default)]
     pub in_title: bool,
+    /// No word of the search is here: the passage is close to it in meaning.
+    #[serde(default)]
+    pub by_meaning: bool,
     /// Words of the quote that stand for a typed word nobody said as typed:
     /// the nearest spellings ("least" for "lease"). They are marked in the
     /// snippet like any match.
@@ -243,7 +263,126 @@ pub(crate) fn forget_memory(conn: &Connection, id: &str) -> Result<()> {
         )?;
     }
     conn.execute("DELETE FROM passages WHERE memory_id = ?1", params![id])?;
+    conn.execute(
+        "DELETE FROM passage_vectors WHERE memory_id = ?1",
+        params![id],
+    )?;
     Ok(())
+}
+
+/// What tells one passage text from another, so a vector is only used for
+/// the words it was made from.
+fn text_hash(text: &str) -> i64 {
+    use sha2::{Digest, Sha256};
+    let h = Sha256::digest(text.as_bytes());
+    i64::from_le_bytes(h[..8].try_into().expect("eight bytes"))
+}
+
+/// A unit vector as one signed byte per value: a search ranks the same with
+/// it, and a year of speech stays tens of megabytes.
+fn pack(v: &[f32]) -> Vec<u8> {
+    v.iter()
+        .map(|x| (x * 127.0).round().clamp(-127.0, 127.0) as i8 as u8)
+        .collect()
+}
+
+/// How many passages of what was said have no vector from this embedder yet.
+pub(crate) fn without_vectors(conn: &Connection, embedder: &str) -> Result<usize> {
+    Ok(conn.query_row(
+        "SELECT COUNT(*) FROM passages p WHERE p.seq >= 0 AND NOT EXISTS
+           (SELECT 1 FROM passage_vectors v WHERE v.memory_id = p.memory_id AND v.seq = p.seq AND v.embedder = ?1)",
+        params![embedder],
+        |r| r.get::<_, i64>(0),
+    )? as usize)
+}
+
+/// A passage and the vector it has, if any: memory, seq, text, then the hash
+/// of the text that vector was made from and the embedder that made it.
+type Unembedded = (String, i64, String, Option<i64>, Option<String>);
+
+/// Give every passage of `memory` (or of the whole library) the vector it
+/// lacks, and drop vectors whose passage is gone or says something else now.
+/// Returns how many were made. `tick` hears (done, of) after every batch.
+pub(crate) fn embed_passages(
+    conn: &Connection,
+    embedder: &dyn Embedder,
+    memory: Option<&str>,
+    tick: &mut dyn FnMut(usize, usize),
+) -> Result<usize> {
+    let only = memory.unwrap_or("");
+    let rows: Vec<Unembedded> = conn
+        .prepare(
+            "SELECT p.memory_id, p.seq, f.text, v.text_hash, v.embedder
+             FROM passages p JOIN passage_fts f ON f.rowid = p.id
+             LEFT JOIN passage_vectors v ON v.memory_id = p.memory_id AND v.seq = p.seq
+             WHERE p.seq >= 0 AND (?1 = '' OR p.memory_id = ?1)",
+        )?
+        .query_map(params![only], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let todo: Vec<&Unembedded> = rows
+        .iter()
+        .filter(|(_, _, text, hash, by)| {
+            *hash != Some(text_hash(text)) || by.as_deref() != Some(embedder.id())
+        })
+        .collect();
+    let mut made = 0;
+    for batch in todo.chunks(EMBED_BATCH) {
+        let texts: Vec<&str> = batch.iter().map(|r| r.2.as_str()).collect();
+        let vectors = embedder.embed_passages(&texts)?;
+        for (row, v) in batch.iter().zip(vectors) {
+            conn.execute(
+                "INSERT OR REPLACE INTO passage_vectors (memory_id, seq, text_hash, embedder, vec) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![row.0, row.1, text_hash(&row.2), embedder.id(), pack(&v)],
+            )?;
+        }
+        made += batch.len();
+        tick(made, todo.len());
+    }
+    // a transcript that got shorter leaves vectors past its end
+    conn.execute(
+        "DELETE FROM passage_vectors WHERE (?1 = '' OR memory_id = ?1) AND NOT EXISTS
+           (SELECT 1 FROM passages p WHERE p.memory_id = passage_vectors.memory_id AND p.seq = passage_vectors.seq)",
+        params![only],
+    )?;
+    Ok(made)
+}
+
+/// The passages closest in meaning to `query`, closest first, each with its
+/// closeness scaled so the first is 1 and the last of `CLOSEST` is 0.
+fn closest(conn: &Connection, embedder: &dyn Embedder, query: &str) -> Result<Vec<(i64, f64)>> {
+    let q = embedder.embed_query(query)?;
+    let mut all: Vec<(f32, String, i64)> = Vec::new();
+    let mut st =
+        conn.prepare("SELECT memory_id, seq, vec FROM passage_vectors WHERE embedder = ?1")?;
+    let mut rows = st.query(params![embedder.id()])?;
+    while let Some(r) = rows.next()? {
+        let vec = r.get_ref(2)?.as_blob()?;
+        if vec.len() != q.len() {
+            continue;
+        }
+        let dot: f32 = vec.iter().zip(&q).map(|(b, x)| (*b as i8) as f32 * x).sum();
+        all.push((dot, r.get(0)?, r.get(1)?));
+    }
+    all.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+    all.truncate(CLOSEST);
+    let (Some(first), Some(last)) = (all.first().map(|a| a.0), all.last().map(|a| a.0)) else {
+        return Ok(Vec::new());
+    };
+    let span = (first - last).max(1e-9);
+    let mut find = conn.prepare("SELECT id FROM passages WHERE memory_id = ?1 AND seq = ?2")?;
+    let mut out = Vec::new();
+    for (dot, memory_id, seq) in all {
+        // a vector whose passage was cut anew since has no passage to show
+        if let Some(id) = find
+            .query_row(params![memory_id, seq], |r| r.get::<_, i64>(0))
+            .optional()?
+        {
+            out.push((id, ((dot - last) / span) as f64));
+        }
+    }
+    Ok(out)
 }
 
 /// The words of a query the way the index splits text: runs of letters and
@@ -346,7 +485,12 @@ pub(crate) struct Found {
 }
 
 /// The `limit` memories that fit `query` best, each with its best moment.
-pub(crate) fn search(conn: &Connection, query: &str, limit: usize) -> Result<Vec<Found>> {
+pub(crate) fn search(
+    conn: &Connection,
+    query: &str,
+    limit: usize,
+    embedder: Option<&dyn Embedder>,
+) -> Result<Vec<Found>> {
     let words = query_words(query);
     if words.is_empty() || limit == 0 {
         return Ok(Vec::new());
@@ -380,7 +524,7 @@ pub(crate) fn search(conn: &Connection, query: &str, limit: usize) -> Result<Vec
     let all: f64 = weights.iter().sum();
     // A word nobody said as typed: the passages that share the most letter
     // triples with it, the rarer triples counting more, best first.
-    let mut near: Vec<Vec<i64>> = vec![Vec::new(); words.len()];
+    let mut near: Vec<Vec<(usize, i64)>> = vec![Vec::new(); words.len()];
     // ... or, before that, the words one or two letters away from it: every
     // passage holding one counts alike.
     let mut close: Vec<Vec<i64>> = vec![Vec::new(); words.len()];
@@ -413,6 +557,7 @@ pub(crate) fn search(conn: &Connection, query: &str, limit: usize) -> Result<Vec
         let mut st = conn.prepare(
             "SELECT rowid FROM passage_tri WHERE passage_tri MATCH ?1 ORDER BY rank LIMIT ?2",
         )?;
+        let mut text_of = conn.prepare("SELECT text FROM passage_fts WHERE rowid = ?1")?;
         for (i, w) in words.iter().enumerate() {
             let parts = triples(w);
             if !holders[i].is_empty() || !close[i].is_empty() || parts.is_empty() {
@@ -423,15 +568,39 @@ pub(crate) fn search(conn: &Connection, query: &str, limit: usize) -> Result<Vec
                 .map(|t| format!("\"{t}\""))
                 .collect::<Vec<_>>()
                 .join(" OR ");
-            near[i] = st
+            let found: Vec<i64> = st
                 .query_map(params![any, NEAR_PASSAGES as i64], |r| r.get(0))?
                 .collect::<rusqlite::Result<_>>()?;
+            // Sharing a few triples is not enough ("wants" is no "restaurant"):
+            // a word of the passage, or two side by side, has to be like the
+            // typed one. The passage keeps its place in the order.
+            for (place, id) in found.into_iter().enumerate() {
+                let text: String = text_of.query_row(params![id], |r| r.get(0))?;
+                let said: Vec<String> = text.split_whitespace().map(plain).collect();
+                let like = (0..said.len()).any(|k| {
+                    alike(&parts, &said[k]) >= NEAR_ALIKE
+                        || (k + 1 < said.len()
+                            && alike(&parts, &format!("{}{}", said[k], said[k + 1])) >= NEAR_ALIKE)
+                });
+                if like {
+                    near[i].push((place, id));
+                }
+            }
         }
     }
     let mut seen: HashSet<i64> = HashSet::new();
-    for ids in holders.iter().chain(&near).chain(&close) {
+    for ids in holders.iter().chain(&close) {
         seen.extend(ids);
     }
+    for ids in &near {
+        seen.extend(ids.iter().map(|(_, id)| id));
+    }
+    // What is close in meaning, where there are vectors to compare.
+    let meaning: HashMap<i64, f64> = match embedder {
+        Some(e) => closest(conn, e, query)?.into_iter().collect(),
+        None => HashMap::new(),
+    };
+    seen.extend(meaning.keys());
     if seen.is_empty() {
         return Ok(Vec::new());
     }
@@ -451,8 +620,8 @@ pub(crate) fn search(conn: &Connection, query: &str, limit: usize) -> Result<Vec
     let mut lent: HashMap<i64, f64> = HashMap::new();
     let mut nearly: HashMap<i64, Vec<String>> = HashMap::new();
     for ((ids, w), word) in near.iter().zip(&weights).zip(&words) {
-        for (place, id) in ids.iter().enumerate() {
-            let fade = 1.0 - place as f64 / NEAR_PASSAGES as f64;
+        for (place, id) in ids {
+            let fade = 1.0 - *place as f64 / NEAR_PASSAGES as f64;
             *own.entry(*id).or_default() += w * NEAR_WORTH * fade;
             nearly.entry(*id).or_default().push(word.clone());
         }
@@ -487,7 +656,8 @@ pub(crate) fn search(conn: &Connection, query: &str, limit: usize) -> Result<Vec
         }
     }
 
-    // The keyword rank (BM25) orders passages that hold the same words.
+    // The keyword rank (BM25) orders passages that hold the same words where
+    // there are no vectors to say which is closer in meaning.
     let any = (0..words.len()).map(term).collect::<Vec<_>>().join(" OR ");
     let mut bm25: HashMap<i64, f64> = HashMap::new();
     {
@@ -510,10 +680,14 @@ pub(crate) fn search(conn: &Connection, query: &str, limit: usize) -> Result<Vec
         .map(|(id, (memory_id, seq))| {
             let own = own.get(&id).copied().unwrap_or(0.0) / all;
             let coverage = own + lent.get(&id).copied().unwrap_or(0.0) / all;
-            let keyword = match bm25.get(&id) {
-                Some(b) if best > worst => (b - worst) / (best - worst),
-                Some(_) => 1.0,
-                None => 0.0,
+            let keyword = if !meaning.is_empty() {
+                meaning.get(&id).copied().unwrap_or(0.0)
+            } else {
+                match bm25.get(&id) {
+                    Some(b) if best > worst => (b - worst) / (best - worst),
+                    Some(_) => 1.0,
+                    None => 0.0,
+                }
             };
             Scored {
                 id,
@@ -549,6 +723,32 @@ pub(crate) fn search(conn: &Connection, query: &str, limit: usize) -> Result<Vec
         }
         g.push(s);
     }
+    // A passage found by meaning alone has no word to cut its quote around.
+    // Its neighbours share half its words each: the half the closer one
+    // shares is where the moment most likely is.
+    let score_at: HashMap<(&str, i64), f64> = scored
+        .iter()
+        .map(|s| ((s.memory_id.as_str(), s.seq), s.score))
+        .collect();
+    let mut last_seq = conn.prepare("SELECT MAX(seq) FROM passages WHERE memory_id = ?1")?;
+    let mut late = |s: &Scored| -> Result<bool> {
+        // a neighbour that is no candidate is far from the search
+        let at = |seq: i64| {
+            score_at
+                .get(&(s.memory_id.as_str(), seq))
+                .copied()
+                .unwrap_or(0.0)
+        };
+        let last: i64 = last_seq.query_row(params![s.memory_id], |r| r.get(0))?;
+        Ok(match (s.seq > 0, s.seq < last) {
+            (true, true) => at(s.seq + 1) > at(s.seq - 1),
+            // at an end of the recording one half is shared with nobody:
+            // it is the place unless the one neighbour is nearly as close
+            (true, false) => at(s.seq - 1) < s.score / 2.0,
+            (false, true) => at(s.seq + 1) >= s.score / 2.0,
+            (false, false) => false,
+        })
+    };
     let mut out = Vec::new();
     for memory_id in order {
         let group = &groups[&memory_id];
@@ -565,11 +765,11 @@ pub(crate) fn search(conn: &Connection, query: &str, limit: usize) -> Result<Vec
                 continue;
             }
             taken.push(s.seq);
-            more.push(moment(conn, s, &any)?);
+            more.push(moment(conn, s, &any, late(s)?)?);
         }
         out.push(Found {
             memory_id,
-            best: moment(conn, group[0], &any)?,
+            best: moment(conn, group[0], &any, late(group[0])?)?,
             more,
         });
     }
@@ -577,7 +777,7 @@ pub(crate) fn search(conn: &Connection, query: &str, limit: usize) -> Result<Vec
 }
 
 /// Cut the quote of a scored passage around the words that matched.
-fn moment(conn: &Connection, s: &Scored, any: &str) -> Result<Moment> {
+fn moment(conn: &Connection, s: &Scored, any: &str, late: bool) -> Result<Moment> {
     const OPEN: char = '\u{1}';
     const CLOSE: char = '\u{2}';
     let (start_ms, end_ms, marks): (u32, u32, String) = conn.query_row(
@@ -679,6 +879,7 @@ fn moment(conn: &Connection, s: &Scored, any: &str) -> Result<Moment> {
             score: s.score,
             all_words,
             in_title: s.seq == TITLE_SEQ,
+            by_meaning: s.coverage == 0.0,
             near: heard,
         });
     }
@@ -689,6 +890,9 @@ fn moment(conn: &Connection, s: &Scored, any: &str) -> Result<Moment> {
         if hits(start, start + len) > hits(from, from + len) {
             from = start;
         }
+    }
+    if late && hits(0, words.len()) == 0 {
+        from = words.len() - len;
     }
     // Let it begin two words before its first match, or where that sentence
     // begins if that is near, so the quote reads from a natural start.
@@ -716,6 +920,7 @@ fn moment(conn: &Connection, s: &Scored, any: &str) -> Result<Moment> {
         score: s.score,
         all_words,
         in_title: false,
+        by_meaning: s.coverage == 0.0,
         near: heard,
     })
 }
