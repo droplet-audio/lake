@@ -10,10 +10,17 @@
 #   prepare    writes the draft release                 no secrets
 #   build      runs every dependency's build script     no secrets, read-only token
 #   build-mac  the same, plus Apple signing             environment "release-apple"
+#   starved    asks GitHub which builds got no machine  no secrets, reads this run's jobs
+#   build-again, build-mac-again                        as build and build-mac
 #   sign       signs what the builds made, uploads it   environment "release" (the updater key)
 #
 # GitHub asks for the sign job's approval as soon as the builds start. Approve
 # then or later: the job waits for the builds before it signs anything.
+#
+# macOS runners run short some days, and GitHub cancels a job that waits 15
+# minutes for one. Such a build is started once more inside this run
+# ("Build again"), while the approved sign job keeps waiting, so the release
+# does not ask for a second approval.
 #
 # The updater key is the one every installed Lake trusts. It exists only in the
 # "release" environment, and only the sign job (and feed.yml's rollback) names
@@ -40,6 +47,10 @@ on:
         description: "The release tag, e.g. v0.3.0"
         required: true
         type: string
+    outputs:
+      signed:
+        description: "'true' once the signed files are on the draft release"
+        value: ${{ jobs.sign.outputs.signed }}
   workflow_dispatch:
     inputs:
       tag:
@@ -65,9 +76,21 @@ jobs:
       contents: write
     outputs:
       version: ${{ steps.v.outputs.version }}
+      builds: ${{ steps.builds.outputs.builds }}
+      mac-builds: ${{ steps.builds.outputs.mac }}
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
+      - name: What gets built
+        id: builds
+        # Here, not in the build jobs, because two jobs read each list: the
+        # first try builds all of it, the second only what got no machine.
+        run: |
+          # Linux: the oldest supported Ubuntu, so the AppImage runs on 22.04 and later
+          {
+            echo 'builds=[{"name":"Windows x64","os":"windows-latest","target":"x86_64-pc-windows-msvc","bundles":"nsis"},{"name":"Linux x64","os":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","bundles":"appimage,deb,rpm"}]'
+            echo 'mac=[{"name":"macOS Apple silicon","target":"aarch64-apple-darwin"},{"name":"macOS Intel","target":"x86_64-apple-darwin"}]'
+          } >> "$GITHUB_OUTPUT"
       - name: The tag is a version
         run: |
           # checked before the tag is used for anything, a checkout included
@@ -128,21 +151,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: Windows x64
-            os: windows-latest
-            target: x86_64-pc-windows-msvc
-            bundles: nsis
-          - name: Linux x64
-            # the oldest supported Ubuntu, so the AppImage runs on 22.04 and later
-            os: ubuntu-22.04
-            target: x86_64-unknown-linux-gnu
-            bundles: appimage,deb,rpm
+        include: ${{ fromJSON(needs.prepare.outputs.builds) }}
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
       TARGET: ${{ matrix.target }}
       BUNDLES: ${{ matrix.bundles }}
-    steps:
+    steps: &build_steps
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: refs/tags/${{ env.TAG }}
@@ -192,15 +206,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: macOS Apple silicon
-            target: aarch64-apple-darwin
-          - name: macOS Intel
-            target: x86_64-apple-darwin
+        include: ${{ fromJSON(needs.prepare.outputs.mac-builds) }}
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
       TARGET: ${{ matrix.target }}
-    steps:
+    steps: &mac_steps
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: refs/tags/${{ env.TAG }}
@@ -281,11 +291,77 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  starved:
+    name: Which builds got no machine
+    # Only when a build did not succeed, and never after someone cancelled the
+    # run (a build cancelled by a person looks the same as a starved one).
+    needs: [prepare, build, build-mac]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.build.result != 'success' || needs.build-mac.result != 'success') }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      builds: ${{ steps.starved.outputs.builds }}
+      mac-builds: ${{ steps.starved.outputs.mac }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.run_id }}
+      BUILDS: ${{ needs.prepare.outputs.builds }}
+      MAC_BUILDS: ${{ needs.prepare.outputs.mac-builds }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+      - name: Builds that were cancelled without a machine
+        id: starved
+        run: |
+          {
+            echo "builds=$(scripts/release/starved-builds.sh "$BUILDS")"
+            echo "mac=$(scripts/release/starved-builds.sh "$MAC_BUILDS")"
+          } >> "$GITHUB_OUTPUT"
+
+  # The second and last try of a build that got no machine. A build that ran
+  # and failed is not built again.
+  build-again:
+    name: Build again (${{ matrix.name }})
+    needs: [prepare, starved]
+    if: ${{ !cancelled() && needs.starved.result == 'success' && needs.starved.outputs.builds != '[]' }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.starved.outputs.builds) }}
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      TARGET: ${{ matrix.target }}
+      BUNDLES: ${{ matrix.bundles }}
+    steps: *build_steps
+
+  build-mac-again:
+    name: Build again (${{ matrix.name }})
+    needs: [prepare, starved]
+    if: ${{ !cancelled() && needs.starved.result == 'success' && needs.starved.outputs.mac-builds != '[]' }}
+    runs-on: macos-latest
+    environment: release-apple
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.starved.outputs.mac-builds) }}
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      TARGET: ${{ matrix.target }}
+    steps: *mac_steps
+
   sign:
     name: Sign, manifest and checksums
     # Not `needs: build`: GitHub asks for this job's approval when the builds
     # start, not when they end, and the job waits for them itself (the first
     # step). Approve at any time; nothing is signed before every build is done.
+    # A build that got no machine is built again while this job waits, so the
+    # approval is asked once.
     needs: prepare
     runs-on: ubuntu-24.04
     # the updater key lives here and nowhere else; this job compiles nothing
@@ -293,6 +369,8 @@ jobs:
     permissions:
       contents: write
       actions: read
+    outputs:
+      signed: ${{ steps.upload.outputs.signed }}
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
       GH_TOKEN: ${{ github.token }}
@@ -352,11 +430,13 @@ jobs:
             --out dist/release.json
           (cd dist && sha256sum Lake_* release.json > SHA256SUMS.txt)
       - name: Upload to the draft
+        id: upload
         run: |
           # still a draft? (a publish may have happened while this ran)
           [[ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" == "true" ]] \
             || { echo "::error::$TAG was published while this build ran; its files are left as they are."; exit 1; }
           gh release upload "$TAG" dist/* --clobber
+          echo "signed=true" >> "$GITHUB_OUTPUT"
       - name: Summary
         env:
           REPO: ${{ github.repository }}
