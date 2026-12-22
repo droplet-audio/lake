@@ -104,8 +104,16 @@ look-around and no back-references. Write `(?i)` to ignore case. A named group
 |---|---|---|
 | `tag.add` | adds a tag | `tag` |
 | `label.add` | turns a label on, unless the person turned it off | `label` |
+| `title.set` | gives the memory a title, unless the person typed one: theirs stays. The first line of what it is handed, at most 120 characters. Lake's own titling leaves a rule's title alone | `title`, such as `"{{ report.title }}"` |
+| `memory.add` | adds a text to the memory, kept in `memory.json` under `additions` and shown on the memory's Added tab. What was said is not touched | `text` (Markdown, such as `"{{ report }}"`), `title` |
 | `state.set` | stores a value about this memory, or about the library with `scope = "library"` | `key`, `value`, `scope` |
 | `emit` | says something happened, for other rules to pick up | `event`, `data` |
+
+**Keeping an answer.** `title.set` and `memory.add` are how a report from `anthropic.ask` or
+`openai.ask` stays with the memory: name the report with `into` and hand it on
+(`title = "{{ report.title }}"`, `text = "{{ report }}"`). The rule builder joins them up by
+itself. Undo takes the added text away and puts the old title back, unless the title was
+changed since.
 
 **A label or a tag?** A label says what kind of memory this is: it has a colour, its own
 list on the rail and its own group in Today, and the person can turn it on or off. A tag is

@@ -190,6 +190,8 @@ export const strings = {
       note: (name: string) => `Add to the note “${name}”`,
       tag: (tag: string) => `Tag it ${tag}`,
       script: (file: string) => `Run ${file}`,
+      title: "Change the title",
+      add: "Add it to the memory",
       ask: (who: string) => `Ask ${who}`,
       askSearch: (who: string) => `Ask ${who} with a web search`,
     },
@@ -244,6 +246,8 @@ export const strings = {
       promptName: "Name for this prompt",
       save: "Save",
       savedAs: (name: string) => `Saved as “${name}”. Rules that used it before keep their own copy.`,
+      takesTitle: (from: string) => `Uses the title of ${from}. A title you typed yourself is left alone.`,
+      addsReport: (from: string) => `Adds ${from} to the memory, on its own tab beside what was said.`,
       runsOnce: "Runs once, when a memory gets this label.",
     },
     // the builder's menus: an action before its value is chosen
@@ -255,6 +259,8 @@ export const strings = {
       "script.run": "Run my script",
       "anthropic.ask": "Ask Claude",
       "openai.ask": "Ask ChatGPT",
+      "title.set": "Change the title",
+      "memory.add": "Add to the memory",
     } as Record<string, string>,
     titleOf: (when: string, then: string) => `${when}: ${then.charAt(0).toLowerCase()}${then.slice(1)}`,
 
@@ -282,6 +288,7 @@ export const strings = {
     deleteRule: "Delete rule",
     needsAction: "Pick what the rule should do.",
     needsValue: "Fill in the empty field.",
+    needsReport: "Put an Ask Claude or Ask ChatGPT step above it: it uses that step’s report.",
     fromNowOn: "A new rule acts on memories that arrive from now on.",
   },
 
@@ -399,6 +406,11 @@ export const strings = {
   },
 
   detail: {
+    tabs: "What to show",
+    tabMemory: "Recording",
+    tabAdded: (n: number) => (n === 1 ? "Added" : `Added (${n})`),
+    addedUntitled: "Added by a rule",
+    addedAt: (when: string) => `Added ${when}`,
     placeholder: "Select a memory to read it.",
     titleLabel: "Title",
     titleHint: "Click to edit",

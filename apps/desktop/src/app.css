@@ -3883,3 +3883,71 @@ button.gmap__row:hover {
   gap: var(--sp-2);
   margin-top: var(--sp-4);
 }
+
+/* a memory's tabs: what was said, and what rules added */
+.tabs {
+  display: flex;
+  gap: var(--sp-1);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.tabs__tab {
+  padding: var(--sp-1) var(--sp-3);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  background: none;
+  font: inherit;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.tabs__tab[aria-selected="true"] {
+  border-bottom-color: var(--text);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.markdown {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  font-size: var(--fs-md);
+  line-height: 1.5;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.markdown h3,
+.markdown h4,
+.markdown h5 {
+  margin: var(--sp-2) 0 0;
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+
+.markdown h3 {
+  font-size: var(--fs-lg);
+}
+
+.markdown p,
+.markdown ul,
+.markdown ol {
+  margin: 0;
+}
+
+.markdown ul,
+.markdown ol {
+  padding-left: var(--sp-5);
+}
+
+.markdown code {
+  font-family: var(--font-mono, monospace);
+  font-size: 0.92em;
+}
+
+.added__when {
+  margin: 0;
+  font-size: var(--fs-xs);
+}

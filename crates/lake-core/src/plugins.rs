@@ -45,7 +45,14 @@ title = "Run one of my scripts"
 ];
 
 /// The actions rules have without any plugin.
-pub const CORE_ACTIONS: [&str; 4] = ["emit", "state.set", "tag.add", "label.add"];
+pub const CORE_ACTIONS: [&str; 6] = [
+    "emit",
+    "state.set",
+    "tag.add",
+    "label.add",
+    "title.set",
+    "memory.add",
+];
 
 /// Whether an action can make something a rule may name with `into`: a
 /// program can hand back a `result` (docs/PLUGINS.md); Lake's own actions
@@ -587,6 +594,8 @@ pub(crate) fn run_program(
             .collect(),
         undo: result.output.as_ref().and_then(|o| o.undo.clone()),
         files: Vec::new(),
+        additions: Vec::new(),
+        title: None,
     };
     let made = result.output.and_then(|o| o.result);
     Ok((format!("ran {}", action.id), added, made))

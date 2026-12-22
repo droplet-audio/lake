@@ -281,6 +281,15 @@ function Editor({ api, rule, labels, scripts, onSave, onCancel, onDelete }: Edit
                   placeholder={a.action === "note.append" ? t.notePlaceholder : t.tagPlaceholder}
                   onChange={(e) => setAct(i, { value: e.target.value })}
                 />
+              ) : input === "above" ? (
+                <span className="builder__value builder__fills">
+                  {(() => {
+                    const from = made.slice(0, i).filter((name, n) => name && draft.then[n].action in ASKERS).pop();
+                    if (!from) return t.needsReport;
+                    const shown = from.charAt(0).toUpperCase() + from.slice(1);
+                    return a.action === "title.set" ? t.steps.takesTitle(shown) : t.steps.addsReport(shown);
+                  })()}
+                </span>
               ) : (
                 <span className="builder__value">{made[i] && <MakesChip name={made[i]} />}</span>
               )}

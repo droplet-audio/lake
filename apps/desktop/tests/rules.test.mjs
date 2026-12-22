@@ -107,3 +107,14 @@ test("the ask steps read as plain sentences, and a value says which model filled
   assert.equal(missing({ id: "", title: "t", groups: [], then: [act("openai.ask", { prompt: " " })] }), "Fill in the empty field.");
   assert.deepEqual([byModel("chatgpt"), byModel("claude"), byModel("rule"), byModel(undefined)], ["ChatGPT", "Claude", null, null]);
 });
+
+test("Change title and Add to memory take the report above them", () => {
+  const then = wire([act("title.set"), act("openai.ask", { prompt: "x" }), act("title.set", { title: "old" }), act("memory.add")]);
+  // nothing above the first one to take
+  assert.deepEqual(then[0].args, {});
+  assert.deepEqual(then[2].args, { title: "{{ report.title }}" });
+  assert.deepEqual(then[3].args, { title: "{{ report.title }}", text: "{{ report }}" });
+  assert.equal(missing({ id: "", title: "t", groups: [], then: [then[0]] }), "Put an Ask Claude or Ask ChatGPT step above it: it uses that step’s report.");
+  assert.equal(missing({ id: "", title: "t", groups: [], then: then.slice(1) }), null);
+  assert.equal(sayThen(then.slice(1), LABELS), "Ask ChatGPT and change the title and add it to the memory");
+});

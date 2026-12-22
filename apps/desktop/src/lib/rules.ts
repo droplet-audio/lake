@@ -16,7 +16,7 @@ export const SUBJECTS: { field: string; input: CondInput; ops: string[] }[] = [
 ];
 
 /** What the builder offers to do: `arg` is the one thing the action is handed. */
-export type ActInput = "none" | "label" | "text" | "script" | "prompt";
+export type ActInput = "none" | "label" | "text" | "script" | "prompt" | "above";
 export const ACT_KINDS: { action: string; arg: string; input: ActInput }[] = [
   { action: "needs-you.add", arg: "", input: "none" },
   { action: "label.add", arg: "label", input: "label" },
@@ -25,6 +25,8 @@ export const ACT_KINDS: { action: string; arg: string; input: ActInput }[] = [
   { action: "script.run", arg: "script", input: "script" },
   { action: "anthropic.ask", arg: "prompt", input: "prompt" },
   { action: "openai.ask", arg: "prompt", input: "prompt" },
+  { action: "title.set", arg: "title", input: "above" },
+  { action: "memory.add", arg: "text", input: "above" },
 ];
 
 /** What a step makes, by the name the steps below use for it. */
@@ -45,11 +47,21 @@ export const MEMORY_CHIPS: { name: "text" | "title" | "aboutMe"; chip: string; f
 
 /**
  * The steps with their results joined up, so nobody has to: each step that
- * makes something gets a name (`into`).
+ * makes something gets a name (`into`), and a step that keeps a report
+ * (Change title, Add to memory) takes the one above it.
  */
 export function wire(then: SimpleAct[]): SimpleAct[] {
   const taken = new Set<string>();
+  let report = "";
   return then.map((a) => {
+    if (a.action === "title.set" || a.action === "memory.add") {
+      const args = { ...a.args };
+      delete args.title;
+      delete args.text;
+      if (report) args.title = `{{ ${report}.title }}`;
+      if (report && a.action === "memory.add") args.text = `{{ ${report} }}`;
+      return { ...a, args };
+    }
     const base = MAKES[a.action];
     if (!base) return a;
     const args = { ...a.args };
@@ -57,6 +69,7 @@ export function wire(then: SimpleAct[]): SimpleAct[] {
     for (let n = 2; taken.has(name); n++) name = `${base}${n}`;
     taken.add(name);
     args.into = name;
+    if (a.action in ASKERS) report = name;
     return { ...a, args };
   });
 }
@@ -114,6 +127,10 @@ export function sayAct(a: SimpleAct, labels: Names, pluginTitle?: string | null)
       return t.acts.tag(arg("tag"));
     case "script.run":
       return t.acts.script(arg("script"));
+    case "title.set":
+      return t.acts.title;
+    case "memory.add":
+      return t.acts.add;
     case "anthropic.ask":
     case "openai.ask":
       return a.flags?.search ? t.acts.askSearch(ASKERS[a.action]) : t.acts.ask(ASKERS[a.action]);
@@ -167,7 +184,7 @@ export function missing(rule: SimpleRule): string | null {
   for (const c of rule.groups.flat()) if (c.values.every((v) => v.trim() === "")) return t.needsValue;
   for (const a of rule.then) {
     const kind = ACT_KINDS.find((k) => k.action === a.action);
-    if (kind && kind.arg && !(a.args[kind.arg] ?? "").trim()) return t.needsValue;
+    if (kind && kind.arg && !(a.args[kind.arg] ?? "").trim()) return kind.input === "above" ? t.needsReport : t.needsValue;
   }
   return null;
 }

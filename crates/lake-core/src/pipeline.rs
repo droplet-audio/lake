@@ -470,7 +470,8 @@ pub fn process(
         if m.title_by.is_none() && index.has_correction(&id, "title")? {
             m.title_by = Some("user".into());
         }
-        let own_title = m.title_by.as_deref() == Some("user");
+        // nor does one a rule set give way to Lake's own guess
+        let own_title = matches!(m.title_by.as_deref(), Some("user" | "rule"));
         if words == 0 {
             m.summary = None;
             m.actions.clear();

@@ -414,3 +414,72 @@ fn trying_a_rule_on_paper_asks_nobody() {
     assert_eq!(steps[0].fired[0].acted.len(), 2);
     assert!(asked("Paper words").is_empty());
 }
+
+const KEEP: &str = r#"
+    [[rule]]
+    id = "ask"
+    title = "Research is kept on the memory"
+
+    [[rule.then]]
+    action = "anthropic.ask"
+    prompt = "Find the best deals."
+    into = "report"
+
+    [[rule.then]]
+    action = "title.set"
+    title = "{{ report.title }}"
+
+    [[rule.then]]
+    action = "memory.add"
+    title = "{{ report.title }}"
+    text = "{{ report }}"
+"#;
+
+#[test]
+fn an_answer_titles_the_memory_and_is_added_to_it_and_undo_takes_both_back() {
+    let l = lake(KEEP);
+    let id = l.memory("Kept words about powder skis");
+    let m = l.read(&id);
+    assert_eq!(m.title, "Powder skis");
+    assert_eq!(m.title_by.as_deref(), Some("rule"));
+    assert_eq!(m.additions.len(), 1);
+    assert_eq!(m.additions[0].title, "Powder skis");
+    assert!(
+        m.additions[0]
+            .text
+            .contains("Pick the Maverick at $449.99 from Evo."),
+        "{}",
+        m.additions[0].text
+    );
+    // what was said is as it was
+    let dir = l.lib.find_dir(&id).unwrap();
+    let said = Library::read_transcript(&dir).unwrap().unwrap();
+    assert_eq!(said.segments[0].text, "Kept words about powder skis");
+
+    let m = rules::undo(&l.lib, &l.index, &id, "ask").unwrap();
+    assert_eq!((m.title.as_str(), m.title_by), ("Ski trip", None));
+    assert!(m.additions.is_empty());
+}
+
+#[test]
+fn a_title_the_person_typed_is_left_and_one_they_type_later_survives_undo() {
+    let l = lake(KEEP);
+    let id = l.new_memory("Mine words about powder skis");
+    lake_core::edit::set_title(&l.lib, &l.index, &id, "My ski notes").unwrap();
+    l.index
+        .emit(MEMORY_READY, Some(&id), BY_LAKE, json!({}))
+        .unwrap();
+    rules::drain(&l.lib, &l.index).unwrap();
+    let m = l.read(&id);
+    assert_eq!(m.title, "My ski notes");
+    assert_eq!(m.runs["rule:ask/2"].error, None);
+    assert_eq!(m.additions.len(), 1, "the rule went on to its next step");
+
+    // a rule's title gives way to the person's, and undo does not bring the old one back
+    let other = l.memory("Later words about powder skis");
+    assert_eq!(l.read(&other).title, "Powder skis");
+    lake_core::edit::set_title(&l.lib, &l.index, &other, "Skis for March").unwrap();
+    let m = rules::undo(&l.lib, &l.index, &other, "ask").unwrap();
+    assert_eq!(m.title, "Skis for March");
+    assert_eq!(m.title_by.as_deref(), Some("user"));
+}

@@ -245,7 +245,7 @@ fn what_is_wrong_with_a_rule_is_said_and_only_that_rule_is_left_out() {
         ),
         (
             r#"{ action = "shell", run = "rm -rf" }"#,
-            "Lake has no action shell; there are emit, state.set, tag.add, label.add, needs-you.add, reminders.add",
+            "Lake has no action shell; there are emit, state.set, tag.add, label.add, title.set, memory.add, needs-you.add, reminders.add",
         ),
         (
             r#"{ action = "reminders.add", list = "Home" }"#,
