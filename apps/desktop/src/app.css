@@ -274,7 +274,45 @@ p {
 .shell__rail {
   flex: none;
   min-height: 0;
+  overflow: hidden;
   container-type: inline-size;
+  /* let go, it glides to rest; while dragged it follows the pointer exactly */
+  transition: width 200ms var(--ease);
+}
+
+.shell:has(> .divider--dragging) > .shell__rail {
+  transition: none;
+}
+
+/* the names fade in as the rail widens (--rail-open: 0 shut, 1 open) */
+.rail__wordmark,
+.rail__label,
+.rail__note {
+  opacity: var(--rail-open, 1);
+}
+
+/* "Labels" fades to a hairline in the same space, so nothing below it moves */
+.rail__heading {
+  position: relative;
+  white-space: nowrap;
+  overflow: hidden;
+  color: color-mix(in srgb, var(--text-3) calc(var(--rail-open, 1) * 100%), transparent);
+}
+
+.rail__heading::after {
+  content: "";
+  position: absolute;
+  left: var(--sp-2);
+  right: var(--sp-2);
+  top: 50%;
+  border-top: 1px solid var(--hairline);
+  opacity: calc(1 - var(--rail-open, 1));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shell__rail {
+    transition: none;
+  }
 }
 
 .stage {
@@ -463,8 +501,6 @@ p {
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.08em;
-  color: var(--text-3);
-  white-space: nowrap;
 }
 
 .rail__item {
@@ -586,25 +622,6 @@ p {
 }
 
 /* shut: icons only, the names are tooltips */
-.rail--collapsed .rail__wordmark,
-.rail--collapsed .rail__label,
-.rail--collapsed .rail__note,
-.rail--collapsed .rail__heading {
-  display: none;
-}
-
-.rail--collapsed .rail__scroll > .rail__list + .rail__list,
-.rail--collapsed .rail__heading + .rail__list {
-  margin-top: var(--sp-2);
-  padding-top: var(--sp-2);
-  border-top: 1px solid var(--hairline);
-}
-
-.rail--collapsed .rail__item {
-  justify-content: center;
-  padding: 0;
-}
-
 .rail .record {
   width: 100%;
   height: 40px;
@@ -792,10 +809,6 @@ p {
 
 .need--failed .need__dot {
   background: var(--warn);
-}
-
-.need--voice .need__dot {
-  background: var(--label-conversation);
 }
 
 .need__text {

@@ -7,8 +7,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
-- Lake has a new look: the colours of its icon (a dark pond at night, paper by day), and a slim rail down the left instead of the top bar and sidebar. Drag the rail's edge to open it and see the names beside the icons.
-- A new Today view opens first. It shows the newest day's memories as cards sorted by label, and a Needs you column with what still wants an answer: things to do, reminders, voices without a name and memories that failed.
+- Lake has a new look: the colours of its icon (a dark pond at night, paper by day), and a slim rail down the left instead of the top bar and sidebar. Drag the rail's edge and it follows, the names fading in beside the icons; let go and it glides open or shut.
+- A new Today view opens first. It shows the newest day's memories as cards sorted by label, and a Needs you column with what still wants an answer: things to do, reminders and memories that failed.
 - The Droplet icon on the rail carries a dot: green when your Droplet is connected, grey when it is not, red if Lake cannot check USB.
 - A right click shows Lake's own menu: Open, Copy title and Show in Finder on a memory, Copy on selected text. The Reload and Inspect Element menu is gone.
 - Every page has its name at the top, in the same place.

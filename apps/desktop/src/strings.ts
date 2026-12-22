@@ -40,14 +40,9 @@ export const strings = {
     kindFailed: "Could not finish",
     kindAction: "To do",
     kindReminder: "Reminder to yourself",
-    kindVoice: "Who is this?",
-    newVoice: (duration: string) => `A new voice spoke for ${duration}`,
-    nameOnce: "Name them once and Lake remembers",
     from: (title: string, time: string) => `From ${title}, ${time}`,
     done: "Done",
     open: "Open",
-    skip: "Skip",
-    openAndName: "Open and name",
   },
 
   menu: {

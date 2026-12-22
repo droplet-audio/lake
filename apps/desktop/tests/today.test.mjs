@@ -30,14 +30,14 @@ test("a memory sits under one label, the first in Lake's order, and unfinished o
   ]);
 });
 
-const base = { status: "done", labels: ["memory"], actions: [], reminder: null, newVoices: [] };
+const base = { status: "done", labels: ["memory"], actions: [], reminder: null };
 
-test("Needs you lists failures first, then open actions, bare reminders and unnamed voices", () => {
+test("Needs you lists failures first, then open actions and bare reminders, never a voice to name", () => {
   const needs = needsYou(
     [
       { ...base, id: "m1", labels: ["conversation", "reminder"], actions: ["Order the gaskets", "Send the files"] },
       { ...base, id: "m2", labels: ["reminder"], reminder: "book the dentist" },
-      { ...base, id: "m3", newVoices: [{ id: "S1", talk_ms: 240000 }] },
+      { ...base, id: "m3", newVoices: [{ id: "S1", talk_ms: 240000 }] }, // ignored: naming is never asked for
       { ...base, id: "m4", status: "failed", actions: ["never shown"] },
       { ...base, id: "m5", status: "transcribing", labels: ["reminder"] },
     ],
@@ -48,10 +48,8 @@ test("Needs you lists failures first, then open actions, bare reminders and unna
     ["action", "m1"],
     ["action", "m1"],
     ["reminder", "m2"],
-    ["voice", "m3"],
   ]);
   assert.equal(needs[3].text, "book the dentist");
-  assert.equal(needs[4].talk_ms, 240000);
 });
 
 test("what the person marked done leaves Needs you, and only that", () => {

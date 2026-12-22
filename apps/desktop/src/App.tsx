@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiReady } from "./api";
 import type {
   Config,
@@ -34,7 +34,7 @@ import { UpdatePrompt } from "./components/UpdatePrompt";
 import { dayKey, errorMessage, formatDuration, weekday } from "./lib/format";
 import {
   DEFAULT_LAYOUT, LIST_MAX, LIST_MIN, RAIL_COLLAPSED, RAIL_MAX,
-  clampList, clampRail, loadLayout, railCollapsed, saveLayout, toggleRail, type Layout,
+  clampList, clampRail, dragRail, loadLayout, railOpenness, railCollapsed, saveLayout, toggleRail, type Layout,
 } from "./lib/layout";
 import { latestDay, needsYou, type NeedInput } from "./lib/today";
 import { currentPlatform } from "./lib/platform";
@@ -642,7 +642,7 @@ function Shell({ api }: { api: LakeApi }) {
     const list = dayRef.current;
     Promise.all(
       list.map(async (m): Promise<NeedInput> => {
-        const bare = { id: m.id, status: m.status, labels: m.labels, actions: [], reminder: null, newVoices: [] };
+        const bare = { id: m.id, status: m.status, labels: m.labels, actions: [], reminder: null };
         if (m.status !== "done") return bare;
         // one memory that cannot be read must not hide the rest of the day
         const d = await api.getMemory(m.id).catch(() => null);
@@ -651,7 +651,6 @@ function Shell({ api }: { api: LakeApi }) {
           ...bare,
           actions: d.memory.actions,
           reminder: d.memory.routing.find((r) => r.label === "reminder" && r.on)?.evidence?.text ?? null,
-          newVoices: (d.speakers ?? []).filter((s) => !s.me && !s.voice_id && s.source === ""),
         };
       }),
     ).then((inputs) => {
@@ -874,7 +873,7 @@ function Shell({ api }: { api: LakeApi }) {
         <div />
       )}
       <div className="shell">
-        <div className="shell__rail" style={{ width: layout.rail }}>
+        <div className="shell__rail" style={{ width: layout.rail, "--rail-open": railOpenness(layout.rail) } as CSSProperties}>
           <Rail
             view={view}
             collapsed={collapsed}
@@ -900,7 +899,8 @@ function Shell({ api }: { api: LakeApi }) {
           value={layout.rail}
           min={RAIL_COLLAPSED}
           max={RAIL_MAX}
-          clamp={clampRail}
+          clamp={dragRail}
+          settle={clampRail}
           onChange={(rail) => setLayout({ rail })}
           onReset={() => setLayout({ rail: toggleRail(layout.rail) })}
         />

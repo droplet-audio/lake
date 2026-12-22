@@ -10,7 +10,7 @@ interface Props {
   memories: MemorySummary[];
   labels: LabelInfo[];
   needs: Need[];
-  /** False until every memory of the day was read for its to-dos and voices. */
+  /** False until every memory of the day was read for its to-dos. */
   needsReady: boolean;
   onOpen: (id: string) => void;
   onDone: (key: string) => void;
@@ -38,13 +38,11 @@ function NeedCard({ need, memory, onOpen, onDone, onResume }: { need: Need; memo
   const kind =
     need.kind === "failed" ? t.kindFailed
     : need.kind === "action" ? t.kindAction
-    : need.kind === "reminder" ? t.kindReminder
-    : t.kindVoice;
+    : t.kindReminder;
   const text =
     need.kind === "failed" ? memory.title
     : need.kind === "action" ? need.text
-    : need.kind === "reminder" ? (need.text ?? memory.summary ?? memory.title)
-    : t.newVoice(spokenDuration(need.talk_ms));
+    : (need.text ?? memory.summary ?? memory.title);
   return (
     <li className={`need need--${need.kind}`} data-memory={memory.id}>
       <div className="need__kind">
@@ -53,31 +51,21 @@ function NeedCard({ need, memory, onOpen, onDone, onResume }: { need: Need; memo
       </div>
       <div className="need__text">{text}</div>
       <div className="need__from ellipsis" title={from}>
-        {need.kind === "failed" ? formatTime(memory.when) : need.kind === "voice" ? t.nameOnce : from}
+        {need.kind === "failed" ? formatTime(memory.when) : from}
       </div>
       <div className="need__actions">
         {need.kind === "failed" ? (
           <button type="button" className="btn btn--primary btn--small" onClick={() => onResume(memory.id)}>
             {strings.detail.failedRetry}
           </button>
-        ) : need.kind === "voice" ? (
-          <button type="button" className="btn btn--primary btn--small" onClick={() => onOpen(memory.id)}>
-            {t.openAndName}
-          </button>
         ) : (
           <button type="button" className="btn btn--primary btn--small" onClick={() => onDone(need.key)}>
             {t.done}
           </button>
         )}
-        {need.kind === "voice" ? (
-          <button type="button" className="btn btn--quiet btn--small" onClick={() => onDone(need.key)}>
-            {t.skip}
-          </button>
-        ) : (
-          <button type="button" className="btn btn--quiet btn--small" onClick={() => onOpen(memory.id)}>
-            {t.open}
-          </button>
-        )}
+        <button type="button" className="btn btn--quiet btn--small" onClick={() => onOpen(memory.id)}>
+          {t.open}
+        </button>
       </div>
     </li>
   );

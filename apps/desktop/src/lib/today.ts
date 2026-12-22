@@ -40,15 +40,12 @@ export interface NeedInput {
   actions: string[];
   /** The passage that made it a reminder, when Lake has one. */
   reminder: string | null;
-  /** Voices in it that have no name yet. */
-  newVoices: { id: string; talk_ms: number }[];
 }
 
 export type Need =
   | { kind: "failed"; key: string; memoryId: string }
   | { kind: "action"; key: string; memoryId: string; text: string }
-  | { kind: "reminder"; key: string; memoryId: string; text: string | null }
-  | { kind: "voice"; key: string; memoryId: string; talk_ms: number };
+  | { kind: "reminder"; key: string; memoryId: string; text: string | null };
 
 /** The key an action is ticked off under; the memory page and Today share it. */
 export function actionKey(memoryId: string, text: string): string {
@@ -57,8 +54,9 @@ export function actionKey(memoryId: string, text: string): string {
 
 /**
  * What still wants the person: a memory that failed, every action not ticked
- * off, a reminder with no action of its own, and a voice with no name. Items
- * the person marked done are left out. Failures come first.
+ * off, and a reminder with no action of its own. Items the person marked done
+ * are left out. Failures come first. Voices without a name are not here:
+ * people are named when the person wants to, on the memory's page.
  */
 export function needsYou(inputs: NeedInput[], done: ReadonlySet<string>): Need[] {
   const failed: Need[] = [];
@@ -76,10 +74,6 @@ export function needsYou(inputs: NeedInput[], done: ReadonlySet<string>): Need[]
     if (m.actions.length === 0 && m.labels.includes("reminder")) {
       const key = `${m.id}#reminder`;
       if (!done.has(key)) rest.push({ kind: "reminder", key, memoryId: m.id, text: m.reminder });
-    }
-    for (const v of m.newVoices) {
-      const key = `${m.id}#voice:${v.id}`;
-      if (!done.has(key)) rest.push({ kind: "voice", key, memoryId: m.id, talk_ms: v.talk_ms });
     }
   }
   return [...failed, ...rest];

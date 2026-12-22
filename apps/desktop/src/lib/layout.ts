@@ -17,9 +17,20 @@ export const DEFAULT_LAYOUT: Layout = { rail: RAIL_COLLAPSED, list: 360 };
 
 const clamp = (v: number, min: number, max: number) => Math.round(Math.max(min, Math.min(max, v)));
 
+/** While it is dragged the rail follows the pointer, anywhere from shut to its limit. */
+export function dragRail(px: number): number {
+  return clamp(px, RAIL_COLLAPSED, RAIL_MAX);
+}
+
+/** 0 for the shut rail, 1 once the names fit: how far the names have faded in. */
+export function railOpenness(px: number): number {
+  return Math.max(0, Math.min(1, (px - RAIL_COLLAPSED) / (RAIL_MIN_OPEN - RAIL_COLLAPSED)));
+}
+
 /**
- * The rail has two states. Dragged narrower than halfway to its open width it
- * snaps shut (icons only); wider, it opens with names and grows up to its limit.
+ * Where the rail comes to rest when it is let go. It has two states: narrower
+ * than halfway to its open width it shuts (icons only); wider, it opens with
+ * names and keeps the width it was dragged to, up to its limit.
  */
 export function clampRail(px: number): number {
   if (px < (RAIL_COLLAPSED + RAIL_MIN_OPEN) / 2) return RAIL_COLLAPSED;
