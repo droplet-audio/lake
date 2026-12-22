@@ -746,7 +746,9 @@ export function createMockApi(): LakeApi {
 
   // Updates. `?update=ask` asks on first launch, `ready` has 0.1.1 downloaded,
   // `rollback` has a rollback downloaded, `offline` fails every check,
-  // `dev` is a build that cannot update itself.
+  // `dev` is a build that cannot update itself, `found` is a background check
+  // that finds 0.1.1 two seconds in and downloads it slowly (the update
+  // pop-up), `found-fails` is the same with a download that breaks half way.
   // ?login=on starts with the switch on, ?login=dev hides it (a developer build), ?login=fail refuses a change
   const loginMode = params.get("login") ?? "";
   let loginItem: LoginItem = { supported: loginMode !== "dev", enabled: loginMode === "on" };
@@ -804,6 +806,22 @@ export function createMockApi(): LakeApi {
     setPhase({ state: "ready", version: next, notes: releaseNotes, rollback: false });
     return update;
   };
+
+  if (updateMode === "found" || updateMode === "found-fails") {
+    void (async () => {
+      await sleep(2000);
+      const total = 24_800_000;
+      for (let done = 0; done < total; done += 400_000) {
+        if (updateMode === "found-fails" && done > total / 2) {
+          setPhase({ state: "error", message: "The download stopped before it finished. Lake will try again later." });
+          return;
+        }
+        setPhase({ state: "downloading", version: "0.1.1", done, total });
+        await sleep(120);
+      }
+      setPhase({ state: "ready", version: "0.1.1", notes: releaseNotes, rollback: false });
+    })();
+  }
 
   const check = (look: boolean) => {
     checking ??= runCheck(look).finally(() => {
