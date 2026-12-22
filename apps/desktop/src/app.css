@@ -242,6 +242,8 @@ p {
 }
 
 .progress__fill {
+  /* some bars are built from spans, which take no width until they are blocks */
+  display: block;
   height: 100%;
   background: var(--accent);
   border-radius: var(--radius-pill);
@@ -2349,6 +2351,76 @@ button.why__row:hover {
   border-radius: 50%;
   background: var(--accent);
   flex: none;
+}
+
+/* The pop-up for a new version: Close or Update, then the download, then a restart. */
+.update-dialog {
+  width: min(380px, calc(100vw - 2 * var(--sp-4)));
+  margin: auto;
+  padding: var(--sp-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-raised);
+  color: var(--text);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
+  outline: none;
+}
+
+.update-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.4);
+}
+
+.update-dialog__title {
+  margin: 0 0 var(--sp-2);
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+
+.update-dialog__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-height: 36px;
+  color: var(--text-2);
+}
+
+.update-dialog .progress {
+  height: 6px;
+}
+
+.update-dialog__hint {
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.update-dialog__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+  margin-top: var(--sp-3);
+}
+
+/* the size is not known yet: a short bar slides instead of filling */
+.progress--unknown .progress__fill {
+  width: 30%;
+  animation: progress-slide 1.2s ease-in-out infinite alternate;
+}
+
+@keyframes progress-slide {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(233%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress--unknown .progress__fill {
+    width: 100%;
+    opacity: 0.4;
+    animation: none;
+  }
 }
 
 .notice--info {

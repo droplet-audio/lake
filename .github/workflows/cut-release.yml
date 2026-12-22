@@ -178,8 +178,11 @@ jobs:
   release:
     name: Build and sign
     needs: [plan, cut]
+    # What release.yml's jobs ask for. A called job may not ask for more than
+    # this grants, or GitHub refuses to start the whole run (startup failure).
     permissions:
       contents: write
+      actions: read
     uses: ./.github/workflows/release.yml
     with:
       tag: v${{ needs.plan.outputs.version }}
@@ -192,6 +195,9 @@ jobs:
   publish:
     name: Publish
     needs: [plan, release]
+    # Not the result of "Build and sign" as a whole: a build that got no
+    # machine and was built again leaves a cancelled job behind in it.
+    if: ${{ !cancelled() && needs.release.outputs.signed == 'true' }}
     permissions:
       contents: write
     uses: ./.github/workflows/feed.yml
@@ -201,7 +207,7 @@ jobs:
 
   promote:
     name: Promote
-    if: inputs.channel == 'stable'
+    if: ${{ !cancelled() && needs.publish.result == 'success' && inputs.channel == 'stable' }}
     needs: [plan, publish]
     permissions:
       contents: write

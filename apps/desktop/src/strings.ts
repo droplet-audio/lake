@@ -639,6 +639,21 @@ export const strings = {
       `Lake can ask ${host} for a new version once a day. It sends only Lake's version, your system type and the channel. You can change this in Settings.`,
     promptYes: "Check automatically",
     promptNo: "Not now",
+    dialog: {
+      title: "An update is available",
+      body: (v: string) => `Lake ${v} is out. Updating takes a moment and reopens Lake.`,
+      bodyRollback: (v: string) => `Lake ${v} replaces this version, which has a known problem. Updating reopens Lake.`,
+      close: "Close",
+      update: "Update",
+      downloading: (v: string) => `Downloading Lake ${v}…`,
+      progress: (done: string, total: string) => `${done} of ${total}. Lake restarts when it is ready.`,
+      starting: "Starting the download…",
+      downloaded: (v: string) => `Lake ${v} is downloaded`,
+      restarting: "Restarting Lake…",
+      restartingBody: (v: string) => `Installing Lake ${v}. Lake reopens in a moment.`,
+      failed: "The update didn't download",
+      tryAgain: "Try again",
+    },
   },
 
   notice: {
