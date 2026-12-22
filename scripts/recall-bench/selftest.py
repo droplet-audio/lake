@@ -50,8 +50,8 @@ if a == ["--version"]:
     print("lake 0.0.0 (stand-in)"); sys.exit(0)
 lib = a[a.index("--library") + 1]
 a = [x for i, x in enumerate(a) if x != "--json" and x != "--library" and a[i - 1] != "--library"]
-state = os.path.join(lib, "state.json")
-have = json.load(open(state)) if os.path.exists(state) else {}
+state = os.path.join(lib, "have")  # one empty file per imported clip: imports run side by side
+have = {f: "M-" + f for f in sorted(os.listdir(state))} if os.path.isdir(state) else {}
 words = lambda t: re.sub(r"[^a-z0-9' ]+", " ", t.lower()).split()
 kind = "lake with moments" if os.environ.get("STAND_IN_MOMENTS") else "lake of today"
 index = os.path.join(lib, "index-of")
@@ -66,9 +66,9 @@ elif a == ["reindex"]:
     open(index, "w").write(kind)
     print(len(have), "memories indexed")
 elif a[0] == "import":
+    os.makedirs(state, exist_ok=True)
     for f in a[1:]:
-        have[os.path.basename(f)] = "M-" + os.path.basename(f)
-    json.dump(have, open(state, "w"))
+        open(os.path.join(state, os.path.basename(f)), "w").close()
 elif a[0] == "list":
     print(json.dumps([{"id": i, "source_name": f, "status": "done"} for f, i in have.items()]))
 elif a[0] == "search":
