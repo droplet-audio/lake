@@ -17,6 +17,9 @@ test("the rail is shut until it is opened, and reopens at the width it was left"
 
 test("the open rail drags between the width that fits the names and its limit", () => {
   assert.equal(clampRail(0), RAIL_MIN_OPEN);
+  // it can be dragged narrower than the width it first opens at
+  assert.ok(RAIL_MIN_OPEN < DEFAULT_LAYOUT.rail);
+  assert.equal(clampRail(180), 180);
   assert.equal(clampRail(300.4), 300);
   assert.equal(clampRail(9999), RAIL_MAX);
 });
