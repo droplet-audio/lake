@@ -71,7 +71,7 @@ jobs:
             echo "::error::A release is what is on main. Merge ${REF#refs/heads/} first, then run this with the branch set to main."
             exit 1
           fi
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: main
           persist-credentials: false
@@ -122,7 +122,7 @@ jobs:
             echo
             python3 scripts/release/version.py notes "$v"
           } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: release-commit
           path: ${{ runner.temp }}/release.patch
@@ -148,11 +148,11 @@ jobs:
             echo "::error::The \"cut-release\" environment has no CUT_RELEASE_DEPLOY_KEY. Run setup-cut-release.sh once (docs/RELEASING.md, \"Cutting a release\")."
             exit 1
           fi
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: main
           ssh-key: ${{ secrets.CUT_RELEASE_DEPLOY_KEY }}
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: release-commit
           path: ${{ runner.temp }}
