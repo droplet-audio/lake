@@ -46,6 +46,11 @@ pub struct HookOutput {
     pub category: Option<String>,
     #[serde(default)]
     pub properties: std::collections::BTreeMap<String, serde_json::Value>,
+    /// From a plugin's action: what its undo program needs to take back
+    /// what it did outside Lake (docs/PLUGINS.md). Lake keeps it and hands
+    /// it back, and never looks inside.
+    #[serde(default)]
+    pub undo: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -171,7 +176,21 @@ pub fn run_scripts(
     if scripts.is_empty() {
         return Vec::new();
     }
-    let ev = HookEvent {
+    let payload = serde_json::to_vec(&event_for(lib, event, dir, m)).unwrap_or_default();
+    scripts
+        .iter()
+        .map(|script| run_one(script, &payload, dir, &m.id, event, timeout))
+        .collect()
+}
+
+/// What a hook or a plugin's program is told on stdin.
+pub(crate) fn event_for<'a>(
+    lib: &Library,
+    event: &'a str,
+    dir: &Path,
+    m: &'a Memory,
+) -> HookEvent<'a> {
+    HookEvent {
         event,
         lake_version: crate::LAKE_VERSION,
         library: lib.root.to_string_lossy().into_owned(),
@@ -193,12 +212,7 @@ pub fn run_scripts(
                 .into_owned(),
             source: Library::source_file(dir, m).map(|p| p.to_string_lossy().into_owned()),
         },
-    };
-    let payload = serde_json::to_vec(&ev).unwrap_or_default();
-    scripts
-        .iter()
-        .map(|script| run_one(script, &payload, dir, m, event, timeout))
-        .collect()
+    }
 }
 
 /// The hooks of this memory that failed and are still installed, per event.
@@ -240,16 +254,20 @@ pub fn record(m: &mut Memory, event: &str, results: &[HookResult]) {
                 at: crate::now_rfc3339(),
                 ok: result_ok(r).is_ok(),
                 error: result_ok(r).err().map(|e| e.to_string()),
+                added: Default::default(),
+                undone: None,
             },
         );
     }
 }
 
-fn run_one(
+/// Start one program with `payload` on stdin and wait for it, at most
+/// `timeout`. Never fails: what went wrong is in the result.
+pub(crate) fn run_one(
     script: &Path,
     payload: &[u8],
     dir: &Path,
-    m: &Memory,
+    memory_id: &str,
     event: &str,
     timeout: Duration,
 ) -> HookResult {
@@ -274,7 +292,7 @@ fn run_one(
     let mut child = match command
         .current_dir(dir)
         .env("LAKE_EVENT", event)
-        .env("LAKE_MEMORY_ID", &m.id)
+        .env("LAKE_MEMORY_ID", memory_id)
         .env("LAKE_MEMORY_DIR", dir)
         .env("LAKE_VERSION", crate::LAKE_VERSION)
         .stdin(Stdio::piped())

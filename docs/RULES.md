@@ -18,6 +18,7 @@ lake rules check              # read every file thoroughly; exits 1 on an error
 lake rules test <memory>      # what the rules would do with a memory, without doing it
 lake rules explain <memory>   # what they did to it, and why each holds or not, line by line
 lake rules off <rule>         # switch one off (on: back on); kept in lake.toml, not in your file
+lake rules undo <memory> <rule>   # take back what a rule added to a memory
 lake rules run                # hand the rules any event they have not seen yet
 ```
 
@@ -98,6 +99,13 @@ look-around and no back-references. Write `(?i)` to ignore case. A named group
 | `state.set` | stores a value about this memory, or about the library with `scope = "library"` | `key`, `value`, `scope` |
 | `emit` | says something happened, for other rules to pick up | `event`, `data` |
 
+Plugins offer more actions (docs/PLUGINS.md): `needs-you.add` ships inside Lake, and
+`lake plugins` lists the rest. Whatever else a rule writes beside a plugin's action is handed
+to it.
+
+Lake starts every library with one rule, `default.reminders`: a memory labelled Reminder
+shows in Needs you. It can be switched off like any rule.
+
 Text given to an action may use `{{ … }}`: any field above (`{{ title }}`,
 `{{ state.item }}`, `{{ event.item }}`) or a capture (`{{ match.item }}`). A field without a
 value comes out empty.
@@ -144,7 +152,9 @@ That is a state machine: `library.mode` is the state, each rule a transition.
 4. **Chains end.** A rule acts once, so rules that set each other off stop by themselves.
    A chain is also cut after 8 steps, with a `rule.loop` event saying where.
 5. **A rule can add, never take away.** There is no action that removes a tag or a label,
-   edits the words, or deletes anything.
+   edits the words, or deletes anything. What a rule added, you can take back:
+   `lake rules undo <memory> <rule>` removes exactly that, and the rule stays done with the
+   memory.
 6. **Events are handed out once.** If Lake stops in the middle of handling an event, that
    event's rules are not run again when it starts: nothing is done twice, and
    `lake rules test` shows what would have happened.
@@ -158,5 +168,5 @@ That is a state machine: `library.mode` is the state, each rule a transition.
 ## Not there yet
 
 - The app has no screen for rules; `lake rules` does everything.
-- Actions that reach outside the memory (Needs you, notes, scripts) arrive with plugins.
+- Actions for notes and scripts arrive with more plugins.
 - No timers: a rule cannot wait or run later.

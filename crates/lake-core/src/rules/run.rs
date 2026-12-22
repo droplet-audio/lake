@@ -15,7 +15,8 @@ use super::{load, read_state, write_state, CONSUMER};
 use crate::events::{self, Event};
 use crate::index::Index;
 use crate::library::Library;
-use crate::memory::{Memory, Run};
+use crate::memory::{Added, Memory, Run};
+use crate::plugins::{self, Plugin};
 use crate::transcript::Transcript;
 
 /// What one event set in motion.
@@ -95,6 +96,9 @@ trait Host {
     /// Write an event caused by `cause`: the next step of the chain when
     /// `step`, a record of this one otherwise.
     fn emit(&mut self, cause: &Event, step: bool, kind: &str, by: &str, data: Value) -> Result<()>;
+    /// Run the program behind a plugin's action for the world's memory.
+    /// `told` goes to the program with the memory.
+    fn program(&mut self, action: &str, told: Value, world: &mut World) -> Result<Did, String>;
 }
 
 /// An action with its `{{ … }}` filled in, ready to be done.
@@ -107,18 +111,23 @@ enum Deed {
     },
     Tag(String),
     Label(String),
+    Plugin {
+        id: String,
+        args: Value,
+    },
 }
 
 fn plan(action: &Action, facts: &Facts, captures: &BTreeMap<String, String>) -> Deed {
+    let filled = |pairs: &[(String, super::compile::Arg)]| {
+        Value::Object(
+            pairs
+                .iter()
+                .map(|(k, v)| (k.clone(), v.value(facts, captures)))
+                .collect(),
+        )
+    };
     match &action.act {
-        Act::Emit { event, data } => Deed::Emit(
-            event.clone(),
-            Value::Object(
-                data.iter()
-                    .map(|(k, v)| (k.clone(), v.value(facts, captures)))
-                    .collect(),
-            ),
-        ),
+        Act::Emit { event, data } => Deed::Emit(event.clone(), filled(data)),
         Act::SetState {
             library,
             key,
@@ -130,20 +139,40 @@ fn plan(action: &Action, facts: &Facts, captures: &BTreeMap<String, String>) -> 
         },
         Act::AddTag(tag) => Deed::Tag(tag.render(facts, captures).trim().to_string()),
         Act::AddLabel(label) => Deed::Label(label.clone()),
+        Act::Plugin { id, args } => Deed::Plugin {
+            id: id.clone(),
+            args: filled(args),
+        },
     }
 }
 
-/// Do it. Says what was done and which events follow, or why it could not be.
-fn apply(deed: Deed, world: &mut World) -> Result<(String, Vec<(String, Value)>), String> {
-    let changed = |field: &str, key: &str, value: Value| {
-        vec![(
-            events::MEMORY_CHANGED.to_string(),
-            json!({ "field": field, key: value }),
-        )]
-    };
-    let no_memory = "this event is about no memory";
-    Ok(match deed {
-        Deed::Emit(event, data) => (format!("emitted {event}"), vec![(event, data)]),
+/// What doing a deed came to.
+#[derive(Default)]
+struct Did {
+    note: String,
+    /// What the memory gained. Each addition is logged as `memory.changed`.
+    added: Added,
+    /// Other events that follow.
+    emitted: Vec<(String, Value)>,
+}
+
+fn noted(note: String) -> Result<Did, String> {
+    Ok(Did {
+        note,
+        ..Default::default()
+    })
+}
+
+const NO_MEMORY: &str = "this event is about no memory";
+
+/// Do one of Lake's own actions, or say why it could not be done.
+fn apply(deed: Deed, world: &mut World) -> Result<Did, String> {
+    match deed {
+        Deed::Emit(event, data) => Ok(Did {
+            note: format!("emitted {event}"),
+            emitted: vec![(event, data)],
+            ..Default::default()
+        }),
         Deed::State {
             library: true,
             key,
@@ -154,60 +183,86 @@ fn apply(deed: Deed, world: &mut World) -> Result<(String, Vec<(String, Value)>)
                 world.library.insert(key, value);
                 world.library_changed = true;
             }
-            (note, Vec::new())
+            noted(note)
         }
         Deed::State {
             library: false,
             key,
             value,
         } => {
-            let m = world.memory.as_mut().ok_or(no_memory)?;
+            let m = world.memory.as_mut().ok_or(NO_MEMORY)?;
             let note = format!("set state.{key} to {value}");
             if m.state.get(&key) == Some(&value) {
-                return Ok((note, Vec::new()));
+                return noted(note);
             }
             m.state.insert(key.clone(), value.clone());
             world.memory_changed = true;
-            (
+            let changed = json!({ "field": "state", "key": key, "value": value });
+            Ok(Did {
                 note,
-                vec![(
-                    events::MEMORY_CHANGED.to_string(),
-                    json!({ "field": "state", "key": key, "value": value }),
-                )],
-            )
+                emitted: vec![(events::MEMORY_CHANGED.to_string(), changed)],
+                ..Default::default()
+            })
         }
         Deed::Tag(tag) => {
-            let m = world.memory.as_mut().ok_or(no_memory)?;
+            let m = world.memory.as_mut().ok_or(NO_MEMORY)?;
             if tag.is_empty() {
                 return Err("the tag came out empty".into());
             }
             if m.tags.contains(&tag) {
-                return Ok((format!("already tagged {tag}"), Vec::new()));
+                return noted(format!("already tagged {tag}"));
             }
             m.tags.push(tag.clone());
-            world.memory_changed = true;
-            (format!("tagged {tag}"), changed("tags", "tag", json!(tag)))
+            Ok(Did {
+                note: format!("tagged {tag}"),
+                added: Added {
+                    tags: vec![tag],
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
         }
         Deed::Label(label) => {
-            let m = world.memory.as_mut().ok_or(no_memory)?;
+            let m = world.memory.as_mut().ok_or(NO_MEMORY)?;
             if m.label_overrides.get(&label) == Some(&false) {
-                return Ok((
-                    format!("left {label} off, as you turned it off"),
-                    Vec::new(),
-                ));
+                return noted(format!("left {label} off, as you turned it off"));
             }
             if m.labels.contains(&label) {
-                return Ok((format!("already labelled {label}"), Vec::new()));
+                return noted(format!("already labelled {label}"));
             }
             m.hook_labels.push(label.clone());
             m.settle_labels();
-            world.memory_changed = true;
-            (
-                format!("labelled {label}"),
-                changed("labels", "label", json!(label)),
-            )
+            Ok(Did {
+                note: format!("labelled {label}"),
+                added: Added {
+                    labels: vec![label],
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
         }
-    })
+        Deed::Plugin { id, .. } => Err(format!("{id} is a plugin's action")),
+    }
+}
+
+/// The `memory.changed` events that say what a memory gained.
+fn changes(added: &Added) -> Vec<(String, Value)> {
+    let each = |field: &str, key: &str, items: &[String]| -> Vec<(String, Value)> {
+        items
+            .iter()
+            .map(|item| {
+                let data = json!({ "field": field, key: item });
+                (events::MEMORY_CHANGED.to_string(), data)
+            })
+            .collect()
+    };
+    [
+        each("tags", "tag", &added.tags),
+        each("labels", "label", &added.labels),
+        each("needs", "text", &added.needs),
+        each("properties", "name", &added.properties),
+    ]
+    .concat()
 }
 
 fn handle(set: &RuleSet, host: &mut dyn Host, event: &Event, zone: &TimeZone) -> Result<Step> {
@@ -240,6 +295,7 @@ fn handle(set: &RuleSet, host: &mut dyn Host, event: &Event, zone: &TimeZone) ->
     let mut fired = Vec::new();
     for (rule, captures) in held {
         let key = format!("rule:{}/", rule.id);
+        let by = format!("rule:{}", rule.id);
         let before = match (&world.memory, root) {
             (Some(m), _) => m.runs.keys().any(|k| k.starts_with(&key)),
             (None, Some(root)) => host.acted(&rule.id, root)?,
@@ -250,16 +306,35 @@ fn handle(set: &RuleSet, host: &mut dyn Host, event: &Event, zone: &TimeZone) ->
         }
         let mut acted = Vec::new();
         for (n, action) in rule.then.iter().enumerate() {
-            let deed = plan(action, &world.facts(event, zone), &captures);
-            let (ok, note, emitted) = match apply(deed, &mut world) {
-                Ok((note, emitted)) => (true, note, emitted),
-                Err(why) => (false, why, Vec::new()),
+            let did = match plan(action, &world.facts(event, zone), &captures) {
+                Deed::Plugin { id, args } => match &mut world.memory {
+                    None => Err(NO_MEMORY.to_string()),
+                    Some(m) => match crate::plugins::built_in(&id, &args, &by, m) {
+                        Some(done) => done.map(|(note, added)| Did {
+                            note,
+                            added,
+                            ..Default::default()
+                        }),
+                        None => {
+                            let told = json!({ "args": args, "rule": rule.id, "trigger": event });
+                            host.program(&id, told, &mut world)
+                        }
+                    },
+                },
+                deed => apply(deed, &mut world),
             };
+            let (ok, note, added, mut emitted) = match did {
+                Ok(did) => (true, did.note, did.added, did.emitted),
+                Err(why) => (false, why, Added::default(), Vec::new()),
+            };
+            emitted.extend(changes(&added));
             if let Some(m) = &mut world.memory {
                 let run = Run {
                     at: crate::now_rfc3339(),
                     ok,
                     error: (!ok).then(|| note.clone()),
+                    added,
+                    undone: None,
                 };
                 m.runs.insert(format!("{key}{}", n + 1), run);
                 world.memory_changed = true;
@@ -314,22 +389,32 @@ fn handle(set: &RuleSet, host: &mut dyn Host, event: &Event, zone: &TimeZone) ->
 struct Live<'a> {
     lib: &'a Library,
     index: &'a Index,
+    plugins: Vec<Plugin>,
 }
 
-impl Live<'_> {
-    fn world_of(&self, memory_id: Option<&str>) -> Result<World> {
-        let dir = memory_id.and_then(|id| crate::edit::locate(self.lib, self.index, id).ok());
-        let (memory, transcript) = match &dir {
-            Some(d) => (Some(Library::read_memory(d)?), Library::read_transcript(d)?),
-            None => (None, None),
-        };
-        Ok(World::new(dir, memory, transcript, read_state(self.lib)?))
+impl<'a> Live<'a> {
+    fn new(lib: &'a Library, index: &'a Index) -> Self {
+        Live {
+            lib,
+            index,
+            plugins: plugins::load(lib),
+        }
     }
+}
+
+/// The memory an event is about, as it is on disk, with the library's state.
+fn world_of(lib: &Library, index: &Index, memory_id: Option<&str>) -> Result<World> {
+    let dir = memory_id.and_then(|id| crate::edit::locate(lib, index, id).ok());
+    let (memory, transcript) = match &dir {
+        Some(d) => (Some(Library::read_memory(d)?), Library::read_transcript(d)?),
+        None => (None, None),
+    };
+    Ok(World::new(dir, memory, transcript, read_state(lib)?))
 }
 
 impl Host for Live<'_> {
     fn world(&mut self, memory_id: Option<&str>) -> Result<World> {
-        self.world_of(memory_id)
+        world_of(self.lib, self.index, memory_id)
     }
 
     fn save(&mut self, world: &mut World) -> Result<()> {
@@ -365,6 +450,22 @@ impl Host for Live<'_> {
         }
         Ok(())
     }
+
+    fn program(&mut self, id: &str, told: Value, world: &mut World) -> Result<Did, String> {
+        let action = plugins::action(&self.plugins, id)
+            .ok_or_else(|| format!("the plugin that offers {id} is not installed any more"))?;
+        let (Some(run), Some(dir), Some(m)) = (&action.run, &world.dir, &mut world.memory) else {
+            return Err(NO_MEMORY.to_string());
+        };
+        let seconds = self.lib.config().map_or(60, |c| c.hooks.timeout_seconds);
+        let timeout = std::time::Duration::from_secs(seconds);
+        let (note, added) = plugins::run_program(self.lib, action, run, told, dir, m, timeout)?;
+        Ok(Did {
+            note,
+            added,
+            ..Default::default()
+        })
+    }
 }
 
 /// Hand every event the rules have not seen to the rules that listen for
@@ -382,7 +483,7 @@ pub fn drain(lib: &Library, index: &Index) -> Result<usize> {
         tracing::warn!("rules: {} {rule} is left out: {}", p.file, p.message);
     }
     let zone = TimeZone::system();
-    let mut host = Live { lib, index };
+    let mut host = Live::new(lib, index);
     let mut fired = 0;
     loop {
         let batch = index.events_after(index.cursor(CONSUMER)?, 256)?;
@@ -455,13 +556,17 @@ impl Host for Paper {
         }
         Ok(())
     }
+
+    fn program(&mut self, id: &str, _told: Value, _world: &mut World) -> Result<Did, String> {
+        noted(format!("run {id} (a plugin's program: not run in a test)"))
+    }
 }
 
 /// What the rules would do if `kind` happened to this memory now, as if
 /// none had acted on it yet. Nothing is written anywhere.
 pub fn test(lib: &Library, index: &Index, memory_id: &str, kind: &str) -> Result<Vec<Step>> {
     let set = load(lib)?;
-    let live = Live { lib, index }.world_of(Some(memory_id))?;
+    let live = world_of(lib, index, Some(memory_id))?;
     let Some(mut memory) = live.memory else {
         anyhow::bail!("memory {memory_id} not found");
     };
@@ -514,7 +619,7 @@ pub fn explain(
     if let Some(id) = only.filter(|id| set.rule(id).is_none()) {
         anyhow::bail!("there is no rule {id}; `lake rules` lists them");
     }
-    let world = Live { lib, index }.world_of(Some(memory_id))?;
+    let world = world_of(lib, index, Some(memory_id))?;
     let Some(memory) = &world.memory else {
         anyhow::bail!("memory {memory_id} not found");
     };
@@ -558,4 +663,60 @@ pub fn explain(
         }
     }
     Ok(out)
+}
+
+/// Take back what a rule added to a memory: its tags, labels, properties and
+/// Needs-you items, and what its plugins did elsewhere, where they say how.
+/// The rule has still acted on the memory and does not act on it again.
+pub fn undo(lib: &Library, index: &Index, memory_id: &str, rule: &str) -> Result<Memory> {
+    let mut world = world_of(lib, index, Some(memory_id))?;
+    let (Some(dir), Some(m)) = (world.dir.take(), world.memory.take()) else {
+        anyhow::bail!("memory {memory_id} not found");
+    };
+    let mut m = m;
+    let key = format!("rule:{rule}/");
+    let open: Vec<String> = m
+        .runs
+        .iter()
+        .filter(|(k, run)| k.starts_with(&key) && run.undone.is_none() && !run.added.is_empty())
+        .map(|(k, _)| k.clone())
+        .collect();
+    if open.is_empty() {
+        anyhow::bail!("{rule} added nothing to this memory that is still there to take back");
+    }
+    let set = load(lib)?;
+    let all = plugins::load(lib);
+    let seconds = lib.config()?.hooks.timeout_seconds;
+    for k in open {
+        let added = std::mem::take(&mut m.runs.get_mut(&k).expect("listed above").added);
+        // what the plugin did outside Lake first: if that fails, nothing is taken back
+        if let Some(token) = &added.undo {
+            let n: usize = k[key.len()..].parse().unwrap_or(0);
+            let name = set.rule(rule).and_then(|r| r.then.get(n.wrapping_sub(1)));
+            let action = name.and_then(|a| plugins::action(&all, &a.name));
+            if let Some((action, program)) = action.and_then(|a| Some((a, a.undo.as_ref()?))) {
+                let told = json!({ "undo": token, "rule": rule });
+                let timeout = std::time::Duration::from_secs(seconds);
+                if let Err(why) =
+                    plugins::run_program(lib, action, program, told, &dir, &mut m, timeout)
+                {
+                    m.runs.get_mut(&k).expect("listed above").added = added;
+                    anyhow::bail!("{} could not take it back: {why}", action.id);
+                }
+            }
+        }
+        m.tags.retain(|t| !added.tags.contains(t));
+        m.hook_labels.retain(|l| !added.labels.contains(l));
+        m.needs.retain(|n| !added.needs.contains(&n.text));
+        m.extra.retain(|name, _| !added.properties.contains(name));
+        m.runs.get_mut(&k).expect("listed above").undone = Some(crate::now_rfc3339());
+    }
+    m.settle_labels();
+    crate::pipeline::refresh_outputs(lib, index, &dir, &mut m, world.transcript.as_ref())?;
+    let data = json!({ "field": "undo", "rule": rule });
+    index.emit(events::MEMORY_CHANGED, Some(&m.id), events::BY_USER, data)?;
+    if super::settle(lib, index) {
+        m = Library::read_memory(&dir)?;
+    }
+    Ok(m)
 }

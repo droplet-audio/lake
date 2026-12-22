@@ -21,6 +21,10 @@ fn lake(rule_file: &str) -> Lake {
     let lib = Library::open_or_create(tmp.path().join("Lake")).unwrap();
     let index = Index::open(&lib).unwrap();
     std::fs::create_dir_all(lib.rule_lists_dir()).unwrap();
+    // these tests are about the rules they write: Lake's own stay out of the way
+    let mut cfg = lib.config().unwrap();
+    cfg.rules.off = vec!["default.reminders".into()];
+    cfg.save(&lib.config_path()).unwrap();
     std::fs::write(lib.rules_dir().join("mine.toml"), rule_file).unwrap();
     Lake {
         _tmp: tmp,
@@ -401,7 +405,7 @@ fn a_broken_rule_or_a_switched_off_one_does_not_run_and_the_rest_do() {
         ["fine", "off"],
         "by id when priorities tie"
     );
-    assert!(l.lib.config().unwrap().rules.off.is_empty());
+    assert_eq!(l.lib.config().unwrap().rules.off, ["default.reminders"]);
 }
 
 #[test]
@@ -556,7 +560,8 @@ fn five_thousand_rules_judge_an_hour_of_speech_in_a_blink() {
     let started = Instant::now();
     let set = rules::load(&l.lib).unwrap();
     let compiled = started.elapsed();
-    assert_eq!((set.rules.len(), set.problems.len()), (5000, 0));
+    let on = set.rules.iter().filter(|r| r.on).count();
+    assert_eq!((on, set.problems.len()), (5000, 0));
 
     let id = l.quiet_memory(&text);
     l.index

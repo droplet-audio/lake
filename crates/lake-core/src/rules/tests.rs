@@ -12,7 +12,17 @@ const TAG: &str = r#"then = [{ action = "tag.add", tag = "x" }]"#;
 
 fn set(body: &str) -> RuleSet {
     let lists = BTreeMap::from([("shop".to_string(), vec!["Oat  Milk".to_string()])]);
-    compile(&[("t.toml".to_string(), body.to_string())], lists, &[])
+    let not_here = "its plugin system-reminders is not loaded: not for this system";
+    let offered = BTreeMap::from([
+        ("needs-you.add".to_string(), None),
+        ("reminders.add".to_string(), Some(not_here.to_string())),
+    ]);
+    compile(
+        &[("t.toml".to_string(), body.to_string())],
+        lists,
+        &[],
+        &offered,
+    )
 }
 
 /// One rule with this condition.
@@ -232,7 +242,15 @@ fn what_is_wrong_with_a_rule_is_said_and_only_that_rule_is_left_out() {
         ),
         (
             r#"{ action = "shell", run = "rm -rf" }"#,
-            "Lake has no action shell",
+            "Lake has no action shell; there are emit, state.set, tag.add, label.add, needs-you.add, reminders.add",
+        ),
+        (
+            r#"{ action = "reminders.add", list = "Home" }"#,
+            "reminders.add cannot be used: its plugin system-reminders is not loaded: not for this system",
+        ),
+        (
+            r#"{ action = "needs-you.add", text = "{{ nope }}" }"#,
+            "Lake has no field nope",
         ),
         (
             r#"{ action = "tag.add", tag = "x", colour = "red" }"#,

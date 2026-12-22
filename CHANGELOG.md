@@ -7,6 +7,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+- Needs you: a memory labelled Reminder is put in front of you until you tick it off (`lake needs`, `lake done`), by a rule you can switch off (`lake rules off default.reminders`). Rules of your own can do the same with the `needs-you.add` action, and `lake rules undo` takes back what a rule added.
+- Plugins: a folder in `plugins/` in your library can offer rules new actions, with a program per operating system. Lake does not load a plugin that is not for your system (docs/PLUGINS.md).
 - Rules: files in `rules/` in your library say what Lake should do when something happens to a memory, for example tag every memory where you say "note to self". Conditions combine word lists, regular expressions, labels, tags, length and time of day with and, or and not; rules can keep state and set each other off. `lake rules` lists, checks, tests and explains them (docs/RULES.md).
 - Hooks: `on-import` and `on-export` scripts now run, an `on-export` script can keep a memory out of your notes folder (exit 2), and what an `on-transcript` script answers is used. `lake hooks` shows each script and whether its last run worked, and Try again runs a script that failed without repeating the ones that worked.
 - On Windows only `.exe`, `.cmd` and `.bat` files in a hooks folder are run. Before, every file there was treated as a script.
