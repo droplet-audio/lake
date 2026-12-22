@@ -7,6 +7,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+- A rule's steps can hand results to each other: a step names what it makes with `into` and the steps below use it as `{{ name }}`. Each result is a file in the memory's folder that you can read and change, a failed step shows in Needs you and can be retried from where it stopped (`lake rules retry`), and a run that Lake's quitting cut short goes on at the right step.
+
 ## 0.2.0 (2026-12-22)
 
 - Rules has its own page (the bolt in the rail): every rule with a switch and how often it ran this week, what is wrong in a rule file, and the plugins rules can use. Rule runs at the bottom of the page lists every time a rule acted, the latest first, and a memory's page lists them under "What rules did", each with Undo.

@@ -1709,10 +1709,14 @@ pub fn run() {
             let app2 = app.handle().clone();
             std::thread::spawn(move || {
                 let state = app2.state::<AppState>();
-                let fired = state
-                    .index
-                    .lock()
-                    .is_ok_and(|i| lake_core::rules::settle(&state.lib, &i));
+                let fired = state.index.lock().is_ok_and(|i| {
+                    let fired = lake_core::rules::settle(&state.lib, &i);
+                    // and runs of rules with steps that the last quit cut short
+                    let resumed = lake_core::rules::resume(&state.lib, &i)
+                        .inspect_err(|e| tracing::warn!("rules: {e:#}"))
+                        .unwrap_or(0);
+                    fired || resumed > 0
+                });
                 if fired {
                     let _ = app2.emit("lake://memory-updated", "");
                 }

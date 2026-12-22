@@ -47,6 +47,17 @@ title = "Run one of my scripts"
 /// The actions rules have without any plugin.
 pub const CORE_ACTIONS: [&str; 4] = ["emit", "state.set", "tag.add", "label.add"];
 
+/// Whether an action can make something a rule may name with `into`: a
+/// program can hand back a `result` (docs/PLUGINS.md); Lake's own actions
+/// and the two that only write inside Lake make nothing.
+pub fn makes(action: &str) -> bool {
+    !CORE_ACTIONS.contains(&action) && !["needs-you.add", "note.append"].contains(&action)
+}
+
+/// What an action came to: what it did in words, what it added, and what
+/// its program handed back as a result.
+pub(crate) type Outcome = (String, Added, Option<Value>);
+
 /// A program for every system (`run = "./add"`) or one each
 /// (`run.macos = "./macos/add"`).
 #[derive(Debug, Clone, Deserialize)]
@@ -356,7 +367,7 @@ pub(crate) fn built_in(
     args: &Value,
     ctx: &Ctx,
     m: &mut Memory,
-) -> Option<Result<(String, Added), String>> {
+) -> Option<Result<Outcome, String>> {
     let text = |key: &str| args.get(key).and_then(Value::as_str).map(str::trim);
     Some(match id {
         "needs-you.add" => (|| {
@@ -369,6 +380,7 @@ pub(crate) fn built_in(
                     return Ok((
                         "its to-dos are in Needs you already".into(),
                         Added::default(),
+                        None,
                     ))
                 }
                 None => m.title.trim().to_string(),
@@ -377,18 +389,20 @@ pub(crate) fn built_in(
                 return Ok((
                     format!("\"{text}\" is already in Needs you"),
                     Added::default(),
+                    None,
                 ));
             }
             m.needs.push(Need {
                 text: text.clone(),
                 by: ctx.by.to_string(),
                 at: crate::now_rfc3339(),
+                ask: None,
             });
             let added = Added {
                 needs: vec![text.clone()],
                 ..Default::default()
             };
-            Ok((format!("showed \"{text}\" in Needs you"), added))
+            Ok((format!("showed \"{text}\" in Needs you"), added, None))
         })(),
         "note.append" => (|| {
             let note = plain_name(args, "note", "note.append")?;
@@ -411,7 +425,7 @@ pub(crate) fn built_in(
                 }],
                 ..Default::default()
             };
-            Ok((format!("added \"{said}\" to the note {note}"), added))
+            Ok((format!("added \"{said}\" to the note {note}"), added, None))
         })(),
         "script.run" => (|| {
             let name = plain_name(args, "script", "script.run")?;
@@ -426,6 +440,7 @@ pub(crate) fn built_in(
                 return Ok((
                     format!("run scripts/{name} (not run in a test)"),
                     Added::default(),
+                    None,
                 ));
             }
             let action = Action {
@@ -436,7 +451,7 @@ pub(crate) fn built_in(
             };
             let seconds = ctx.lib.config().map_or(60, |c| c.hooks.timeout_seconds);
             let timeout = Duration::from_secs(seconds);
-            let (_, added) = run_program(
+            let (_, added, result) = run_program(
                 ctx.lib,
                 &action,
                 &program,
@@ -445,7 +460,7 @@ pub(crate) fn built_in(
                 m,
                 timeout,
             )?;
-            Ok((format!("ran scripts/{name}"), added))
+            Ok((format!("ran scripts/{name}"), added, result))
         })(),
         _ => return None,
     })
@@ -461,7 +476,7 @@ pub(crate) fn run_program(
     dir: &Path,
     m: &mut Memory,
     timeout: Duration,
-) -> Result<(String, Added), String> {
+) -> Result<Outcome, String> {
     let event = if Some(program) == action.undo.as_deref() {
         "undo"
     } else {
@@ -483,7 +498,7 @@ pub(crate) fn run_program(
     );
     hooks::result_ok(&result).map_err(|e| e.to_string())?;
     if event == "undo" {
-        return Ok((format!("took back {}", action.id), Added::default()));
+        return Ok((format!("took back {}", action.id), Added::default(), None));
     }
     let before = (m.tags.clone(), m.labels.clone(), m.extra.clone());
     hooks::apply(m, std::slice::from_ref(&result));
@@ -501,9 +516,11 @@ pub(crate) fn run_program(
             .filter(|k| !before.2.contains_key(*k))
             .cloned()
             .collect(),
-        undo: result.output.and_then(|o| o.undo),
+        undo: result.output.as_ref().and_then(|o| o.undo.clone()),
+        files: Vec::new(),
     };
-    Ok((format!("ran {}", action.id), added))
+    let made = result.output.and_then(|o| o.result);
+    Ok((format!("ran {}", action.id), added, made))
 }
 
 #[cfg(test)]

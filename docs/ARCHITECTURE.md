@@ -40,7 +40,9 @@ against it, scanning each text once; `run.rs` takes events off the log as the co
 and logs `action.ran` and the events that follow. `rules::settle` is called where a unit of work
 ends: `pipeline::process`, each edit in `edit.rs`, the app's device events and its start. What a
 rule did to a memory is in that memory's `runs`; state rules keep is in `memory.json` (`state`)
-and `<library>/state.json`. Contract: docs/RULES.md.
+and `<library>/state.json`. A rule whose steps name results (`into`) runs through `run::advance`:
+each step's state goes into `runs` and its result into `runs/<rule>/` in the memory's folder
+(`rules/made.rs`) before the next step starts, which is what `resume` and `retry` go by. Contract: docs/RULES.md.
 
 `lake-core/src/plugins.rs`: a plugin is `<library>/plugins/<folder>/plugin.toml` plus programs;
 the ones inside Lake are manifests in `BUILT_IN` with their actions in `built_in`. `offered`

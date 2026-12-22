@@ -20,7 +20,9 @@ lake rules explain <memory>   # what they did to it, and why each holds or not, 
 lake rules off <rule>         # switch one off (on: back on); kept in lake.toml, not in your file
 lake rules undo <memory> <rule>   # take back what a rule added to a memory
 lake rules log [<memory>]         # what rules did, newest first
-lake rules run                # hand the rules any event they have not seen yet
+lake rules run                # hand the rules any event they have not seen yet, and go on with runs cut short
+lake rules retry <memory> <rule> [--step N]   # run a rule's steps again, from where it stopped or from step N
+lake rules done <memory> <rule>   # a step that may have been done when Lake stopped was done: go on
 ```
 
 ## A rule
@@ -144,6 +146,70 @@ rule's later actions are then skipped, unless the failed one says `on_error = "c
 An event a rule emits is named `<something>.<something>`, lower case, and not in one of
 Lake's families (`memory.`, `droplet.`, `clip.`, `hook.`, `action.`, `rule.`, `plugin.`,
 `lake.`). It is about the same memory as the event that started the rule.
+
+## Steps and results
+
+A step can name what it makes with `into`, and the steps below it can use that. A rule
+stays a straight list, done top to bottom.
+
+```toml
+[[rule]]
+id = "skis"
+if = { labels.has = "research" }
+
+[[rule.then]]
+action = "script.run"
+script = "find-deals"
+into   = "report"
+
+[[rule.then]]
+action = "needs-you.add"
+text   = "Deals are in: {{ report.title }}"
+```
+
+- `into` is letters, digits and `_`, unique in the rule, and not a word `{{ … }}` already
+  means (`title`, `text`, `state`, …). Only an action that makes something takes it:
+  `script.run` and the actions of plugins, whose programs hand back a `result`
+  (docs/PLUGINS.md).
+- `{{ report }}` is the whole result as text. `{{ report.title }}` is one field of it.
+- A result is a **document** (Markdown with a small header: `title`, `sources`, what was
+  `assumed`; its fields are `title`, `body`, `sources`, `assumed`) or **fields** (named
+  values, each with the sentence it was read from and who filled it, when known).
+- `lake rules check` refuses, by name: a step that reads a later step's result or a result
+  no step makes, two steps with one name, `into` on an action that makes nothing, and a
+  step holding `if`, `else`, `branch`, `then`, `for_each`, `loop`, `repeat` or `parallel`
+  with steps or a condition inside. There are no branches, loops or parallel steps:
+  another rule, or an event handed on with `emit`, does that.
+
+A rule with no `into` runs exactly as before; the rest of this section is about rules
+that have one.
+
+**Files are the truth.** Each result is written into the memory's folder before the next
+step starts: `runs/<rule id>/<step>-<name>.md` for a document, `.json` for fields. A later
+step reads the file as it is then, so what you change in it is what gets used. The memory's
+`runs` gains, per step, its `state` (`done`, `failed`, `unknown`; `started` while a
+program runs), the `result` file, the `event` that started the run and how many `steps`
+the rule had.
+
+**A step that fails** stops the rule there and shows in Needs you, saying which step and
+why. The results so far are kept. `lake rules retry <memory> <rule>` runs that step and
+the ones below again; `--step N` starts higher up. What those steps added before is taken
+back first, and the steps above are not run again.
+
+**A run cut short** (Lake quit, the computer slept) goes on by itself at its first step
+that is not done, when Lake next starts or on `lake rules run`. The exception is a step
+that had started a program: nobody can tell whether it finished, so Lake never starts it
+a second time by itself. The step becomes `unknown` and Needs you asks you to check, then
+`lake rules retry` it or tell Lake it was done with `lake rules done`. A run is not
+continued when the rule has a different number of steps than when it began.
+
+**The person wins.** When a step is run again and you had changed its result file, your
+file stays and stays in use; the new result is written beside it as `<name>.new.md` and
+Needs you says so. `lake rules undo` removes the result files Lake wrote and leaves any
+you changed.
+
+`lake rules test` runs nothing outside Lake: for a step that would make something it
+shows the result of the last real run, when there is one.
 
 ## Chains
 

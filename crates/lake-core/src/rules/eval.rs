@@ -20,6 +20,8 @@ pub(crate) struct Facts<'a> {
     pub text: &'a str,
     pub library: &'a Map<String, Value>,
     pub zone: &'a jiff::tz::TimeZone,
+    /// What the earlier steps of the rule being run made, by name.
+    pub made: &'a BTreeMap<String, super::made::Made>,
 }
 
 pub(crate) enum Val<'a> {
@@ -317,6 +319,14 @@ impl Template {
                 Piece::Text(s) => out.push_str(s),
                 Piece::Field(f) => out.push_str(&facts.get(f).text().unwrap_or_default()),
                 Piece::Match(name) => out.push_str(captures.get(name).map_or("", String::as_str)),
+                Piece::Made(name, field) => {
+                    if let Some(made) = facts.made.get(name) {
+                        out.push_str(&match field {
+                            Some(field) => made.field(field),
+                            None => made.text(),
+                        });
+                    }
+                }
             }
         }
         out

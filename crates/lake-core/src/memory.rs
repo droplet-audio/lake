@@ -174,7 +174,7 @@ pub struct StageState {
 }
 
 /// One entry of `Memory::runs`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Run {
     pub at: String,
     pub ok: bool,
@@ -187,7 +187,30 @@ pub struct Run {
     /// When the person took it back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undone: Option<String>,
+    /// For a step of a rule that names results (docs/RULES.md): `started`,
+    /// `done`, `waiting`, `failed` or `unknown`. Left out for anything else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    /// The file the step's result is in, inside the memory's folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<String>,
+    /// That file's SHA-256 as Lake wrote it, so an edit by the person shows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result_sha256: Option<String>,
+    /// The event that started the run this step is part of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event: Option<i64>,
+    /// How many steps the rule had when this one ran.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steps: Option<usize>,
 }
+
+/// The states of a step (`Run::state`).
+pub const STARTED: &str = "started";
+pub const DONE: &str = "done";
+pub const WAITING: &str = "waiting";
+pub const FAILED: &str = "failed";
+pub const UNKNOWN: &str = "unknown";
 
 /// What one action added to a memory. Undo removes exactly this.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -208,6 +231,9 @@ pub struct Added {
     /// What a plugin's program asked to be handed back on undo.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undo: Option<serde_json::Value>,
+    /// Result files written into the memory's folder, as paths inside it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
 }
 
 /// A line Lake appended to one of the notes it keeps.
@@ -231,6 +257,20 @@ pub struct Need {
     /// Who put it there: `rule:<id>`.
     pub by: String,
     pub at: String,
+    /// Set when this is a step of a rule asking for the person: what it asks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask: Option<Ask>,
+}
+
+/// A step of a rule that stopped and needs the person.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Ask {
+    /// `failed` (retry it), `unknown` (it may have been sent: check) or
+    /// `edited` (a result was made again beside the one the person changed).
+    pub kind: String,
+    pub rule: String,
+    /// Which of the rule's steps, from 1.
+    pub step: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

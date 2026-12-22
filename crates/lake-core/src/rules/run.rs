@@ -9,13 +9,14 @@ use jiff::tz::TimeZone;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
-use super::compile::{Act, Action, RuleSet};
+use super::compile::{Act, Action, Rule, RuleSet};
 use super::eval::{Facts, Judge};
+use super::made::{self, Made};
 use super::{load, read_state, write_state, CONSUMER};
 use crate::events::{self, Event};
 use crate::index::Index;
 use crate::library::Library;
-use crate::memory::{Added, Memory, Run};
+use crate::memory::{Added, Ask, Memory, Need, Run, DONE, FAILED, STARTED, UNKNOWN};
 use crate::plugins::{self, Plugin};
 use crate::transcript::Transcript;
 
@@ -41,6 +42,17 @@ pub struct Acted {
     pub note: String,
     /// The events that follow from it, for other rules to pick up.
     pub emitted: Vec<(String, Value)>,
+    /// For a step of a rule that names results: `done`, `failed`, …
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    /// The name its result goes by, and the result.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub into: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub made: Option<Made>,
+    /// On paper: the result is the one a real run made at this time.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reused: Option<String>,
 }
 
 /// A memory (or none), the library's state, and whether acting changed them.
@@ -52,6 +64,10 @@ struct World {
     library: Map<String, Value>,
     memory_changed: bool,
     library_changed: bool,
+    /// What the steps so far of the rule being run made, by name.
+    made: BTreeMap<String, Made>,
+    /// On paper: what the rules really did to this memory before.
+    kept: BTreeMap<String, Run>,
 }
 
 impl World {
@@ -72,6 +88,8 @@ impl World {
             library,
             memory_changed: false,
             library_changed: false,
+            made: BTreeMap::new(),
+            kept: BTreeMap::new(),
         }
     }
 
@@ -82,6 +100,7 @@ impl World {
             text: &self.text,
             library: &self.library,
             zone,
+            made: &self.made,
         }
     }
 }
@@ -157,6 +176,8 @@ struct Did {
     added: Added,
     /// Other events that follow.
     emitted: Vec<(String, Value)>,
+    /// What it made, for the steps after it.
+    made: Option<Made>,
 }
 
 fn noted(note: String) -> Result<Did, String> {
@@ -298,7 +319,6 @@ fn handle(set: &RuleSet, host: &mut dyn Host, event: &Event, zone: &TimeZone) ->
     let mut fired = Vec::new();
     for (rule, captures) in held {
         let key = format!("rule:{}/", rule.id);
-        let by = format!("rule:{}", rule.id);
         let before = match (&world.memory, root) {
             (Some(m), _) => m.runs.keys().any(|k| k.starts_with(&key)),
             (None, Some(root)) => host.acted(&rule.id, root)?,
@@ -307,96 +327,329 @@ fn handle(set: &RuleSet, host: &mut dyn Host, event: &Event, zone: &TimeZone) ->
         if before {
             continue;
         }
-        let mut acted = Vec::new();
-        for (n, action) in rule.then.iter().enumerate() {
-            let did = match plan(action, &world.facts(event, zone), &captures) {
-                Deed::Plugin { id, args } => {
-                    let told = json!({ "args": args, "rule": rule.id, "trigger": event });
-                    let inside = match (&world.dir, &mut world.memory) {
-                        (Some(dir), Some(m)) => {
-                            let ctx = plugins::Ctx {
-                                lib: host.lib(),
-                                dir,
-                                by: &by,
-                                dry: host.dry(),
-                                told: &told,
-                            };
-                            plugins::built_in(&id, &args, &ctx, m)
-                        }
-                        _ => Some(Err(NO_MEMORY.to_string())),
-                    };
-                    match inside {
-                        Some(done) => done.map(|(note, added)| Did {
-                            note,
-                            added,
-                            ..Default::default()
-                        }),
-                        None => host.program(&id, told, &mut world),
-                    }
-                }
-                deed => apply(deed, &mut world),
-            };
-            let (ok, note, added, mut emitted) = match did {
-                Ok(did) => (true, did.note, did.added, did.emitted),
-                Err(why) => (false, why, Added::default(), Vec::new()),
-            };
-            emitted.extend(changes(&added));
-            if let Some(m) = &mut world.memory {
-                let run = Run {
-                    at: crate::now_rfc3339(),
-                    ok,
-                    error: (!ok).then(|| note.clone()),
-                    added,
-                    undone: None,
+        let acted = if rule.stepped() {
+            advance(host, &mut world, rule, 0, event, zone, &captures)?
+        } else {
+            let mut acted = Vec::new();
+            for (n, action) in rule.then.iter().enumerate() {
+                let did = perform(host, &mut world, rule, action, event, zone, &captures);
+                let (ok, note, added, mut emitted) = match did {
+                    Ok(did) => (true, did.note, did.added, did.emitted),
+                    Err(why) => (false, why, Added::default(), Vec::new()),
                 };
-                m.runs.insert(format!("{key}{}", n + 1), run);
-                world.memory_changed = true;
+                emitted.extend(changes(&added));
+                if let Some(m) = &mut world.memory {
+                    let run = Run {
+                        at: crate::now_rfc3339(),
+                        ok,
+                        error: (!ok).then(|| note.clone()),
+                        added,
+                        ..Default::default()
+                    };
+                    m.runs.insert(format!("{key}{}", n + 1), run);
+                    world.memory_changed = true;
+                }
+                acted.push(Acted {
+                    action: action.name.clone(),
+                    ok,
+                    note,
+                    emitted,
+                    state: None,
+                    into: None,
+                    made: None,
+                    reused: None,
+                });
+                if !ok && !action.keep_going {
+                    break;
+                }
             }
-            acted.push(Acted {
-                action: action.name.clone(),
-                ok,
-                note,
-                emitted,
-            });
-            if !ok && !action.keep_going {
-                break;
-            }
-        }
-        fired.push(Fired {
-            rule: rule.id.clone(),
-            acted,
-        });
+            acted.into_iter().enumerate().collect()
+        };
+        fired.push((rule.id.clone(), acted));
     }
     // the memory is saved before anything hears about it
     host.save(&mut world)?;
-    for f in &fired {
-        let by = format!("rule:{}", f.rule);
-        for (n, a) in f.acted.iter().enumerate() {
-            let kind = if a.ok {
-                events::ACTION_RAN
-            } else {
-                events::ACTION_FAILED
-            };
-            let mut data =
-                json!({ "rule": f.rule, "action": a.action, "n": n + 1, "note": a.note });
-            if let Some(root) = root {
-                data["root"] = json!(root);
-            }
-            host.emit(event, false, kind, &by, data)?;
-            for (kind, data) in &a.emitted {
-                if event.depth >= events::MAX_DEPTH {
-                    let stopped = json!({ "rule": f.rule, "event": kind });
-                    host.emit(event, false, events::RULE_LOOP, &by, stopped)?;
-                } else {
-                    host.emit(event, true, kind, &by, data.clone())?;
-                }
-            }
-        }
+    for (rule, acted) in &fired {
+        announce(host, event, rule, acted, root)?;
     }
+    let fired = fired
+        .into_iter()
+        .map(|(rule, acted)| Fired {
+            rule,
+            acted: acted.into_iter().map(|(_, a)| a).collect(),
+        })
+        .collect();
     Ok(Step {
         event: event.clone(),
         fired,
     })
+}
+
+/// Write down in the log how each step went, and the events that follow.
+fn announce(
+    host: &mut dyn Host,
+    event: &Event,
+    rule: &str,
+    acted: &[(usize, Acted)],
+    root: Option<i64>,
+) -> Result<()> {
+    let by = format!("rule:{rule}");
+    for (n, a) in acted {
+        let kind = match (a.ok, a.state.as_deref()) {
+            (true, _) => events::ACTION_RAN,
+            (false, Some(UNKNOWN)) => events::ACTION_WAITING,
+            (false, _) => events::ACTION_FAILED,
+        };
+        let mut data = json!({ "rule": rule, "action": a.action, "n": n + 1, "note": a.note });
+        if let Some(root) = root {
+            data["root"] = json!(root);
+        }
+        if let Some(state) = &a.state {
+            data["state"] = json!(state);
+        }
+        if let Some(into) = &a.into {
+            data["into"] = json!(into);
+        }
+        host.emit(event, false, kind, &by, data)?;
+        for (kind, data) in &a.emitted {
+            if event.depth >= events::MAX_DEPTH {
+                let stopped = json!({ "rule": rule, "event": kind });
+                host.emit(event, false, events::RULE_LOOP, &by, stopped)?;
+            } else {
+                host.emit(event, true, kind, &by, data.clone())?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Do one action of a rule for the world in hand.
+fn perform(
+    host: &mut dyn Host,
+    world: &mut World,
+    rule: &Rule,
+    action: &Action,
+    event: &Event,
+    zone: &TimeZone,
+    captures: &BTreeMap<String, String>,
+) -> Result<Did, String> {
+    let by = format!("rule:{}", rule.id);
+    match plan(action, &world.facts(event, zone), captures) {
+        Deed::Plugin { id, args } => {
+            let told = json!({ "args": args, "rule": rule.id, "trigger": event });
+            let inside = match (&world.dir, &mut world.memory) {
+                (Some(dir), Some(m)) => {
+                    let ctx = plugins::Ctx {
+                        lib: host.lib(),
+                        dir,
+                        by: &by,
+                        dry: host.dry(),
+                        told: &told,
+                    };
+                    plugins::built_in(&id, &args, &ctx, m)
+                }
+                _ => Some(Err(NO_MEMORY.to_string())),
+            };
+            match inside {
+                Some(done) => done.and_then(|(note, added, result)| {
+                    Ok(Did {
+                        note,
+                        added,
+                        made: result.as_ref().map(Made::from_program).transpose()?,
+                        ..Default::default()
+                    })
+                }),
+                None => host.program(&id, told, world),
+            }
+        }
+        deed => apply(deed, world),
+    }
+}
+
+/// Whether doing an action a second time changes nothing more: Lake's own
+/// actions, which only ever add what is not there. Anything that runs a
+/// program is not, so a run that stopped in the middle of one is never
+/// repeated without the person.
+fn repeatable(action: &Action) -> bool {
+    match &action.act {
+        Act::Plugin { id, .. } => id == "needs-you.add",
+        _ => true,
+    }
+}
+
+/// Put a step that needs the person in Needs you.
+fn ask(m: &mut Memory, rule: &Rule, step: usize, kind: &str, text: String) {
+    let same = |n: &Need| {
+        n.ask
+            .as_ref()
+            .is_some_and(|a| a.rule == rule.id && a.step == step)
+    };
+    m.needs.retain(|n| !same(n));
+    m.done.remove(text.trim());
+    m.needs.push(Need {
+        text,
+        by: format!("rule:{}", rule.id),
+        at: crate::now_rfc3339(),
+        ask: Some(Ask {
+            kind: kind.to_string(),
+            rule: rule.id.clone(),
+            step,
+        }),
+    });
+}
+
+/// Run a rule's steps from step `from` (counted from 0) to its end or to
+/// the first that stops it. Each step's result is a file in the memory's
+/// folder and its state is in the memory before the next step starts, so
+/// a run that is cut short continues where it was (`resume`).
+fn advance(
+    host: &mut dyn Host,
+    world: &mut World,
+    rule: &Rule,
+    from: usize,
+    event: &Event,
+    zone: &TimeZone,
+    captures: &BTreeMap<String, String>,
+) -> Result<Vec<(usize, Acted)>> {
+    let key = |n: usize| format!("rule:{}/{}", rule.id, n + 1);
+    // what the steps above made, as the files say now
+    world.made.clear();
+    for (n, action) in rule.then.iter().enumerate().take(from) {
+        let rel = world
+            .memory
+            .as_ref()
+            .and_then(|m| m.runs.get(&key(n))?.result.clone());
+        if let (Some(name), Some(dir), Some(rel)) = (&action.into, &world.dir, rel) {
+            match made::read(dir, &rel) {
+                Ok(made) => drop(world.made.insert(name.clone(), made)),
+                Err(e) => tracing::warn!("rules: {}: {e:#}", rule.id),
+            }
+        }
+    }
+    let mut acted = Vec::new();
+    for (n, action) in rule.then.iter().enumerate().skip(from) {
+        if !repeatable(action) && !host.dry() {
+            // on disk before the program starts: if Lake stops now, nobody
+            // can tell whether it ran
+            if let Some(m) = &mut world.memory {
+                let started = Run {
+                    at: crate::now_rfc3339(),
+                    state: Some(STARTED.to_string()),
+                    event: Some(event.seq),
+                    steps: Some(rule.steps()),
+                    ..Default::default()
+                };
+                m.runs.insert(key(n), started);
+                world.memory_changed = true;
+                host.save(world)?;
+            }
+        }
+        let mut reused = None;
+        let did = perform(host, world, rule, action, event, zone, captures).and_then(|mut did| {
+            let Some(name) = &action.into else {
+                return Ok((did, None));
+            };
+            if host.dry() && did.made.is_none() {
+                // on paper nothing is run: the last real result stands in
+                let last = world.kept.get(&key(n)).and_then(|run| {
+                    let made = made::read(world.dir.as_ref()?, run.result.as_ref()?).ok()?;
+                    Some((made, run.at.clone()))
+                });
+                let (made, at) = last.unzip();
+                reused = at;
+                did.made = made.or_else(|| {
+                    Some(Made::Document(made::Document {
+                        body: format!("({name}: made when the rule really runs)"),
+                        ..Default::default()
+                    }))
+                });
+            }
+            let made = did
+                .made
+                .take()
+                .ok_or_else(|| format!("it made nothing to call {name}"))?;
+            if host.dry() {
+                return Ok((did, Some((made, None))));
+            }
+            let dir = world.dir.as_ref().ok_or(NO_MEMORY)?;
+            let rel = made::path_of(&rule.id, n + 1, name, &made);
+            let wrote = made::write(dir, &rel, &made, None).map_err(|e| format!("{e:#}"))?;
+            Ok((did, Some((made, Some((rel, wrote))))))
+        });
+        let mut run = Run {
+            at: crate::now_rfc3339(),
+            event: Some(event.seq),
+            steps: Some(rule.steps()),
+            ..Default::default()
+        };
+        let (note, mut emitted, result) = match did {
+            Ok((did, result)) => {
+                run.ok = true;
+                run.state = Some(DONE.to_string());
+                run.added = did.added;
+                (did.note, did.emitted, result)
+            }
+            Err(why) => {
+                run.error = Some(why.clone());
+                run.state = Some(FAILED.to_string());
+                (why, Vec::new(), None)
+            }
+        };
+        let mut shown = None;
+        if let (Some(name), Some((made, file))) = (&action.into, result) {
+            let mut made = made;
+            if let Some((rel, wrote)) = file {
+                if wrote.kept {
+                    // the person's file stands, and is what later steps read
+                    if let (Some(m), Some(dir)) = (&mut world.memory, &world.dir) {
+                        let text = format!(
+                            "{} made {name} again, but you had changed it. Yours is kept and used; the new one is beside it in {}",
+                            rule.title, wrote.rel
+                        );
+                        ask(m, rule, n + 1, "edited", text);
+                        made = made::read(dir, &rel).unwrap_or(made);
+                    }
+                } else {
+                    run.result_sha256 = Some(wrote.sha256);
+                    run.added.files.push(rel.clone());
+                }
+                run.result = Some(rel);
+            }
+            world.made.insert(name.clone(), made.clone());
+            shown = Some(made);
+        }
+        emitted.extend(changes(&run.added));
+        let ok = run.ok;
+        if let Some(m) = &mut world.memory {
+            if !ok && !host.dry() {
+                let text = format!("{} stopped at step {}: {note}", rule.title, n + 1);
+                ask(m, rule, n + 1, FAILED, text);
+            }
+            m.runs.insert(key(n), run.clone());
+            world.memory_changed = true;
+        }
+        if !host.dry() {
+            host.save(world)?;
+        }
+        acted.push((
+            n,
+            Acted {
+                action: action.name.clone(),
+                ok,
+                note,
+                emitted,
+                state: run.state,
+                into: action.into.clone(),
+                made: shown,
+                reused,
+            },
+        ));
+        if !ok && !action.keep_going {
+            break;
+        }
+    }
+    world.made.clear();
+    Ok(acted)
 }
 
 struct Live<'a> {
@@ -456,7 +709,10 @@ impl Host for Live<'_> {
 
     fn emit(&mut self, cause: &Event, step: bool, kind: &str, by: &str, data: Value) -> Result<()> {
         let memory_id = cause.memory_id.as_deref();
-        if step {
+        if cause.seq <= 0 {
+            // a run continued after its first event left the log
+            self.index.emit(kind, memory_id, by, data)?;
+        } else if step {
             self.index.emit_from(cause, kind, memory_id, by, data)?;
         } else {
             self.index.note_from(cause, kind, memory_id, by, data)?;
@@ -480,10 +736,12 @@ impl Host for Live<'_> {
         };
         let seconds = self.lib.config().map_or(60, |c| c.hooks.timeout_seconds);
         let timeout = std::time::Duration::from_secs(seconds);
-        let (note, added) = plugins::run_program(self.lib, action, run, told, dir, m, timeout)?;
+        let (note, added, result) =
+            plugins::run_program(self.lib, action, run, told, dir, m, timeout)?;
         Ok(Did {
             note,
             added,
+            made: result.as_ref().map(Made::from_program).transpose()?,
             ..Default::default()
         })
     }
@@ -530,13 +788,16 @@ struct Paper<'a> {
     library: Map<String, Value>,
     log: Vec<Event>,
     waiting: VecDeque<Event>,
+    kept: BTreeMap<String, Run>,
 }
 
 impl Host for Paper<'_> {
     fn world(&mut self, memory_id: Option<&str>) -> Result<World> {
         let (dir, memory, transcript) = self.world.clone();
         Ok(if memory_id == Some(memory.id.as_str()) {
-            World::new(dir, Some(memory), transcript, self.library.clone())
+            let mut world = World::new(dir, Some(memory), transcript, self.library.clone());
+            world.kept = self.kept.clone();
+            world
         } else {
             World::new(None, None, None, self.library.clone())
         })
@@ -600,6 +861,12 @@ pub fn test(lib: &Library, index: &Index, memory_id: &str, kind: &str) -> Result
     let Some(mut memory) = live.memory else {
         anyhow::bail!("memory {memory_id} not found");
     };
+    let kept: BTreeMap<String, Run> = memory
+        .runs
+        .iter()
+        .filter(|(key, _)| key.starts_with("rule:"))
+        .map(|(key, run)| (key.clone(), run.clone()))
+        .collect();
     memory.runs.retain(|key, _| !key.starts_with("rule:"));
     let first = Event {
         seq: 1,
@@ -617,6 +884,7 @@ pub fn test(lib: &Library, index: &Index, memory_id: &str, kind: &str) -> Result
         library: live.library,
         log: vec![first.clone()],
         waiting: VecDeque::from([first]),
+        kept,
     };
     let (zone, mut steps) = (TimeZone::system(), Vec::new());
     while let Some(event) = paper.waiting.pop_front() {
@@ -696,9 +964,62 @@ pub fn explain(
     Ok(out)
 }
 
-/// Take back what a rule added to a memory: its tags, labels, properties and
-/// Needs-you items, and what its plugins did elsewhere, where they say how.
-/// The rule has still acted on the memory and does not act on it again.
+/// Take back what the ledger entries `keys` of a rule added: tags, labels,
+/// properties, Needs-you items, note lines, result files the person has
+/// not changed, and what its plugins did elsewhere, where they say how.
+fn take_back(
+    lib: &Library,
+    set: &RuleSet,
+    dir: &std::path::Path,
+    m: &mut Memory,
+    rule: &str,
+    keys: Vec<String>,
+) -> Result<()> {
+    let key = format!("rule:{rule}/");
+    let all = plugins::load(lib);
+    let seconds = lib.config()?.hooks.timeout_seconds;
+    for k in keys {
+        let added = std::mem::take(&mut m.runs.get_mut(&k).expect("listed by the caller").added);
+        // what the plugin did outside Lake first: if that fails, nothing is taken back
+        if let Some(token) = &added.undo {
+            let n: usize = k[key.len()..].parse().unwrap_or(0);
+            let name = set.rule(rule).and_then(|r| r.then.get(n.wrapping_sub(1)));
+            let action = name.and_then(|a| plugins::action(&all, &a.name));
+            if let Some((action, program)) = action.and_then(|a| Some((a, a.undo.as_ref()?))) {
+                let told = json!({ "undo": token, "rule": rule });
+                let timeout = std::time::Duration::from_secs(seconds);
+                if let Err(why) = plugins::run_program(lib, action, program, told, dir, m, timeout)
+                {
+                    m.runs.get_mut(&k).expect("listed by the caller").added = added;
+                    anyhow::bail!("{} could not take it back: {why}", action.id);
+                }
+            }
+        }
+        m.tags.retain(|t| !added.tags.contains(t));
+        m.hook_labels.retain(|l| !added.labels.contains(l));
+        m.needs.retain(|n| !added.needs.contains(&n.text));
+        plugins::remove_lines(lib, &added.notes);
+        m.extra.retain(|name, _| !added.properties.contains(name));
+        let run = m.runs.get_mut(&k).expect("listed by the caller");
+        for rel in &added.files {
+            let was = (run.result.as_ref() == Some(rel))
+                .then_some(run.result_sha256.as_deref())
+                .flatten();
+            made::remove(dir, rel, was);
+        }
+        run.undone = Some(crate::now_rfc3339());
+    }
+    // the cards its stopped steps put in Needs you go with it
+    m.needs
+        .retain(|n| n.ask.as_ref().is_none_or(|a| a.rule != rule));
+    m.settle_labels();
+    Ok(())
+}
+
+/// Take back what a rule added to a memory: its tags, labels, properties,
+/// Needs-you items and result files, and what its plugins did elsewhere,
+/// where they say how. The rule has still acted on the memory and does not
+/// act on it again.
 pub fn undo(lib: &Library, index: &Index, memory_id: &str, rule: &str) -> Result<Memory> {
     let mut world = world_of(lib, index, Some(memory_id))?;
     let (Some(dir), Some(m)) = (world.dir.take(), world.memory.take()) else {
@@ -712,38 +1033,16 @@ pub fn undo(lib: &Library, index: &Index, memory_id: &str, rule: &str) -> Result
         .filter(|(k, run)| k.starts_with(&key) && run.undone.is_none() && !run.added.is_empty())
         .map(|(k, _)| k.clone())
         .collect();
-    if open.is_empty() {
+    let asks = |m: &Memory| {
+        m.needs
+            .iter()
+            .any(|n| n.ask.as_ref().is_some_and(|a| a.rule == rule))
+    };
+    if open.is_empty() && !asks(&m) {
         anyhow::bail!("{rule} added nothing to this memory that is still there to take back");
     }
     let set = load(lib)?;
-    let all = plugins::load(lib);
-    let seconds = lib.config()?.hooks.timeout_seconds;
-    for k in open {
-        let added = std::mem::take(&mut m.runs.get_mut(&k).expect("listed above").added);
-        // what the plugin did outside Lake first: if that fails, nothing is taken back
-        if let Some(token) = &added.undo {
-            let n: usize = k[key.len()..].parse().unwrap_or(0);
-            let name = set.rule(rule).and_then(|r| r.then.get(n.wrapping_sub(1)));
-            let action = name.and_then(|a| plugins::action(&all, &a.name));
-            if let Some((action, program)) = action.and_then(|a| Some((a, a.undo.as_ref()?))) {
-                let told = json!({ "undo": token, "rule": rule });
-                let timeout = std::time::Duration::from_secs(seconds);
-                if let Err(why) =
-                    plugins::run_program(lib, action, program, told, &dir, &mut m, timeout)
-                {
-                    m.runs.get_mut(&k).expect("listed above").added = added;
-                    anyhow::bail!("{} could not take it back: {why}", action.id);
-                }
-            }
-        }
-        m.tags.retain(|t| !added.tags.contains(t));
-        m.hook_labels.retain(|l| !added.labels.contains(l));
-        m.needs.retain(|n| !added.needs.contains(&n.text));
-        plugins::remove_lines(lib, &added.notes);
-        m.extra.retain(|name, _| !added.properties.contains(name));
-        m.runs.get_mut(&k).expect("listed above").undone = Some(crate::now_rfc3339());
-    }
-    m.settle_labels();
+    take_back(lib, &set, &dir, &mut m, rule, open)?;
     crate::pipeline::refresh_outputs(lib, index, &dir, &mut m, world.transcript.as_ref())?;
     let data = json!({ "field": "undo", "rule": rule });
     index.emit(events::MEMORY_CHANGED, Some(&m.id), events::BY_USER, data)?;
@@ -751,4 +1050,266 @@ pub fn undo(lib: &Library, index: &Index, memory_id: &str, rule: &str) -> Result
         m = Library::read_memory(&dir)?;
     }
     Ok(m)
+}
+
+/// Where a run of a rule with steps stands in one memory.
+enum Next {
+    /// Step (from 0) is the first that has not run: go on there.
+    Run(usize),
+    /// Step was started and nobody knows whether it finished.
+    Lost(usize),
+}
+
+/// The step a run should go on at by itself, if any. A run that failed,
+/// waits for the person or never began is left alone, and so is one whose
+/// rule has a different number of steps than when it ran.
+fn next_step(m: &Memory, rule: &Rule) -> Option<Next> {
+    let run = |n: usize| m.runs.get(&format!("rule:{}/{}", rule.id, n + 1));
+    if run(0)?.steps? != rule.steps() {
+        return None;
+    }
+    for (n, action) in rule.then.iter().enumerate() {
+        let Some(run) = run(n) else {
+            return Some(Next::Run(n));
+        };
+        match run.state.as_deref() {
+            Some(DONE) => {}
+            Some(STARTED) if repeatable(action) => return Some(Next::Run(n)),
+            Some(STARTED) => return Some(Next::Lost(n)),
+            Some(FAILED) if action.keep_going => {}
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// The event a run began with, or one like it when it has left the log.
+fn began_with(host: &dyn Host, m: &Memory, rule: &Rule, seq: Option<i64>) -> Result<Event> {
+    let seq = seq.or_else(|| {
+        m.runs
+            .iter()
+            .filter(|(k, _)| k.starts_with(&format!("rule:{}/", rule.id)))
+            .find_map(|(_, run)| run.event)
+    });
+    if let Some(event) = seq.map(|seq| host.event(seq)).transpose()?.flatten() {
+        return Ok(event);
+    }
+    Ok(Event {
+        seq: 0,
+        at: crate::now_rfc3339(),
+        kind: rule.when.first().cloned().unwrap_or_default(),
+        memory_id: Some(m.id.clone()),
+        by: events::BY_LAKE.to_string(),
+        cause: None,
+        depth: 0,
+        data: json!({}),
+    })
+}
+
+/// Go on with a rule's run in one memory at step `from` (from 0).
+fn go_on(
+    set: &RuleSet,
+    host: &mut dyn Host,
+    memory_id: &str,
+    rule: &Rule,
+    from: usize,
+    seq: Option<i64>,
+) -> Result<usize> {
+    let mut world = host.world(Some(memory_id))?;
+    let Some(m) = &world.memory else {
+        anyhow::bail!("memory {memory_id} not found");
+    };
+    let event = began_with(host, m, rule, seq)?;
+    let zone = TimeZone::system();
+    let captures = {
+        let facts = world.facts(&event, &zone);
+        Judge::new(set, &facts).captures(rule)
+    };
+    let acted = advance(host, &mut world, rule, from, &event, &zone, &captures)?;
+    host.save(&mut world)?;
+    announce(host, &event, &rule.id, &acted, None)?;
+    Ok(acted.len())
+}
+
+/// Continue every run of a rule with steps that was cut short, at its
+/// first step that is not done. A step that was started and may have
+/// reached outside Lake is never run again here: it becomes `unknown` and
+/// is put in Needs you. Returns how many steps were run.
+pub fn resume(lib: &Library, index: &Index) -> Result<usize> {
+    let set = load(lib)?;
+    let stepped: Vec<&Rule> = set.rules.iter().filter(|r| r.on && r.stepped()).collect();
+    if stepped.is_empty() {
+        return Ok(0);
+    }
+    let mut host = Live::new(lib, index);
+    let mut ran = 0;
+    for dir in lib.memory_dirs() {
+        let Ok(m) = Library::read_memory(&dir) else {
+            continue;
+        };
+        for rule in &stepped {
+            let went = match next_step(&m, rule) {
+                None => continue,
+                Some(Next::Run(n)) => go_on(&set, &mut host, &m.id, rule, n, None),
+                Some(Next::Lost(n)) => lost(&mut host, &m.id, rule, n).map(|()| 0),
+            };
+            match went {
+                Ok(steps) => ran += steps,
+                Err(e) => tracing::warn!("rules: {} in {}: {e:#}", rule.id, m.id),
+            }
+        }
+    }
+    if ran > 0 {
+        drain(lib, index)?;
+    }
+    Ok(ran)
+}
+
+/// Mark a step nobody knows the end of as `unknown` and ask the person.
+fn lost(host: &mut dyn Host, memory_id: &str, rule: &Rule, n: usize) -> Result<()> {
+    let mut world = host.world(Some(memory_id))?;
+    let Some(m) = &mut world.memory else {
+        return Ok(());
+    };
+    let key = format!("rule:{}/{}", rule.id, n + 1);
+    let note = format!(
+        "{}: step {} may have been done when Lake stopped. Check, then retry it or mark it as done",
+        rule.title,
+        n + 1
+    );
+    if let Some(run) = m.runs.get_mut(&key) {
+        run.state = Some(UNKNOWN.to_string());
+        run.error = Some(note.clone());
+    }
+    ask(m, rule, n + 1, UNKNOWN, note.clone());
+    let event = began_with(host, m, rule, None)?;
+    world.memory_changed = true;
+    host.save(&mut world)?;
+    let acted = Acted {
+        action: rule.then[n].name.clone(),
+        ok: false,
+        note,
+        emitted: Vec::new(),
+        state: Some(UNKNOWN.to_string()),
+        into: rule.then[n].into.clone(),
+        made: None,
+        reused: None,
+    };
+    announce(host, &event, &rule.id, &[(n, acted)], None)
+}
+
+/// The rule with steps the person means, or why not.
+fn stepped<'a>(set: &'a RuleSet, rule: &str) -> Result<&'a Rule> {
+    let Some(found) = set.rule(rule) else {
+        anyhow::bail!("there is no rule {rule}; `lake rules` lists them");
+    };
+    anyhow::ensure!(
+        found.stepped(),
+        "{rule} has no steps to go back to: none of its actions names a result with into"
+    );
+    Ok(found)
+}
+
+/// The person's own act: run a rule again in one memory from step `step`
+/// (from 1) on, or from the step it stopped at. What those steps added
+/// before is taken back first; the results of the steps above are reused
+/// as their files are now.
+pub fn retry(
+    lib: &Library,
+    index: &Index,
+    memory_id: &str,
+    rule: &str,
+    step: Option<usize>,
+) -> Result<Memory> {
+    let set = load(lib)?;
+    let rule = stepped(&set, rule)?;
+    let mut world = world_of(lib, index, Some(memory_id))?;
+    let (Some(dir), Some(mut m)) = (world.dir.take(), world.memory.take()) else {
+        anyhow::bail!("memory {memory_id} not found");
+    };
+    let prefix = format!("rule:{}/", rule.id);
+    let n_of = |k: &str| k.strip_prefix(&prefix)?.parse::<usize>().ok();
+    let stopped = (1..=rule.steps()).find(|n| {
+        m.runs
+            .get(&format!("{prefix}{n}"))
+            .is_none_or(|run| run.state.as_deref() != Some(DONE))
+    });
+    let from = match (step, stopped) {
+        (Some(n), _) if n == 0 || n > rule.steps() => {
+            anyhow::bail!("{} has steps 1 to {}", rule.id, rule.steps())
+        }
+        (Some(n), Some(stopped)) if n > stopped => {
+            anyhow::bail!("step {stopped} has not finished yet; retry from there")
+        }
+        (Some(n), _) => n,
+        (None, Some(stopped)) => stopped,
+        (None, None) => anyhow::bail!(
+            "{} finished with this memory; name a step to run it again from there",
+            rule.id
+        ),
+    };
+    anyhow::ensure!(
+        m.runs.keys().any(|k| k.starts_with(&prefix)),
+        "{} has not run for this memory",
+        rule.id
+    );
+    let seq = m.runs.iter().find_map(|(k, run)| n_of(k).and(run.event));
+    let later = |m: &Memory| -> Vec<String> {
+        m.runs
+            .keys()
+            .filter(|k| n_of(k).is_some_and(|n| n >= from))
+            .cloned()
+            .collect()
+    };
+    let open = later(&m)
+        .into_iter()
+        .filter(|k| m.runs[k].undone.is_none())
+        .collect();
+    take_back(lib, &set, &dir, &mut m, &rule.id, open)?;
+    for k in later(&m) {
+        m.runs.remove(&k);
+    }
+    crate::pipeline::refresh_outputs(lib, index, &dir, &mut m, world.transcript.as_ref())?;
+    let mut host = Live::new(lib, index);
+    go_on(&set, &mut host, memory_id, rule, from - 1, seq)?;
+    super::settle(lib, index);
+    Library::read_memory(&dir)
+}
+
+/// The person's own act: a step that may have been done when Lake stopped
+/// was done. It is marked so, and the run goes on with the step after it.
+pub fn mark_done(lib: &Library, index: &Index, memory_id: &str, rule: &str) -> Result<Memory> {
+    let set = load(lib)?;
+    let rule = stepped(&set, rule)?;
+    let mut world = world_of(lib, index, Some(memory_id))?;
+    let (Some(dir), Some(mut m)) = (world.dir.take(), world.memory.take()) else {
+        anyhow::bail!("memory {memory_id} not found");
+    };
+    let unknown = (1..=rule.steps()).find(|n| {
+        m.runs
+            .get(&format!("rule:{}/{n}", rule.id))
+            .is_some_and(|run| run.state.as_deref() == Some(UNKNOWN))
+    });
+    let Some(n) = unknown else {
+        anyhow::bail!(
+            "no step of {} is waiting to be checked in this memory",
+            rule.id
+        );
+    };
+    let run = m
+        .runs
+        .get_mut(&format!("rule:{}/{n}", rule.id))
+        .expect("found above");
+    run.state = Some(DONE.to_string());
+    run.ok = true;
+    run.error = None;
+    m.needs
+        .retain(|need| need.ask.as_ref().is_none_or(|a| a.rule != rule.id));
+    crate::pipeline::refresh_outputs(lib, index, &dir, &mut m, world.transcript.as_ref())?;
+    if n < rule.steps() {
+        let mut host = Live::new(lib, index);
+        go_on(&set, &mut host, memory_id, rule, n, None)?;
+        super::settle(lib, index);
+    }
+    Library::read_memory(&dir)
 }

@@ -55,6 +55,12 @@ answer on stdout (`tags`, `labels`, `properties`). On top of that, stdin holds:
 A `run` program that did something outside Lake (made a reminder, wrote a file) can answer
 `"undo": <anything>`: an id, a path, whatever its `undo` program needs to find it again.
 
+A `run` program can also answer `"result"`: what it made, for the rule's later steps. A
+rule names it with `into` on the action and uses it as `{{ name }}` or `{{ name.Field }}`
+(docs/RULES.md, "Steps and results"). Text is a document; an object with a `body` is a
+document too (`title`, `body`, `sources`, `assumed`); any other object is fields by name.
+Without `into` on the action the result is dropped.
+
 ## What you can rely on
 
 1. **A plugin can add, never take away.** Its answer is merged like a hook's: tags, labels

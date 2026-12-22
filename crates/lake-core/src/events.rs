@@ -24,6 +24,7 @@ pub const MEMORY_DELETED: &str = "memory.deleted";
 pub const HOOK_RAN: &str = "hook.ran";
 pub const ACTION_RAN: &str = "action.ran";
 pub const ACTION_FAILED: &str = "action.failed";
+pub const ACTION_WAITING: &str = "action.waiting";
 pub const RULE_LOOP: &str = "rule.loop";
 
 /// Who caused an event: Lake's own pipeline or the person. Rules and plugins

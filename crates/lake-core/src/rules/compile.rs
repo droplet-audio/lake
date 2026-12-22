@@ -161,6 +161,8 @@ pub(crate) enum Piece {
     Field(Field),
     /// A named capture of one of the rule's regular expressions.
     Match(String),
+    /// What an earlier step made (`into`): all of it, or one field.
+    Made(String, Option<String>),
 }
 
 pub(crate) struct Template(pub Vec<Piece>);
@@ -193,6 +195,8 @@ pub(crate) struct Action {
     pub name: String,
     /// `on_error = "continue"`: the actions after this one still run when it fails.
     pub keep_going: bool,
+    /// The name its result goes by in the steps after it.
+    pub into: Option<String>,
     pub act: Act,
 }
 
@@ -207,6 +211,31 @@ pub struct Rule {
     pub on: bool,
     pub(crate) cond: Cond,
     pub(crate) then: Vec<Action>,
+}
+
+impl Rule {
+    /// Whether it runs step by step, keeping each step's state and result
+    /// (docs/RULES.md, "Steps and results"). A rule that names no result
+    /// runs as rules always have.
+    pub fn stepped(&self) -> bool {
+        self.then.iter().any(|a| a.into.is_some())
+    }
+
+    /// How many steps it has.
+    pub fn steps(&self) -> usize {
+        self.then.len()
+    }
+}
+
+/// The names a `{{ … }}` in one step may use besides Lake's fields.
+#[derive(Clone, Copy)]
+struct Scope<'a> {
+    /// Captures of the rule's regular expressions.
+    captures: &'a [String],
+    /// Results of the steps above this one.
+    made: &'a [String],
+    /// Results of this step and the ones below: not there yet.
+    later: &'a [String],
 }
 
 /// Something wrong with a rule file. An error leaves that rule out; the
@@ -664,7 +693,7 @@ fn captures(c: &Cond, patterns: &[Pattern], out: &mut Vec<String>) {
     }
 }
 
-fn template(text: &str, names: &[String]) -> Result<Template, String> {
+fn template(text: &str, names: Scope) -> Result<Template, String> {
     let mut pieces = Vec::new();
     let mut rest = text;
     while let Some(open) = rest.find("{{") {
@@ -675,14 +704,34 @@ fn template(text: &str, names: &[String]) -> Result<Template, String> {
             pieces.push(Piece::Text(rest[..open].to_string()));
         }
         let path = rest[open + 2..open + close].trim();
+        let (first, field) = match path.split_once('.') {
+            Some((first, field)) => (first, Some(field.trim())),
+            None => (path, None),
+        };
         pieces.push(match path.strip_prefix("match.") {
-            Some(name) if names.iter().any(|n| n == name) => Piece::Match(name.to_string()),
+            Some(name) if names.captures.iter().any(|n| n == name) => {
+                Piece::Match(name.to_string())
+            }
             Some(name) => {
                 return Err(format!(
                     "{{{{ match.{name} }}}} needs a (?P<{name}>…) in one of this rule's matches"
                 ))
             }
-            None => Piece::Field(Field::path(path)?),
+            None if !first.is_empty() && names.made.iter().any(|n| n == first) => {
+                Piece::Made(first.to_string(), field.map(str::to_string))
+            }
+            None if !first.is_empty() && names.later.iter().any(|n| n == first) => {
+                return Err(format!(
+                    "{{{{ {path} }}}} reads what a later step makes; a step can only use the results of the steps above it"
+                ))
+            }
+            None => Piece::Field(Field::path(path).map_err(|e| {
+                if names.made.iter().chain(names.later).all(String::is_empty) {
+                    e
+                } else {
+                    format!("{e}; no earlier step makes {first} either")
+                }
+            })?),
         });
         rest = &rest[open + close + 2..];
     }
@@ -692,7 +741,7 @@ fn template(text: &str, names: &[String]) -> Result<Template, String> {
     Ok(Template(pieces))
 }
 
-fn arg(v: &Value, names: &[String]) -> Result<Arg, String> {
+fn arg(v: &Value, names: Scope) -> Result<Arg, String> {
     Ok(match v {
         Value::String(s) => Arg::Template(template(s, names)?),
         v => Arg::Fixed(serde_json::to_value(v).map_err(|e| e.to_string())?),
@@ -743,13 +792,62 @@ fn custom_event(kind: &str) -> Result<(), String> {
     }
 }
 
+/// The name a step gives its result: letters, digits and `_`, and not a
+/// word `{{ … }}` already means.
+fn result_name(table: &Table) -> Result<Option<String>, String> {
+    let name = match table.get("into") {
+        None => return Ok(None),
+        Some(Value::String(s)) => s.clone(),
+        Some(v) => return Err(format!("into is a name such as \"report\", not {v}")),
+    };
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return Err(format!(
+            "into = \"{name}\" is not a name: letters, digits and _ only"
+        ));
+    }
+    if name == "match" || GROUPS.contains(&name.as_str()) || Field::plain(&name).is_ok() {
+        return Err(format!(
+            "into = \"{name}\" would hide Lake's own {{{{ {name} }}}}; pick another name"
+        ));
+    }
+    Ok(Some(name))
+}
+
+/// A rule is a straight list of steps. A key that could only mean
+/// something else, holding more steps or a condition, is refused by name.
+fn straight(table: &Table) -> Result<(), String> {
+    const SHAPES: [(&str, &str); 8] = [
+        ("if", "branches"),
+        ("else", "branches"),
+        ("branch", "branches"),
+        ("then", "branches"),
+        ("for_each", "loops"),
+        ("loop", "loops"),
+        ("repeat", "loops"),
+        ("parallel", "parallel steps"),
+    ];
+    for (key, shape) in SHAPES {
+        let nested = matches!(table.get(key), Some(Value::Table(_) | Value::Array(_)));
+        if nested {
+            return Err(format!(
+                "{key}: a rule is a straight list of steps and has no {shape}; \
+                 use another rule, or hand the work on with an event"
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn action(
     table: &Table,
-    names: &[String],
+    names: Scope,
     offered: &Offered,
     labels: &[Label],
 ) -> Result<Action, String> {
+    straight(table)?;
     let mut t = table.clone();
+    let into = result_name(&t)?;
+    t.remove("into");
     let text = |t: &mut Table, key: &str, of: &str| match t.remove(key) {
         Some(Value::String(s)) if !s.trim().is_empty() => Ok(s),
         _ => Err(format!("{of} needs {key} = \"…\"")),
@@ -812,11 +910,17 @@ fn action(
             }
         },
     };
+    if let (Some(into), false) = (&into, crate::plugins::makes(&name)) {
+        return Err(format!(
+            "{name} makes nothing, so there is nothing for into = \"{into}\" to name"
+        ));
+    }
     match t.keys().next() {
         Some(extra) => Err(format!("{name} does not take {extra}")),
         None => Ok(Action {
             name,
             keep_going,
+            into,
             act,
         }),
     }
@@ -863,14 +967,33 @@ fn rule(
     if def.then.is_empty() {
         return Err("then is empty, so this rule would do nothing".into());
     }
-    let then = def
+    // the name each step gives its result, in order: a step may use the
+    // ones above it
+    let into: Vec<String> = def
         .then
         .iter()
-        .enumerate()
-        .map(|(n, t)| {
-            action(t, &names, offered, labels).map_err(|e| format!("action {}: {e}", n + 1))
+        .map(|t| match t.get("into") {
+            Some(Value::String(s)) => s.clone(),
+            _ => String::new(),
         })
-        .collect::<Result<_, _>>()?;
+        .collect();
+    let mut then = Vec::new();
+    for (n, t) in def.then.iter().enumerate() {
+        let scope = Scope {
+            captures: &names,
+            made: &into[..n],
+            later: &into[n..],
+        };
+        let step =
+            action(t, scope, offered, labels).map_err(|e| format!("action {}: {e}", n + 1))?;
+        if let Some(name) = step.into.as_ref().filter(|name| into[..n].contains(name)) {
+            return Err(format!(
+                "action {}: an earlier step already calls its result {name}",
+                n + 1
+            ));
+        }
+        then.push(step);
+    }
     Ok(Rule {
         title: def.title.unwrap_or_else(|| def.id.clone()),
         id: def.id,
