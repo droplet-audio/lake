@@ -11,9 +11,13 @@ scripts/recall-bench/bench.sh                                   # both sets, the
 LAKE_BIN=/path/to/lake LABEL=mine scripts/recall-bench/bench.sh # another build, same library
 ```
 
-The first run downloads 9.3 GB into `~/.cache/lake-recall-bench` (`$BENCH`) and sends 15 hours
-of audio through `lake import`: an hour or two on four cores. After that a run takes a minute
-or two, because the library is kept and only the searches run again.
+The first run downloads 9.3 GB of recordings into `~/.cache/lake-recall-bench` (`$BENCH`), has
+Lake download its own models there (1.1 GB) and sends 15 hours of audio through `lake import`:
+about an hour on four cores. After that a run of 0.2.1 takes under a minute, because the
+library is kept: the Lake being measured makes its own index over it (`lake reindex`) and only
+the searches run again. Everything the benchmark needs lives in `$BENCH`, also the two Python
+packages that cut the clips when your Python does not have them, so deleting that folder
+removes all of it.
 
 ## What is searched for
 
@@ -61,12 +65,50 @@ A result's moment is read from `start_ms` and `end_ms` of an entry of `lake sear
 (ignored when `in_title` is set), other moments from its `more` list, the memory from `id`. A
 Lake whose results carry no times, as 0.2.1's do not, shows "no times" in those columns.
 
+## Lake 0.2.1
+
+Measured on 22 December 2026 on a four-core Linux machine, with the models 0.2.1 installs. It
+answers a search with clips and gives no times, so the columns that need a moment are empty for
+it: 0.2.1 can bring back the clip, not the detail.
+
+| A detail: what is typed | Set | Searches | Clip in first 3 |
+|---|---|---|---|
+| A question about the detail | conversations | 68 | 10.3% |
+| A question about the detail | videos | 44 | 11.4% |
+| Words from around the detail | conversations | 68 | 57.4% |
+| Words from around the detail | videos | 44 | 72.7% |
+
+| A clip: what is typed | Set | Searches | First | In first 5 | Nothing |
+|---|---|---|---|---|---|
+| Two words you remember | conversations | 480 | 67.7% | 70.0% | 30.0% |
+| Two words you remember | videos | 265 | 81.1% | 84.2% | 15.8% |
+| Three words you remember | conversations | 480 | 64.4% | 64.8% | 35.2% |
+| Three words you remember | videos | 265 | 77.4% | 78.9% | 21.1% |
+| Three ordinary words | conversations | 480 | 68.5% | 70.4% | 29.6% |
+| Three ordinary words | videos | 265 | 81.1% | 86.0% | 13.2% |
+| Two words, one mistyped | conversations | 480 | 0.2% | 0.2% | 99.8% |
+| Two words, one mistyped | videos | 265 | 0.8% | 0.8% | 99.2% |
+| A description of the moment | conversations | 120 | 0.0% | 0.0% | 100.0% |
+| A description of the moment | videos | 96 | 1.0% | 1.0% | 99.0% |
+
+0.2.1 lists a clip only when every typed word is in its transcript, or begins a word of it. So
+a search comes back empty when the recogniser heard one of the words differently (three in ten
+of the two-word searches on the conversations), when a letter is mistyped, and nearly always
+when a person asks or describes instead of quoting. A third remembered word makes it worse,
+not better.
+
+This is the baseline. A change to search adds its numbers here, measured the same way.
+
 ## The recordings
 
 | Set | What it is | Clips | Licence |
 |---|---|---|---|
 | `conversations` | The first 10 minutes of each of the 60 recordings of the Santa Barbara Corpus of Spoken American English: everyday talk recorded where it happened (kitchens, a bank, a classroom, a town meeting, a guided tour), with overlap, laughter and background noise. As packaged in `dklement/SBCSAE` on Hugging Face. | 240 | CC BY-ND 3.0 |
 | `videos` | The first 7.5 minutes of 50 YouTube videos under a Creative Commons licence whose captions were typed by their uploaders (lectures, tutorials, interviews, vlogs), from YODAS2 (`espnet/yodas2.1`, subset `en000`). | 133 | CC BY 4.0 |
+
+The licence named for the conversations is the corpus's own, UC Santa Barbara's. The Hugging
+Face package that carries it is labelled MIT, which cannot widen that: the recordings are used
+as published, only to measure against, and are not passed on.
 
 Each recording is cut into clips of 150 s, and a clip with fewer than 60 transcribed words is
 left out. The audio is written as published, so Lake does its own decoding, cleaning and
@@ -75,10 +117,10 @@ such as laughter, names replaced by pseudonyms, words cut off mid-way).
 
 The 50 videos are the ones left of the 60 in the first two shards that pass a caption check
 (150 s or longer, at least 300 words of captions covering 70% of the video or more, 90 to 230
-words a minute, plain English text, no rolling repeats): six were dropped because their captions are not a transcript
-of the audio (Lake's recogniser heard under 12% of their distinctive words; the ones kept are
-all above 35%), four because the text is machine narration. Their ids are in
-`sets/videos/videos.txt`.
+words a minute, plain English text, no rolling repeats): six were dropped because their
+captions are not a transcript of the audio (Lake's recogniser heard under 12% of their
+distinctive words; the ones kept are all above 35%), four because the text is machine
+narration. Their ids are in `sets/videos/videos.txt`.
 
 **Recordings and transcripts are never committed.** They are downloaded into `$BENCH` and stay
 there. The repository holds only `sets/<set>/described.json` and `details.json`: the

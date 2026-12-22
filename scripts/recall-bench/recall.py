@@ -175,7 +175,9 @@ def imported(library):
 
 
 def build(folder, models, jobs):
-    """Import the set's clips into SET/library with `lake import` (skips what is there). Returns {file: id}."""
+    """Make SET/library hold the set's clips, with this Lake's models and index: `lake models
+    pull`, `lake reindex`, then `lake import` for the clips that are not there. Returns
+    (library, {file: id})."""
     library = os.path.join(folder, "library")
     clips = os.path.join(folder, "clips")
     files = sorted(f for f in os.listdir(clips) if not f.startswith("."))
@@ -189,10 +191,12 @@ def build(folder, models, jobs):
             pass  # no links here (Windows without the right): this library gets its own copy
     uses = parse(lake(library, "config"))["models"]
     there = {line.split()[1] for line in lake(library, "models", "list").splitlines() if line.startswith("ok ")}
-    for m in (uses["vad"], uses["transcriber"]):
-        if m not in there:
+    for m in (uses.get(k) for k in ("vad", "transcriber", "router")):  # what a person's Lake has installed
+        if m and m not in there:
             print(f"  downloading {m}", flush=True)
             lake(library, "models", "pull", m)
+    print("  indexing (`lake reindex`)", flush=True)  # this Lake's own index, also over what another build imported
+    lake(library, "reindex")
     have = imported(library)
     todo = [f for f in files if f not in have]
     if todo:

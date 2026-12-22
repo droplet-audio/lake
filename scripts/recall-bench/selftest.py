@@ -53,6 +53,8 @@ a = [x for i, x in enumerate(a) if x != "--json" and x != "--library" and a[i - 
 state = os.path.join(lib, "state.json")
 have = json.load(open(state)) if os.path.exists(state) else {}
 words = lambda t: re.sub(r"[^a-z0-9' ]+", " ", t.lower()).split()
+kind = "lake with moments" if os.environ.get("STAND_IN_MOMENTS") else "lake of today"
+index = os.path.join(lib, "index-of")
 if a == ["config"]:
     print(json.dumps({"models": {"transcriber": "heard", "vad": "quiet", "router": "sorted"}}))
 elif a == ["models", "list"]:
@@ -60,6 +62,9 @@ elif a == ["models", "list"]:
         print(("ok " if os.path.isdir(os.path.join(lib, "models", m)) else "-- ") + m + "   1 MB  a model")
 elif a[:2] == ["models", "pull"]:
     os.makedirs(os.path.join(lib, "models", a[2]))
+elif a == ["reindex"]:
+    open(index, "w").write(kind)
+    print(len(have), "memories indexed")
 elif a[0] == "import":
     for f in a[1:]:
         have[os.path.basename(f)] = "M-" + os.path.basename(f)
@@ -67,6 +72,8 @@ elif a[0] == "import":
 elif a[0] == "list":
     print(json.dumps([{"id": i, "source_name": f, "status": "done"} for f, i in have.items()]))
 elif a[0] == "search":
+    if not os.path.exists(index) or open(index).read() != kind:
+        sys.exit("stand-in: this library's index was not made by this lake")
     ref = json.load(open(os.path.join(lib, "..", "reference.json")))
     q = set(words(a[a.index("--") + 1]))
     out = []
@@ -172,7 +179,7 @@ def whole_run():
             got = json.load(open(os.path.join(folder, f"results-{label}.json")))["summary"]
             assert got == expected(n, bool(moments)), f"{label}: {json.dumps(got)}\n{printed.getvalue()}"
             assert ("no times" in printed.getvalue()) == (not moments)
-        assert sorted(os.listdir(os.path.join(tmp, "models"))) == ["heard", "quiet"]  # what transcribing needs, in the shared folder
+        assert sorted(os.listdir(os.path.join(tmp, "models"))) == ["heard", "quiet", "sorted"]  # the config's models, in the shared folder
 
 
 def expected(n, moments):

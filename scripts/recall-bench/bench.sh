@@ -9,9 +9,10 @@
 #   JOBS=3 scripts/recall-bench/bench.sh          # three imports at a time (default 2)
 #
 # Downloads 9.3 GB once into $BENCH (default ~/.cache/lake-recall-bench): 6.6 GB
-# for the conversations, 2.7 GB for the videos. The first run sends 15 hours of
-# audio through `lake import`, an hour or two on four cores. A later run, or
-# another build of Lake, reuses the library and takes a minute or two.
+# for the conversations, 2.7 GB for the videos, and Lake's own models (1.1 GB).
+# The first run sends 15 hours of audio through `lake import`, about an hour on
+# four cores. A later run, or another build of Lake, reuses the library: it
+# makes its own index over it and runs only the searches again.
 # Results: the printed tables and $BENCH/<set>/results-$LABEL.json.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -25,8 +26,14 @@ get() { # url dest: download once; a broken download continues where it stopped
 }
 
 python3 "$HERE/selftest.py"
-echo "== python packages"
-python3 -m pip install -q pyarrow soundfile
+PY=python3 # cutting the clips needs two packages; without them they go into $BENCH, not into your Python
+if ! python3 -c "import pyarrow, soundfile" 2>/dev/null; then
+  echo "== python packages: pyarrow and soundfile, into $BENCH/venv"
+  mkdir -p "$BENCH"
+  [ -x "$BENCH/venv/bin/python" ] || python3 -m venv "$BENCH/venv"
+  "$BENCH/venv/bin/python" -m pip install -q pyarrow soundfile
+  PY="$BENCH/venv/bin/python"
+fi
 
 for set in $SETS; do
   D="$BENCH/data/$set"
@@ -49,7 +56,7 @@ done
 
 echo "== clips and questions"
 # shellcheck disable=SC2086
-python3 "$HERE/prepare.py" $SETS
+"$PY" "$HERE/prepare.py" $SETS
 
 if [ ! -x "$LAKE_BIN" ]; then
   echo "== building lake"
