@@ -2841,3 +2841,170 @@ button.gmap__row:hover {
   font-weight: 600;
   color: var(--accent);
 }
+
+/* ---------- rules ---------- */
+
+.rules {
+  width: 100%;
+  max-width: 880px;
+  padding: var(--sp-2) var(--page-x) var(--sp-6);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+
+.rules__intro,
+.rules__hint {
+  color: var(--text-2);
+}
+
+.rules__intro {
+  font-size: var(--fs-md);
+  max-width: 640px;
+}
+
+.rules__hint {
+  padding: 12px var(--sp-3);
+  border-top: 1px solid var(--hairline);
+  font-size: var(--fs-sm);
+}
+
+.rules__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding-right: var(--sp-3);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.rules__head .panel__title {
+  border-bottom: 0;
+}
+
+.rules__buttons {
+  display: flex;
+  gap: var(--sp-2);
+}
+
+.rules__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.rule {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: 12px var(--sp-3);
+  border-top: 1px solid var(--hairline);
+}
+
+.rule:first-child {
+  border-top: 0;
+}
+
+.rule__main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rule__title {
+  font-weight: 500;
+}
+
+.rule__says {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px var(--sp-2);
+}
+
+.rule__word {
+  font-size: var(--fs-xs);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+.rule__cond,
+.rule__then {
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--hover);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.rule__note {
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+}
+
+.rule__note--text {
+  color: var(--text-2);
+  user-select: text;
+}
+
+.rule--off .rule__title,
+.rule--off .rule__says {
+  opacity: 0.55;
+}
+
+/* What a rule did, on Today and on a memory's page. */
+
+.today__ranhead {
+  margin-top: var(--sp-3);
+}
+
+.ranlist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ran {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+}
+
+.ran__main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ran__what {
+  line-height: 1.4;
+}
+
+.ran__what--failed {
+  color: var(--warn);
+}
+
+.ran__rule,
+.ran__state {
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+}
+
+.ran__state {
+  line-height: 24px;
+}
+
+.ran--undone .ran__what {
+  color: var(--text-3);
+  text-decoration: line-through;
+}

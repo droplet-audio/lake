@@ -19,6 +19,7 @@ lake rules test <memory>      # what the rules would do with a memory, without d
 lake rules explain <memory>   # what they did to it, and why each holds or not, line by line
 lake rules off <rule>         # switch one off (on: back on); kept in lake.toml, not in your file
 lake rules undo <memory> <rule>   # take back what a rule added to a memory
+lake rules log [<memory>]         # what rules did, newest first
 lake rules run                # hand the rules any event they have not seen yet
 ```
 
@@ -169,5 +170,6 @@ That is a state machine: `library.mode` is the state, each rule a transition.
 
 ## Not there yet
 
-- The app has no screen for rules; `lake rules` does everything.
+- The app lists rules and switches them; writing one is done in a file, and checking and
+  testing with `lake rules check`, `test` and `explain`.
 - No timers: a rule cannot wait or run later.

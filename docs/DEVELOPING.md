@@ -75,7 +75,11 @@ from a terminal (or by an agent) and the UI alone can be checked in a browser:
 | Rebuild index | `lake reindex` |
 | Model download card | `lake models pull ID` |
 | Status pill | `lake doctor` |
-| (no screen yet) what happened, installed hooks, rules | `lake events`, `lake hooks`, `lake rules` (`check`, `test`, `explain`, `on`, `off`, `undo`, `run`), `lake plugins`, `lake needs` |
+| Rules: the list, a rule's switch, Show folder | `lake rules`, `lake rules on <rule>`, `lake rules off <rule>` |
+| Done for you, What rules did, Undo | `lake rules log [<memory>]`, `lake rules undo <memory> <rule>` |
+| Plugins list | `lake plugins` |
+| Needs you, Done | `lake needs`, `lake done <memory> "<text>"` |
+| (no screen yet) what happened, installed hooks, checking and testing rules | `lake events`, `lake hooks`, `lake rules check`, `test`, `explain`, `run` |
 
 The UI itself runs against a browser mock with `pnpm dev`; the mock simulates imports,
 model downloads and recording, so screenshots of every state can be taken headlessly:

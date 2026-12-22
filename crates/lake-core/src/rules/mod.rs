@@ -10,6 +10,7 @@ mod fold;
 mod run;
 #[cfg(test)]
 mod tests;
+mod view;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -22,6 +23,7 @@ use serde_json::{Map, Value};
 pub use compile::{compile, Offered, Problem, Rule, RuleSet};
 pub use fold::fold;
 pub use run::{drain, explain, test, undo, Acted, Explained, Fired, Step};
+pub use view::{activity, list, Activity, Did, Listing, RuleView, Then};
 
 use crate::library::Library;
 

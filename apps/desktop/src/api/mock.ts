@@ -4,6 +4,8 @@
 import type {
   Config,
   KnownVoice,
+  RuleActivity,
+  RuleListing,
   SpeakerInfo,
   DeviceState,
   DeviceClip,
@@ -540,6 +542,9 @@ function build(seed: SeedMemory, libraryPath: string): Stored {
     label_overrides: { ...seed.overrides } as Record<string, boolean>,
     hook_labels: [],
     actions: seed.actions,
+    // as the rule Lake starts with does: a reminder without to-dos shows itself
+    needs: base.labels.includes("reminder") && seed.actions.length === 0 && seed.status === "done"
+      ? [{ text: seed.title, by: "rule:default.reminders", at: stageAt }] : undefined,
     consent: seed.sourceKind === "droplet" ? "announced" : "unknown",
     stages,
     provenance: {
@@ -672,6 +677,46 @@ export function createMockApi(): LakeApi {
 
   const droplet = mockDroplet(params, bus);
   const store = new Map<string, Stored>();
+  // Rules, as the three Lake starts with would have run over the mock memories.
+  const rulesOff = new Set<string>();
+  const undone = new Set<string>();
+  const MOCK_RULES = [
+    { id: "default.ideas", title: "\"Note to self\" is kept as an idea", when: ["memory.ready"], cond: 'text any_of ["note to self"]',
+      then: [{ action: "tag.add", title: null }, { action: "note.append", title: "Add a line to a note" }] },
+    { id: "default.reading-list", title: "Research goes on the Reading list", when: ["memory.ready", "memory.changed"], cond: 'labels has "research"',
+      then: [{ action: "note.append", title: "Add a line to a note" }] },
+    { id: "default.reminders", title: "Reminders show in Needs you", when: ["memory.ready", "memory.changed"], cond: 'labels has "reminder"',
+      then: [{ action: "needs-you.add", title: "Show in Needs you" }] },
+  ];
+  const ruleRuns = (): RuleActivity[] =>
+    [...store.values()]
+      .flatMap(({ memory: m }): RuleActivity[] => {
+        const ran = (rule: string, ...did: [action: string, note: string][]): RuleActivity => ({
+          at: m.created_at, memory_id: m.id, memory_title: m.title, rule,
+          rule_title: MOCK_RULES.find((r) => r.id === rule)?.title ?? "",
+          did: did.map(([action, note]) => ({ action, ok: true, note })),
+          undone: undone.has(`${m.id}/${rule}`), can_undo: !undone.has(`${m.id}/${rule}`),
+        });
+        return [
+          // the mock has no words to search: a title that says "Idea" stands in for "note to self"
+          ...(m.title.startsWith("Idea") ? [ran("default.ideas", ["tag.add", "tagged idea"], ["note.append", `added "${m.title}" to the note Ideas`])] : []),
+          ...(m.labels.includes("research") ? [ran("default.reading-list", ["note.append", `added "${m.title}" to the note Reading list`])] : []),
+          ...(m.needs?.length || undone.has(`${m.id}/default.reminders`)
+            ? [ran("default.reminders", ["needs-you.add", `showed "${m.title}" in Needs you`])] : []),
+        ];
+      })
+      .sort((a, b) => b.at.localeCompare(a.at));
+  const ruleListing = (): RuleListing => {
+    const week = new Date(Date.now() - 7 * 86_400_000).toISOString();
+    return {
+      folder: `${libraryPath}/rules`,
+      problems: [],
+      rules: MOCK_RULES.map((r) => {
+        const runs = ruleRuns().filter((a) => a.rule === r.id);
+        return { ...r, file: "built in", on: !rulesOff.has(r.id), ran_week: runs.filter((a) => a.at >= week).length, last_ran: runs[0]?.at ?? null };
+      }),
+    };
+  };
   // `?empty=1` starts with no memories; `?recording=1` starts mid-take.
   if (params.get("empty") !== "1") for (const s of seeds) store.set(s.id, build(s, libraryPath));
   const audioUrls = new Map<string, string>();
@@ -1103,6 +1148,32 @@ export function createMockApi(): LakeApi {
       touched(id);
       return structuredClone(s.memory);
     },
+    listRules: async () => ruleListing(),
+    setRuleOn: async (rule, on) => {
+      if (on) rulesOff.delete(rule);
+      else rulesOff.add(rule);
+      return ruleListing();
+    },
+    ruleActivity: async (id, limit) =>
+      ruleRuns()
+        .filter((a) => id === null || a.memory_id === id)
+        .slice(0, limit),
+    undoRule: async (id, rule) => {
+      const s = get(id);
+      undone.add(`${id}/${rule}`);
+      if (rule === "default.reminders") s.memory.needs = [];
+      touched(id);
+      return structuredClone(s.memory);
+    },
+    listPlugins: async () => ({
+      folder: `${libraryPath}/plugins`,
+      scripts_folder: `${libraryPath}/scripts`,
+      plugins: [
+        { name: "needs-you", actions: [{ id: "needs-you.add", title: "Show in Needs you" }] },
+        { name: "notes", actions: [{ id: "note.append", title: "Add a line to a note" }] },
+        { name: "scripts", actions: [{ id: "script.run", title: "Run one of my scripts" }] },
+      ].map((p) => ({ ...p, version: "1", os: ["macos", "windows", "linux"], dir: null, problem: null })),
+    }),
     deleteMemory: async (id) => {
       get(id);
       store.delete(id);

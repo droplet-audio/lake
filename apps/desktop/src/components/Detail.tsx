@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import type { KnownVoice, LabelInfo, Memory, MemoryDetail, MemoryStatus, MemorySummary, ModelStatus, SpeakerInfo } from "../api/types";
+import type { KnownVoice, LabelInfo, Memory, MemoryDetail, MemoryStatus, MemorySummary, ModelStatus, RuleActivity, SpeakerInfo } from "../api/types";
 import { formatDateTime, formatDuration } from "../lib/format";
 import { speakerColors } from "../lib/speakers";
 import { strings } from "../strings";
 import { WarningIcon } from "./Icons";
-import { actionKey } from "../lib/today";
+import { todosOf } from "../lib/today";
+import { RanItem } from "./Today";
 import { Player, type PlayerHandle, type StripPart } from "./Player";
 import { SpeakerChips, SpeakerPopover } from "./Speakers";
 import { Transcript } from "./Transcript";
@@ -25,9 +26,11 @@ interface Props {
   onDelete: (id: string) => Promise<void>;
   onResume: (id: string) => Promise<void>;
   onReveal: (path: string) => void;
-  /** The to-dos the person ticked off (lib/today `actionKey`), shared with the Today view. */
-  done: ReadonlySet<string>;
-  onDone: (key: string, on: boolean) => void;
+  /** Tick a to-do of the memory off, or untick it. */
+  onDone: (id: string, todo: string, on: boolean) => void;
+  /** What rules did to this memory, newest first. */
+  ran: RuleActivity[];
+  onUndoRule: (id: string, rule: string) => void;
 }
 
 function statusOf(memory: Memory, summary: MemorySummary | undefined): MemoryStatus {
@@ -278,8 +281,9 @@ function Details({ memory, transcript, dir }: { memory: Memory; transcript: Memo
   );
 }
 
-export function Detail({ detail, summary, labels, models, audioUrl, playbackAudio, player, onSetTitle, onSetLabel, voices, onNameSpeaker, onRenameVoice, onDelete, onResume, onReveal, done, onDone }: Props) {
+export function Detail({ detail, summary, labels, models, audioUrl, playbackAudio, player, onSetTitle, onSetLabel, voices, onNameSpeaker, onRenameVoice, onDelete, onResume, onReveal, onDone, ran, onUndoRule }: Props) {
   const { memory, transcript, peaks, audio_path, dir } = detail;
+  const todos = todosOf(memory);
   const speakers = detail.speakers ?? [];
   const colors = speakerColors(speakers);
   const [naming, setNaming] = useState<{ speaker: SpeakerInfo; anchor: HTMLElement } | null>(null);
@@ -395,19 +399,19 @@ export function Detail({ detail, summary, labels, models, audioUrl, playbackAudi
 
       <Why memory={memory} labels={labels} onSeek={seek} />
 
-      {memory.actions.length > 0 && (
+      {todos.length > 0 && (
         <section className="section">
           <h2 className="section__heading">{strings.detail.actions}</h2>
           <ul className="checklist">
-            {memory.actions.map((a, i) => {
-              const key = actionKey(memory.id, a);
+            {todos.map((a, i) => {
+              const ticked = a in (memory.done ?? {});
               return (
-                <li key={i} className={`checklist__item${done.has(key) ? " checklist__item--done" : ""}`}>
+                <li key={i} className={`checklist__item${ticked ? " checklist__item--done" : ""}`}>
                   <input
                     id={`action-${memory.id}-${i}`}
                     type="checkbox"
-                    checked={done.has(key)}
-                    onChange={(e) => onDone(key, e.target.checked)}
+                    checked={ticked}
+                    onChange={(e) => onDone(memory.id, a, e.target.checked)}
                   />
                   <label htmlFor={`action-${memory.id}-${i}`}>
                     <span>{a}</span>
@@ -431,6 +435,17 @@ export function Detail({ detail, summary, labels, models, audioUrl, playbackAudi
             onSpeaker={openSpeaker}
             media={memory.media_parts}
           />
+        </section>
+      )}
+
+      {ran.length > 0 && (
+        <section className="section">
+          <h2 className="section__heading">{strings.rules.activity}</h2>
+          <ul className="ranlist">
+            {ran.map((a, i) => (
+              <RanItem key={`${a.rule}/${i}`} ran={a} onUndo={onUndoRule} />
+            ))}
+          </ul>
         </section>
       )}
 
