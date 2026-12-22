@@ -380,7 +380,7 @@ pub(crate) fn search(conn: &Connection, query: &str, limit: usize) -> Result<Vec
     let all: f64 = weights.iter().sum();
     // A word nobody said as typed: the passages that share the most letter
     // triples with it, the rarer triples counting more, best first.
-    let mut near: Vec<Vec<i64>> = vec![Vec::new(); words.len()];
+    let mut near: Vec<Vec<(usize, i64)>> = vec![Vec::new(); words.len()];
     // ... or, before that, the words one or two letters away from it: every
     // passage holding one counts alike.
     let mut close: Vec<Vec<i64>> = vec![Vec::new(); words.len()];
@@ -413,6 +413,7 @@ pub(crate) fn search(conn: &Connection, query: &str, limit: usize) -> Result<Vec
         let mut st = conn.prepare(
             "SELECT rowid FROM passage_tri WHERE passage_tri MATCH ?1 ORDER BY rank LIMIT ?2",
         )?;
+        let mut text_of = conn.prepare("SELECT text FROM passage_fts WHERE rowid = ?1")?;
         for (i, w) in words.iter().enumerate() {
             let parts = triples(w);
             if !holders[i].is_empty() || !close[i].is_empty() || parts.is_empty() {
@@ -423,14 +424,32 @@ pub(crate) fn search(conn: &Connection, query: &str, limit: usize) -> Result<Vec
                 .map(|t| format!("\"{t}\""))
                 .collect::<Vec<_>>()
                 .join(" OR ");
-            near[i] = st
+            let found: Vec<i64> = st
                 .query_map(params![any, NEAR_PASSAGES as i64], |r| r.get(0))?
                 .collect::<rusqlite::Result<_>>()?;
+            // Sharing a few triples is not enough ("wants" is no "restaurant"):
+            // a word of the passage, or two side by side, has to be like the
+            // typed one. The passage keeps its place in the order.
+            for (place, id) in found.into_iter().enumerate() {
+                let text: String = text_of.query_row(params![id], |r| r.get(0))?;
+                let said: Vec<String> = text.split_whitespace().map(plain).collect();
+                let like = (0..said.len()).any(|k| {
+                    alike(&parts, &said[k]) >= NEAR_ALIKE
+                        || (k + 1 < said.len()
+                            && alike(&parts, &format!("{}{}", said[k], said[k + 1])) >= NEAR_ALIKE)
+                });
+                if like {
+                    near[i].push((place, id));
+                }
+            }
         }
     }
     let mut seen: HashSet<i64> = HashSet::new();
-    for ids in holders.iter().chain(&near).chain(&close) {
+    for ids in holders.iter().chain(&close) {
         seen.extend(ids);
+    }
+    for ids in &near {
+        seen.extend(ids.iter().map(|(_, id)| id));
     }
     if seen.is_empty() {
         return Ok(Vec::new());
@@ -451,8 +470,8 @@ pub(crate) fn search(conn: &Connection, query: &str, limit: usize) -> Result<Vec
     let mut lent: HashMap<i64, f64> = HashMap::new();
     let mut nearly: HashMap<i64, Vec<String>> = HashMap::new();
     for ((ids, w), word) in near.iter().zip(&weights).zip(&words) {
-        for (place, id) in ids.iter().enumerate() {
-            let fade = 1.0 - place as f64 / NEAR_PASSAGES as f64;
+        for (place, id) in ids {
+            let fade = 1.0 - *place as f64 / NEAR_PASSAGES as f64;
             *own.entry(*id).or_default() += w * NEAR_WORTH * fade;
             nearly.entry(*id).or_default().push(word.clone());
         }

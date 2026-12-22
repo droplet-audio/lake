@@ -293,6 +293,8 @@ fn a_word_nobody_said_as_typed_finds_its_near_spellings() {
     assert!(hits[0].moment.all_words);
     // and letters nothing shares find nothing
     assert!(l.index.search("zzzzqqq", 10).unwrap().is_empty());
+    // nor does a word that only shares a few letters with what was said
+    assert!(l.index.search("restaurant", 10).unwrap().is_empty());
 }
 
 #[test]
