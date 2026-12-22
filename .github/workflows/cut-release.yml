@@ -178,8 +178,11 @@ jobs:
   release:
     name: Build and sign
     needs: [plan, cut]
+    # What release.yml's jobs ask for. A called job may not ask for more than
+    # this grants, or GitHub refuses to start the whole run (startup failure).
     permissions:
       contents: write
+      actions: read
     uses: ./.github/workflows/release.yml
     with:
       tag: v${{ needs.plan.outputs.version }}

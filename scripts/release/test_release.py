@@ -1504,6 +1504,34 @@ class Workflows(unittest.TestCase):
                     self.assertIn("\n    secrets: inherit\n", body, f"{wf.name} {job} calls {m.group(1)}, whose {reads} read secrets")
                 self.assertIn("workflow_call:", called)
 
+    @staticmethod
+    def permissions(block: str, indent: str) -> dict[str, str] | None:
+        m = re.search(rf"(?m)^{indent}permissions:\n((?:{indent}  \S.*\n)+)", block)
+        return dict(l.strip().split(": ") for l in m.group(1).splitlines()) if m else None
+
+    def test_a_called_workflow_asks_for_no_more_than_its_caller_grants(self):
+        # otherwise GitHub refuses to start the run at all, with no job and no message
+        # (Cut release for 0.2.1: the sign job asked for actions: read, its caller granted contents only)
+        rank = {"none": 0, "read": 1, "write": 2}
+        calls = 0
+        for wf in sorted((ROOT / ".github/workflows").glob("*.yml")):
+            text = wf.read_text()
+            for job, body in self.jobs(wf.name).items():
+                m = re.search(r"(?m)^    uses: \./\.github/workflows/(\S+)$", body)
+                if not m:
+                    continue
+                calls += 1
+                granted = self.permissions(body, "    ") or self.permissions(text, "")
+                self.assertIsNotNone(granted, f"{wf.name} {job}: say what the called workflow may do")
+                called = (ROOT / ".github/workflows" / m.group(1)).read_text()
+                default = self.permissions(called, "") or {}
+                for cjob, cbody in self.jobs(m.group(1)).items():
+                    asks = self.permissions(cbody, "    ") or default
+                    for scope, level in asks.items():
+                        self.assertLessEqual(rank[level], rank[granted.get(scope, "none")],
+                                             f"{wf.name} {job} grants {granted}, but {m.group(1)} {cjob} asks for {scope}: {level}")
+        self.assertEqual(calls, 3, "cut-release.yml calls release.yml once and feed.yml twice")
+
     def test_no_expression_is_pasted_into_a_script(self):
         # ${{ }} inside `run:` is text substitution into a shell script; values go through env instead
         import re
