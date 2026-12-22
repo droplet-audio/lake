@@ -36,6 +36,12 @@ pub const BUILT_IN: &str = "built in";
 /// (`lake rules off`), not edited: a rule file of your own does that.
 pub const DEFAULT_RULES: &str = r#"
 [[rule]]
+id = "default.remind-me"
+title = "\"Remind me\" is labelled Reminder"
+if = { text.any_of = ["remind me", "set a reminder", "don't let me forget"] }
+then = [{ action = "label.add", label = "reminder" }]
+
+[[rule]]
 id = "default.reminders"
 title = "Reminders show in Needs you"
 when = ["memory.ready", "memory.changed"]
@@ -57,7 +63,12 @@ then = [{ action = "label.add", label = "notes-to-self" }]
 "#;
 
 /// The ids of the rules in `DEFAULT_RULES`.
-pub const DEFAULT_IDS: [&str; 3] = ["default.reminders", "default.reading-list", "default.ideas"];
+pub const DEFAULT_IDS: [&str; 4] = [
+    "default.remind-me",
+    "default.reminders",
+    "default.reading-list",
+    "default.ideas",
+];
 
 /// The log consumer rules read events as.
 pub const CONSUMER: &str = "rules";

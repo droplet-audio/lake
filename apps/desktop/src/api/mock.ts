@@ -696,11 +696,13 @@ export function createMockApi(): LakeApi {
     id, title, cond, file: "built in", editable: false,
     when: conds.some((c) => c.field === "labels") ? ["memory.ready", "memory.changed"] : ["memory.ready"],
     then: then.map((a) => ({ action: a.action, title: null })),
-    simple: { id, title, any: false, conds, then },
+    simple: { id, title, groups: conds.length ? [conds] : [], then },
   });
   const mockRules = [
     builtIn("default.ideas", "\"Note to self\" is labelled Notes to self", 'text any_of ["note to self"]',
       [{ field: "text", op: "any_of", values: ["note to self"] }], [{ action: "label.add", args: { label: "notes-to-self" } }]),
+    builtIn("default.remind-me", "\"Remind me\" is labelled Reminder", 'text any_of ["remind me", "set a reminder", "don\'t let me forget"]',
+      [{ field: "text", op: "any_of", values: ["remind me", "set a reminder", "don't let me forget"] }], [{ action: "label.add", args: { label: "reminder" } }]),
     builtIn("default.reading-list", "Research goes on the Reading list", 'labels has "research"',
       [{ field: "labels", op: "has", values: ["research"] }], [{ action: "note.append", args: { note: "Reading list" } }]),
     builtIn("default.reminders", "Reminders show in Needs you", 'labels has "reminder"',
@@ -1173,7 +1175,7 @@ export function createMockApi(): LakeApi {
       if (rule.then.length === 0) throw "a rule needs something to do";
       const id = rule.id || `app.${rule.title.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
       const view = {
-        ...builtIn(id, rule.title.trim(), rule.conds.map((c) => `${c.field} ${c.op} ${JSON.stringify(c.values)}`).join(rule.any ? " or " : " and "), rule.conds, rule.then),
+        ...builtIn(id, rule.title.trim(), rule.groups.map((g) => g.map((c) => `${c.field} ${c.op} ${JSON.stringify(c.values)}`).join(" and ")).join(" or "), rule.groups.flat(), rule.then),
         file: "app.toml", editable: true,
         simple: { ...rule, id },
       };

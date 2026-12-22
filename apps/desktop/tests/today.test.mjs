@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { doneForYou, groupByLabel, latestDay, needsYou, todosOf } from "../src/lib/today.ts";
+import { doneForYou, groupByLabel, latestDay, needsYou, todosOf, undoLeavesScript } from "../src/lib/today.ts";
 
 const day = (iso) => iso.slice(0, 10);
 const ORDER = ["conversation", "reminder", "research", "memory"];
@@ -68,4 +68,14 @@ test("Done for you is what rules did for the day's memories beyond showing them 
     ran(null, "state.set"),
   ];
   assert.deepEqual(doneForYou(activity, new Set(["m1", "m2"])), [activity[0], activity[2]]);
+  // taken back: it is gone from the list, not struck through
+  activity[0].undone = true;
+  assert.deepEqual(doneForYou(activity, new Set(["m1", "m2"])), [activity[2]]);
+});
+
+test("Undo says so when a script's work would stay", () => {
+  const did = (action, ok = true) => ({ action, ok });
+  assert.equal(undoLeavesScript({ memory_id: "m", did: [did("label.add"), did("script.run")] }), true);
+  assert.equal(undoLeavesScript({ memory_id: "m", did: [did("label.add"), did("script.run", false)] }), false);
+  assert.equal(undoLeavesScript({ memory_id: "m", did: [did("note.append")] }), false);
 });

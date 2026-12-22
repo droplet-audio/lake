@@ -2887,20 +2887,13 @@ button.gmap__row:hover {
   gap: var(--sp-4);
 }
 
-.rules__intro,
-.rules__hint {
+.rules__intro {
   color: var(--text-2);
 }
 
 .rules__intro {
   font-size: var(--fs-md);
   max-width: 640px;
-}
-
-.rules__hint {
-  padding: 12px var(--sp-3);
-  border-top: 1px solid var(--hairline);
-  font-size: var(--fs-sm);
 }
 
 .rules__head {
@@ -2956,9 +2949,25 @@ button.gmap__row:hover {
 /* A rule read as a sentence: WHEN the label is [Reminder] THEN [Show in Needs you]. */
 .rule__says {
   display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+}
+
+/* everything after WHEN wraps under itself, never under WHEN */
+.rule__flow {
+  flex: 1;
+  min-width: 0;
+  display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px var(--sp-2);
+}
+
+/* THEN stays with what it says */
+.rule__then {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
 }
 
 .rule__word {
@@ -2972,14 +2981,11 @@ button.gmap__row:hover {
 
 .rule__word--then {
   width: auto;
-  margin-left: var(--sp-2);
 }
 
+/* a group and a test are only groupings: their parts wrap one by one */
 .rule__cond {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px var(--sp-2);
+  display: contents;
 }
 
 .rule__lead,
@@ -3056,6 +3062,45 @@ button.gmap__row:hover {
   gap: var(--sp-2);
 }
 
+/* a test: how it joins, what it is about, what is asked, the value. An action keeps the same columns. */
+.builder__row--cond,
+.builder__row--act {
+  grid-template-columns: 72px 150px 170px minmax(0, 1fr) auto;
+}
+
+.builder__row--act > .select:first-of-type {
+  grid-column: 2 / 4;
+}
+
+.builder__row--act > .builder__value ~ .builder__value {
+  grid-column: 4;
+}
+
+/* tests joined by AND where an OR is in play: a line down their left, like brackets */
+.builder__row--grouped {
+  position: relative;
+}
+
+.builder__row--grouped::before {
+  content: "";
+  position: absolute;
+  left: calc(-1 * var(--sp-2));
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--hairline-strong);
+}
+
+/* the line runs on from the test above an AND, and breaks at an OR */
+.builder__row--grouped.builder__row--and::before {
+  top: calc(-1 * var(--sp-2));
+}
+
+.builder__row--or {
+  margin-top: var(--sp-2);
+}
+
 .builder__row > .builder__value ~ .builder__value {
   grid-column: 2;
 }
@@ -3072,12 +3117,20 @@ button.gmap__row:hover {
 }
 
 .builder__always {
-  margin: 0;
   color: var(--text-2);
 }
 
 .builder__add {
   align-self: flex-start;
+  margin-left: calc(72px + var(--sp-2));
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.builder__add svg {
+  width: 12px;
+  height: 12px;
 }
 
 .builder__name .input {
@@ -3138,17 +3191,8 @@ button.gmap__row:hover {
   color: var(--warn);
 }
 
-.ran__rule,
-.ran__state {
+.ran__rule {
   font-size: var(--fs-sm);
   color: var(--text-3);
 }
 
-.ran__state {
-  line-height: 24px;
-}
-
-.ran--undone .ran__what {
-  color: var(--text-3);
-  text-decoration: line-through;
-}

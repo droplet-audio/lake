@@ -104,7 +104,9 @@ Plugins offer more actions (docs/PLUGINS.md): `needs-you.add`, `note.append` and
 `script.run` ship inside Lake, and `lake plugins` lists the rest. Whatever else a rule writes beside a plugin's action is handed
 to it.
 
-Lake starts every library with three rules: `default.reminders` (a memory labelled
+Lake starts every library with four rules: `default.remind-me` (a memory where you say
+"remind me", "set a reminder" or "don't let me forget" gets the label Reminder, whatever the
+router made of it), `default.reminders` (a memory labelled
 Reminder shows in Needs you), `default.reading-list` (a memory labelled Research gets a line
 in the note "Reading list") and `default.ideas` (a memory where you say "note to self" gets
 the label Notes to self). Each can be switched off like any rule.
@@ -116,11 +118,12 @@ kept in `lake.toml` as `[[labels]]`); a label that does not exist is an error in
 
 The Rules page's New rule writes `rules/app.toml`, and only that file: an ordinary rule file
 that Lake rewrites whole on every save, so it is not the place for rules written by hand.
-The form holds a plain rule: tests of one field each, all joined by "and" or all by "or",
-and actions whose arguments are text. `lake rules save <file|->` takes the same rule as
-JSON (`{ "id": "", "title": "…", "any": false, "conds": [{ "field": "text", "op":
-"any_of", "values": ["buy"] }], "then": [{ "action": "label.add", "args": { "label":
-"shopping" } }] }`; an empty id makes a new rule) and `lake rules remove <rule>` deletes
+The form holds a plain rule: tests of one field each, joined by "and" and "or" where "and"
+binds tighter (`a and b or c and d` is `(a and b) or (c and d)`), and actions whose
+arguments are text. `lake rules save <file|->` takes the same rule as JSON, the tests as
+groups: every test of a group must hold and one group is enough (`{ "id": "", "title": "…",
+"groups": [[{ "field": "text", "op": "any_of", "values": ["buy"] }]], "then": [{ "action":
+"label.add", "args": { "label": "shopping" } }] }`; an empty id makes a new rule) and `lake rules remove <rule>` deletes
 one. A save that would not compile is refused and the file is left as it was. A rule on
 labels, tags or the title is also checked when the memory changes, so it sees a label
 another rule or the person gave. Rules in other files are shown on the page as a sentence

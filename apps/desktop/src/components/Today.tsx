@@ -1,6 +1,6 @@
 import type { LabelInfo, MemorySummary, RuleActivity } from "../api/types";
 import { formatDuration, formatTime, listJoin } from "../lib/format";
-import { groupByLabel, type Need } from "../lib/today";
+import { groupByLabel, undoLeavesScript, type Need } from "../lib/today";
 import { strings } from "../strings";
 
 interface Props {
@@ -96,7 +96,7 @@ const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 export function RanItem({ ran, onUndo }: { ran: RuleActivity; onUndo: (memoryId: string, rule: string) => void }) {
   const t = strings.today;
   return (
-    <li className={`ran${ran.undone ? " ran--undone" : ""}`} data-memory={ran.memory_id ?? undefined}>
+    <li className="ran" data-memory={ran.memory_id ?? undefined}>
       <div className="ran__main">
         {ran.did.map((d, i) => (
           <div key={i} className={`ran__what${d.ok ? "" : " ran__what--failed"}`}>
@@ -104,16 +104,17 @@ export function RanItem({ ran, onUndo }: { ran: RuleActivity; onUndo: (memoryId:
           </div>
         ))}
         <div className="ran__rule ellipsis">{t.byRule(ran.rule_title || ran.rule)}</div>
+        {ran.can_undo && undoLeavesScript(ran) && <div className="ran__rule">{t.undoKeepsScript}</div>}
       </div>
-      {ran.undone ? (
-        <span className="ran__state">{t.takenBack}</span>
-      ) : (
-        ran.can_undo &&
-        ran.memory_id && (
-          <button type="button" className="btn btn--quiet btn--small" onClick={() => onUndo(ran.memory_id!, ran.rule)}>
-            {t.undo}
-          </button>
-        )
+      {ran.can_undo && ran.memory_id && (
+        <button
+          type="button"
+          className="btn btn--quiet btn--small"
+          title={undoLeavesScript(ran) ? t.undoKeepsScript : undefined}
+          onClick={() => onUndo(ran.memory_id!, ran.rule)}
+        >
+          {t.undo}
+        </button>
       )}
     </li>
   );

@@ -87,15 +87,25 @@ export function todosOf(m: { actions: string[]; needs?: { text: string }[] }): s
 interface Ran {
   memory_id: string | null;
   did: { action: string; ok: boolean }[];
+  /** Taken back by the person: it is no longer something a rule did. */
+  undone?: boolean;
 }
 
 /**
  * What rules did for the day's memories that is not in Needs you already: an
- * entry that only showed something in Needs you is left out, and so is one
- * about another day's memory.
+ * entry that only showed something in Needs you is left out, and so are one
+ * about another day's memory and one the person took back.
  */
 export function doneForYou<T extends Ran>(activity: T[], dayIds: ReadonlySet<string>): T[] {
   return activity.filter(
-    (a) => a.memory_id !== null && dayIds.has(a.memory_id) && a.did.some((d) => d.action !== "needs-you.add"),
+    (a) => !a.undone && a.memory_id !== null && dayIds.has(a.memory_id) && a.did.some((d) => d.action !== "needs-you.add"),
   );
+}
+
+/**
+ * True when Undo would leave part of what the rule did: Lake takes back what it
+ * added itself, and has no way to reverse what one of the person's scripts did.
+ */
+export function undoLeavesScript(ran: Ran): boolean {
+  return ran.did.some((d) => d.ok && d.action === "script.run");
 }

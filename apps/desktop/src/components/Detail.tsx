@@ -438,11 +438,12 @@ export function Detail({ detail, summary, labels, models, audioUrl, playbackAudi
         </section>
       )}
 
-      {ran.length > 0 && (
+      {/* what the person took back is no longer something a rule did */}
+      {ran.some((a) => !a.undone) && (
         <section className="section">
           <h2 className="section__heading">{strings.rules.activity}</h2>
           <ul className="ranlist">
-            {ran.map((a, i) => (
+            {ran.filter((a) => !a.undone).map((a, i) => (
               <RanItem key={`${a.rule}/${i}`} ran={a} onUndo={onUndoRule} />
             ))}
           </ul>

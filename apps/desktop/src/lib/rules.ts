@@ -4,17 +4,15 @@
 import type { SimpleAct, SimpleCond, SimpleRule } from "../api/types.ts";
 import { strings } from "../strings.ts";
 
-/** What the builder offers for a test: `key` is `field.op`. */
+/** How the builder asks for a test's value. */
 export type CondInput = "label" | "phrases" | "text" | "minutes" | "source";
-export const COND_KINDS: { key: string; input: CondInput }[] = [
-  { key: "labels.has", input: "label" },
-  { key: "text.any_of", input: "phrases" },
-  { key: "text.all_of", input: "phrases" },
-  { key: "text.none_of", input: "phrases" },
-  { key: "tags.has", input: "text" },
-  { key: "duration.gt", input: "minutes" },
-  { key: "duration.lt", input: "minutes" },
-  { key: "source.is", input: "source" },
+/** What a test can be about, and what can be asked of each: `ops` in the order offered. */
+export const SUBJECTS: { field: string; input: CondInput; ops: string[] }[] = [
+  { field: "text", input: "phrases", ops: ["any_of", "all_of", "none_of"] },
+  { field: "labels", input: "label", ops: ["has"] },
+  { field: "tags", input: "text", ops: ["has"] },
+  { field: "duration", input: "minutes", ops: ["gt", "lt"] },
+  { field: "source", input: "source", ops: ["is"] },
 ];
 
 /** What the builder offers to do: `arg` is the one thing the action is handed. */
@@ -40,8 +38,6 @@ export interface Said {
 
 type Names = { id: string; name: string }[];
 
-const keyOf = (c: SimpleCond) => `${c.field}.${c.op}`;
-
 /** `5m` as "5 minutes", `90s` as "90 seconds"; anything else as written. */
 export function spokenLength(value: string): string {
   const t = strings.rules;
@@ -54,8 +50,9 @@ export function spokenLength(value: string): string {
 /** One test in words: "The label is" + [Reminder]. */
 export function sayCond(c: SimpleCond, labels: Names): Said {
   const t = strings.rules;
-  const key = keyOf(c);
-  const lead = t.conds[key] ?? `${c.field} ${c.op.replace(/_/g, " ")}`;
+  const subject = t.subjects[c.field];
+  const verb = t.verbs[`${c.field}.${c.op}`];
+  const lead = subject && verb ? `${subject} ${verb}` : `${c.field} ${c.op.replace(/_/g, " ")}`;
   const chips = c.values.map((v): Chip => {
     if (c.field === "labels") return { text: labels.find((l) => l.id === v)?.name ?? v, label: v };
     if (c.field === "text" || c.field === "title") return { text: t.quoted(v) };
@@ -93,16 +90,33 @@ export function sayThen(then: SimpleAct[], labels: Names): string {
   return [parts[0] ?? "", ...parts.slice(1).map(lower)].filter(Boolean).join(strings.rules.and);
 }
 
+/**
+ * True when the groups need brackets to be read right: there is an "or", and a
+ * group on one side of it holds more than one test.
+ */
+export function needsBrackets(groups: SimpleCond[][]): boolean {
+  return groups.length > 1 && groups.some((g) => g.length > 1);
+}
+
 /** The name a rule gets when the person gives none: what it does, in a few words. */
 export function suggestTitle(rule: SimpleRule, labels: Names): string {
   const t = strings.rules;
-  const when = rule.conds
-    .map((c, i) => {
-      const said = sayCond(c, labels);
-      const lead = i === 0 ? said.lead : said.lead.charAt(0).toLowerCase() + said.lead.slice(1);
-      return `${lead} ${said.chips.map((x) => x.text).join(", ")}`;
+  const lower = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
+  const brackets = needsBrackets(rule.groups);
+  let first = true;
+  const when = rule.groups
+    .map((g) => {
+      const said = g
+        .map((c) => {
+          const { lead, chips } = sayCond(c, labels);
+          const text = `${first ? lead : lower(lead)} ${chips.map((x) => x.text).join(", ")}`;
+          first = false;
+          return text;
+        })
+        .join(t.and);
+      return brackets && g.length > 1 ? `(${said})` : said;
     })
-    .join(rule.any ? t.or : t.and);
+    .join(t.or);
   const then = sayThen(rule.then, labels);
   return when ? t.titleOf(when, then) : then;
 }
@@ -111,7 +125,7 @@ export function suggestTitle(rule: SimpleRule, labels: Names): string {
 export function missing(rule: SimpleRule): string | null {
   const t = strings.rules;
   if (rule.then.length === 0) return t.needsAction;
-  for (const c of rule.conds) if (c.values.every((v) => v.trim() === "")) return t.needsValue;
+  for (const c of rule.groups.flat()) if (c.values.every((v) => v.trim() === "")) return t.needsValue;
   for (const a of rule.then) {
     const kind = ACT_KINDS.find((k) => k.action === a.action);
     if (kind && kind.arg && !(a.args[kind.arg] ?? "").trim()) return t.needsValue;
@@ -125,4 +139,22 @@ export function phrasesOf(text: string): string[] {
     .split(",")
     .map((p) => p.trim())
     .filter(Boolean);
+}
+
+/** How a test joins the one before it. "and" binds tighter than "or". */
+export type Join = "and" | "or";
+
+/** Tests in a row, each joined to the one before, as groups: a new group starts at every "or". */
+export function toGroups<T>(rows: { join: Join; cond: T }[]): T[][] {
+  const groups: T[][] = [];
+  rows.forEach((r, i) => {
+    if (i === 0 || r.join === "or") groups.push([]);
+    groups[groups.length - 1].push(r.cond);
+  });
+  return groups;
+}
+
+/** Groups as a row of tests: the first of each later group joins with "or", the rest with "and". */
+export function fromGroups<T>(groups: T[][]): { join: Join; cond: T }[] {
+  return groups.flatMap((g, n) => g.map((cond, i): { join: Join; cond: T } => ({ join: n > 0 && i === 0 ? "or" : "and", cond })));
 }
