@@ -748,7 +748,8 @@ mod tests {
     /// words of its declaration.
     #[test]
     fn the_network_document_has_a_row_for_every_connection() {
-        let doc = include_str!("../../../../docs/NETWORK.md");
+        // a Windows checkout may hold the file with its own line ends
+        let doc = include_str!("../../../../docs/NETWORK.md").replace("\r\n", "\n");
         let table: String = super::built_in()
             .iter()
             .map(|c| super::network_row(&c.declaration()))
