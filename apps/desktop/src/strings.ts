@@ -251,6 +251,25 @@ export const strings = {
     memoriesLabel: "Memories",
   },
 
+  search: {
+    results: "Search results",
+    group: {
+      words: (several: boolean) => (several ? "All of your words" : "Said"),
+      near: () => "Close spellings",
+      some: () => "Some of your words",
+      meaning: () => "Close in meaning",
+    },
+    noneWithAll: "No moment has all of these words. These are the closest.",
+    heardAs: (words: string[]) => `Heard as ${words.map((w) => `“${w}”`).join(", ")}`,
+    byMeaning: "None of your words, but close in meaning",
+    inTitle: "In the title",
+    from: (title: string) => `From “${title}”`,
+    more: (n: number) => (n === 1 ? "1 more moment here" : `${n} more moments here`),
+    playFrom: (time: string) => `Play from ${time}`,
+    found: "What you searched for",
+    foundHere: "Found here",
+  },
+
   empty: {
     title: "Record something, or drop an audio file here",
     body: "Lake transcribes it on this computer and files it as a memory. Nothing leaves your Mac or PC.",

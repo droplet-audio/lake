@@ -63,6 +63,12 @@ recording, who said it), then up to three other moments. `Index::upsert` writes 
 passages, `lake reindex` rebuilds them, and `pipeline::backfill_passages` reads the memories an
 older Lake indexed (at the app's start and before `lake search`).
 
+In the app a result is a card per memory (`components/Moments.tsx`): the quote, who said it, when, and
+why it is there when it lacks a typed word (`lib/moments.ts` puts results under "all of your words",
+"close spellings", "some of your words" or "close in meaning"). Opening one hands the moment to the
+detail view, which moves the player to `start_ms`, marks the sentences it covers and puts a tick on
+the waveform for each moment of that memory.
+
 ## Rules
 
 `lake-core/src/rules/`: `compile.rs` turns `<library>/rules/*.toml` into a `RuleSet` (every

@@ -28,6 +28,7 @@ import type {
   ProgressEvent,
   RecordingResult,
   RecordingStatus,
+  Moment,
   SearchHit,
   LabelScore,
   Segment,
@@ -922,18 +923,6 @@ export function createMockApi(): LakeApi {
       });
   };
 
-  const snippetFor = (text: string, terms: string[]): string | null => {
-    const words = text.split(/\s+/);
-    const idx = words.findIndex((w) => terms.some((t) => w.toLowerCase().includes(t)));
-    if (idx < 0) return null;
-    const from = Math.max(0, idx - 6);
-    const to = Math.min(words.length, idx + 9);
-    const body = words
-      .slice(from, to)
-      .map((w) => (terms.some((t) => w.toLowerCase().includes(t)) ? `[${w}]` : w))
-      .join(" ");
-    return `${from > 0 ? "…" : ""}${body}${to < words.length ? "…" : ""}`;
-  };
 
   // HTML5 drag events stand in for Tauri's; dropped files are "imported" by name.
   const dragHandlers = (cb: (e: DragDropEvent) => void): Unlisten => {
@@ -1086,18 +1075,43 @@ export function createMockApi(): LakeApi {
       enqueue(s);
     },
     search: async (query) => {
+      // A stand-in for Lake's search: moments are sentences of the transcript, best first.
       const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
       if (terms.length === 0) return [];
+      const has = (text: string) => terms.filter((t) => text.toLowerCase().includes(t)).length;
+      const mark = (text: string) =>
+        text
+          .split(/\s+/)
+          .map((w) => (terms.some((t) => w.toLowerCase().includes(t)) ? `[${w}]` : w))
+          .join(" ");
       const hits: SearchHit[] = [];
       for (const s of store.values()) {
-        const text = [s.memory.title, s.memory.summary ?? "", ...(s.transcript?.segments.map((x) => x.text) ?? [])].join(" ");
-        const lower = text.toLowerCase();
-        const count = terms.reduce((n, t) => n + (lower.includes(t) ? 1 : 0), 0);
-        if (count < terms.length) continue;
-        const snippet = snippetFor(text, terms) ?? s.memory.title;
-        hits.push({ id: s.memory.id, snippet, rank: -count, start_ms: 0, end_ms: 0, speaker: null, score: count, all_words: true, in_title: false, by_meaning: false, near: [], more: [] });
+        const inTitle = has(s.memory.title);
+        const segs = s.transcript?.segments ?? [];
+        const moments: Moment[] = segs
+          .map((seg, i) => ({ seg, next: segs[i + 1], n: has(seg.text) }))
+          .filter((x) => x.n > 0)
+          .map(({ seg, next, n }) => ({
+            start_ms: seg.start_ms,
+            end_ms: next ? next.end_ms : seg.end_ms,
+            snippet: `${mark(seg.text)}${next ? ` ${mark(next.text)}` : ""}`,
+            speaker: seg.speaker,
+            score: n / terms.length,
+            all_words: has(`${seg.text} ${next?.text ?? ""} ${s.memory.title}`) === terms.length,
+            in_title: inTitle > 0,
+            by_meaning: false,
+            near: [],
+          }))
+          .sort((a, b) => b.score - a.score || a.start_ms - b.start_ms);
+        if (moments.length === 0 && inTitle > 0) {
+          moments.push({ start_ms: 0, end_ms: 0, snippet: mark(s.memory.title), speaker: null, score: inTitle / terms.length, all_words: inTitle === terms.length, in_title: true, by_meaning: false, near: [] });
+        }
+        if (moments.length === 0) continue;
+        const [best, ...rest] = moments;
+        hits.push({ id: s.memory.id, rank: 0, ...best, more: rest.filter((m) => m.start_ms >= best.end_ms || m.end_ms <= best.start_ms).slice(0, 3) });
       }
-      return hits.sort((a, b) => a.rank - b.rank);
+      hits.sort((a, b) => Number(b.all_words) - Number(a.all_words) || b.score - a.score);
+      return hits.map((h, i) => ({ ...h, rank: i }));
     },
     setLabel: async (id, label, on) => {
       const s = get(id);

@@ -7,6 +7,8 @@ import { PauseIcon, PlayIcon } from "./Icons";
 export interface PlayerHandle {
   toggle(): void;
   seek(ms: number): void;
+  /** Jump to a place and start playing there. */
+  playFrom(ms: number): void;
 }
 
 /** A stretch of the recording where one person speaks, for the strip under the waveform. */
@@ -18,10 +20,13 @@ export interface StripPart {
 
 const RATES = [1, 1.25, 1.5, 2];
 const SKIP_MS = 15_000;
+const NO_TICKS: number[] = [];
 
 interface Props {
   /** Who spoke when; empty when Lake has not told the voices apart. */
   strip: StripPart[];
+  /** Places a search found, drawn as ticks over the waveform. */
+  ticks?: number[];
   src: string | null;
   peaks: Peaks | null;
   durationMs: number;
@@ -73,7 +78,7 @@ function drawWave(canvas: HTMLCanvasElement, peaks: Peaks | null, progress: numb
   }
 }
 
-export function Player({ strip, src, peaks, durationMs, onTime, ref }: Props) {
+export function Player({ strip, ticks = NO_TICKS, src, peaks, durationMs, onTime, ref }: Props) {
   const audioRef = useRef<HTMLAudioElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -139,7 +144,16 @@ export function Player({ strip, src, peaks, durationMs, onTime, ref }: Props) {
     if (audioRef.current) audioRef.current.playbackRate = next;
   };
 
-  useImperativeHandle(ref, () => ({ toggle, seek }), [toggle, seek]);
+  const playFrom = useCallback(
+    (ms: number) => {
+      seek(ms);
+      const a = audioRef.current;
+      if (a && src && !failed) a.play().catch(() => undefined);
+    },
+    [seek, src, failed],
+  );
+
+  useImperativeHandle(ref, () => ({ toggle, seek, playFrom }), [toggle, seek, playFrom]);
 
   // Animation loop while playing; a single draw otherwise.
   useEffect(() => {
@@ -223,6 +237,10 @@ export function Player({ strip, src, peaks, durationMs, onTime, ref }: Props) {
           onKeyDown={onWaveKey}
         >
           <canvas ref={canvasRef} className="player__wave" />
+          {durationMs > 0 &&
+            ticks.map((ms, i) => (
+              <span key={i} className="player__tick" title={strings.search.foundHere} style={{ left: `${Math.min(100, (ms / durationMs) * 100)}%` }} />
+            ))}
         </div>
         {strip.length > 0 && durationMs > 0 && (
           <div className="player__strip" title={strings.detail.whoSpoke} aria-hidden="true">

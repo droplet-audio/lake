@@ -10,6 +10,7 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 - Search finds more and says where: a word no longer has to be spelled the way it was said ("promise" finds "promised"), not every word you type has to be there, and each result quotes the sentence that fits best. `lake search` prints the time of each moment in its recording.
 - Search forgives a typo and a name Lake heard differently: a word nobody said the way you typed it finds the nearest spellings instead.
 - Search understands a description: "restaurant Maya recommended" finds the moment she named one, even if nobody said "restaurant" or "recommended". It uses the model Lake already has for sorting memories, on your computer; memories you already have are prepared the first time Lake starts after the update, which takes about half a minute per hour of recordings.
+- Search results are moments, not titles: each shows the quote with your words marked and numbers set bold, who said it, the day and how long ago. Click one and the memory opens on that sentence, with a mark on the waveform for every place that fits; the play button on a result plays from there. Results that only come close are listed under their own heading, such as "Close spellings" or "Close in meaning".
 
 ## 0.2.1 (2026-12-22)
 

@@ -93,3 +93,19 @@ export function weekday(day: string): string {
   const [y, m, d] = day.split("-").map(Number);
   return new Date(y, m - 1, d).toLocaleDateString(undefined, { weekday: "long" });
 }
+
+/** "30 Oct 2026": the day of a memory where the list is not grouped by day. */
+export function formatDay(iso: string): string {
+  return new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+}
+
+/** How long ago in the unit a person would say: "yesterday", "5 days ago", "7 weeks ago", "2 years ago". */
+export function formatAgo(iso: string, now: number = Date.now()): string {
+  const days = Math.floor((now - new Date(iso).getTime()) / 86_400_000);
+  const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+  if (days < 1) return rtf.format(0, "day");
+  if (days < 14) return rtf.format(-days, "day");
+  if (days < 84) return rtf.format(-Math.round(days / 7), "week");
+  if (days < 730) return rtf.format(-Math.round(days / 30.44), "month");
+  return rtf.format(-Math.round(days / 365.25), "year");
+}

@@ -10,6 +10,7 @@ import type {
   MemorySummary,
   ModelProgressEvent,
   ModelStatus,
+  Moment,
   ProgressEvent,
   RecordingStatus,
   RuleActivity,
@@ -24,6 +25,8 @@ import { Divider } from "./components/Divider";
 import { Droplet } from "./components/Droplet";
 import { DropOverlay, EmptyState } from "./components/EmptyState";
 import { MemoryList, type PickHow, type RowItem } from "./components/MemoryList";
+import { Moments } from "./components/Moments";
+import { landingOf, type Landing } from "./lib/moments";
 import { ModelCard } from "./components/ModelCard";
 import type { PlayerHandle } from "./components/Player";
 import { Rail, type View } from "./components/Rail";
@@ -99,6 +102,8 @@ function Shell({ api }: { api: LakeApi }) {
   const [detailTick, setDetailTick] = useState(0);
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<{ q: string; items: SearchHit[] } | null>(null);
+  // the moment of a search result that was clicked, until another memory or moment is opened
+  const [opened, setOpened] = useState<{ id: string; moment: Moment; play: boolean; turn: number } | null>(null);
   // A notice is either sticky (an error) or transient: gone when the worker goes idle.
   const [notice, setNoticeState] = useState<{ text: string; transient: boolean } | null>(null);
   const setNotice = useCallback((text: string | null, transient = false) => {
@@ -189,6 +194,13 @@ function Shell({ api }: { api: LakeApi }) {
     const filtered = view.kind === "label" ? memories.filter((m) => m.labels.includes(view.id)) : memories;
     return filtered.map((memory) => ({ memory }));
   }, [searching, tag, hits, byId, memories, view]);
+  // An opened search result lands on its moment: the clicked one, or the memory's best when it was reached by the keyboard.
+  const found = useMemo<Landing | null>(() => {
+    if (!searching || tag !== null || !activeId) return null;
+    const hit = hits?.items.find((h) => h.id === activeId);
+    if (!hit) return null;
+    return opened?.id === activeId ? landingOf(hit, opened.moment, opened.play, opened.turn) : landingOf(hit, hit, false, 0);
+  }, [searching, tag, activeId, hits, opened]);
   const tagsInUse = useMemo(() => tagCounts(memories), [memories]);
   const tagChoices = useMemo(
     () => (tag === null ? undefined : tagsInUse.filter((t) => t.tag.toLowerCase().startsWith(tag)).slice(0, 12)),
@@ -284,6 +296,13 @@ function Shell({ api }: { api: LakeApi }) {
       }
     },
     [select],
+  );
+  const openMoment = useCallback(
+    (hit: SearchHit, moment: Moment, play: boolean) => {
+      pick(hit.id, "one");
+      setOpened((o) => ({ id: hit.id, moment, play, turn: (o?.turn ?? 0) + 1 }));
+    },
+    [pick],
   );
   const showTag = useCallback((t: string) => {
     setQuery(`#${t}`);
@@ -924,8 +943,11 @@ function Shell({ api }: { api: LakeApi }) {
     [info],
   );
 
+  // search results quote the recording, which needs more room than a list of titles
+  const MOMENTS_MIN = 420;
+  const showMoments = searching && tag === null;
   const listPane = (
-    <section className="listpane" style={{ width: layout.list }}>
+    <section className="listpane" style={{ width: showMoments ? Math.max(layout.list, MOMENTS_MIN) : layout.list }}>
       <header className="listpane__head">
         <SearchField query={query} onQueryChange={setQuery} searchRef={searchRef} platform={platform} tags={tagChoices} />
         {pickedIds.length > 0 && (
@@ -990,6 +1012,17 @@ function Shell({ api }: { api: LakeApi }) {
             ? searchPending ? null : strings.list.noResults(trimmedQuery)
             : view.kind === "label" ? strings.list.noneWithLabel : null}
         </div>
+      ) : showMoments ? (
+        <Moments
+          hits={hits?.items ?? []}
+          memories={byId}
+          severalWords={/\s/.test(hits?.q ?? "")}
+          selectedId={activeId}
+          openAt={found?.start_ms ?? null}
+          picked={pickedNow.ids}
+          onPick={pick}
+          onOpen={openMoment}
+        />
       ) : (
         <MemoryList rows={rows} grouped={!searching || tag !== null} selectedId={activeId} progress={progress} labelNames={labelNames} picked={pickedNow.ids} onPick={pick} />
       )}
@@ -1053,6 +1086,7 @@ function Shell({ api }: { api: LakeApi }) {
           onDone={setDone}
           ran={ran?.id === currentDetail.memory.id ? ran.items : []}
           onUndoRule={undoRule}
+          found={found}
         />
       ) : (
         !activeId && <div className="detail__placeholder">{strings.detail.placeholder}</div>
