@@ -16,6 +16,43 @@ const labelPlural: Record<string, string> = {
 
 export const strings = {
   appName: "Lake",
+  /** The name as it is drawn at the top of a view. */
+  wordmark: "lake",
+
+  rail: {
+    today: "Today",
+    resize: "Resize the rail",
+    open: "Show names",
+    shut: "Show icons only",
+    resizeList: "Resize the list of memories",
+  },
+
+  today: {
+    title: (weekday: string) => `${weekday}, sorted.`,
+    summary: (n: number, duration: string, date: string) =>
+      `${n} ${n === 1 ? "memory" : "memories"}, ${duration}, on ${date}.`,
+    fromDroplet: (n: number) => `${n} came from your Droplet.`,
+    hours: (n: number) => `${n} ${n === 1 ? "hour" : "hours"}`,
+    minutes: (n: number) => `${n} ${n === 1 ? "minute" : "minutes"}`,
+    underAMinute: "under a minute",
+    needsYou: "Needs you",
+    allClear: "Nothing needs you. The day is sorted.",
+    looking: "Reading the day…",
+    stillWorking: "Still working",
+    kindFailed: "Could not finish",
+    kindAction: "To do",
+    kindReminder: "Reminder to yourself",
+    from: (title: string, time: string) => `From ${title}, ${time}`,
+    done: "Done",
+    open: "Open",
+  },
+
+  menu: {
+    label: "Menu",
+    copy: "Copy",
+    open: "Open",
+    copyTitle: "Copy title",
+  },
 
   sidebar: {
     timeline: "Timeline",
@@ -129,6 +166,13 @@ export const strings = {
     provenance: (model: string) => `Transcribed with ${model}`,
     provenanceUnknown: "Not transcribed yet",
     seeDetails: "See details",
+    back15: "Back 15 seconds",
+    forward15: "Forward 15 seconds",
+    back15Short: "−15 s",
+    forward15Short: "+15 s",
+    speed: (rate: number) => `${rate}×`,
+    speedHint: "Playback speed",
+    whoSpoke: "Who spoke when",
     hideDetails: "Hide details",
     details: {
       processed: "Processed",
@@ -197,6 +241,7 @@ export const strings = {
     title: "Droplet",
     connected: "Connected",
     notConnected: "Not connected",
+    usbError: "Can't check USB",
     firmwareVersion: (v: string) => `Firmware ${v}`,
     plugIn: "Plug your Droplet into this computer with a USB-C cable.",
     plugInHint: "Lake looks for it every few seconds. Settings, the button map and firmware updates live here.",

@@ -307,9 +307,10 @@ until grep -q "update $NEW downloaded and verified" "$WORK/run.log"; do
   sleep 1; t=$((t + 1)); (( t < 120 )) || fail "no download within 120 s"
 done
 sleep 1
-# the button sits in the top bar, left of Record (window 1180 wide, no window manager)
+# the button sits at the right end of the bar above every page (window 1180 wide,
+# no window manager): 156 px wide from x=1008, in a bar 56 px high
 win="$(xdotool search --sync --name '^Lake$' | head -1)"
-xdotool mousemove --window "$win" 908 23 click 1
+xdotool mousemove --window "$win" 1086 28 click 1
 t=0
 until grep -q "installed $NEW; restarting" "$WORK/run.log"; do
   sleep 1; t=$((t + 1)); (( t < 30 )) || fail "the click did not install and restart"

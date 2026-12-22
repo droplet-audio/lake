@@ -16,6 +16,15 @@ const base = (className?: string) => ({
   focusable: false,
 });
 
+/** Points right; turned around by CSS where it means "close". */
+export function ChevronIcon({ className }: IconProps) {
+  return (
+    <svg {...base(className)}>
+      <path d="M6 3.5 10.5 8 6 12.5" />
+    </svg>
+  );
+}
+
 export function SearchIcon({ className }: IconProps) {
   return (
     <svg {...base(className)}>
@@ -104,6 +113,43 @@ export function ImportIcon({ className }: IconProps) {
   return (
     <svg {...base(className)}>
       <path d="M8 2v8M4.8 6.8 8 10l3.2-3.2M2.5 11.5v1.5a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-1.5" />
+    </svg>
+  );
+}
+
+export function TodayIcon({ className }: IconProps) {
+  return (
+    <svg {...base(className)}>
+      <rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1" />
+      <rect x="9" y="2.5" width="4.5" height="4.5" rx="1" />
+      <rect x="2.5" y="9" width="4.5" height="4.5" rx="1" />
+      <rect x="9" y="9" width="4.5" height="4.5" rx="1" />
+    </svg>
+  );
+}
+
+export function TimelineIcon({ className }: IconProps) {
+  return (
+    <svg {...base(className)}>
+      <path d="M6 4h7.5M6 8h7.5M6 12h7.5M2.6 4h.2M2.6 8h.2M2.6 12h.2" />
+    </svg>
+  );
+}
+
+export function DropletIcon({ className }: IconProps) {
+  return (
+    <svg {...base(className)}>
+      <path d="M8 2.2c2.2 2.7 3.8 4.7 3.8 6.8a3.8 3.8 0 0 1-7.6 0c0-2.1 1.6-4.1 3.8-6.8Z" />
+    </svg>
+  );
+}
+
+/** Lake's mark: the moon over its reflection, from the app icon. */
+export function LakeMark({ className }: IconProps) {
+  return (
+    <svg className={className ?? "mark"} viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+      <circle cx="12" cy="8" r="5" fill="currentColor" />
+      <path d="M7 16.5h10M9 19.5h6M10.5 22.5h3" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" opacity="0.55" />
     </svg>
   );
 }

@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { KnownVoice, LabelInfo, Memory, MemoryDetail, MemoryStatus, MemorySummary, ModelStatus, SpeakerInfo } from "../api/types";
 import { formatDateTime, formatDuration } from "../lib/format";
 import { speakerColors } from "../lib/speakers";
 import { strings } from "../strings";
 import { WarningIcon } from "./Icons";
-import { Player, type PlayerHandle } from "./Player";
+import { actionKey } from "../lib/today";
+import { Player, type PlayerHandle, type StripPart } from "./Player";
 import { SpeakerChips, SpeakerPopover } from "./Speakers";
 import { Transcript } from "./Transcript";
 
@@ -24,6 +25,9 @@ interface Props {
   onDelete: (id: string) => Promise<void>;
   onResume: (id: string) => Promise<void>;
   onReveal: (path: string) => void;
+  /** The to-dos the person ticked off (lib/today `actionKey`), shared with the Today view. */
+  done: ReadonlySet<string>;
+  onDone: (key: string, on: boolean) => void;
 }
 
 function statusOf(memory: Memory, summary: MemorySummary | undefined): MemoryStatus {
@@ -274,7 +278,7 @@ function Details({ memory, transcript, dir }: { memory: Memory; transcript: Memo
   );
 }
 
-export function Detail({ detail, summary, labels, models, audioUrl, playbackAudio, player, onSetTitle, onSetLabel, voices, onNameSpeaker, onRenameVoice, onDelete, onResume, onReveal }: Props) {
+export function Detail({ detail, summary, labels, models, audioUrl, playbackAudio, player, onSetTitle, onSetLabel, voices, onNameSpeaker, onRenameVoice, onDelete, onResume, onReveal, done, onDone }: Props) {
   const { memory, transcript, peaks, audio_path, dir } = detail;
   const speakers = detail.speakers ?? [];
   const colors = speakerColors(speakers);
@@ -287,7 +291,6 @@ export function Detail({ detail, summary, labels, models, audioUrl, playbackAudi
   const [currentMs, setCurrentMs] = useState(0);
   const [confirming, setConfirming] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
-  const [done, setDone] = useState<Set<number>>(() => new Set());
   const [busy, setBusy] = useState(false);
 
   const status = statusOf(memory, summary);
@@ -310,6 +313,16 @@ export function Detail({ detail, summary, labels, models, audioUrl, playbackAudi
   const src = audio_path && playPath ? audioUrl(playPath) : null;
   const sourceName = summary?.source_name ?? memory.source.original_name ?? memory.source.file ?? null;
   const when = memory.started_at ?? memory.created_at;
+
+  const strip = useMemo<StripPart[]>(() => {
+    const colorOf = speakerColors(detail.speakers ?? []);
+    const parts: StripPart[] = [];
+    for (const seg of transcript?.segments ?? []) {
+      const color = seg.speaker_id ? colorOf.get(seg.speaker_id) : undefined;
+      if (color) parts.push({ start_ms: seg.start_ms, end_ms: seg.end_ms, color });
+    }
+    return parts;
+  }, [transcript, detail.speakers]);
 
   const onTime = useCallback((ms: number) => setCurrentMs(ms), []);
   const seek = useCallback((ms: number) => player.current?.seek(ms), [player]);
@@ -356,7 +369,7 @@ export function Detail({ detail, summary, labels, models, audioUrl, playbackAudi
         <SpeakerChips speakers={speakers} colors={colors} active={naming?.speaker.id ?? null} onOpen={openSpeaker} />
       </header>
 
-      <Player ref={player} src={src} peaks={peaks} durationMs={durationMs} onTime={onTime} />
+      <Player ref={player} strip={strip} src={src} peaks={peaks} durationMs={durationMs} onTime={onTime} />
 
       {status === "failed" ? (
         <div className="state state--failed">
@@ -386,24 +399,22 @@ export function Detail({ detail, summary, labels, models, audioUrl, playbackAudi
         <section className="section">
           <h2 className="section__heading">{strings.detail.actions}</h2>
           <ul className="checklist">
-            {memory.actions.map((a, i) => (
-              <li key={i} className={`checklist__item${done.has(i) ? " checklist__item--done" : ""}`}>
-                <input
-                  id={`action-${memory.id}-${i}`}
-                  type="checkbox"
-                  checked={done.has(i)}
-                  onChange={(e) => {
-                    const next = new Set(done);
-                    if (e.target.checked) next.add(i);
-                    else next.delete(i);
-                    setDone(next);
-                  }}
-                />
-                <label htmlFor={`action-${memory.id}-${i}`}>
-                  <span>{a}</span>
-                </label>
-              </li>
-            ))}
+            {memory.actions.map((a, i) => {
+              const key = actionKey(memory.id, a);
+              return (
+                <li key={i} className={`checklist__item${done.has(key) ? " checklist__item--done" : ""}`}>
+                  <input
+                    id={`action-${memory.id}-${i}`}
+                    type="checkbox"
+                    checked={done.has(key)}
+                    onChange={(e) => onDone(key, e.target.checked)}
+                  />
+                  <label htmlFor={`action-${memory.id}-${i}`}>
+                    <span>{a}</span>
+                  </label>
+                </li>
+              );
+            })}
           </ul>
         </section>
       )}
