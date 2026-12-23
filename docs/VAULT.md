@@ -172,7 +172,9 @@ where it lies:
    call fails.
 
 The index follows last (`index::lock_file`, `unlock_file`), and then a look that nothing is
-left in the wrong form.
+left in the wrong form. `turn_on` ends by removing the plain copies the app's player made of
+this library's recordings (`<cache>/audio.droplet.lake/playback/<memory>.wav`), deleted
+memories' too; a copy it cannot remove is an error that names it.
 
 What is written, in this order, so that a library always says truthfully what it is:
 
