@@ -1348,11 +1348,15 @@ export function createMockApi(): LakeApi {
       if (key !== null && !key.startsWith("sk-")) throw new Error(`${c.name} does not know this key. Copy it again from its key page.`);
       return "Checked by listing the models it can use. Nothing was billed and none of your text was sent.";
     },
-    connectionChoices: async () => [
-      { value: "claude-opus-5-6", label: "Claude Opus 5.6" },
-      { value: "claude-sonnet-5-6", label: "Claude Sonnet 5.6" },
-      { value: "claude-haiku-5-5", label: "Claude Haiku 5.5" },
-    ],
+    connectionChoices: async (id, step) => {
+      if (id === "notion" && step === "database") return [{ value: "ds-deals", label: "Deals" }, { value: "ds-reading", label: "Reading list" }];
+      if (id === "notion") return [{ value: "title", label: "Name" }, { value: "lnk", label: "Link" }, { value: "prc", label: "Price" }, { value: "shop", label: "Shop" }];
+      return [
+        { value: "claude-opus-5-6", label: "Claude Opus 5.6" },
+        { value: "claude-sonnet-5-6", label: "Claude Sonnet 5.6" },
+        { value: "claude-haiku-5-5", label: "Claude Haiku 5.5" },
+      ];
+    },
     connect: async (id, key, settings, caps) => {
       const c = connections.find((x) => x.id === id);
       if (!c) throw new Error(`Lake has no connection ${id}`);

@@ -22,7 +22,7 @@ use std::time::SystemTime;
 use anyhow::{Context, Result};
 use serde_json::{Map, Value};
 
-pub use builder::{delete, save, Simple, SimpleAct, SimpleCond, APP_FILE};
+pub use builder::{delete, save, Simple, SimpleAct, SimpleCond, SimpleField, APP_FILE};
 pub use compile::{compile, Offered, Problem, Rule, RuleSet};
 pub use fold::fold;
 pub use run::{

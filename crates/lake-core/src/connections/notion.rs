@@ -459,6 +459,15 @@ impl Connection for Notion {
 
     /// The databases the integration was given, for a step to pick from.
     fn choices(&self, cx: &Ctx, step: &str) -> Result<Vec<Choice>, Stop> {
+        if let Some(database) = step.strip_prefix("fields:") {
+            // the fields of one database, as a rule's step lists them
+            let db = self.database(cx, database)?;
+            let named = |c: &Column| Choice {
+                value: c.id.clone(),
+                label: c.name.clone(),
+            };
+            return Ok(db.columns.iter().map(named).collect());
+        }
         if step != "database" {
             return Err(Stop::failed(format!(
                 "there is nothing to choose for {step}"

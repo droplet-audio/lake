@@ -427,6 +427,17 @@ export interface SimpleCond {
 export interface SimpleAct {
   action: string;
   args: Record<string, string>;
+  /** What it is handed that is yes or no: `ask_first`, `search`. */
+  flags?: Record<string, boolean>;
+  /** For an action that fills fields: what the rule says about each, by the service's id. One not here is left to Claude. */
+  fields?: Record<string, SimpleField>;
+}
+
+/** What a rule says about one field: always this value (which may use `{{ … }}`), or always empty. */
+export interface SimpleField {
+  name: string;
+  always?: string;
+  empty?: boolean;
 }
 
 /**

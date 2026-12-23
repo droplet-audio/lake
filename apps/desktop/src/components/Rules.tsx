@@ -1,8 +1,9 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
-import type { LabelInfo, LakeApi, PluginList, RuleActivity, RuleListing, RuleView, SimpleRule } from "../api/types";
+import type { LabelInfo, LakeApi, PluginList, RuleActivity, RuleListing, RuleView, SimpleField, SimpleRule } from "../api/types";
 import { dayKey, dayLabel, errorMessage, formatTime } from "../lib/format";
 import { runsByDay } from "../lib/runs";
-import { ACT_KINDS, SUBJECTS, fromGroups, missing, needsBrackets, phrasesOf, sayCond, sayThen, suggestTitle, toGroups, type Join } from "../lib/rules";
+import { ACT_KINDS, MAKES, SUBJECTS, fromGroups, missing, needsBrackets, phrasesOf, sayCond, sayThen, suggestTitle, toGroups, wire, type Join } from "../lib/rules";
+import { MakesChip, NotionStep, PromptStep } from "./RuleSteps";
 import { undoLeavesScript } from "../lib/today";
 import { PlusIcon } from "./Icons";
 import { ValueTable } from "./StepCard";
@@ -42,7 +43,10 @@ interface ActRow {
   args: Record<string, string>;
   value: string;
   fresh: string;
+  flags: Record<string, boolean>;
+  fields: Record<string, SimpleField>;
 }
+const newAct = (action: string): ActRow => ({ action, args: {}, value: "", fresh: "", flags: {}, fields: {} });
 interface Draft {
   id: string;
   title: string;
@@ -62,7 +66,7 @@ const argOf = (action: string) => ACT_KINDS.find((k) => k.action === action)?.ar
 
 function toDraft(rule: SimpleRule | null): Draft {
   if (!rule) {
-    return { id: "", title: "", conds: [newCond("and", "text")], then: [{ action: "needs-you.add", args: {}, value: "", fresh: "" }] };
+    return { id: "", title: "", conds: [newCond("and", "text")], then: [newAct("needs-you.add")] };
   }
   return {
     id: rule.id,
@@ -73,7 +77,7 @@ function toDraft(rule: SimpleRule | null): Draft {
       op: c.op,
       text: inputOf(c.field) === "minutes" ? (c.values[0] ?? "").replace(/m$/, "") : c.values.join(", "),
     })),
-    then: rule.then.map((a) => ({ action: a.action, args: a.args, value: a.args[argOf(a.action)] ?? "", fresh: "" })),
+    then: rule.then.map((a) => ({ action: a.action, args: a.args, value: a.args[argOf(a.action)] ?? "", fresh: "", flags: a.flags ?? {}, fields: a.fields ?? {} })),
   };
 }
 
@@ -88,15 +92,19 @@ function toRule(draft: Draft, made: ReadonlyMap<string, string>): SimpleRule {
     id: draft.id,
     title: draft.title.trim(),
     groups: toGroups(rows),
-    then: draft.then.map((a) => {
-      const arg = argOf(a.action);
-      const value = a.value === NEW_LABEL ? (made.get(a.fresh.trim()) ?? a.fresh.trim()) : a.value.trim();
-      return { action: a.action, args: arg ? { ...a.args, [arg]: value } : a.args };
-    }),
+    then: wire(
+      draft.then.map((a) => {
+        const arg = argOf(a.action);
+        const value = a.value === NEW_LABEL ? (made.get(a.fresh.trim()) ?? a.fresh.trim()) : a.value.trim();
+        const more = { ...(Object.keys(a.flags).length > 0 && { flags: a.flags }), ...(Object.keys(a.fields).length > 0 && { fields: a.fields }) };
+        return { action: a.action, args: arg ? { ...a.args, [arg]: value } : a.args, ...more };
+      }),
+    ),
   };
 }
 
 interface EditorProps {
+  api: Pick<LakeApi, "connectionChoices">;
   rule: SimpleRule | null;
   labels: LabelInfo[];
   scripts: string[];
@@ -106,7 +114,7 @@ interface EditorProps {
 }
 
 /** The builder: tests, actions and a name, each a row of plain choices. */
-function Editor({ rule, labels, scripts, onSave, onCancel, onDelete }: EditorProps) {
+function Editor({ api, rule, labels, scripts, onSave, onCancel, onDelete }: EditorProps) {
   const t = strings.rules;
   const [draft, setDraft] = useState(() => toDraft(rule));
   const [saving, setSaving] = useState(false);
@@ -119,6 +127,8 @@ function Editor({ rule, labels, scripts, onSave, onCancel, onDelete }: EditorPro
   const lacks = missing(asRule) ?? (draft.then.some((a) => a.value === NEW_LABEL && !a.fresh.trim()) ? t.needsValue : null);
   const suggested = lacks ? "" : suggestTitle(asRule, labels);
   const bracketed = needsBrackets(asRule.groups);
+  // what each step makes, by the name the steps below use
+  const made = asRule.then.map((a) => (MAKES[a.action] ? (a.args.into ?? "") : ""));
   const save = () => {
     setSaving(true);
     setError(null);
@@ -212,6 +222,7 @@ function Editor({ rule, labels, scripts, onSave, onCancel, onDelete }: EditorPro
           <PlusIcon />
           {t.addCond}
         </button>
+        {draft.conds.some((c) => c.field === "labels") && <p className="builder__hint">{t.steps.runsOnce}</p>}
       </div>
 
       <div className="builder__part">
@@ -225,8 +236,8 @@ function Editor({ rule, labels, scripts, onSave, onCancel, onDelete }: EditorPro
           return (
             <Fragment key={i}>
             <div className="builder__row builder__row--act">
-              <span />
-              <select className="select" value={a.action} onChange={(e) => setAct(i, { action: e.target.value, args: {}, value: "", fresh: "" })}>
+              <span className="builder__number">{draft.then.length > 1 ? `${i + 1}.` : ""}</span>
+              <select className="select" value={a.action} onChange={(e) => setAct(i, newAct(e.target.value))}>
                 {!ACT_KINDS.some((k) => k.action === a.action) && <option value={a.action}>{a.action}</option>}
                 {ACT_KINDS.map((k) => (
                   <option key={k.action} value={k.action}>
@@ -268,7 +279,7 @@ function Editor({ rule, labels, scripts, onSave, onCancel, onDelete }: EditorPro
                   onChange={(e) => setAct(i, { value: e.target.value })}
                 />
               ) : (
-                <span className="builder__value" />
+                <span className="builder__value">{made[i] && <MakesChip name={made[i]} />}</span>
               )}
               {draft.then.length > 1 && (
                 <button type="button" className="btn btn--quiet btn--small" onClick={() => setDraft((d) => ({ ...d, then: d.then.filter((_, n) => n !== i) }))}>
@@ -277,13 +288,15 @@ function Editor({ rule, labels, scripts, onSave, onCancel, onDelete }: EditorPro
               )}
             </div>
             {hint && <p className="builder__hint">{hint}</p>}
+            {input === "prompt" && <PromptStep api={api} value={a.value} args={a.args} flags={a.flags} fields={a.fields} above={made.slice(0, i).filter(Boolean)} onChange={(patch) => setAct(i, patch)} />}
+            {input === "notion" && <NotionStep api={api} value={a.value} args={a.args} flags={a.flags} fields={a.fields} above={made.slice(0, i).filter((name, n) => name && draft.then[n].action === "anthropic.ask")} onChange={(patch) => setAct(i, patch)} />}
             </Fragment>
           );
         })}
         <button
           type="button"
           className="btn btn--small builder__add"
-          onClick={() => setDraft((d) => ({ ...d, then: [...d.then, { action: "label.add", args: {}, value: "", fresh: "" }] }))}
+          onClick={() => setDraft((d) => ({ ...d, then: [...d.then, newAct("label.add")] }))}
         >
           <PlusIcon />
           {t.addAct}
@@ -464,6 +477,7 @@ export function Rules({ api, labels, onReveal, onError, onLabelsChanged, onOpen,
   );
   const editor = (rule: SimpleRule | null) => (
     <Editor
+      api={api}
       rule={rule}
       labels={labels}
       scripts={plugins?.scripts ?? []}

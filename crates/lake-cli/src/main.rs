@@ -243,7 +243,8 @@ enum Cmd {
     /// Connections to outside services, each with your own key
     /// (docs/CONNECTIONS.md). Alone: list them. `lake connect <id>` sets one
     /// up: the key is read from the prompt or from standard input, never
-    /// from an argument. Also: `test <id>`, `off <id>`, `forget <id>`,
+    /// from an argument. Also: `test <id>`, `choices <id> <step>` (what a
+    /// step can pick from, such as `database`), `off <id>`, `forget <id>`,
     /// `cap <id> <name> <a day>`, and for plugins `call <action>` (JSON in on
     /// standard input, JSON out)
     Connect {
@@ -714,6 +715,11 @@ fn connect(
             }
         }
         ["test", id] => println!("{}", connections::test(lib, id, None)?),
+        ["choices", id, step] => {
+            for c in connections::choices(lib, id, step, None)? {
+                println!("{}\t{}", c.value, c.label);
+            }
+        }
         ["off", id] => {
             connections::off(lib, id)?;
             println!("{id} is off. Its key is still in the keychain; `lake connect forget {id}` removes it.");
@@ -769,8 +775,8 @@ fn connect(
                 Err(stop) => anyhow::bail!("{}", stop.message),
             }
         }
-        ["test" | "off" | "forget" | "cap" | "call", ..] => anyhow::bail!(
-            "usage: lake connect [<id> | test <id> | off <id> | forget <id> | cap <id> <name> <a day> | call <action>]"
+        ["test" | "choices" | "off" | "forget" | "cap" | "call", ..] => anyhow::bail!(
+            "usage: lake connect [<id> | test <id> | choices <id> <step> | off <id> | forget <id> | cap <id> <name> <a day> | call <action>]"
         ),
         [id] => {
             let all = connections::list(lib, Some(index))?;
@@ -811,7 +817,7 @@ fn connect(
             }
         }
         _ => anyhow::bail!(
-            "usage: lake connect [<id> | test <id> | off <id> | forget <id> | cap <id> <name> <a day> | call <action>]"
+            "usage: lake connect [<id> | test <id> | choices <id> <step> | off <id> | forget <id> | cap <id> <name> <a day> | call <action>]"
         ),
     }
     Ok(())

@@ -3964,3 +3964,94 @@ button.gmap__row:hover {
   justify-content: space-between;
   margin-top: 20px;
 }
+
+/* ---------- builder: the steps a connection does ---------- */
+
+.builder__number {
+  align-self: center;
+  text-align: right;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.builder__makes {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+}
+
+.chip--made {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 1px 8px;
+  color: var(--text-2);
+}
+
+.builder__step {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin: 0 0 var(--sp-2);
+  /* under the action's menu: past the column the number sits in */
+  padding-left: calc(72px + var(--sp-2));
+}
+
+.builder__prompt {
+  width: 100%;
+  height: auto;
+  min-height: 104px;
+  padding: var(--sp-2);
+  resize: vertical;
+  font: inherit;
+  line-height: 1.45;
+}
+
+.builder__step-foot,
+.builder__step-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+}
+
+.builder__tick {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+
+.builder__fills {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+
+.builder__fields {
+  display: grid;
+  gap: var(--sp-1);
+  padding: var(--sp-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius, 8px);
+}
+
+.builder__field {
+  display: grid;
+  grid-template-columns: 120px 170px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-sm);
+}
+
+.builder__field--hint {
+  grid-template-columns: 120px minmax(0, 1fr);
+  margin-top: var(--sp-1);
+}
+
+.builder__hint--error {
+  padding-left: 0;
+  color: var(--danger, #b3261e);
+}
