@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::library::Library;
 use crate::memory::Memory;
+use crate::search::{self, Moment};
 use crate::transcript::Transcript;
 
 pub struct Index {
@@ -34,11 +35,19 @@ pub struct MemorySummary {
     pub status: String,
 }
 
+/// One memory a search found, with the moment in it that fits best.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SearchHit {
     pub id: String,
-    pub snippet: String,
+    /// Lower is better (minus the moment's `score`).
     pub rank: f64,
+    /// The best moment: its words (`snippet`), where it is in the recording
+    /// and who said it.
+    #[serde(flatten)]
+    pub moment: Moment,
+    /// Other moments of this memory that fit, best first.
+    #[serde(default)]
+    pub more: Vec<Moment>,
 }
 
 /// One change a person made to what Lake decided.
@@ -110,6 +119,8 @@ impl Index {
         conn.execute_batch(
             "CREATE INDEX IF NOT EXISTS memories_source_sha256 ON memories(source_sha256)",
         )?;
+        conn.execute_batch(search::SCHEMA_SQL)
+            .context("create the passage index")?;
         conn.execute_batch(crate::events::SCHEMA_SQL)
             .context("create the event log")?;
         let index = Index { conn };
@@ -154,6 +165,7 @@ impl Index {
             "INSERT INTO memory_fts (id, title, body) VALUES (?1, ?2, ?3)",
             params![m.id, m.title, body],
         )?;
+        search::index_memory(&self.conn, m, t)?;
         Ok(())
     }
 
@@ -162,6 +174,7 @@ impl Index {
             .execute("DELETE FROM memories WHERE id = ?1", params![id])?;
         self.conn
             .execute("DELETE FROM memory_fts WHERE id = ?1", params![id])?;
+        search::forget_memory(&self.conn, id)?;
         Ok(())
     }
 
@@ -260,28 +273,31 @@ impl Index {
         Ok(())
     }
 
-    /// Full-text search; every term is a prefix match.
+    /// The memories that fit the words best, each with the moment in it
+    /// that fits best (`search.rs`). A word need not be spelled as it was
+    /// said ("promised" finds "promise"), and not every word has to be there:
+    /// what holds more of them, and the rarer ones, comes first.
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<SearchHit>> {
-        let terms: Vec<String> = query
-            .split_whitespace()
-            .map(|t| t.replace('"', ""))
-            .filter(|t| !t.is_empty())
-            .map(|t| format!("\"{t}\"*"))
-            .collect();
-        if terms.is_empty() {
-            return Ok(Vec::new());
-        }
-        let q = terms.join(" ");
-        let mut st = self.conn.prepare(
-            "SELECT id, snippet(memory_fts, 2, '[', ']', '…', 14), rank FROM memory_fts WHERE memory_fts MATCH ?1 ORDER BY rank LIMIT ?2",
-        )?;
-        let rows = st.query_map(params![q, limit as i64], |r| {
-            Ok(SearchHit {
-                id: r.get(0)?,
-                snippet: r.get(1)?,
-                rank: r.get(2)?,
+        let found = search::search(&self.conn, query, limit)?;
+        Ok(found
+            .into_iter()
+            .map(|f| SearchHit {
+                id: f.memory_id,
+                rank: -f.best.score,
+                moment: f.best,
+                more: f.more,
             })
-        })?;
+            .collect())
+    }
+
+    /// `(id, dir)` of memories the passage index has not read yet: those an
+    /// older Lake indexed. `pipeline::backfill_passages` reads them.
+    pub fn without_passages(&self) -> Result<Vec<(String, String)>> {
+        let mut st = self.conn.prepare(
+            "SELECT id, dir FROM memories m
+             WHERE NOT EXISTS (SELECT 1 FROM passages p WHERE p.memory_id = m.id) ORDER BY id",
+        )?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
         Ok(rows.filter_map(|r| r.ok()).collect())
     }
 
@@ -356,7 +372,7 @@ impl Index {
     /// The event log is not derived from them and stays.
     pub fn rebuild(&self, lib: &Library) -> Result<usize> {
         self.conn
-            .execute_batch("DELETE FROM memories; DELETE FROM memory_fts;")?;
+            .execute_batch("DELETE FROM memories; DELETE FROM memory_fts; DELETE FROM passages; DELETE FROM passage_fts;")?;
         let mut n = 0;
         for dir in lib.memory_dirs() {
             match Library::read_memory(&dir) {

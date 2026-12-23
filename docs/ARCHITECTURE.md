@@ -30,6 +30,19 @@ states live in `memory.json`; `process(dir)` runs whatever is not done.
 what the Droplet did; `lake events` prints the log. A person's change to a memory goes through
 `edit.rs` and nowhere else, so every one is an event. Kinds and fields: docs/EVENTS.md.
 
+## Search
+
+`lake-core/src/search.rs`: every transcript is cut into passages of 60 words, a new one every
+30, kept in `lake.sqlite` (`passages` with the time of each word and where speakers change,
+`passage_fts` with the text, stemmed). A memory's title and tags are one more passage, and a
+word of the title counts for every passage of its memory. A search scores each passage by the
+share of the query's words it holds, rare words weighing more, squared, with the keyword rank
+(BM25) ordering passages that hold the same words. The answer is one entry per memory: its best
+passage as a moment (a quote of at most 30 words around the matches, its start and end in the
+recording, who said it), then up to three other moments. `Index::upsert` writes a memory's
+passages, `lake reindex` rebuilds them, and `pipeline::backfill_passages` reads the memories an
+older Lake indexed (at the app's start and before `lake search`).
+
 ## Rules
 
 `lake-core/src/rules/`: `compile.rs` turns `<library>/rules/*.toml` into a `RuleSet` (every

@@ -218,11 +218,26 @@ export interface MemoryDetail {
   dir: string;
 }
 
-export interface SearchHit {
-  id: string;
+/** One place in a memory that fits a search. */
+export interface Moment {
+  /** Where the quote is in the recording; both 0 when the match is the title. */
+  start_ms: number;
+  end_ms: number;
   /** Matches are wrapped in `[` and `]`, ellipses are `…`. */
   snippet: string;
+  speaker: string | null;
+  /** 0 to 1, higher fits better. */
+  score: number;
+  /** Every word of the search is in this passage or in the memory's title. */
+  all_words: boolean;
+  in_title: boolean;
+}
+
+/** A memory a search found: its best moment, then other moments of it that fit. */
+export interface SearchHit extends Moment {
+  id: string;
   rank: number;
+  more: Moment[];
 }
 
 export type RecordingStatus =

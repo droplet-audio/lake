@@ -133,8 +133,15 @@ enum Cmd {
     },
     /// Show one memory (the note, or --json for the record)
     Show { id: String },
-    /// Full-text search
-    Search { query: String },
+    /// Find the moments that fit these words: what was said, by whom, and
+    /// where in which memory. A word need not be spelled as it was said, and
+    /// not every word has to be there
+    Search {
+        query: String,
+        /// How many memories to list
+        #[arg(long, default_value_t = 30)]
+        limit: usize,
+    },
     /// List the labels, or make or remove one of your own: `lake labels add
     /// "Shopping list"`, `lake labels remove shopping-list`
     Labels {
@@ -1279,15 +1286,34 @@ fn main() -> Result<()> {
                 );
             }
         }
-        Cmd::Search { query } => {
+        Cmd::Search { query, limit } => {
             let (_lib, index) = open(&cli)?;
-            let hits = index.search(query, 30)?;
+            // a library an older Lake indexed has no passages yet
+            lake_core::pipeline::backfill_passages(&index)?;
+            let hits = index.search(query, *limit)?;
             if cli.json {
                 println!("{}", serde_json::to_string_pretty(&hits)?);
             } else {
+                let line = |m: &lake_core::search::Moment| {
+                    let at = if m.in_title {
+                        "title".to_string()
+                    } else {
+                        lake_core::transcript::duration_text(m.start_ms as u64)
+                    };
+                    let who = m
+                        .speaker
+                        .as_deref()
+                        .map(|s| format!("{s}: "))
+                        .unwrap_or_default();
+                    format!("    {at:>7}  {who}{}", m.snippet.replace('\n', " "))
+                };
                 for h in hits {
                     let title = index.get(&h.id)?.map(|m| m.title).unwrap_or_default();
-                    println!("{}  {}\n    {}", h.id, title, h.snippet.replace('\n', " "));
+                    println!("{}  {}", h.id, title);
+                    println!("{}", line(&h.moment));
+                    for m in &h.more {
+                        println!("{}", line(m));
+                    }
                 }
             }
         }
