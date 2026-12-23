@@ -132,6 +132,10 @@ Its key is made from the library key, so that nothing more has to be kept: HKDF-
 key's 32 bytes, no salt, the text `lake index 1` as the info (`Key::derived`), given to
 SQLCipher as 32 raw bytes (`PRAGMA key = "x'…'"`), not as a passphrase.
 
+- Not on Windows yet. A Windows build of Lake keeps plain SQLite, because building SQLCipher
+  there needs OpenSSL built from source and a Perl the release build does not find. It
+  cannot open or make a protected library and says so (`index::can_lock`): plain SQLite
+  would take a key without a word and write a plain file.
 - `Index::open` gives the locked index of an unlocked protected library, and makes it if
   there is none. For a locked library it fails, and a plain index in a protected library is
   refused, not read. A plain library's index is the plain SQLite file it always was, opened

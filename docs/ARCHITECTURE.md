@@ -173,10 +173,11 @@ and for such a library they lock on the way in and unlock on the way out (`vault
 which libraries are unlocked). For any other library they are the plain file calls they were.
 Its index is a SQLCipher file locked with a key made from the library's
 (`Index::open`, `index::lock_file`); SQLCipher is the SQLite every library's index is read
-with, and without a key it reads and writes plain SQLite files. `vault::switch` turns a
-library into a protected one and back, file by file, each copy read back and compared before
-it takes the original's place; no command or screen calls it yet. Format and what is still
-missing: docs/VAULT.md.
+with on a Mac and on Linux, and without a key it reads and writes plain SQLite files. A
+Windows build keeps plain SQLite and cannot open a protected library yet. `vault::switch`
+turns a library into a protected one and back, file by file, each copy read back and
+compared before it takes the original's place; no command or screen calls it yet. Format and
+what is still missing: docs/VAULT.md.
 
 ## Labels and learning
 
