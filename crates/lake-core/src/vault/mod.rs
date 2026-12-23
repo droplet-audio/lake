@@ -15,6 +15,7 @@ use age::secrecy::zeroize::Zeroizing;
 use age::secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 
+pub mod open;
 mod words;
 pub use words::WordsError;
 
@@ -53,6 +54,10 @@ pub enum VaultError {
     EmptyPassphrase,
     #[error("the file is not locked with this library's key, or it is damaged")]
     CannotOpen,
+    #[error("this library is locked")]
+    Locked,
+    #[error("this library is not a protected one")]
+    NotProtected,
     #[error(
         "{VAULT_FILE} was written by a newer Lake (version {0}); update Lake to open this library"
     )]

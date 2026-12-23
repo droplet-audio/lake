@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use lake_audio::{decode_file, normalize_rms, Audio, PrepOptions, Prepared};
+use lake_audio::{normalize_rms, Audio, PrepOptions, Prepared};
 
 use crate::config::Config;
 use serde_json::json;
@@ -17,7 +17,7 @@ use crate::events::{
 use crate::export::export_memory;
 use crate::hooks;
 use crate::index::Index;
-use crate::library::{write_atomic, Library, MEMORY_MD, PEAKS_JSON};
+use crate::library::{decode as decode_file, write_atomic, Library, MEMORY_MD, PEAKS_JSON};
 use crate::markdown::{render, Flavor};
 use crate::memory::{Memory, Source};
 use crate::speakers::{self, Speakers, VoiceBook};
@@ -172,7 +172,7 @@ pub fn ingest(lib: &Library, index: &Index, path: &Path, on: OnProgress) -> Resu
     });
     // Until memory.json is written the folder is not a memory: a copy that
     // fails (disk full, file gone) must not leave a nameless folder behind.
-    let copied = std::fs::copy(path, dir.join(&file))
+    let copied = crate::library::copy(path, &dir.join(&file))
         .with_context(|| format!("copy {} into the library", path.display()))
         .and_then(|_| {
             m.mark("copy", "done", None);

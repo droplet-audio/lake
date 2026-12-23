@@ -158,9 +158,13 @@ stays runnable. The app keeps its playback copies in a folder closed the same wa
 the folder keeps the rights of the place it is in; a home folder there is its account's alone.
 
 `lake-core/src/vault/`: the key a library can be locked with, its 24 recovery words, a
-passphrase that opens it (`vault.json`), and locking and opening a file as an age file.
-Nothing calls it yet: no library is protected, and every file is read and written as before.
-Format: docs/VAULT.md.
+passphrase that opens it (`vault.json`), and locking and opening a file as an age file. A
+library with a `vault.json` is a protected one: `library::read`, `open`, `write_atomic`,
+`append`, `copy`, `decode` and `sha256_file` are the door every file of a memory goes through,
+and for such a library they lock on the way in and unlock on the way out (`vault::open` keeps
+which libraries are unlocked). For any other library they are the plain file calls they were.
+Nothing turns a library into a protected one yet, and the index is not locked. Format and
+what is still missing: docs/VAULT.md.
 
 ## Labels and learning
 

@@ -7,6 +7,7 @@ use walkdir::WalkDir;
 use crate::config::Config;
 use crate::memory::Memory;
 use crate::transcript::Transcript;
+use crate::vault::{Key, Vault, VaultError};
 
 pub const CONFIG_FILE: &str = "lake.toml";
 pub const INDEX_FILE: &str = "lake.sqlite";
@@ -48,7 +49,37 @@ impl Library {
         if !lib.config_path().exists() {
             Config::default().save(&lib.config_path())?;
         }
+        // a protected library (docs/VAULT.md) is locked until `unlock`
+        if let Some(vault) = lib.vault()? {
+            crate::vault::open::protect(&lib.root, vault.lock()?);
+        }
         Ok(lib)
+    }
+
+    /// `vault.json` of a protected library, `None` for a plain one.
+    pub fn vault(&self) -> Result<Option<Vault>> {
+        Vault::load(&self.root).with_context(|| format!("open {}", self.root.display()))
+    }
+
+    /// Whether this library's files are locked with a key (docs/VAULT.md).
+    pub fn is_protected(&self) -> bool {
+        crate::vault::open::is_protected(&self.root)
+    }
+
+    /// Whether this program can read this library now: always for a plain
+    /// one, after `unlock` for a protected one.
+    pub fn is_unlocked(&self) -> bool {
+        !self.is_protected() || crate::vault::open::is_unlocked(&self.root)
+    }
+
+    /// Lets this program read a protected library, until `lock` or its end.
+    pub fn unlock(&self, key: Key) -> Result<()> {
+        Ok(crate::vault::open::unlock(&self.root, key)?)
+    }
+
+    /// Forgets the key given to `unlock`.
+    pub fn lock(&self) {
+        crate::vault::open::lock(&self.root)
     }
 
     pub fn config_path(&self) -> PathBuf {
@@ -118,7 +149,7 @@ impl Library {
 
     pub fn read_memory(dir: &Path) -> Result<Memory> {
         let p = dir.join(MEMORY_JSON);
-        let text = std::fs::read_to_string(&p).with_context(|| format!("read {}", p.display()))?;
+        let text = read_to_string(&p).with_context(|| format!("read {}", p.display()))?;
         serde_json::from_str(&text).with_context(|| format!("parse {}", p.display()))
     }
 
@@ -134,7 +165,7 @@ impl Library {
         if !p.exists() {
             return Ok(None);
         }
-        let text = std::fs::read_to_string(&p)?;
+        let text = read_to_string(&p).with_context(|| format!("read {}", p.display()))?;
         Ok(Some(
             serde_json::from_str(&text).with_context(|| format!("parse {}", p.display()))?,
         ))
@@ -228,21 +259,174 @@ pub fn create_private(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
-    let tmp = path.with_extension(format!(
+/// Where a file is written before it takes the place of `path`.
+fn beside(path: &Path) -> PathBuf {
+    path.with_extension(format!(
         "{}.tmp",
         path.extension().and_then(|e| e.to_str()).unwrap_or("new")
-    ));
+    ))
+}
+
+/// Writes a file whole or not at all. In a protected library, what is made
+/// from a recording is locked on the way (`vault::open`), and refused while
+/// the library is locked; everywhere else the bytes are written as given.
+pub fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
+    let locked;
+    let data = match crate::vault::open::lock_for(path)
+        .with_context(|| format!("write {}", path.display()))?
+    {
+        Some(lock) => {
+            locked = lock
+                .seal(data)
+                .with_context(|| format!("lock {}", path.display()))?;
+            &locked[..]
+        }
+        None => data,
+    };
+    let tmp = beside(path);
     std::fs::write(&tmp, data).with_context(|| format!("write {}", tmp.display()))?;
     std::fs::rename(&tmp, path).with_context(|| format!("rename to {}", path.display()))?;
     Ok(())
 }
 
-/// SHA-256 of a file, read in pieces (a recording can be gigabytes).
+fn refused(path: &Path, e: VaultError) -> std::io::Error {
+    let kind = match e {
+        VaultError::Locked => std::io::ErrorKind::PermissionDenied,
+        VaultError::Io(e) => return e,
+        _ => std::io::ErrorKind::InvalidData,
+    };
+    std::io::Error::new(kind, format!("{}: {e}", path.display()))
+}
+
+/// The content of a file, as `std::fs::read` gives it for a plain one. A
+/// locked file (docs/VAULT.md) is opened with its library's key, and refused
+/// with `PermissionDenied` while that library is locked.
+pub fn read(path: &Path) -> std::io::Result<Vec<u8>> {
+    let bytes = std::fs::read(path)?;
+    if !crate::vault::is_sealed(&bytes) {
+        return Ok(bytes);
+    }
+    crate::vault::open::key_for(path)
+        .and_then(|key| key.open(&bytes))
+        .map_err(|e| refused(path, e))
+}
+
+/// [`read`], for a file that holds text.
+pub fn read_to_string(path: &Path) -> std::io::Result<String> {
+    String::from_utf8(read(path)?).map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("{} is not text", path.display()),
+        )
+    })
+}
+
+/// A file opened for reading its content from any place in it: the file
+/// itself, or for a locked one a reader that unlocks the piece asked for.
+pub fn open(path: &Path) -> std::io::Result<Box<dyn lake_audio::Source>> {
+    Ok(open_either(path)?.0)
+}
+
+/// [`open`], and whether the file is a locked one.
+fn open_either(path: &Path) -> std::io::Result<(Box<dyn lake_audio::Source>, bool)> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path)?;
+    let mut start = [0u8; crate::vault::SEALED_START.len()];
+    let mut n = 0;
+    while n < start.len() {
+        match file.read(&mut start[n..])? {
+            0 => break,
+            got => n += got,
+        }
+    }
+    file.seek(SeekFrom::Start(0))?;
+    if !crate::vault::is_sealed(&start[..n]) {
+        return Ok((Box::new(file), false));
+    }
+    let opened = crate::vault::open::key_for(path)
+        .and_then(|key| key.opened(std::io::BufReader::new(file)))
+        .map_err(|e| refused(path, e))?;
+    Ok((Box::new(opened), true))
+}
+
+/// Adds `data` to the end of a file, making it if it is not there. A locked
+/// file is written again whole, since nothing can be added to one.
+pub fn append(path: &Path, data: &[u8]) -> Result<()> {
+    use std::io::Write;
+    let lock =
+        crate::vault::open::lock_for(path).with_context(|| format!("write {}", path.display()))?;
+    if lock.is_none() {
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .with_context(|| format!("open {}", path.display()))?;
+        return f
+            .write_all(data)
+            .with_context(|| format!("write {}", path.display()));
+    }
+    let mut all = match read(path) {
+        Ok(all) => all,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(e).with_context(|| format!("read {}", path.display())),
+    };
+    all.extend_from_slice(data);
+    write_atomic(path, &all)
+}
+
+/// Copies a file. Between plain places this is `std::fs::copy`. A locked
+/// file is read through its key, and a copy into a protected library is
+/// locked as it is written, so a recording is never plain where it was not
+/// before. Returns the number of bytes of content copied.
+pub fn copy(from: &Path, to: &Path) -> Result<u64> {
+    use std::io::Write;
+    let named = || format!("copy {} to {}", from.display(), to.display());
+    let lock = crate::vault::open::lock_for(to).with_context(named)?;
+    let (mut source, locked) = open_either(from).with_context(named)?;
+    if lock.is_none() && !locked {
+        drop(source);
+        return std::fs::copy(from, to).with_context(named);
+    }
+    let tmp = beside(to);
+    let written = (|| -> Result<u64> {
+        let mut out = std::io::BufWriter::new(std::fs::File::create(&tmp)?);
+        let n = match &lock {
+            Some(lock) => {
+                let mut sealing = lock.sealing(&mut out)?;
+                let n = std::io::copy(&mut source, &mut sealing)?;
+                sealing.finish()?;
+                n
+            }
+            None => std::io::copy(&mut source, &mut out)?,
+        };
+        out.flush()?;
+        Ok(n)
+    })();
+    match written {
+        Ok(n) => {
+            std::fs::rename(&tmp, to).with_context(|| format!("rename to {}", to.display()))?;
+            Ok(n)
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            Err(e).with_context(named)
+        }
+    }
+}
+
+/// Decodes a recording kept in a library, or anywhere else.
+pub fn decode(path: &Path) -> Result<lake_audio::Audio> {
+    let source = open(path).with_context(|| format!("open {}", path.display()))?;
+    lake_audio::decode_source(source, path)
+}
+
+/// SHA-256 of a file's content, read in pieces (a recording can be
+/// gigabytes). For a locked file it is the hash of what is locked in it, so
+/// a recording has one hash whether its library is protected or not.
 pub fn sha256_file(path: &Path) -> Result<String> {
     use sha2::{Digest, Sha256};
     use std::io::Read;
-    let mut f = std::fs::File::open(path).with_context(|| format!("open {}", path.display()))?;
+    let mut f = open(path).with_context(|| format!("open {}", path.display()))?;
     let mut h = Sha256::new();
     let mut buf = vec![0u8; 1 << 16];
     loop {
@@ -278,6 +462,173 @@ mod tests {
             .any(|c| matches!(c, std::path::Component::CurDir)));
         assert!(lib.root.ends_with("scratch/Lake"));
         assert!(lib.root.join("memories").is_dir());
+    }
+
+    /// A protected, unlocked library in `tmp`, as a later step's "protect"
+    /// will leave one.
+    fn protected(tmp: &Path) -> (Library, Key) {
+        let root = tmp.join("Lake");
+        Library::open_or_create(&root).unwrap();
+        let key = Key::generate();
+        Vault::new(&key).save(&root).unwrap();
+        let lib = Library::open_or_create(&root).unwrap();
+        lib.unlock(key.clone()).unwrap();
+        (lib, key)
+    }
+
+    fn sealed_on_disk(p: &Path) -> bool {
+        crate::vault::is_sealed(&std::fs::read(p).unwrap())
+    }
+
+    #[test]
+    fn a_file_is_locked_where_recordings_live_and_plain_everywhere_else() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (lib, key) = protected(tmp.path());
+        let note = lib.root.join("notes").join("Ideas.md");
+        std::fs::create_dir_all(note.parent().unwrap()).unwrap();
+        write_atomic(&note, b"call Anna").unwrap();
+        assert!(sealed_on_disk(&note));
+        assert_eq!(
+            key.open(&std::fs::read(&note).unwrap()).unwrap(),
+            b"call Anna"
+        );
+        assert_eq!(read(&note).unwrap(), b"call Anna");
+        assert_eq!(read_to_string(&note).unwrap(), "call Anna");
+        assert!(!beside(&note).exists(), "no half-written file is left");
+
+        // settings stay readable without the key, and so does everything
+        // outside the library
+        let rule = lib.root.join("rules").join("mine.toml");
+        std::fs::create_dir_all(rule.parent().unwrap()).unwrap();
+        write_atomic(&rule, b"[rule]").unwrap();
+        assert_eq!(std::fs::read(&rule).unwrap(), b"[rule]");
+        assert!(!sealed_on_disk(&lib.config_path()));
+        let outside = tmp.path().join("notes").join("Ideas.md");
+        std::fs::create_dir_all(outside.parent().unwrap()).unwrap();
+        write_atomic(&outside, b"call Anna").unwrap();
+        assert_eq!(std::fs::read(&outside).unwrap(), b"call Anna");
+
+        // a plain file found where locked ones live (put there by hand, or
+        // from before the library was protected) is still read
+        let old = lib.root.join("notes").join("Old.md");
+        std::fs::write(&old, "from before").unwrap();
+        assert_eq!(read_to_string(&old).unwrap(), "from before");
+        let none = lib.root.join("notes").join("None.md");
+        assert_eq!(
+            read(&none).unwrap_err().kind(),
+            std::io::ErrorKind::NotFound
+        );
+    }
+
+    #[test]
+    fn lines_are_added_to_a_locked_file_as_to_a_plain_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (lib, _key) = protected(tmp.path());
+        let locked = lib.root.join("searches.jsonl");
+        let plain = tmp.path().join("plain.jsonl");
+        for path in [&locked, &plain] {
+            append(path, b"one\n").unwrap();
+            append(path, b"two\n").unwrap();
+            assert_eq!(read_to_string(path).unwrap(), "one\ntwo\n");
+        }
+        assert!(sealed_on_disk(&locked));
+        assert_eq!(std::fs::read(&plain).unwrap(), b"one\ntwo\n");
+    }
+
+    #[test]
+    fn a_copy_is_locked_on_the_way_in_and_plain_on_the_way_out() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (lib, key) = protected(tmp.path());
+        // 200 KB that never repeats: several of the pieces a file is locked in
+        let sound: Vec<u8> = (0..200_000u32)
+            .map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8)
+            .collect();
+        let outside = tmp.path().join("walk.flac");
+        std::fs::write(&outside, &sound).unwrap();
+        let dir = lib.root.join("memories").join("a");
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let inside = dir.join("source.flac");
+        assert_eq!(copy(&outside, &inside).unwrap(), sound.len() as u64);
+        assert!(sealed_on_disk(&inside));
+        assert!(key.open(&std::fs::read(&inside).unwrap()).unwrap() == sound);
+        assert_eq!(sha256_file(&inside).unwrap(), sha256_bytes(&sound));
+        assert_eq!(sha256_file(&outside).unwrap(), sha256_bytes(&sound));
+
+        // any place in it, without the rest
+        use std::io::{Read, Seek, SeekFrom};
+        let mut f = open(&inside).unwrap();
+        f.seek(SeekFrom::Start(150_000)).unwrap();
+        let mut got = [0u8; 64];
+        f.read_exact(&mut got).unwrap();
+        assert_eq!(got, sound[150_000..150_064]);
+
+        let out = tmp.path().join("export").join("walk.flac");
+        std::fs::create_dir_all(out.parent().unwrap()).unwrap();
+        copy(&inside, &out).unwrap();
+        assert!(std::fs::read(&out).unwrap() == sound);
+
+        // within the library it stays locked, as a file of its own
+        let second = dir.join("copy.flac");
+        copy(&inside, &second).unwrap();
+        assert!(sealed_on_disk(&second));
+        assert!(read(&second).unwrap() == sound);
+
+        // a copy that cannot be made leaves nothing behind
+        let nowhere = lib
+            .root
+            .join("memories")
+            .join("missing")
+            .join("source.flac");
+        assert!(copy(&outside, &nowhere).is_err());
+        let x = dir.join("x.flac");
+        assert!(copy(&tmp.path().join("no-such.flac"), &x).is_err());
+        assert!(!x.exists() && !beside(&x).exists());
+    }
+
+    #[test]
+    fn a_locked_library_is_neither_read_nor_written() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (lib, key) = protected(tmp.path());
+        let note = lib.root.join("notes").join("Ideas.md");
+        std::fs::create_dir_all(note.parent().unwrap()).unwrap();
+        write_atomic(&note, b"call Anna").unwrap();
+        let on_disk = std::fs::read(&note).unwrap();
+
+        lib.lock();
+        assert_eq!(
+            read(&note).unwrap_err().kind(),
+            std::io::ErrorKind::PermissionDenied
+        );
+        assert!(open(&note).is_err());
+        assert!(sha256_file(&note).is_err());
+        // a write follows a read more often than not: one that could not
+        // read must not write over what it could not see
+        let refused = write_atomic(&note, b"written blind").unwrap_err();
+        assert!(
+            format!("{refused:#}").contains("this library is locked"),
+            "{refused:#}"
+        );
+        assert!(append(&note, b"more").is_err());
+        let new = lib.root.join("notes").join("New.md");
+        assert!(copy(&lib.config_path(), &new).is_err());
+        assert!(!new.exists());
+        assert_eq!(std::fs::read(&note).unwrap(), on_disk);
+        // settings are not locked
+        lib.config().unwrap().save(&lib.config_path()).unwrap();
+
+        lib.unlock(key).unwrap();
+        assert_eq!(read(&note).unwrap(), b"call Anna");
+    }
+
+    #[test]
+    fn a_library_whose_vault_json_cannot_be_trusted_does_not_open() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("Lake");
+        Library::open_or_create(&root).unwrap();
+        std::fs::write(root.join(crate::vault::VAULT_FILE), r#"{"vault": 99}"#).unwrap();
+        let e = Library::open_or_create(&root).unwrap_err();
+        assert!(format!("{e:#}").contains("newer Lake"), "{e:#}");
     }
 
     #[cfg(unix)]

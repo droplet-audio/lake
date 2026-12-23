@@ -3,10 +3,15 @@
 A library can be locked with a key of its own, so that its files are unreadable without it.
 This file is the format. It only grows.
 
-What exists today is `lake-core/src/vault/`: the key, its recovery words, a passphrase, and
-locking and opening a file. Nothing in Lake calls it yet. No command and no screen turns a
-library into a protected one, and a library without `vault.json` is read and written exactly
-as before.
+What exists today: the key, its recovery words and a passphrase (`lake-core/src/vault/`), and
+Lake's own reading and writing of a protected library's files (below). No command and no
+screen turns a library into a protected one yet, so the only protected libraries are the ones
+the tests make. A library without `vault.json` is read and written exactly as before.
+
+Not locked yet, and so not safe to rely on: the index (`lake.sqlite` holds every transcript),
+the copies a Droplet sync keeps under `droplet/`, a recording in progress under `inbox/`, and
+the player's copy in the app's cache. A hook or a plugin's program is still handed the paths
+of a memory's files, which in a protected library are locked files it cannot read.
 
 ## The key
 
@@ -72,6 +77,47 @@ unlocking all of it. A file that is cut short, changed by one bit or locked with
 does not open.
 
 A locked file begins with the line `age-encryption.org/v1` (`vault::is_sealed`).
+
+## What is locked, and what stays plain
+
+In a protected library these are locked files, under the names they have in any library:
+
+- everything under `memories/`, `trash/`, `notes/`, `learned/`, `droplet/` and `inbox/`
+- `voices.json`, `searches.jsonl`, `state.json`, `about-me.md`
+
+These stay plain: `lake.toml`, `vault.json`, `models/`, `rules/`, `hooks/`, `plugins/`,
+`prompts/`, `scripts/`. They hold no recording, and Lake and the person read them before a
+library is unlocked.
+
+A file is told apart by how it begins, not by where it is: a plain file in a locked place
+(put there by hand, or from before the library was protected) is read as it is, and the next
+time Lake writes it, it is locked.
+
+## How Lake reads and writes one
+
+`Library::open_or_create` finds `vault.json` and lists the library as protected and locked
+(`vault::open`); `Library::unlock` takes the key, `Library::lock` forgets it. The code that
+reads and writes a memory does not know the difference. It goes through `lake-core/src/library.rs`:
+
+| Function | Plain library | Protected library |
+|---|---|---|
+| `read`, `read_to_string` | `std::fs::read` | a locked file is opened with the key |
+| `open` | the file | a reader that unlocks the 64 KiB piece asked for |
+| `write_atomic` | written beside, then renamed | the same, locked first where files are locked |
+| `append` | appended | read, added to, written again whole |
+| `copy` | `std::fs::copy` | locked on the way in, plain on the way out |
+| `decode`, `sha256_file` | of the file | of what is locked in it |
+
+So a recording has the same SHA-256 in a protected library as the file it came from, and
+importing that file again still finds the memory. What leaves on purpose (the notes export
+and the recording it attaches) leaves plain.
+
+While a protected library is locked, nothing in it is read and nothing is written where
+locked files live. The public half of the key could lock a new file without the secret half,
+but most writes follow a read ("add a line to this note"), and a read that failed must never
+end in a file written over.
+
+A path that reaches the library by another name (through a link) is the same library.
 
 ## Without Lake
 

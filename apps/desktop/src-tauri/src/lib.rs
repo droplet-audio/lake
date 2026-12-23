@@ -452,11 +452,11 @@ fn get_memory(state: State<AppState>, id: String) -> CmdResult<MemoryDetail> {
     let dir = locate(&state, &id)?;
     let memory = Library::read_memory(&dir).map_err(err)?;
     let transcript = Library::read_transcript(&dir).map_err(err)?;
-    let peaks = std::fs::read_to_string(dir.join(PEAKS_JSON))
+    let peaks = lake_core::library::read_to_string(&dir.join(PEAKS_JSON))
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok());
     let audio_path = Library::source_file(&dir, &memory).map(|p| p.to_string_lossy().into_owned());
-    let note = std::fs::read_to_string(dir.join(MEMORY_MD)).unwrap_or_default();
+    let note = lake_core::library::read_to_string(&dir.join(MEMORY_MD)).unwrap_or_default();
     Ok(MemoryDetail {
         memory,
         transcript,

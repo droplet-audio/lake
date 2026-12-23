@@ -236,7 +236,7 @@ pub fn path_of(rule: &str, n: usize, name: &str, made: &Made) -> String {
 pub fn write(dir: &Path, rel: &str, made: &Made, was: Option<&str>) -> Result<Written> {
     let bytes = made.bytes()?;
     let path = dir.join(rel);
-    let edited = match (std::fs::read(&path), was) {
+    let edited = match (crate::library::read(&path), was) {
         (Ok(old), Some(was)) => sha256_bytes(&old) != was,
         // a file Lake has no record of writing is the person's
         (Ok(_), None) => true,
@@ -295,8 +295,8 @@ pub struct Written {
 /// Read a result file back, as it is on disk now.
 pub fn read(dir: &Path, rel: &str) -> Result<Made> {
     let path = dir.join(rel);
-    let text =
-        std::fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
+    let text = crate::library::read_to_string(&path)
+        .with_context(|| format!("read {}", path.display()))?;
     if rel.ends_with(".json") {
         #[derive(Deserialize)]
         struct File {
@@ -325,7 +325,7 @@ pub fn remove_record(dir: &Path, rel: &str) -> bool {
 
 fn remove_if(dir: &Path, rel: &str, ours: impl Fn(&[u8]) -> bool) -> bool {
     let path = dir.join(rel);
-    match std::fs::read(&path) {
+    match crate::library::read(&path) {
         Ok(now) if ours(&now) => {
             let gone = std::fs::remove_file(&path).is_ok();
             // the rule's folder and `runs`, when this was the last file in them

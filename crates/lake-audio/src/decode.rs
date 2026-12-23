@@ -2,7 +2,7 @@
 //! the mp4/mkv containers in-process; Ogg Opus goes through libopus directly
 //! (Symphonia has no Opus decoder).
 use std::fs::File;
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -67,28 +67,79 @@ pub fn is_importable(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// Where a decoder reads a recording from: a file, or anything else that
+/// yields the file's bytes and can jump around in them.
+pub trait Source: Read + Seek + Send + Sync {}
+impl<T: Read + Seek + Send + Sync> Source for T {}
+
 /// Decode a file to PCM at its native rate.
 pub fn decode_file(path: &Path) -> Result<Audio> {
+    let file = File::open(path).with_context(|| format!("open {}", path.display()))?;
+    decode_source(Box::new(file), path)
+}
+
+/// Decode what `source` holds, which is the content of the file `path`
+/// names. Only the name's ending and the name itself (in messages) are used:
+/// nothing is read from `path`.
+pub fn decode_source(mut source: Box<dyn Source>, path: &Path) -> Result<Audio> {
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
         .map(|e| e.to_ascii_lowercase())
         .unwrap_or_default();
-    if ext == "opus" || ((ext == "ogg" || ext == "oga") && is_ogg_opus(path)?) {
-        return decode_ogg_opus(path);
+    if ext == "opus" || ((ext == "ogg" || ext == "oga") && is_ogg_opus(&mut source)?) {
+        return decode_ogg_opus(source, path);
     }
-    decode_symphonia(path)
+    decode_symphonia(source, path)
 }
 
-fn is_ogg_opus(path: &Path) -> Result<bool> {
+fn is_ogg_opus(source: &mut dyn Source) -> Result<bool> {
     let mut head = [0u8; 64];
-    let n = File::open(path)?.read(&mut head)?;
+    let mut n = 0;
+    while n < head.len() {
+        match source.read(&mut head[n..])? {
+            0 => break,
+            got => n += got,
+        }
+    }
+    source.seek(SeekFrom::Start(0))?;
     Ok(head[..n].windows(8).any(|w| w == b"OpusHead"))
 }
 
-fn decode_symphonia(path: &Path) -> Result<Audio> {
-    let file = File::open(path).with_context(|| format!("open {}", path.display()))?;
-    let mss = MediaSourceStream::new(Box::new(file), Default::default());
+/// A [`Source`] as Symphonia wants one: it asks for the length up front.
+struct Media {
+    source: Box<dyn Source>,
+    len: Option<u64>,
+}
+
+impl Read for Media {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.source.read(buf)
+    }
+}
+
+impl Seek for Media {
+    fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+        self.source.seek(pos)
+    }
+}
+
+impl symphonia::core::io::MediaSource for Media {
+    fn is_seekable(&self) -> bool {
+        true
+    }
+
+    fn byte_len(&self) -> Option<u64> {
+        self.len
+    }
+}
+
+fn decode_symphonia(mut source: Box<dyn Source>, path: &Path) -> Result<Audio> {
+    let len = source.seek(SeekFrom::End(0)).ok();
+    source
+        .seek(SeekFrom::Start(0))
+        .with_context(|| format!("read {}", path.display()))?;
+    let mss = MediaSourceStream::new(Box::new(Media { source, len }), Default::default());
     let mut hint = Hint::new();
     if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
         hint.with_extension(ext);
@@ -170,9 +221,8 @@ fn decode_symphonia(path: &Path) -> Result<Audio> {
     })
 }
 
-fn decode_ogg_opus(path: &Path) -> Result<Audio> {
-    let file = File::open(path).with_context(|| format!("open {}", path.display()))?;
-    let mut rdr = ogg::PacketReader::new(file);
+fn decode_ogg_opus(source: Box<dyn Source>, path: &Path) -> Result<Audio> {
+    let mut rdr = ogg::PacketReader::new(source);
     let head = rdr
         .read_packet_expected()
         .context("Ogg Opus: no first packet")?;

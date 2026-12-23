@@ -717,7 +717,7 @@ impl E5Router {
         let encoder = Encoder::load(model_dir, &heads.prefix, heads.span.max_tokens)?;
         std::fs::create_dir_all(learned_dir)?;
         let path = learned_dir.join("router.json");
-        let mut learned: Learned = match std::fs::read_to_string(&path) {
+        let mut learned: Learned = match lake_core::library::read_to_string(&path) {
             Ok(t) => serde_json::from_str(&t).unwrap_or_default(),
             Err(_) => Learned::default(),
         };

@@ -199,7 +199,7 @@ pub fn set_on(lib: &Library, id: &str, on: bool) -> Result<()> {
 }
 
 pub(crate) fn read_state(lib: &Library) -> Result<Map<String, Value>> {
-    match std::fs::read(lib.state_path()) {
+    match crate::library::read(&lib.state_path()) {
         Ok(bytes) => serde_json::from_slice(&bytes)
             .with_context(|| format!("parse {}", lib.state_path().display())),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Map::new()),

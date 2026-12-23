@@ -1707,7 +1707,7 @@ fn main() -> Result<()> {
                 let Some(src) = Library::source_file(dir, &m) else {
                     continue;
                 };
-                let a = lake_audio::decode_file(&src)?;
+                let a = lake_core::library::decode(&src)?;
                 let before = lake_core::pipeline::asr_input(&a, &m, &off_cfg);
                 let after = lake_core::pipeline::asr_input(&a, &m, &cfg);
                 let mut quiet = |_f: f32| {};
@@ -1788,7 +1788,7 @@ fn main() -> Result<()> {
             } else {
                 print!(
                     "{}",
-                    std::fs::read_to_string(dir.join(lake_core::library::MEMORY_MD))
+                    lake_core::library::read_to_string(&dir.join(lake_core::library::MEMORY_MD))
                         .unwrap_or_else(|_| "(no note yet)\n".into())
                 );
             }

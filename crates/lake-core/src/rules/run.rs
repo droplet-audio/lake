@@ -1107,7 +1107,7 @@ fn world_of(lib: &Library, index: &Index, memory_id: Option<&str>) -> Result<Wor
 
 /// What the person wrote about themselves for their prompts.
 fn about_me(lib: &Library) -> String {
-    let note = std::fs::read_to_string(lib.root.join("about-me.md")).unwrap_or_default();
+    let note = crate::library::read_to_string(&lib.root.join("about-me.md")).unwrap_or_default();
     note.trim().to_string()
 }
 
