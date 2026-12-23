@@ -33,6 +33,34 @@ export function Markdown({ text }: { text: string }) {
             </Tag>
           );
         }
+        if (b.kind === "table") {
+          return (
+            <div className="markdown__table" key={i}>
+              <table>
+                <thead>
+                  <tr>
+                    {b.head.map((cell, n) => (
+                      <th key={n}>
+                        <Spans spans={cell} />
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {b.rows.map((row, r) => (
+                    <tr key={r}>
+                      {row.map((cell, n) => (
+                        <td key={n}>
+                          <Spans spans={cell} />
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          );
+        }
         return (
           <p key={i}>
             <Spans spans={b.spans} />
