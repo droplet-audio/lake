@@ -5,8 +5,10 @@
 //! the connection is set up and under its daily cap, lets only declared
 //! hosts through (`http::Guard`), and writes `connector.called` to the log.
 pub mod anthropic;
+pub mod fill;
 pub mod http;
 pub mod keys;
+pub mod notion;
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -185,6 +187,10 @@ pub trait Connection: Send + Sync {
     fn declaration(&self) -> Declaration;
     fn setup(&self) -> Vec<SetupStep>;
     fn actions(&self) -> Vec<ActionInfo>;
+    /// Actions Lake itself uses and rules are not offered.
+    fn inner(&self) -> Vec<ActionInfo> {
+        Vec::new()
+    }
     /// Check the key without spending anything or sending any of the
     /// person's text. Says what was checked.
     fn test(&self, cx: &Ctx) -> Result<String, Stop>;
@@ -207,6 +213,21 @@ pub trait Connection: Send + Sync {
     /// person to see first. Left as it is, that is what the rule wrote.
     fn propose(&self, _cx: &Ctx, _action: &str, input: &Value) -> Result<Vec<Field>, Stop> {
         Ok(fields_of(input))
+    }
+    /// For an action that takes fields: the ones it has and the ones left
+    /// for Claude, read from the service as it is now. Lake fills those
+    /// (`fill::fill`) and hands all of them to `finish`.
+    fn form(&self, _cx: &Ctx, _action: &str, _input: &Value) -> Result<Option<fill::Form>, Stop> {
+        Ok(None)
+    }
+    /// The last word on a filled form before the person sees it.
+    fn finish(
+        &self,
+        _action: &str,
+        _input: &Value,
+        fields: Vec<Field>,
+    ) -> Result<Vec<Field>, Stop> {
+        Ok(fields)
     }
     fn call(&self, cx: &Ctx, action: &str, input: &Value) -> Result<Output, Stop>;
     fn undo(&self, _cx: &Ctx, _action: &str, _receipt: &Value) -> Result<(), Stop> {
@@ -238,7 +259,10 @@ fn registry() -> &'static Registry {
 
 /// The connections compiled into Lake.
 fn built_in() -> Vec<Arc<dyn Connection>> {
-    vec![Arc::new(anthropic::Anthropic::default())]
+    vec![
+        Arc::new(anthropic::Anthropic::default()),
+        Arc::new(notion::Notion::default()),
+    ]
 }
 
 /// Every connection Lake has.
@@ -535,12 +559,14 @@ pub struct For<'a> {
 /// What a call is: the real thing, or only working out what would be sent.
 #[derive(Clone, Copy, PartialEq)]
 enum Phase {
+    Form,
     Propose,
     Call,
     Undo,
 }
 
 enum Answer {
+    Form(Option<fill::Form>),
     Fields(Vec<Field>),
     Output(Output),
     Undone,
@@ -554,8 +580,15 @@ fn run(
     input: &Value,
     phase: Phase,
 ) -> Result<Answer, Stop> {
-    let (c, info) =
-        action(action_id).ok_or_else(|| Stop::failed(format!("Lake has no action {action_id}")))?;
+    let inner = || {
+        all().into_iter().find_map(|c| {
+            let info = c.inner().into_iter().find(|a| a.id == action_id)?;
+            Some((c, info))
+        })
+    };
+    let (c, info) = action(action_id)
+        .or_else(inner)
+        .ok_or_else(|| Stop::failed(format!("Lake has no action {action_id}")))?;
     let declaration = c.declaration();
     let (id, name) = (declaration.id.clone(), declaration.name.clone());
     let cfg = lib.config().map_err(|e| Stop::failed(format!("{e:#}")))?;
@@ -596,6 +629,7 @@ fn run(
         settings: &setup.settings,
     };
     let answer = match phase {
+        Phase::Form => c.form(&cx, action_id, input).map(Answer::Form),
         Phase::Propose => c.propose(&cx, action_id, input).map(Answer::Fields),
         Phase::Call => c.call(&cx, action_id, input).map(Answer::Output),
         Phase::Undo => c.undo(&cx, action_id, input).map(|()| Answer::Undone),
@@ -661,10 +695,24 @@ pub fn propose(
     action: &str,
     input: &Value,
 ) -> Result<Vec<Field>, Stop> {
-    match run(lib, index, who, action, input, Phase::Propose)? {
-        Answer::Fields(fields) => Ok(fields),
-        _ => unreachable!("a proposal answers with fields"),
+    let form = match run(lib, index, who, action, input, Phase::Form)? {
+        Answer::Form(form) => form,
+        _ => unreachable!("a form answers with a form"),
+    };
+    let Some(mut form) = form else {
+        return match run(lib, index, who, action, input, Phase::Propose)? {
+            Answer::Fields(fields) => Ok(fields),
+            _ => unreachable!("a proposal answers with fields"),
+        };
+    };
+    // the fields left to Claude: one short call, checked here
+    for filled in fill::fill(lib, index, who, &form)? {
+        if let Some(field) = form.fields.iter_mut().find(|f| f.key == filled.key) {
+            *field = filled;
+        }
     }
+    let (c, _) = self::action(action).expect("it answered just now");
+    c.finish(action, input, form.fields)
 }
 
 /// Take back what a call did, with the receipt it left.

@@ -7,6 +7,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+- Notion: a rule can make a page in one of your Notion databases (`notion.create-page`), with the fields filled by Claude from an earlier step's report. Lake checks every filled value against the report before you see it, shows the sentence each one came from, and empties a value it cannot confirm, saying why. Set it up with a Notion integration token in Settings > Connections or `lake connect notion`.
+
 - Ask Claude: a rule can hand a memory to Claude with a prompt you write and keep the answer as a report (`anthropic.ask`), with a web search if you turn it on. Set it up with your own Anthropic key in Settings > Connections or `lake connect anthropic`. Nothing is sent until you do, and Lake's privacy wording now says so: nothing leaves your computer unless you connect a service.
 
 - Lake can keep connections to outside services, each with your own key in the system keychain (Settings > Connections, `lake connect`). A connection can only reach the service it names, has a daily limit, and every call is on the record. None ships yet: this is the groundwork for Ask Claude and Notion.

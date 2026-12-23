@@ -515,7 +515,7 @@ fn perform(
                 Some(values) => Value::Object(
                     values
                         .iter()
-                        .map(|f| (f.name.clone(), f.value.clone()))
+                        .map(|f| (f.key.clone().unwrap_or(f.name.clone()), f.value.clone()))
                         .collect(),
                 ),
                 None => args,

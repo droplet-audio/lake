@@ -118,6 +118,70 @@ Short pick first, then the options with prices and links."""
   including Claude's thinking. Lake does not use Anthropic's fallback to another model after
   a refusal.
 
+## Filling fields
+
+An action that takes fields, such as a Notion page, can leave some of them to Claude. Lake
+then makes one more short call to the Claude connection (`anthropic.fill` in the record; a
+rule cannot write it) before the step shows or sends anything:
+
+- **What goes:** the result named by `fill_from`, the step's `fill_hint`, and for each field
+  its name, its kind and the names of its options. At most 12 fields a step.
+- **What comes back** is forced into JSON: for every field a value or nothing, and the one
+  sentence of the text the value comes from.
+- **Lake checks every value itself**, whatever came back: a choice is one of the options, a
+  link starts with `https://` and stands in the text, a day is a real one, the source
+  sentence stands in the text word for word, and a number's digits stand in its source
+  sentence. Claude reads a day as it is written ("next Friday"); Lake works out the date.
+- **A value that fails a check is emptied and says why** ("could not confirm: the number did
+  not match the text"). The step goes on without it, unless the field is the page's name or
+  the rule marks it `needed = true`: then the step stops in Needs you.
+- An answer that is not the form asked for is thrown away and asked for once more; after
+  that the step fails. It counts under the cap for calls without a web search.
+
+## Notion (`notion`)
+
+Makes a page in a database of yours. In Notion, make an internal integration that may
+insert content (<https://www.notion.so/profile/integrations>), paste its token into Lake,
+and share each database with it (the database's ••• menu, Connections). Setup, and
+`lake connect test notion`, ask Notion who the token is and which databases it can see, and
+write nothing. Lake speaks version `2026-03-11` of Notion's API.
+
+```toml
+[[rule.then]]
+action    = "notion.create-page"
+database  = "2f8a1c0d-…"            # the data source's id, or the database's id or address
+title     = "{{ report.title }}"    # the page's name when no field gives one
+content   = "{{ report }}"          # the page's text, as Markdown
+fill_from = "report"                # the result Claude fills fields from (else the content)
+fill_hint = "The one deal the report recommends."
+ask_first = true
+into      = "page"
+
+[rule.then.fields]                  # by Notion's id for the column, which outlives a rename
+"%3AUPp" = { always = "Evo", name = "Shop" }
+"Kd%5Dq" = { empty = true }
+```
+
+- **Every run reads the database first**, so the fields are the columns Notion has now.
+  Lake fills these kinds: title, text, number, select, status, link, date, tick box. Others
+  are left alone.
+- **Each field** is one of: `always` (a value, which may use `{{ … }}`), `empty`, or left to
+  Claude, which is what a column the rule does not name gets (the first 12, the page's name
+  first, then by name). `name` is only kept so a message can say which field is meant.
+- **A field the rule names that Notion no longer has stops the run**: "Notion has no Shop
+  field in Deals any more." A renamed column still works.
+- **One request makes the page**: the fields by their ids and the text as Markdown. A select
+  or status value that is not one of the options is refused here, since Notion would make a
+  new option for it.
+- **What it makes** is `page`: `{{ page.url }}` and each field by its column's name, such as
+  `{{ page.Price }}`.
+- **Undo** moves the page to Notion's trash. **Daily cap:** 50 pages.
+- **When it stops:** a token Notion turns down opens the connection's setup from Needs you.
+  A database the integration was not given says how to share it. "Slow down" from Notion is
+  waited out and sent again; any other failed write is not sent again by itself, since the
+  page may exist.
+- The step reaches only your own Notion, so "Don't ask again" is offered on its card.
+
 ## Plugins
 
 A plugin's programs never get a key. A plugin that wants a connection names it in its

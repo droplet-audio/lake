@@ -30,6 +30,9 @@ pub struct Document {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Field {
     pub name: String,
+    /// What the action calls it, when that is not the name people read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
     pub value: Value,
     /// The sentence of the input the value was read from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
