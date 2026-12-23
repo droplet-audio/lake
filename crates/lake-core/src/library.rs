@@ -191,10 +191,14 @@ pub fn create_private(dir: &Path) -> Result<()> {
             std::fs::create_dir_all(above)
                 .with_context(|| format!("create {}", above.display()))?;
         }
-        let mut builder = std::fs::DirBuilder::new();
         #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-        match builder.create(dir) {
+        let made = {
+            use std::os::unix::fs::DirBuilderExt;
+            std::fs::DirBuilder::new().mode(0o700).create(dir)
+        };
+        #[cfg(not(unix))]
+        let made = std::fs::create_dir(dir);
+        match made {
             Ok(()) => {}
             // made by someone else in the meantime
             Err(_) if dir.is_dir() => {}
