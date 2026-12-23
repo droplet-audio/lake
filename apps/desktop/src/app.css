@@ -4300,7 +4300,8 @@ button.gmap__row:hover {
 .picker {
   width: min(560px, calc(100vw - 48px));
   max-height: calc(100vh - 96px);
-  padding: 24px 24px 16px;
+  /* the head brings its own top padding, so it can stay put while the list scrolls */
+  padding: 0 24px 16px;
   border: 1px solid var(--hairline);
   border-radius: var(--radius);
   background: var(--bg-raised);
@@ -4313,10 +4314,16 @@ button.gmap__row:hover {
 }
 
 .picker__head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: var(--sp-3);
+  margin: 0 -24px;
+  padding: 24px 24px var(--sp-3);
+  background: var(--bg-raised);
 }
 
 .picker__head .setup__title {

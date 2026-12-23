@@ -7,6 +7,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+- In the "What should this step do?" pop-up, the title and Close stay in place while the list of actions scrolls.
+
 - Your library folder is now yours alone: on a Mac or on Linux, other accounts on the same computer can no longer open it. Lake sets this each time it opens the library.
 
 - Building a rule: what a step does is picked from a list that says what each action is for, not from a menu. What Claude or ChatGPT writes is called "Claude response" or "ChatGPT response" (it was "Report"), and when a rule asks more than once, Change the title and Add to the memory let you pick which response they use.
