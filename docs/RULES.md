@@ -16,6 +16,7 @@ then = [{ action = "tag.add", tag = "idea" }]
 lake rules                    # every rule, on or off, and what is wrong with any
 lake rules check              # read every file thoroughly; exits 1 on an error
 lake rules test <memory>      # what the rules would do with a memory, without doing it
+lake rules try <memory> <rule>   # one rule tried on a memory whether or not its condition holds: what each step would make and send
 lake rules explain <memory>   # what they did to it, and why each holds or not, line by line
 lake rules off <rule>         # switch one off (on: back on); kept in lake.toml, not in your file
 lake rules undo <memory> <rule>   # take back what a rule added to a memory

@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use jiff::tz::TimeZone;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
@@ -1230,7 +1230,7 @@ impl Host for Paper<'_> {
         input: &Value,
         _who: connections::For,
     ) -> Result<Vec<made::Field>, connections::Stop> {
-        Ok(connections::fields_of(input))
+        Ok(connections::on_paper(input))
     }
 
     fn program(&mut self, id: &str, _told: Value, _world: &mut World) -> Result<Did, String> {
@@ -1238,9 +1238,59 @@ impl Host for Paper<'_> {
     }
 }
 
+/// One rule tried on a memory.
+#[derive(Debug, Serialize)]
+pub struct Tried {
+    /// Whether the rule's condition holds for this memory. The steps are
+    /// tried either way, so a rule can be tried on any memory.
+    pub holds: bool,
+    pub steps: Vec<Acted>,
+}
+
+/// Try one rule on a memory, on paper: what each step would make and what
+/// a step that reaches outside would send. Nothing is sent, asked or
+/// written. A step that would call a service shows the result its last
+/// real run on this memory made, if there was one.
+pub fn try_rule(lib: &Library, index: &Index, memory_id: &str, rule_id: &str) -> Result<Tried> {
+    let (set, mut paper, first) = paper(lib, index, memory_id, events::MEMORY_READY)?;
+    let rule = set
+        .rule(rule_id)
+        .with_context(|| format!("there is no rule {rule_id}; `lake rules` lists them"))?;
+    let zone = TimeZone::system();
+    let mut world = paper.world(Some(memory_id))?;
+    let (holds, captures) = {
+        let facts = world.facts(&first, &zone);
+        let judge = Judge::new(&set, &facts);
+        (judge.holds(&rule.cond), judge.captures(rule))
+    };
+    let acted = advance(
+        &mut paper, &mut world, rule, 0, None, &first, &zone, &captures,
+    )?;
+    Ok(Tried {
+        holds,
+        steps: acted.into_iter().map(|(_, acted)| acted).collect(),
+    })
+}
+
 /// What the rules would do if `kind` happened to this memory now, as if
 /// none had acted on it yet. Nothing is written anywhere.
 pub fn test(lib: &Library, index: &Index, memory_id: &str, kind: &str) -> Result<Vec<Step>> {
+    let (set, mut paper, first) = paper(lib, index, memory_id, kind)?;
+    paper.waiting.push_back(first);
+    let (zone, mut steps) = (TimeZone::system(), Vec::new());
+    while let Some(event) = paper.waiting.pop_front() {
+        steps.push(handle(&set, &mut paper, &event, &zone)?);
+    }
+    Ok(steps)
+}
+
+/// A memory as if no rule had acted on it yet, and the event to try on it.
+fn paper<'a>(
+    lib: &'a Library,
+    index: &Index,
+    memory_id: &str,
+    kind: &str,
+) -> Result<(std::sync::Arc<RuleSet>, Paper<'a>, Event)> {
     let set = load(lib)?;
     let live = world_of(lib, index, Some(memory_id))?;
     let Some(mut memory) = live.memory else {
@@ -1263,19 +1313,15 @@ pub fn test(lib: &Library, index: &Index, memory_id: &str, kind: &str) -> Result
         depth: 0,
         data: json!({}),
     };
-    let mut paper = Paper {
+    let paper = Paper {
         lib,
         world: (live.dir, memory, live.transcript),
         library: live.library,
         log: vec![first.clone()],
-        waiting: VecDeque::from([first]),
+        waiting: VecDeque::new(),
         kept,
     };
-    let (zone, mut steps) = (TimeZone::system(), Vec::new());
-    while let Some(event) = paper.waiting.pop_front() {
-        steps.push(handle(&set, &mut paper, &event, &zone)?);
-    }
-    Ok(steps)
+    Ok((set, paper, first))
 }
 
 /// A rule held against a memory: what it did there, and whether and why its

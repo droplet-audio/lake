@@ -651,3 +651,53 @@ fn the_builder_keeps_a_steps_switches_and_fields_and_the_rule_it_writes_runs() {
     let names: Vec<&str> = picks.iter().map(|c| c.label.as_str()).collect();
     assert_eq!(names, ["Name", "Bought", "Link", "Notes", "Price", "Shop"]);
 }
+
+#[test]
+fn trying_a_rule_sends_nothing_and_shows_the_last_real_report_and_what_would_go() {
+    let l = lake(&rule("ds-deals", true));
+    let id = l.memory("Skis for case-tried please");
+    // other tests share the wire: count this one's requests by its word
+    let mine = || sent("", "case-tried").len();
+    let before = mine();
+    let files = |dir: &std::path::Path| {
+        let mut all = Vec::new();
+        let mut open = vec![dir.to_path_buf()];
+        while let Some(d) = open.pop() {
+            for e in std::fs::read_dir(d).unwrap().flatten() {
+                match e.path().is_dir() {
+                    true => open.push(e.path()),
+                    false => all.push((e.path(), std::fs::read(e.path()).unwrap())),
+                }
+            }
+        }
+        all.sort();
+        all
+    };
+    let dir = l.lib.find_dir(&id).unwrap();
+    let on_disk = files(&dir);
+
+    let tried = rules::try_rule(&l.lib, &l.index, &id, "ski").unwrap();
+    assert!(tried.holds);
+    assert_eq!(tried.steps.len(), 3);
+    // the report is the one the real run made, and says so
+    let report = &tried.steps[0];
+    assert!(report.reused.is_some());
+    assert!(report.made.as_ref().unwrap().text().starts_with(SENTENCE));
+    // the page step: what the rule itself fixes, the text, and a line for what Claude will fill
+    let page = &tried.steps[1];
+    assert_eq!(value(&page.values, "Shop").value, json!("Evo"));
+    assert!(value(&page.values, "content")
+        .value
+        .as_str()
+        .unwrap()
+        .starts_with(SENTENCE));
+    assert_eq!(
+        value(&page.values, "Other fields").value,
+        json!("filled when the rule really runs")
+    );
+    assert!(page.values.iter().all(|f| f.name != "fill_from"));
+    // nobody was asked, nothing was written, nothing waits
+    assert_eq!(mine(), before, "no request left");
+    assert_eq!(files(&dir), on_disk);
+    assert!(rules::try_rule(&l.lib, &l.index, &id, "no.such").is_err());
+}

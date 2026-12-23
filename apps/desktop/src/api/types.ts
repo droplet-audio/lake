@@ -518,6 +518,30 @@ export interface StepValue {
   note?: string;
 }
 
+/** What a step made: a document, or named values. */
+export type Made = { kind: "document"; title: string; body: string; sources?: string[]; assumed?: string[]; incomplete?: boolean } | { kind: "fields"; fields: StepValue[] };
+
+/** One step of a rule tried on paper. */
+export interface TriedStep {
+  action: string;
+  ok: boolean;
+  /** What it would do, or why it could not. */
+  note: string;
+  /** The name its result goes by. */
+  into?: string;
+  made?: Made;
+  /** RFC 3339: the result shown is the one a real run made then. Without it, a result is only a stand-in. */
+  reused?: string;
+  /** For a step that sends something out: what it would send. */
+  values?: StepValue[];
+}
+
+/** A rule tried on a memory. `holds` says whether its condition holds there; the steps are tried either way. */
+export interface TriedRule {
+  holds: boolean;
+  steps: TriedStep[];
+}
+
 /** What the person decides about a step that asks. */
 export type StepAnswer = "send" | "dont_send" | "retry" | "done";
 
@@ -615,6 +639,8 @@ export interface LakeApi {
   /** Save a rule made in the builder: a new one (id ""), or a change to one made there. */
   saveRule(rule: SimpleRule): Promise<RuleListing>;
   deleteRule(rule: string): Promise<RuleListing>;
+  /** Try a saved rule on a memory: what each step would make and send. Nothing is sent or written. */
+  tryRule(memoryId: string, rule: string): Promise<TriedRule>;
   /** Make a label of the person's own; without a colour it takes the one used least. */
   addLabel(name: string, color?: number): Promise<{ id: string; name: string; color: number }>;
   removeLabel(id: string): Promise<void>;
