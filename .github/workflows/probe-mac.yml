@@ -1,0 +1,23 @@
+# A measurement, not for main: how long each macOS runner label waits for a
+# machine while GitHub's Apple silicon runners are short. Each job only prints
+# what it runs on.
+name: Probe Mac runner queue
+
+on:
+  push:
+    branches: [ci/probe-mac-runner-queue-times]
+
+permissions: {}
+
+jobs:
+  probe:
+    name: ${{ matrix.label }} (${{ matrix.copy }})
+    runs-on: ${{ matrix.label }}
+    timeout-minutes: 3
+    strategy:
+      fail-fast: false
+      matrix:
+        label: [macos-latest, macos-26, macos-15, macos-15-intel, macos-26-intel]
+        copy: [1, 2]
+    steps:
+      - run: sw_vers; uname -m
