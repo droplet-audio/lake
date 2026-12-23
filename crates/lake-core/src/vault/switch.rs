@@ -45,6 +45,9 @@ pub struct Report {
     /// What was left as it is: links, and files locked by somebody else's
     /// key (age files that are not this library's).
     pub left: Vec<PathBuf>,
+    /// Plain copies of this library's recordings that the app's player
+    /// kept outside the library, removed by [`turn_on`].
+    pub copies: usize,
 }
 
 /// Why a call ended early: `progress` said to stop. Everything done so far
@@ -89,10 +92,26 @@ impl std::error::Error for Damaged {}
 /// plain file it finds where locked files live.
 ///
 /// `progress` is called after each file; `false` stops there with [`Stopped`].
+///
+/// Last, the plain copies the app's player made of this library's recordings
+/// are removed from the app's cache folder: they would be the recordings in
+/// the open, outside the library.
 pub fn turn_on(
     lib: &Library,
     key: &Key,
     vault: Vault,
+    progress: &mut dyn FnMut(&Step) -> bool,
+) -> Result<Report> {
+    let playback = crate::trash::playback_cache();
+    turn_on_from(lib, key, vault, playback.as_deref(), progress)
+}
+
+/// [`turn_on`], with the folder the player's copies are in given.
+pub fn turn_on_from(
+    lib: &Library,
+    key: &Key,
+    vault: Vault,
+    playback: Option<&Path>,
     progress: &mut dyn FnMut(&Step) -> bool,
 ) -> Result<Report> {
     let mut vault = match Vault::load(&lib.root)? {
@@ -168,9 +187,44 @@ pub fn turn_on(
             );
         }
     }
+    report.copies = remove_players_copies(lib, playback)?;
     vault.state = None;
     vault.save(&lib.root)?;
     Ok(report)
+}
+
+/// Removes the player's copy of every memory of `lib`, deleted ones too, and
+/// says how many there were. A copy that cannot be removed is an error: it
+/// is a recording left in the open.
+fn remove_players_copies(lib: &Library, playback: Option<&Path>) -> Result<usize> {
+    let mut folders = lib.memory_dirs();
+    if let Ok(trash) = std::fs::read_dir(lib.root.join("trash")) {
+        folders.extend(trash.filter_map(|e| e.ok()).map(|e| e.path()));
+    }
+    let mut removed = 0;
+    let mut failed = Vec::new();
+    for folder in folders {
+        let Ok(id) = Library::id_from_dir(&folder) else {
+            continue;
+        };
+        crate::trash::remove_playback(
+            &id,
+            playback,
+            &mut |copy| match std::fs::remove_file(copy) {
+                Ok(()) => removed += 1,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => failed.push(format!("{}: {e}", copy.display())),
+            },
+        );
+    }
+    if !failed.is_empty() {
+        bail!(
+            "the library is locked, but these plain copies of its recordings could not be \
+             removed. Remove them and run this again:\n  {}",
+            failed.join("\n  ")
+        );
+    }
+    Ok(removed)
 }
 
 /// Makes `lib` a plain library again: every locked file unlocked, the index
