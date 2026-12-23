@@ -78,9 +78,9 @@ impl T5Titler {
         config["tie_word_embeddings"] = false.into();
         let mut config: t5::Config = serde_json::from_value(config)
             .with_context(|| at(CONFIG_FILE).display().to_string())?;
-        // the candidates are scored together, each step on all they hold so
-        // far, so the decoder keeps nothing between steps
-        config.use_cache = false;
+        // the decoder keeps its work between steps and reads only each
+        // candidate's newest token
+        config.use_cache = true;
         let model = t5::T5ForConditionalGeneration::load(vb, &config)
             .with_context(|| at(MODEL_FILE).display().to_string())?;
 
@@ -125,12 +125,19 @@ impl TitleModel for T5Titler {
             .map_err(|_| anyhow!("{}: a title failed earlier", self.id))?;
         let device = Device::Cpu;
         let read = model.encode(&Tensor::new(input.get_ids(), &device)?.unsqueeze(0)?)?;
-        let tokens = beam_search(self.start, self.eos, BEAMS, MAX_NEW_TOKENS, |beams| {
-            let (n, len) = (beams.len(), beams[0].len());
-            let so_far = Tensor::from_vec(beams.concat(), (n, len), &device)?;
-            let logits = model.decode(&so_far, &read.repeat((n, 1, 1))?)?;
+        model.clear_kv_cache();
+        let tokens = beam_search(self.start, self.eos, BEAMS, MAX_NEW_TOKENS, |grown| {
+            let (from, newest): (Vec<u32>, Vec<u32>) = grown
+                .iter()
+                .map(|&(from, token)| (from as u32, token))
+                .unzip();
+            let n = newest.len();
+            model.reorder_kv_cache(&from)?;
+            let logits = model.decode(&Tensor::from_vec(newest, (n, 1), &device)?, &read)?;
             Ok(candle_nn::ops::log_softmax(&logits, D::Minus1)?.to_vec2()?)
-        })?;
+        });
+        model.clear_kv_cache();
+        let tokens = tokens?;
         let title = self
             .tokenizer
             .decode(&tokens, true)
@@ -142,8 +149,11 @@ impl TitleModel for T5Titler {
 /// The best of `beams` candidates grown side by side, without `start` and
 /// the end token.
 ///
-/// `step` gets the live candidates, all of one length and each beginning
-/// with `start`, and gives for each the log-probability of every next token.
+/// `step` gets the live candidates, and gives for each the log-probability
+/// of every next token. It is not handed what a candidate holds so far, only
+/// its newest token and which candidate of the step before it grew out of
+/// (its place in that step's list; the first step has `start` alone, grown
+/// out of 0), so a model can keep its work on the earlier tokens.
 /// A candidate's score is the sum of its tokens' log-probabilities over
 /// their number. This is the beam search of transformers' `generate`
 /// (`num_beams`, `length_penalty` 1, `early_stopping` false), which wrote
@@ -153,16 +163,16 @@ fn beam_search(
     eos: u32,
     beams: usize,
     max_new: usize,
-    mut step: impl FnMut(&[Vec<u32>]) -> Result<Vec<Vec<f32>>>,
+    mut step: impl FnMut(&[(usize, u32)]) -> Result<Vec<Vec<f32>>>,
 ) -> Result<Vec<u32>> {
     let by_score = |a: &(Vec<u32>, f32), b: &(Vec<u32>, f32)| b.1.total_cmp(&a.1);
     let mut live: Vec<(Vec<u32>, f32)> = vec![(vec![start], 0.0)];
+    let mut grown_from: Vec<(usize, u32)> = vec![(0, start)];
     let mut done: Vec<(Vec<u32>, f32)> = vec![];
     for _ in 0..max_new {
         let len = live[0].0.len();
-        let so_far: Vec<Vec<u32>> = live.iter().map(|(tokens, _)| tokens.clone()).collect();
         let mut next: Vec<(usize, u32, f32)> = vec![];
-        for (i, log_probs) in step(&so_far)?.into_iter().enumerate() {
+        for (i, log_probs) in step(&grown_from)?.into_iter().enumerate() {
             let mut order: Vec<usize> = (0..log_probs.len()).collect();
             order.sort_by(|a, b| log_probs[*b].total_cmp(&log_probs[*a]));
             for &token in order.iter().take(2 * beams) {
@@ -173,6 +183,7 @@ fn beam_search(
         // of the best 2 x beams continuations, one that ends is a finished
         // candidate only among the first `beams`; the others live on
         let mut grown = vec![];
+        grown_from.clear();
         for (rank, (i, token, score)) in next.into_iter().take(2 * beams).enumerate() {
             if token == eos {
                 if rank < beams {
@@ -182,6 +193,7 @@ fn beam_search(
                 let mut tokens = live[i].0.clone();
                 tokens.push(token);
                 grown.push((tokens, score));
+                grown_from.push((i, token));
             }
         }
         live = grown;
@@ -251,12 +263,12 @@ mod tests {
     #[test]
     fn beam_search_keeps_the_candidate_that_ends_better() {
         const END: u32 = 0;
-        let step = |beams: &[Vec<u32>]| {
-            Ok(beams
+        let step = |grown: &[(usize, u32)]| {
+            Ok(grown
                 .iter()
-                .map(|tokens| match tokens.last() {
-                    Some(9) => vec![f32::MIN, 0.6_f32.ln(), 0.4_f32.ln()],
-                    Some(1) => vec![0.34_f32.ln(), 0.33_f32.ln(), 0.33_f32.ln()],
+                .map(|(_, newest)| match newest {
+                    9 => vec![f32::MIN, 0.6_f32.ln(), 0.4_f32.ln()],
+                    1 => vec![0.34_f32.ln(), 0.33_f32.ln(), 0.33_f32.ln()],
                     _ => vec![1.0_f32.ln(), f32::MIN, f32::MIN],
                 })
                 .collect())
@@ -269,8 +281,44 @@ mod tests {
 
     #[test]
     fn beam_search_stops_at_the_token_limit() {
-        let never_ends = |beams: &[Vec<u32>]| Ok(vec![vec![f32::MIN, 0.0]; beams.len()]);
+        let never_ends = |grown: &[(usize, u32)]| Ok(vec![vec![f32::MIN, 0.0]; grown.len()]);
         assert_eq!(beam_search(9, 0, 4, 3, never_ends).unwrap(), vec![1, 1, 1]);
+    }
+
+    /// A model that keeps each candidate's tokens itself, as the decoder
+    /// keeps its work on them, and is told only the newest token and the
+    /// candidate it grew out of. Its next token depends on all it holds:
+    /// after an even sum the likelier token is 1, after an odd sum 2, and it
+    /// ends after four tokens. Kept rows that follow the wrong candidate
+    /// give another title.
+    #[test]
+    fn beam_search_names_the_candidate_each_one_grew_out_of() {
+        const END: u32 = 0;
+        let model = |tokens: &[u32]| {
+            let (likely, other) = (0.6_f32.ln(), 0.4_f32.ln());
+            match (tokens.len(), tokens.iter().sum::<u32>() % 2) {
+                (5, _) => vec![0.0, f32::MIN, f32::MIN],
+                (_, 0) => vec![f32::MIN, likely, other],
+                _ => vec![f32::MIN, other, likely],
+            }
+        };
+        let mut kept: Vec<Vec<u32>> = vec![];
+        let with_kept_rows = |grown: &[(usize, u32)]| {
+            kept = grown
+                .iter()
+                .map(|&(from, newest)| {
+                    let mut tokens = kept.get(from).cloned().unwrap_or_default();
+                    tokens.push(newest);
+                    tokens
+                })
+                .collect();
+            Ok(kept.iter().map(|tokens| model(tokens)).collect())
+        };
+        // 8, then 1 (even sum), 2 (odd), 2 (odd), 2 (odd): the likelier each time
+        assert_eq!(
+            beam_search(8, END, 3, 6, with_kept_rows).unwrap(),
+            vec![1, 2, 2, 2]
+        );
     }
 
     fn fixture() -> PathBuf {
