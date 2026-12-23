@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import type { ConnectionChoice, LakeApi, SavedPrompt, SimpleField } from "../api/types";
 import { errorMessage } from "../lib/format";
 import { MEMORY_CHIPS, fieldHow, type FieldHow } from "../lib/rules";
+import { PromptEditor } from "./PromptEditor";
 import { strings } from "../strings";
 
 /** A step of the builder that a connection does: what it needs beyond the one row. */
 export interface StepProps {
-  api: Pick<LakeApi, "connectionChoices" | "listPrompts" | "savePrompt">;
+  api: Pick<LakeApi, "connectionChoices" | "listPrompts" | "savePrompt" | "removePrompt">;
   /** The step's main value: the prompt, or the database. */
   value: string;
   args: Record<string, string>;
@@ -36,7 +37,10 @@ export function PromptStep({ api, value, flags, above, onChange }: StepProps) {
   // the name being typed for "Save to my prompts"; null when not saving
   const [naming, setNaming] = useState<string | null>(null);
   const [said, setSaid] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
   useEffect(() => {
+    // the editor may have saved or removed prompts: read them again when it shuts
+    if (editing) return;
     let live = true;
     api
       .listPrompts()
@@ -45,7 +49,7 @@ export function PromptStep({ api, value, flags, above, onChange }: StepProps) {
     return () => {
       live = false;
     };
-  }, [api]);
+  }, [api, editing]);
   const keep = () => {
     const name = (naming ?? "").trim();
     api
@@ -73,7 +77,21 @@ export function PromptStep({ api, value, flags, above, onChange }: StepProps) {
         placeholder={t.promptPlaceholder}
         onChange={(e) => onChange({ value: e.target.value })}
       />
+      {editing && (
+        <PromptEditor
+          api={api}
+          value={value}
+          above={above}
+          onClose={(text) => {
+            setEditing(false);
+            if (text !== null) onChange({ value: text });
+          }}
+        />
+      )}
       <div className="builder__step-foot">
+        <button type="button" className="btn btn--small" onClick={() => setEditing(true)}>
+          {t.openEditor}
+        </button>
         <select className="select select--small" aria-label={t.insert} value="" onChange={(e) => e.target.value && insert(e.target.value)}>
           <option value="">{t.insert}</option>
           {MEMORY_CHIPS.map((c) => (

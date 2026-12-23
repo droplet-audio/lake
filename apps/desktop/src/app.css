@@ -341,7 +341,7 @@ p {
   height: 22px;
   margin-left: -11px;
   padding: 0;
-  border: 1px solid var(--border);
+  border: 1px solid var(--hairline);
   border-radius: 50%;
   background: var(--bg-raised);
   color: var(--text-2);
@@ -469,7 +469,7 @@ p {
   margin: 0;
   padding: 4px;
   list-style: none;
-  border: 1px solid var(--border);
+  border: 1px solid var(--hairline);
   border-radius: var(--radius);
   background: var(--bg-raised);
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
@@ -3983,7 +3983,7 @@ button.gmap__row:hover {
 }
 
 .chip--made {
-  border: 1px solid var(--border);
+  border: 1px solid var(--hairline);
   border-radius: 999px;
   padding: 1px 8px;
   color: var(--text-2);
@@ -4034,7 +4034,7 @@ button.gmap__row:hover {
   display: grid;
   gap: var(--sp-1);
   padding: var(--sp-2);
-  border: 1px solid var(--border);
+  border: 1px solid var(--hairline);
   border-radius: var(--radius, 8px);
 }
 
@@ -4068,7 +4068,7 @@ button.gmap__row:hover {
   gap: var(--sp-2);
   margin-top: var(--sp-3);
   padding-top: var(--sp-3);
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--hairline);
 }
 
 .try__head {
@@ -4111,7 +4111,7 @@ button.gmap__row:hover {
 .try__made {
   margin-top: var(--sp-1);
   padding: var(--sp-2);
-  border: 1px solid var(--border);
+  border: 1px solid var(--hairline);
   border-radius: var(--radius, 8px);
 }
 
@@ -4129,4 +4129,92 @@ button.gmap__row:hover {
   margin: var(--sp-1) 0 0;
   white-space: pre-wrap;
   font-size: var(--fs-sm);
+}
+
+/* ---------- the prompt editor ---------- */
+
+.prompt-editor {
+  width: min(980px, calc(100vw - 48px));
+  padding: 24px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  background: var(--bg-raised);
+  color: var(--text);
+}
+
+.prompt-editor::backdrop {
+  background: rgb(0 0 0 / 0.35);
+}
+
+.prompt-editor__cols {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: var(--sp-4);
+  margin-top: var(--sp-3);
+}
+
+.prompt-editor__mine {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  font-size: var(--fs-sm);
+}
+
+.prompt-editor__saved {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.prompt-editor__load {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.prompt-editor__main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.prompt-editor__bar,
+.prompt-editor__keep {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  font-size: var(--fs-sm);
+}
+
+.prompt-editor__gap {
+  width: var(--sp-3);
+}
+
+.prompt-editor__box {
+  width: 100%;
+  height: min(46vh, 460px);
+  padding: var(--sp-3);
+  resize: vertical;
+  font: inherit;
+  line-height: 1.5;
+}
+
+.prompt-editor__keep .input {
+  width: 240px;
+}
+
+.prompt-editor__count {
+  margin-left: auto;
+}
+
+.prompt-editor__foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+  margin-top: var(--sp-4);
 }
