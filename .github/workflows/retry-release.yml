@@ -1,10 +1,13 @@
 # Starts a release build again when GitHub had no machine for it.
 #
 # macOS runners run short some days: a job that waits 15 minutes without one is
-# cancelled by GitHub, the run fails, and the sign job never starts. Such a job
-# has no runner and no steps, which is how it is told from a build that broke.
-# Only the jobs that failed run again, at most three times; a build that
-# really failed is left alone.
+# cancelled by GitHub. Such a job has no runner and no steps, which is how it
+# is told from a build that broke. release.yml gives it a second try inside the
+# run, so that the signing approval is asked once. This workflow is what is
+# left when that second try starved too: the run has failed, and its failed
+# jobs run again, at most three times (the sign job then asks again). A build
+# that really failed is left alone, and so is a run whose release was signed
+# and published in spite of the starved first try.
 
 name: Retry a release build that got no machine
 
@@ -38,6 +41,16 @@ jobs:
              | .name] | join(", ")')"
           if [[ -z "$starved" ]]; then
             echo "Run $RUN failed for another reason; nothing is retried." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # signed, and published or not meant to be: only the first try's
+          # cancelled job is red, and running it again would build for nothing
+          through="$(gh api "repos/$GH_REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" --jq '
+            (any(.jobs[]; (.name | test("(^|/ )Sign, manifest and checksums$")) and .conclusion == "success"))
+            and ((any(.jobs[]; .name | test("^Publish")) | not)
+                 or any(.jobs[]; (.name | test("^Publish / publish ")) and .conclusion == "success"))')"
+          if [[ "$through" == "true" ]]; then
+            echo "No machine turned up at first for: $starved. It was built again inside run $RUN, which was signed; nothing is retried." | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           gh api -X POST "repos/$GH_REPO/actions/runs/$RUN/rerun-failed-jobs" >/dev/null
