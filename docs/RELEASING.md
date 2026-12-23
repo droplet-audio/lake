@@ -196,6 +196,7 @@ a key made for that run, so a release is never the first time those steps run.
 | Cut release deploy key (SSH) | the `cut-release` environment on GitHub, and nowhere else | run `setup-cut-release.sh --new-key` | it can push to `main` unreviewed and make release tags, but cannot sign an update: delete it under Settings > Deploy keys, then `--new-key` |
 | Apple Developer ID certificate (`.p12`) + password | the `release-apple` environment, password manager | make a new one; same Team ID, updates keep working | revoke it at developer.apple.com |
 | App Store Connect API key (`.p8`) | the `release-apple` environment, password manager | make a new one | revoke it in App Store Connect |
+| App Store Connect API key for TestFlight (`.p8`, role Admin) | the `testflight` environment, `~/Lake-release-keys/testflight/` | make a new one with `setup-testflight.sh` | it can do what an Admin of the Apple developer account can: revoke it in App Store Connect at once |
 
 The public half of the updater key is the `LAKE_UPDATER_PUBKEY` variable and is compiled into
 every build; release.yml refuses to finish if any installer does not verify against it.
@@ -243,6 +244,36 @@ The next release build signs with the Hardened Runtime, keeps the microphone ent
 (`Entitlements.plist`, checked by the build) and notarizes. A version that is still a draft
 can be built again, signed this time: `gh workflow run release.yml -f tag=vX`. A published
 version's files never change (the feed carries their signatures); the next version is signed.
+
+## The iPhone demo on TestFlight
+
+The iOS demo app (`apps/ios`) is not part of a Lake release. `ios-testflight.yml` builds it
+on one of GitHub's Macs and sends it to TestFlight, so that it reaches an iPhone without a
+Mac that runs a current Xcode: Actions > **iOS demo to TestFlight** > Run workflow, with the
+branch that holds the app. Some minutes after the run ends, the build shows in the TestFlight
+app of the team's internal testers. Builds for internal testers need no review by Apple and
+stay installable for 90 days.
+
+Once, on your Mac: `scripts/release/setup-testflight.sh`. It has you make an App Store
+Connect API key with the role Admin, registers the app's bundle id with it, stores it in the
+`testflight` environment (only `main` can use it), and walks you through the two things only
+Apple's website can do: making the app in App Store Connect, and adding yourself to an
+internal tester group.
+
+- **Two jobs.** `build` compiles the app and all it depends on with no secret, without
+  signing. `sign` gets that app, has Apple's `xcodebuild` sign it with the certificate Apple
+  keeps (cloud signing, which only an Admin key may use) and upload it. It checks nothing out
+  and compiles nothing; `test_release.py` fails if a job that builds ever names the key.
+- **No recordings.** The repository, the workflow's logs and the app it builds are public.
+  The build stops if a clip is in `apps/ios` or in the finished app. Your own clips reach the
+  app on the phone, by AirDrop or from Files.
+- **No cost.** Both jobs run on `macos-26`, a standard runner, free for a public repository.
+  On days GitHub is short of Macs a job waits, and is cancelled after 15 minutes without one;
+  `retry-release.yml` starts it again, up to three times.
+- Each run's build number is the run's number, so Apple never sees one twice. The build is
+  marked for internal testing only: it cannot be given to outside testers or the App Store.
+
+Not yet run against Apple: the signing and the upload. The first run with the key is the test.
 
 ## Settings the builds read
 
