@@ -5,13 +5,11 @@ export interface Writer {
   id: string;
   /** The name people know the service by. */
   name: string;
-  /** What stands for it on a memory's row: Lake's own mark, not the service's logo. */
-  letter: string;
 }
 
 const WRITERS: Writer[] = [
-  { id: "claude", name: "Claude", letter: "C" },
-  { id: "chatgpt", name: "ChatGPT", letter: "G" },
+  { id: "claude", name: "Claude" },
+  { id: "chatgpt", name: "ChatGPT" },
 ];
 
 /** The services to mark on a memory's row, in the order they added to it. */

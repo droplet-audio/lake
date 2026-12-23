@@ -1418,15 +1418,22 @@ p {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
   border: 1px solid var(--hairline);
   background: var(--bg-raised);
-  color: var(--text-2);
-  font-size: 9px;
-  font-weight: 700;
-  line-height: 1;
+  color: var(--text);
+}
+
+.by-mark__logo {
+  width: 10px;
+  height: 10px;
+}
+
+/* Claude's own colour, as its logo is published */
+.by-mark--claude {
+  color: #d97757;
 }
 
 .daycard__by {

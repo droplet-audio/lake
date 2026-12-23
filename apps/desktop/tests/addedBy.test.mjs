@@ -5,12 +5,12 @@ const { writers } = AddedBy;
 
 test("a memory's row marks each service that added to it, and nothing else", () => {
   assert.deepEqual(writers(["claude", "chatgpt"]), [
-    { id: "claude", name: "Claude", letter: "C" },
-    { id: "chatgpt", name: "ChatGPT", letter: "G" },
+    { id: "claude", name: "Claude" },
+    { id: "chatgpt", name: "ChatGPT" },
   ]);
   // an older index has no such field; a service this build does not know is not drawn
   assert.deepEqual(writers(undefined), []);
-  assert.deepEqual(writers(["someone-new", "claude"]), [{ id: "claude", name: "Claude", letter: "C" }]);
+  assert.deepEqual(writers(["someone-new", "claude"]), [{ id: "claude", name: "Claude" }]);
 });
 
 test("what was added is grouped by who wrote it, so Claude and ChatGPT each get a tab", () => {

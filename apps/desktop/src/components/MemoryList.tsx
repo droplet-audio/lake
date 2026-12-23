@@ -3,7 +3,7 @@ import type { MemorySummary, ProgressEvent } from "../api/types";
 import { writers } from "../lib/addedBy";
 import { dayKey, dayLabel, formatDuration, formatTime, listJoin } from "../lib/format";
 import { strings } from "../strings";
-import { DotIcon, WarningIcon } from "./Icons";
+import { ClaudeLogo, DotIcon, OpenAILogo, WarningIcon } from "./Icons";
 
 export interface RowItem {
   memory: MemorySummary;
@@ -56,7 +56,7 @@ export function AddedMarks({ by, className }: { by: string[] | undefined; classN
     <span className={className}>
       {marks.map((w) => (
         <span key={w.id} className={`by-mark by-mark--${w.id}`} role="img" aria-label={strings.detail.addedMark(w.name)} title={strings.detail.addedMark(w.name)}>
-          {w.letter}
+          {w.id === "claude" ? <ClaudeLogo className="by-mark__logo" /> : <OpenAILogo className="by-mark__logo" />}
         </span>
       ))}
     </span>
