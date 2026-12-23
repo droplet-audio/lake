@@ -7,9 +7,10 @@ import type { Moment, SearchHit } from "../api/types";
 export type Fit = "words" | "near" | "some" | "meaning";
 
 export function fitOf(m: Moment): Fit {
+  // the same test, in the same order, as `Moment::fit` in lake-core, which orders the results
   if (m.by_meaning) return "meaning";
-  if (!m.all_words) return "some";
-  return m.near.length > 0 ? "near" : "words";
+  if (m.near.length > 0) return "near";
+  return m.all_words ? "words" : "some";
 }
 
 const ORDER: Fit[] = ["words", "near", "some", "meaning"];

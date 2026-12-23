@@ -490,3 +490,55 @@ fn everyday_words_are_not_marked_beside_a_rare_one() {
     let json = serde_json::to_string(&hits[0]).unwrap();
     assert_eq!(json.matches("\"snippet\"").count(), 1, "{json}");
 }
+
+#[test]
+fn results_come_in_the_order_of_why_they_fit() {
+    use lake_core::search::Fit;
+    let l = lake();
+    // one of the two typed words, said as typed: the rare one, so it scores best
+    let some = l.memory(
+        "Bank",
+        vec![said(
+            "Me",
+            0,
+            "the deposit the deposit they kept the deposit",
+        )],
+    );
+    // the other word only as a near spelling, and that word is everywhere
+    let near = l.memory(
+        "Flat",
+        vec![said(
+            "Me",
+            0,
+            "we sign the lease on Friday and move in then",
+        )],
+    );
+    for i in 0..6 {
+        l.memory(
+            &format!("Other {i}"),
+            vec![said("Me", 0, "the lease again and nothing else was said")],
+        );
+    }
+    let hits = l.index.search("laese deposit", 10).unwrap();
+    let at = |id: &String| hits.iter().position(|h| &h.id == id).unwrap();
+    assert_eq!(hits[at(&near)].moment.fit(), Fit::Near);
+    assert_eq!(hits[at(&some)].moment.fit(), Fit::Some);
+    assert!(
+        hits[at(&some)].moment.score > hits[at(&near)].moment.score,
+        "the test needs the weaker kind to score better"
+    );
+    assert!(
+        at(&near) < at(&some),
+        "a near spelling comes before a missing word"
+    );
+    let fits: Vec<Fit> = hits.iter().map(|h| h.moment.fit()).collect();
+    let mut sorted = fits.clone();
+    sorted.sort();
+    assert_eq!(fits, sorted, "{fits:?}");
+    // within a kind the better score still comes first
+    for pair in hits.windows(2) {
+        if pair[0].moment.fit() == pair[1].moment.fit() {
+            assert!(pair[0].moment.score >= pair[1].moment.score);
+        }
+    }
+}

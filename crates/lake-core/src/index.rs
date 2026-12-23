@@ -90,6 +90,9 @@ CREATE TABLE IF NOT EXISTS corrections (
 );
 "#;
 
+/// How many results the app lists for a search.
+pub const LISTED: usize = 50;
+
 impl Index {
     pub fn open(lib: &Library) -> Result<Index> {
         Self::open_path(&lib.index_path())
@@ -291,7 +294,12 @@ impl Index {
         limit: usize,
         embedder: Option<&dyn Embedder>,
     ) -> Result<Vec<SearchHit>> {
-        let found = search::search(&self.conn, query, limit, embedder)?;
+        // Ordered as the app lists them: by why a result fits, then by score.
+        // The kinds are sorted among as many results as the app asks for, so
+        // a shorter list is the top of the same order.
+        let mut found = search::search(&self.conn, query, limit.max(LISTED), embedder)?;
+        found.sort_by_key(|f| f.best.fit());
+        found.truncate(limit);
         Ok(found
             .into_iter()
             .map(|f| SearchHit {
