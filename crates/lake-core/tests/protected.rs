@@ -14,7 +14,20 @@ use lake_core::{Index, Library};
 /// What the recogniser hears in every recording of these tests. None of its
 /// words may be readable in a protected library's files.
 const SAID: &str = "Remember to buy milk tomorrow. We should call Anna about the gasket.";
-const TELLTALES: &[&str] = &["milk", "gasket", "Anna", "Remember", "Santiago"];
+/// Each is long enough, or has a character a locked file's header cannot have,
+/// that it is never there by chance: a locked file is some 1.7 KB of base64
+/// and then bytes that look random, and four letters do turn up in those.
+const TELLTALES: &[&str] = &[
+    "buy milk",
+    "the gasket",
+    "call Anna",
+    "Remember",
+    "Santiago",
+    "neighbour",
+    "\"milk\"",
+    "\"gasket\"",
+    "\"Anna\"",
+];
 
 struct FakeTranscriber;
 impl Transcriber for FakeTranscriber {
@@ -152,6 +165,19 @@ fn import(lib: &Library, index: &Index, wav: &Path) -> Result<lake_core::Memory>
     lake_core::pipeline::import_file(lib, index, &mut engines, wav, &mut |_| {})
 }
 
+/// What the person does after a recording came in. Between this and the
+/// import, every one of `TELLTALES` is written somewhere.
+fn lived_in(lib: &Library, index: &Index, id: &str, dir: &Path) -> Result<()> {
+    lake_core::edit::set_title(lib, index, id, "Lunch with Santiago")?;
+    lake_core::edit::name_speaker(lib, index, dir, "S1", "Anna")?;
+    lake_core::searches::note(lib, "2026-12-23T10:00:00Z", "milk", &[], &[], true, None)?;
+    lake_core::searches::note(lib, "2026-12-23T10:01:00Z", "gasket", &[], &[], true, None)?;
+    std::fs::create_dir_all(lib.root.join("notes"))?;
+    lake_core::library::write_atomic(&lib.root.join("notes").join("Ideas.md"), SAID.as_bytes())?;
+    lake_core::library::write_atomic(&lib.root.join("about-me.md"), b"I am Anna's neighbour.")?;
+    Ok(())
+}
+
 fn files_under(dir: &Path) -> Vec<PathBuf> {
     walkdir::WalkDir::new(dir)
         .into_iter()
@@ -178,10 +204,6 @@ fn assert_nothing_plain(lib: &Library) {
             continue;
         }
         let bytes = std::fs::read(&path).unwrap();
-        for word in TELLTALES {
-            assert!(!holds(&bytes, word), "{name} holds \"{word}\" in plain");
-        }
-        assert!(!bytes.starts_with(b"RIFF"), "{name} is a plain recording");
         let made_from_a_recording = ["memories", "trash", "notes", "learned", "droplet", "inbox"]
             .iter()
             .any(|f| first == *f)
@@ -194,6 +216,10 @@ fn assert_nothing_plain(lib: &Library) {
         } else {
             assert!(!vault::is_sealed(&bytes), "{name} should stay plain");
         }
+        for word in TELLTALES {
+            assert!(!holds(&bytes, word), "{name} holds {word} in plain");
+        }
+        assert!(!bytes.starts_with(b"RIFF"), "{name} is a plain recording");
     }
     assert!(
         sealed >= 5,
@@ -231,14 +257,7 @@ fn a_protected_library_works_like_a_plain_one_and_keeps_nothing_plain() -> Resul
         assert!(dir.join(f).exists(), "{f} missing");
     }
 
-    // what the person does afterwards
-    lake_core::edit::set_title(&lib, &index, &m.id, "Lunch with Santiago")?;
-    lake_core::edit::name_speaker(&lib, &index, &dir, "S1", "Anna")?;
-    lake_core::searches::note(&lib, "2026-12-23T10:00:00Z", "milk", &[], &[], true, None)?;
-    lake_core::searches::note(&lib, "2026-12-23T10:01:00Z", "gasket", &[], &[], true, None)?;
-    std::fs::create_dir_all(lib.root.join("notes"))?;
-    lake_core::library::write_atomic(&lib.root.join("notes").join("Ideas.md"), SAID.as_bytes())?;
-    lake_core::library::write_atomic(&lib.root.join("about-me.md"), b"I am Anna's neighbour.")?;
+    lived_in(&lib, &index, &m.id, &dir)?;
 
     // a second memory goes to the trash
     let other = tmp.path().join("second.wav");
@@ -392,15 +411,27 @@ fn a_plain_library_is_written_as_it_always_was() -> Result<()> {
     let wav = tmp.path().join("memo.wav");
     std::fs::write(&wav, wav_bytes())?;
     let m = import(&lib, &index, &wav)?;
-    lake_core::searches::note(&lib, "2026-12-23T10:00:00Z", "milk", &[], &[], true, None)?;
     let dir = lib.find_dir(&m.id).expect("memory dir");
+    lived_in(&lib, &index, &m.id, &dir)?;
+    // every word the other tests look for in a protected library is here to
+    // be found, so not finding one there means something
+    let mut found = vec![false; TELLTALES.len()];
     for path in files_under(&lib.root) {
         let bytes = std::fs::read(&path)?;
         assert!(!vault::is_sealed(&bytes), "{}", path.display());
+        if path.starts_with(lib.index_path()) {
+            continue;
+        }
+        for (word, found) in TELLTALES.iter().zip(&mut found) {
+            *found |= holds(&bytes, word);
+        }
+    }
+    for (word, found) in TELLTALES.iter().zip(&found) {
+        assert!(found, "\"{word}\" is in no file of a plain library");
     }
     assert!(std::fs::read(dir.join("source.wav"))? == wav_bytes());
     let json: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("memory.json"))?)?;
-    assert_eq!(json["title"], "Remember to buy milk tomorrow");
+    assert_eq!(json["title"], "Lunch with Santiago");
     assert!(std::fs::read_to_string(dir.join("memory.md"))?.contains("buy milk"));
     assert!(std::fs::read_to_string(lib.root.join("searches.jsonl"))?.contains("\"milk\""));
     Ok(())
