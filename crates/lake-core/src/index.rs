@@ -271,7 +271,12 @@ fn rewrite(path: &Path, key: &Key, lock: bool) -> Result<()> {
             }
         }
     }
-    std::fs::File::open(&new)?.sync_all()?;
+    // opened for writing: Windows flushes a file only through such a handle
+    std::fs::File::options()
+        .write(true)
+        .open(&new)
+        .and_then(|copy| copy.sync_all())
+        .with_context(|| format!("flush {}", new.display()))?;
     drop(from);
     // what SQLite kept beside the old file must not be read into the new one
     for old in beside(path) {
