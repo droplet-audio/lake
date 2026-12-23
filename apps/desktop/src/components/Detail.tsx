@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } fro
 import type { KnownVoice, LabelInfo, Memory, MemoryDetail, MemoryStatus, MemorySummary, ModelStatus, RuleActivity, SpeakerInfo } from "../api/types";
 import { formatDateTime, formatDuration } from "../lib/format";
 import type { Landing } from "../lib/moments";
+import { keptOf, lengthText, pressOf } from "../lib/press";
 import { speakerColors } from "../lib/speakers";
 import { strings } from "../strings";
 import { WarningIcon } from "./Icons";
@@ -329,6 +330,9 @@ export function Detail({ detail, summary, labels, models, audioUrl, playbackAudi
   const src = audio_path && playPath ? audioUrl(playPath) : null;
   const sourceName = summary?.source_name ?? memory.source.original_name ?? memory.source.file ?? null;
   const when = memory.started_at ?? memory.created_at;
+  // a Droplet clip: where its button was pressed, and what it kept around that
+  const pressMs = pressOf(memory);
+  const kept = pressMs === null ? null : keptOf(pressMs, durationMs);
 
   const strip = useMemo<StripPart[]>(() => {
     const colorOf = speakerColors(detail.speakers ?? []);
@@ -388,6 +392,11 @@ export function Detail({ detail, summary, labels, models, audioUrl, playbackAudi
             </>
           )}
         </div>
+        {kept && (
+          <div className="detail__press">
+            {strings.detail.kept(kept.before_ms > 0 ? lengthText(kept.before_ms) : null, kept.after_ms > 0 ? lengthText(kept.after_ms) : null)}
+          </div>
+        )}
         {transcript && (
           <LabelBar memory={memory} labels={labels} busy={busy} onSet={(l, on) => void run(() => onSetLabel(memory.id, l, on))} />
         )}
@@ -403,7 +412,7 @@ export function Detail({ detail, summary, labels, models, audioUrl, playbackAudi
         <SpeakerChips speakers={speakers} colors={colors} active={naming?.speaker.id ?? null} onOpen={openSpeaker} />
       </header>
 
-      <Player ref={player} strip={strip} ticks={found?.ticks} src={src} peaks={peaks} durationMs={durationMs} onTime={onTime} onPlayed={onPlayed} />
+      <Player ref={player} strip={strip} ticks={found?.ticks} pressMs={pressMs} src={src} peaks={peaks} durationMs={durationMs} onTime={onTime} onPlayed={onPlayed} />
 
       {status === "failed" ? (
         <div className="state state--failed">
@@ -487,6 +496,7 @@ export function Detail({ detail, summary, labels, models, audioUrl, playbackAudi
             onSpeaker={openSpeaker}
             media={memory.media_parts}
             found={found}
+            pressMs={pressMs}
           />
         </section>
       )}

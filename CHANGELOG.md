@@ -7,7 +7,7 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
-- Editing a connection no longer asks for its key again: the key in the keychain shows as saved, and you can go straight on to the limits. The button on the Connections page is called "Edit…". The daily limits step says where a web search is turned on: in the rule, on its Ask step.
+- A clip from your Droplet now shows where you pressed the button: a flag on the waveform, a mark in the transcript you can click to play from, and a line that says how much was kept from before the press and how long it went on recording. The note of the memory says it too.
 
 - Your library folder is now yours alone: on a Mac or on Linux, other accounts on the same computer can no longer open it. Lake sets this each time it opens the library.
 
@@ -18,6 +18,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 - Lake tells you when a library was made by a newer Lake than the one you are running, and leaves it untouched until you update, instead of opening it.
 
 - Checking a key in Settings > Connections no longer waits for ever: the check, and every step that asks Claude or ChatGPT from the app, now reaches the service.
+
+- Editing a connection no longer asks for its key again: the key in the keychain shows as saved, and you can go straight on to the limits. The button on the Connections page is called "Edit…". The daily limits step says where a web search is turned on: in the rule, on its Ask step.
 
 - Forgetting a person in Settings > Speakers now also removes their voice print from every memory they speak in, deleted ones included. A name you typed into a memory stays.
 
