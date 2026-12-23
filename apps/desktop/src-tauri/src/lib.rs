@@ -1962,6 +1962,33 @@ fn seek_tables(lib: &Library) {
     }
 }
 
+/// Lake cannot start and there is no window to say so in: the reason goes
+/// into a message box of its own, and Lake quits when it is closed.
+fn say_and_quit(mut context: tauri::Context, message: String) {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+    tracing::error!("{message}");
+    context.config_mut().app.windows.clear();
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            // off the main thread: the box blocks until it is closed
+            std::thread::spawn(move || {
+                handle
+                    .dialog()
+                    .message(message)
+                    .title("Lake")
+                    .kind(MessageDialogKind::Error)
+                    .blocking_show();
+                handle.exit(1);
+            });
+            Ok(())
+        })
+        .build(context)
+        .expect("error while building Lake")
+        .run(|_, _| {});
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let _ = tracing_subscriber::fmt()
@@ -1970,8 +1997,15 @@ pub fn run() {
                 .add_directive("lake=info".parse().unwrap()),
         )
         .try_init();
+    let context = tauri::generate_context!();
     let root = Library::default_root();
-    let lib = Library::open_or_create(&root).expect("create the library folder");
+    let lib = match Library::open_or_create(&root) {
+        Ok(lib) => lib,
+        Err(e) if e.is::<lake_core::library::NewerLibrary>() => {
+            return say_and_quit(context, e.to_string())
+        }
+        Err(e) => panic!("create the library folder: {e:#}"),
+    };
     let index = Index::open(&lib).expect("open the library index");
     let (tx, rx) = channel::<Job>();
     // left over from the last run: memories not finished, Droplet clips copied
@@ -2154,7 +2188,7 @@ pub fn run() {
             device::device_release,
             device::device_present
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building Lake")
         .run(|app, event| {
             // a downloaded update goes in as Lake quits, so the next launch is the new version
