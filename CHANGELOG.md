@@ -11,6 +11,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 - An answer on a memory's Added tab shows a table as a table, and a link inside bold text as its words and address.
 
+- Lake tells you when a library was made by a newer Lake than the one you are running, and leaves it untouched until you update, instead of opening it.
+
 - Checking a key in Settings > Connections no longer waits for ever: the check, and every step that asks Claude or ChatGPT from the app, now reaches the service.
 
 - Two new rule steps keep what Claude or ChatGPT wrote: "Change the title" names the memory after the report (a title you typed yourself is never replaced), and "Add to the memory" puts the report on the memory, on an Added tab beside what was said. Undo takes both back.

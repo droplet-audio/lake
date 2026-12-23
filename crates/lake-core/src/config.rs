@@ -79,6 +79,8 @@ impl Default for DropletConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LibraryConfig {
+    /// The format the library is written in. A Lake that reads only older
+    /// ones refuses to open it (`library::NewerLibrary`).
     pub format: u32,
 }
 
@@ -152,7 +154,9 @@ impl Default for SearchConfig {
 impl Default for Config {
     fn default() -> Self {
         Config {
-            library: LibraryConfig { format: 1 },
+            library: LibraryConfig {
+                format: crate::library::FORMAT,
+            },
             models: ModelsConfig::default(),
             export: ExportConfig::default(),
             hooks: HooksConfig::default(),
@@ -168,7 +172,9 @@ impl Default for Config {
 
 impl Default for LibraryConfig {
     fn default() -> Self {
-        LibraryConfig { format: 1 }
+        LibraryConfig {
+            format: crate::library::FORMAT,
+        }
     }
 }
 

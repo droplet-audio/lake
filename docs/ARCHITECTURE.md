@@ -132,6 +132,12 @@ with an index of its own. Contract: docs/CONNECTIONS.md.
 <library>/lake.toml, lake.sqlite, state.json, searches.jsonl, memories/YYYY/MM/DD/<stamp>-<ulid>/, learned/, models/, hooks/<event>/, rules/*.toml, rules/lists/*.txt, plugins/<folder>/plugin.toml, notes/<note>.md, scripts/, trash/, inbox/
 ```
 
+`lake.toml` names the format the library is written in (`[library] format`, now 1, which is
+`library::FORMAT`). `Library::open_or_create` reads it before it makes or writes anything and
+refuses a higher one with `library::NewerLibrary`, whose words say to update Lake: `lake`
+prints them and the app shows them in a message box and quits. A library a newer Lake wrote is
+therefore never read wrongly or written into by an older one.
+
 `inbox/` holds a recording from the moment Record is pressed until its import succeeds
 (then the copy inside the memory is the only one). A crash leaves the WAV there.
 

@@ -15,6 +15,41 @@ pub const TRANSCRIPT_JSON: &str = "transcript.json";
 pub const MEMORY_MD: &str = "memory.md";
 pub const PEAKS_JSON: &str = "peaks.json";
 pub const HOOK_EVENTS: &[&str] = &["on-import", "on-transcript", "on-memory", "on-export"];
+/// The newest library format this Lake reads and writes (`[library] format`
+/// in `lake.toml`).
+pub const FORMAT: u32 = 1;
+
+/// Why a library was not opened: a newer Lake wrote it in a format this one
+/// does not read. Nothing in the library was touched.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewerLibrary {
+    pub root: PathBuf,
+    /// The format `lake.toml` names.
+    pub format: i64,
+}
+
+impl std::fmt::Display for NewerLibrary {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "The library at {} was made by a newer Lake (library format {}; this Lake reads up \
+             to format {FORMAT}). Update Lake to open it. Nothing in the library was changed.",
+            self.root.display(),
+            self.format
+        )
+    }
+}
+
+impl std::error::Error for NewerLibrary {}
+
+/// The format the library at `root` says it is in, if it says. Read on its
+/// own, not as a whole `Config`: a `lake.toml` from a newer Lake may hold
+/// settings this one cannot make sense of, and must still be told apart.
+fn written_format(root: &Path) -> Option<i64> {
+    let text = std::fs::read_to_string(root.join(CONFIG_FILE)).ok()?;
+    let table: toml::Table = text.parse().ok()?;
+    table.get("library")?.get("format")?.as_integer()
+}
 
 #[derive(Debug, Clone)]
 pub struct Library {
@@ -36,6 +71,11 @@ impl Library {
 
     pub fn open_or_create(root: impl Into<PathBuf>) -> Result<Library> {
         let root = absolute_path(&root.into())?;
+        // before anything is made or written: a library this Lake cannot
+        // read is left exactly as it is
+        if let Some(format) = written_format(&root).filter(|f| *f > FORMAT as i64) {
+            return Err(NewerLibrary { root, format }.into());
+        }
         for sub in ["memories", "learned", "models", "hooks"] {
             std::fs::create_dir_all(root.join(sub))
                 .with_context(|| format!("create {}", root.join(sub).display()))?;
@@ -228,5 +268,60 @@ mod tests {
             .any(|c| matches!(c, std::path::Component::CurDir)));
         assert!(lib.root.ends_with("scratch/Lake"));
         assert!(lib.root.join("memories").is_dir());
+    }
+
+    /// Every file under `root` with its content, to see that nothing moved.
+    fn snapshot(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+        let mut v: Vec<_> = WalkDir::new(root)
+            .into_iter()
+            .filter_map(|e| e.ok())
+            .map(|e| {
+                let data = std::fs::read(e.path()).unwrap_or_default();
+                (e.into_path(), data)
+            })
+            .collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn a_library_from_a_newer_lake_is_refused_and_left_untouched() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("Lake");
+        std::fs::create_dir_all(&root).unwrap();
+        // a format this Lake does not know, with settings it cannot read
+        std::fs::write(
+            root.join(CONFIG_FILE),
+            "[library]\nformat = 2\nvault = \"on\"\n\n[models]\nthreads = \"all\"\n",
+        )
+        .unwrap();
+        let before = snapshot(&root);
+        let e = Library::open_or_create(&root).unwrap_err();
+        let newer = e.downcast_ref::<NewerLibrary>().expect("the reason");
+        assert_eq!(newer.format, 2);
+        let said = e.to_string();
+        assert!(said.contains("newer Lake"), "{said}");
+        assert!(
+            said.contains("format 2") && said.contains("format 1"),
+            "{said}"
+        );
+        assert!(said.contains("Update Lake"), "{said}");
+        assert_eq!(snapshot(&root), before, "nothing made, nothing rewritten");
+    }
+
+    #[test]
+    fn a_library_in_this_format_or_naming_none_opens() {
+        let tmp = tempfile::tempdir().unwrap();
+        // made by this Lake
+        let made = Library::open_or_create(tmp.path().join("made")).unwrap();
+        assert_eq!(made.config().unwrap().library.format, FORMAT);
+        Library::open_or_create(&made.root).unwrap();
+        // a lake.toml from before the format was written down
+        let old = tmp.path().join("old");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join(CONFIG_FILE), "[export]\nenabled = false\n").unwrap();
+        Library::open_or_create(&old).unwrap();
+        // no lake.toml at all: a new library
+        Library::open_or_create(tmp.path().join("new")).unwrap();
     }
 }
