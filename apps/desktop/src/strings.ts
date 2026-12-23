@@ -255,7 +255,7 @@ export const strings = {
   search: {
     results: "Search results",
     noneWithAll: "No moment has all of these words. These are the closest.",
-    period: "Recorded",
+    period: "When it was recorded",
     periods: { any: "Any time", week: "Past week", month: "Past month", year: "Past year" },
     noneIn: (query: string, period: string) => `Nothing for “${query}” in the ${period.toLowerCase()}.`,
     anyTime: "Search any time",
