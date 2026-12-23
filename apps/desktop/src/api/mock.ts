@@ -1474,6 +1474,14 @@ export function createMockApi(): LakeApi {
           const p: ModelProgressEvent = { id, done: Math.round((spec.size * i) / steps), total: spec.size };
           bus.emit("lake://model-progress", p);
         }
+        // what follows the last byte: a short check, then a longer unpack
+        for (const [step, ticks] of [["check", 3], ["unpack", 15]] as const) {
+          for (let i = 0; i <= ticks; i++) {
+            await sleep(100);
+            const p: ModelProgressEvent = { id, step, done: Math.round((spec.size * i) / ticks), total: spec.size };
+            bus.emit("lake://model-progress", p);
+          }
+        }
         installed.add(id);
         bus.emit("lake://model-progress", { id, done: spec.size, total: spec.size, finished: true } satisfies ModelProgressEvent);
         bus.emit("lake://models-changed", undefined);

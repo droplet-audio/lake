@@ -272,6 +272,12 @@ export interface ProgressEvent {
 
 export interface ModelProgressEvent {
   id: string;
+  /**
+   * What Lake is doing: fetching the model, checking the download against its
+   * checksum, or unpacking it. `done` and `total` are bytes of that step.
+   * Absent means "download".
+   */
+  step?: "download" | "check" | "unpack";
   done: number;
   total: number;
   finished?: boolean;
