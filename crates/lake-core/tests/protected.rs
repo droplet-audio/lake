@@ -1,11 +1,6 @@
 //! A protected library (docs/VAULT.md) through the same code as a plain one:
 //! import, edits, speakers, searches, trash, export and a rebuilt index, with
 //! nothing made from the recording left readable in the library's files.
-// A Windows build cannot lock an index yet (`index::can_lock`), so it has no
-// protected library to test here. What it does have is tested in
-// `library.rs` and `index.rs`: the files of one, and that it refuses the rest.
-#![cfg(not(windows))]
-
 use std::path::{Path, PathBuf};
 
 use age::secrecy::SecretString;
@@ -1010,7 +1005,8 @@ fn a_file_locked_with_somebody_elses_key_is_left_alone() -> Result<()> {
 
 /// A hook reads a memory's files and may write beside them. In a protected
 /// library those are locked files, so a hook that ran before the library was
-/// protected does not run after.
+/// protected does not run after. (The hook here is a shell script.)
+#[cfg(unix)]
 #[test]
 fn a_hook_runs_in_a_plain_library_and_not_in_a_protected_one() -> Result<()> {
     use lake_core::vault::switch;

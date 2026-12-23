@@ -132,10 +132,7 @@ pub fn turn_on_from(
     // before anything is written: a build that cannot lock the index, or
     // settings that cannot be read, stop it here
     if !crate::index::can_lock() {
-        bail!(
-            "this build of Lake cannot keep an index locked, so it cannot protect a library \
-             (not yet on Windows)"
-        );
+        bail!("this build of Lake cannot keep an index locked, so it cannot protect a library");
     }
     let mut config = lib.config()?;
 
@@ -495,30 +492,4 @@ fn unlock_in_place(path: &Path, key: &Key) -> Result<Done> {
     }
     replace(path, &new, before)?;
     Ok(Done::Changed(len))
-}
-
-#[cfg(test)]
-mod tests {
-    /// The rest is tested in `tests/protected.rs`, on builds that can lock.
-    #[cfg(windows)]
-    #[test]
-    fn a_build_that_cannot_lock_an_index_does_not_start() {
-        use super::*;
-        let tmp = tempfile::tempdir().unwrap();
-        let lib = Library::open_or_create(tmp.path().join("Lake")).unwrap();
-        let note = lib.root.join("notes").join("Ideas.md");
-        std::fs::create_dir_all(note.parent().unwrap()).unwrap();
-        std::fs::write(&note, "call Anna").unwrap();
-        let settings = std::fs::read(lib.config_path()).unwrap();
-        let key = Key::generate();
-        let refused = turn_on(&lib, &key, Vault::new(&key), &mut |_| true).unwrap_err();
-        assert!(
-            format!("{refused:#}").contains("not yet on Windows"),
-            "{refused:#}"
-        );
-        assert!(!lib.root.join(crate::vault::VAULT_FILE).exists());
-        assert_eq!(std::fs::read(&note).unwrap(), b"call Anna");
-        assert_eq!(std::fs::read(lib.config_path()).unwrap(), settings);
-        assert!(!open::is_protected(&lib.root));
-    }
 }

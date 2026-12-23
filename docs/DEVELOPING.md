@@ -7,7 +7,8 @@
 | Rust | stable, 1.89 or newer | `rustup` |
 | Node + pnpm | Node 22, pnpm 10 | the UI and the Tauri CLI |
 | Tauri prerequisites | per OS | https://v2.tauri.app/start/prerequisites/ (Linux: `libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf`) |
-| C compiler, `perl`, `make` | Linux | the index's SQLite is SQLCipher, which there needs OpenSSL; it is built from source on the first build (a minute or two), nothing to install beyond these. A Mac uses the system's crypto, and Windows keeps plain SQLite for now (docs/VAULT.md) |
+| C compiler, `perl`, `make` | Linux | the index's SQLite is SQLCipher (docs/VAULT.md), which there needs OpenSSL; it is built from source on the first build (a minute or two), nothing to install beyond these. A Mac uses the system's crypto |
+| Perl, NASM | Windows | the same OpenSSL build. It needs a full Perl such as [Strawberry Perl](https://strawberryperl.com); the Perl that comes with Git for Windows lacks modules it uses, and `scripts/release/build.sh` picks a full one when it runs in Git Bash. In another shell, put it first on the path or name it in `OPENSSL_SRC_PERL`. [NASM](https://www.nasm.us) is optional: without it OpenSSL is built without its assembly code and a locked index is slower |
 | `just` | optional | the recipes in `justfile` |
 
 The speech engine (`sherpa-onnx`) downloads a prebuilt static library at build time from
@@ -86,7 +87,7 @@ from a terminal (or by an agent) and the UI alone can be checked in a browser:
 | Rules: New rule, Edit, Save rule, Delete rule | `lake rules save <file\|->`, `lake rules remove <rule>` |
 | Settings: Add label, Remove | `lake labels add <name>`, `lake labels remove <id>`, `lake labels` |
 | Needs you, Done | `lake needs`, `lake done <memory> "<text>"` |
-| (no screen yet) lock a library with a key of its own, check it, make it plain again | `lake protect`, `lake protect --check`, `lake unprotect` (docs/VAULT.md; not on Windows yet) |
+| (no screen yet) lock a library with a key of its own, check it, make it plain again | `lake protect`, `lake protect --check`, `lake unprotect` (docs/VAULT.md) |
 | (no screen yet) what happened, installed hooks, checking and testing rules | `lake events`, `lake hooks`, `lake rules check`, `test`, `explain`, `run` |
 
 The UI itself runs against a browser mock with `pnpm dev`; the mock simulates imports,
