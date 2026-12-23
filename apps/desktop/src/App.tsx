@@ -10,6 +10,7 @@ import type {
   MemorySummary,
   ModelProgressEvent,
   ModelStatus,
+  Moment,
   ProgressEvent,
   RecordingStatus,
   RuleActivity,
@@ -24,6 +25,8 @@ import { Divider } from "./components/Divider";
 import { Droplet } from "./components/Droplet";
 import { DropOverlay, EmptyState } from "./components/EmptyState";
 import { MemoryList, type PickHow, type RowItem } from "./components/MemoryList";
+import { Moments } from "./components/Moments";
+import { landingOf, openedOf, shownOf, stamp, type Landing, type OpenedResult } from "./lib/moments";
 import { ModelCard } from "./components/ModelCard";
 import type { PlayerHandle } from "./components/Player";
 import { Rail, type View } from "./components/Rail";
@@ -50,6 +53,12 @@ import { strings } from "./strings";
 import { ContextMenu, type MenuEntry } from "./components/ContextMenu";
 import { ChevronIcon, CloseIcon, TrashIcon } from "./components/Icons";
 import { menuFor } from "./lib/menu";
+
+/** A search left standing this long without a result opened counts as one that found nothing wanted. */
+const STOOD_MS = 2000;
+
+/** A search starts once typing has paused this long; each keystroke before that only resets the wait. */
+const SEARCH_PAUSE_MS = 200;
 
 export default function App() {
   const [api, setApi] = useState<LakeApi | null>(null);
@@ -99,6 +108,9 @@ function Shell({ api }: { api: LakeApi }) {
   const [detailTick, setDetailTick] = useState(0);
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<{ q: string; items: SearchHit[] } | null>(null);
+  // the moment of a search result that was clicked, until another memory or moment is opened
+  const [searchesKept, setSearchesKept] = useState<number | null>(null);
+  const [opened, setOpened] = useState<{ id: string; moment: Moment; play: boolean; turn: number } | null>(null);
   // A notice is either sticky (an error) or transient: gone when the worker goes idle.
   const [notice, setNoticeState] = useState<{ text: string; transient: boolean } | null>(null);
   const setNotice = useCallback((text: string | null, transient = false) => {
@@ -189,6 +201,13 @@ function Shell({ api }: { api: LakeApi }) {
     const filtered = view.kind === "label" ? memories.filter((m) => m.labels.includes(view.id)) : memories;
     return filtered.map((memory) => ({ memory }));
   }, [searching, tag, hits, byId, memories, view]);
+  // An opened search result lands on its moment: the clicked one, or the memory's best when it was reached by the keyboard.
+  const found = useMemo<Landing | null>(() => {
+    if (!searching || tag !== null || !activeId) return null;
+    const hit = hits?.items.find((h) => h.id === activeId);
+    if (!hit) return null;
+    return opened?.id === activeId ? landingOf(hit, opened.moment, opened.play, opened.turn) : landingOf(hit, hit, false, 0);
+  }, [searching, tag, activeId, hits, opened]);
   const tagsInUse = useMemo(() => tagCounts(memories), [memories]);
   const tagChoices = useMemo(
     () => (tag === null ? undefined : tagsInUse.filter((t) => t.tag.toLowerCase().startsWith(tag)).slice(0, 12)),
@@ -258,12 +277,16 @@ function Shell({ api }: { api: LakeApi }) {
         .catch((e: unknown) => {
           if (req.live) fail(e);
         });
-    }, 120);
+    }, SEARCH_PAUSE_MS);
     return () => {
       req.live = false;
       window.clearTimeout(t);
     };
   }, [api, trimmedQuery, tag, fail]);
+  // Entering the search field loads the meaning model, so it is there by the first search.
+  const warmSearch = useCallback(() => {
+    api.warmRouter().catch(() => undefined);
+  }, [api]);
 
   // ---------- picking several ----------
 
@@ -284,6 +307,68 @@ function Shell({ api }: { api: LakeApi }) {
       }
     },
     [select],
+  );
+  const onSettings = view.kind === "settings";
+  useEffect(() => {
+    if (onSettings) api.searchesKept().then(setSearchesKept, () => undefined);
+  }, [api, onSettings]);
+  // Lake keeps what was searched and what was opened from it, where the person lets it (Settings > Search).
+  // A result counts as opened once it stood for a while or was played, so results passed with the arrow keys do not.
+  const standing = useRef<{ q: string; at: string; items: SearchHit[]; since: number; opened: OpenedResult[] } | null>(null);
+  const noteStanding = useCallback(() => {
+    const s = standing.current;
+    if (s) api.noteSearch(s.at, s.q, shownOf(s.items), s.opened).catch(() => undefined);
+  }, [api]);
+  // A search that stood for a while and was left without opening anything is kept too: it did not find what was wanted.
+  useEffect(() => {
+    const now = searching && tag === null && hits && hits.q === trimmedQuery ? hits : null;
+    const was = standing.current;
+    if (was && was.q === now?.q) return;
+    if (was && was.opened.length === 0 && Date.now() - was.since >= STOOD_MS) noteStanding();
+    standing.current = now ? { q: now.q, at: stamp(), items: now.items, since: Date.now(), opened: [] } : null;
+  }, [searching, tag, hits, trimmedQuery, noteStanding]);
+  const countOpen = useCallback(
+    (id: string, at: { start_ms: number; end_ms: number }, played: boolean) => {
+      const s = standing.current;
+      if (!s) return;
+      const last = s.opened[s.opened.length - 1];
+      if (last && last.id === id && last.start_ms === at.start_ms) {
+        if (!played || last.played) return;
+        last.played = true;
+      } else {
+        const o = openedOf(s.items, id, at, played, stamp());
+        if (!o) return;
+        s.opened.push(o);
+      }
+      noteStanding();
+    },
+    [noteStanding],
+  );
+  const foundId = found ? activeId : null;
+  const foundStart = found?.start_ms;
+  const foundEnd = found?.end_ms;
+  const foundPlay = found?.play;
+  const foundTurn = found?.turn;
+  useEffect(() => {
+    if (!foundId || foundStart === undefined || foundEnd === undefined) return;
+    const at = { start_ms: foundStart, end_ms: foundEnd };
+    if (foundPlay) {
+      countOpen(foundId, at, true);
+      return;
+    }
+    const t = window.setTimeout(() => countOpen(foundId, at, false), STOOD_MS);
+    return () => window.clearTimeout(t);
+  }, [foundId, foundStart, foundEnd, foundPlay, foundTurn, countOpen]);
+  // audio started from the player while a result is open
+  const onPlayed = useCallback(() => {
+    if (foundId && foundStart !== undefined && foundEnd !== undefined) countOpen(foundId, { start_ms: foundStart, end_ms: foundEnd }, true);
+  }, [foundId, foundStart, foundEnd, countOpen]);
+  const openMoment = useCallback(
+    (hit: SearchHit, moment: Moment, play: boolean) => {
+      pick(hit.id, "one");
+      setOpened((o) => ({ id: hit.id, moment, play, turn: (o?.turn ?? 0) + 1 }));
+    },
+    [pick],
   );
   const showTag = useCallback((t: string) => {
     setQuery(`#${t}`);
@@ -924,10 +1009,13 @@ function Shell({ api }: { api: LakeApi }) {
     [info],
   );
 
+  // search results quote the recording, which needs more room than a list of titles
+  const MOMENTS_MIN = 420;
+  const showMoments = searching && tag === null;
   const listPane = (
-    <section className="listpane" style={{ width: layout.list }}>
+    <section className="listpane" style={{ width: showMoments ? Math.max(layout.list, MOMENTS_MIN) : layout.list }}>
       <header className="listpane__head">
-        <SearchField query={query} onQueryChange={setQuery} searchRef={searchRef} platform={platform} tags={tagChoices} />
+        <SearchField query={query} onQueryChange={setQuery} searchRef={searchRef} platform={platform} tags={tagChoices} busy={searchPending} onEnter={warmSearch} />
         {pickedIds.length > 0 && (
           <div className="pickbar" role="toolbar" aria-label={strings.pick.bar}>
             {confirmingDelete ? (
@@ -990,6 +1078,17 @@ function Shell({ api }: { api: LakeApi }) {
             ? searchPending ? null : strings.list.noResults(trimmedQuery)
             : view.kind === "label" ? strings.list.noneWithLabel : null}
         </div>
+      ) : showMoments ? (
+        <Moments
+          hits={hits?.items ?? []}
+          memories={byId}
+          severalWords={/\s/.test(hits?.q ?? "")}
+          selectedId={activeId}
+          openAt={found?.start_ms ?? null}
+          picked={pickedNow.ids}
+          onPick={pick}
+          onOpen={openMoment}
+        />
       ) : (
         <MemoryList rows={rows} grouped={!searching || tag !== null} selectedId={activeId} progress={progress} labelNames={labelNames} picked={pickedNow.ids} onPick={pick} />
       )}
@@ -1015,6 +1114,8 @@ function Shell({ api }: { api: LakeApi }) {
           onExportAll={exportAll}
           onPullModel={pullModel}
           onReindex={reindex}
+          searchesKept={searchesKept}
+          onClearSearches={() => api.clearSearches().then(() => setSearchesKept(0), fail)}
           update={update}
           updateBusyReason={updateBusyReason}
           onUpdateCheck={updateCheck}
@@ -1053,6 +1154,8 @@ function Shell({ api }: { api: LakeApi }) {
           onDone={setDone}
           ran={ran?.id === currentDetail.memory.id ? ran.items : []}
           onUndoRule={undoRule}
+          found={found}
+          onPlayed={onPlayed}
         />
       ) : (
         !activeId && <div className="detail__placeholder">{strings.detail.placeholder}</div>

@@ -587,6 +587,13 @@ pub fn process(
         }
     }
     index.upsert(dir, &m, Some(&t))?;
+    // so the memory is found by what it means too; without the model it is
+    // found by its words, and gets its vectors when the model is there
+    if let Some(embedder) = engines.embedder {
+        if let Err(e) = index.embed_passages(embedder, Some(&id), &mut |_, _| {}) {
+            tracing::warn!("vectors for search: {e:#}");
+        }
+    }
     if ready_before.is_some_and(|before| before != m.labels) {
         index.emit(
             MEMORY_CHANGED,

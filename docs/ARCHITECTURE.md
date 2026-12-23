@@ -37,11 +37,53 @@ what the Droplet did; `lake events` prints the log. A person's change to a memor
 `passage_fts` with the text, stemmed). A memory's title and tags are one more passage, and a
 word of the title counts for every passage of its memory. A search scores each passage by the
 share of the query's words it holds, rare words weighing more, squared, with the keyword rank
-(BM25) ordering passages that hold the same words. The answer is one entry per memory: its best
+(BM25) ordering passages that hold the same words. A typed word no passage holds (a typo, a
+name the recogniser spelled its own way) stands for the words ever said (`passage_words`) that
+are one letter away from it, two for words of seven letters or more, and the passages holding
+those count for 0.8 of its weight. When there is no such word it is looked up by its letter
+triples in `passage_tri`: the 50 passages sharing the most of them count as holding it, the
+first for 0.8 of its weight, the last for nearly none. Either way the word or pair of words
+most like it is marked in the quote and listed in `near`.
+
+Meaning: where the label router's model (multilingual-e5-base) is installed, every passage also
+gets a vector from it (`engines::Embedder`, implemented by `lake-ml`'s `E5Router` with the
+model's "passage: " and "query: " prefixes), kept as one signed byte per value in
+`passage_vectors` beside a hash of the passage's text. `pipeline::process` makes a memory's
+vectors when it is done, the app's worker and `lake reindex` make the ones that are missing
+(about 30 s per hour of speech on four cores), and `lake reindex` keeps a vector whose passage
+still says the same, since only the model can make it again. A search with an embedder compares
+the query's vector with all of them: the 200 closest passages become candidates, and closeness
+(1 for the closest, 0 for the 200th) takes the keyword rank's place in the score. A passage with
+none of the query's words is `by_meaning`; its quote is the half of the passage that its closer
+neighbour shares. Without the model, or for passages without a vector, search works by words.
+The app's `search` uses the model while it is in memory and loads it in the background when it
+is not, so the first search after a pause answers by words. The answer is one entry per memory: its best
 passage as a moment (a quote of at most 30 words around the matches, its start and end in the
 recording, who said it), then up to three other moments. `Index::upsert` writes a memory's
 passages, `lake reindex` rebuilds them, and `pipeline::backfill_passages` reads the memories an
 older Lake indexed (at the app's start and before `lake search`).
+
+In the app a result is a card per memory (`components/Moments.tsx`): the quote, who said it, when, and
+why it is there when it lacks a typed word. `Index::search_with` orders results by that reason
+(each moment's `fit`: `words` when every typed word is there, `near` when every word is there once
+near spellings count, `some` when a word is missing, `meaning` when none is there) and by score
+within each, so `lake search` prints the order the app shows, as one list without headings. One near spelling beside a missing word is `some`: listing it above results that hold the other
+words as typed cost up to seven points of recall on the benchmark. Opening one hands the moment to the
+detail view, which moves the player to `start_ms`, marks the sentences it covers and puts a tick on
+the waveform for each moment of that memory.
+
+The app searches as the person types: 200 ms after the last key, answers to older queries dropped,
+the last results left standing meanwhile. The Tauri `search` command runs off the main thread, makes
+the query's vector before it locks the index, and never waits for the model: while it is loading (it
+is asked for when the search field is entered) a search answers by words.
+
+`lake-core/src/searches.rs`: the app keeps what was searched and which results were opened in
+`<library>/searches.jsonl`, one JSON object per search (`at`, `lake`, `query`, `shown`, `opened`, and
+`by_words` when the meaning model was not in memory), so search can be judged by real use. `shown`
+and each `rank` follow the order of the screen, top to bottom, which is the order `lake search` prints. A result counts as opened when it stood for two seconds or was
+played. The format only grows. It is the person's file, not an index: `lake reindex` leaves it alone.
+Only the app writes it, `[search] remember = false` stops that, `lake searches clear` empties it, and
+a deleted memory is taken out of it. It belongs to no memory, so exports, hooks, rules and plugins never get it.
 
 ## Rules
 
@@ -66,7 +108,7 @@ what it added (`memory::Added`, kept in `runs`), and `rules::undo` removes exact
 ## Library
 
 ```
-<library>/lake.toml, lake.sqlite, state.json, memories/YYYY/MM/DD/<stamp>-<ulid>/, learned/, models/, hooks/<event>/, rules/*.toml, rules/lists/*.txt, plugins/<folder>/plugin.toml, notes/<note>.md, scripts/, trash/, inbox/
+<library>/lake.toml, lake.sqlite, state.json, searches.jsonl, memories/YYYY/MM/DD/<stamp>-<ulid>/, learned/, models/, hooks/<event>/, rules/*.toml, rules/lists/*.txt, plugins/<folder>/plugin.toml, notes/<note>.md, scripts/, trash/, inbox/
 ```
 
 `inbox/` holds a recording from the moment Record is pressed until its import succeeds

@@ -1,4 +1,5 @@
 //! Search end to end, against a real library on disk: a result is a moment.
+use lake_core::engines::Embedder;
 use lake_core::index::Index;
 use lake_core::memory::{Memory, Source};
 use lake_core::transcript::{Segment, Transcript, Word};
@@ -138,8 +139,8 @@ fn a_memory_that_holds_only_some_of_the_words_is_still_found_after_one_that_hold
     assert_eq!(ids, [both.as_str(), one.as_str()]);
     assert!(hits[0].moment.all_words);
     assert!(!hits[1].moment.all_words);
-    // a word nobody said finds nothing rather than everything
-    assert!(l.index.search("zeppelin", 10).unwrap().is_empty());
+    // a word nobody said, and nothing like it, finds nothing rather than everything
+    assert!(l.index.search("zzzzqqq", 10).unwrap().is_empty());
     assert!(l.index.search("  ", 10).unwrap().is_empty());
 }
 
@@ -196,8 +197,10 @@ fn a_word_being_typed_finds_the_words_that_start_with_it() {
         vec![said("Me", 0, "a moulded silicone gasket for the shell")],
     );
     assert_eq!(l.index.search("gask", 10).unwrap().len(), 1);
-    // a finished word (a space after it) is looked up whole
-    assert!(l.index.search("gask ", 10).unwrap().is_empty());
+    // a finished word (a space after it) is looked up whole: nobody said
+    // "gask", so the nearest spelling stands in and says so
+    let hits = l.index.search("gask ", 10).unwrap();
+    assert_eq!(hits[0].moment.near, ["gasket"]);
 }
 
 #[test]
@@ -236,7 +239,7 @@ fn a_library_indexed_by_an_older_lake_gets_its_passages() {
     );
     // what an older Lake left: the memory in the index, no passages
     let conn = rusqlite::Connection::open(l.lib.index_path()).unwrap();
-    conn.execute_batch("DELETE FROM passages; DELETE FROM passage_fts;")
+    conn.execute_batch("DELETE FROM passages; DELETE FROM passage_fts; DELETE FROM passage_tri;")
         .unwrap();
     assert!(l.index.search("lease", 10).unwrap().is_empty());
     assert_eq!(l.index.without_passages().unwrap().len(), 1);
@@ -256,6 +259,212 @@ fn a_transcript_without_word_times_still_lands_near_the_word() {
     let hits = l.index.search("lease", 10).unwrap();
     // the segment's ten words are spread over its ten seconds
     assert_eq!(hits[0].moment.start_ms, 17_000, "{:?}", hits[0].moment);
+}
+
+#[test]
+fn a_word_nobody_said_as_typed_finds_its_near_spellings() {
+    let l = lake();
+    let lease = l.memory(
+        "Walk home",
+        vec![
+            filler(0, 90),
+            said("Me", 90, "call Santi ago about the lease before the first"),
+        ],
+    );
+    l.memory(
+        "Other",
+        vec![said("Me", 0, "nothing of the kind was said here")],
+    );
+    // a slip of the finger
+    let hits = l.index.search("laese", 10).unwrap();
+    assert_eq!(hits[0].id, lease);
+    assert_eq!(hits[0].moment.near, ["lease"]);
+    assert!(
+        hits[0].moment.snippet.contains("[lease]"),
+        "{}",
+        hits[0].moment.snippet
+    );
+    assert!(!hits[0].moment.all_words, "a near spelling is not the word");
+    // a name the recogniser split in two
+    let hits = l.index.search("santiago", 10).unwrap();
+    assert_eq!(hits[0].id, lease);
+    assert_eq!(hits[0].moment.near, ["Santi ago"]);
+    assert!(
+        hits[0].moment.snippet.contains("[Santi] [ago]"),
+        "{}",
+        hits[0].moment.snippet
+    );
+    assert_eq!(hits[0].moment.start_ms, 90_000);
+    // a word that was said is never looked up by its letters
+    let hits = l.index.search("lease", 10).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert!(hits[0].moment.near.is_empty());
+    assert!(hits[0].moment.all_words);
+    // and letters nothing shares find nothing
+    assert!(l.index.search("zzzzqqq", 10).unwrap().is_empty());
+    // nor does a word that only shares a few letters with what was said
+    assert!(l.index.search("restaurant", 10).unwrap().is_empty());
+}
+
+#[test]
+fn near_spellings_follow_the_memory() {
+    let l = lake();
+    let id = l.memory("Walk", vec![said("Me", 0, "ask about the lease")]);
+    l.index.rebuild(&l.lib).unwrap();
+    assert_eq!(l.index.search("laese", 10).unwrap().len(), 1);
+    l.index.remove(&id).unwrap();
+    assert!(l.index.search("laese", 10).unwrap().is_empty());
+}
+
+/// Stands in for the meaning model: a text points along "home" when it is
+/// about a home, along "food" when about food, and a little along a third
+/// axis so that no vector is empty.
+struct Topics;
+
+impl Topics {
+    fn vector(text: &str) -> Vec<f32> {
+        let t = text.to_lowercase();
+        let has = |words: &[&str]| words.iter().filter(|w| t.contains(*w)).count() as f32;
+        let v = [
+            has(&["lease", "landlord", "rent", "flat", "apartment"]),
+            has(&["restaurant", "lamb", "dinner", "eat", "noodle"]),
+            0.1,
+        ];
+        let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+        v.iter().map(|x| x / norm).collect()
+    }
+}
+
+impl Embedder for Topics {
+    fn id(&self) -> &str {
+        "topics"
+    }
+    fn embed_passages(&self, texts: &[&str]) -> anyhow::Result<Vec<Vec<f32>>> {
+        Ok(texts.iter().map(|t| Self::vector(t)).collect())
+    }
+    fn embed_query(&self, text: &str) -> anyhow::Result<Vec<f32>> {
+        Ok(Self::vector(text))
+    }
+}
+
+#[test]
+fn a_description_finds_a_moment_that_shares_none_of_its_words() {
+    let l = lake();
+    let dinner = l.memory(
+        "Saturday",
+        vec![
+            filler(0, 90),
+            said("Maya", 90, "you have to try the lamb shoulder there"),
+        ],
+    );
+    let flat = l.memory(
+        "Monday",
+        vec![said("Me", 0, "the landlord wants more rent")],
+    );
+    // by words alone a description of the dinner finds nothing
+    assert!(l.index.search("restaurant", 10).unwrap().is_empty());
+    // no vectors yet: an embedder has nothing to compare
+    assert!(l
+        .index
+        .search_with("restaurant", 10, Some(&Topics))
+        .unwrap()
+        .is_empty());
+    assert_eq!(l.index.passages_without_vectors("topics").unwrap(), 4);
+
+    let mut seen = (0, 0);
+    let made = l
+        .index
+        .embed_passages(&Topics, None, &mut |done, of| seen = (done, of))
+        .unwrap();
+    assert_eq!((made, seen), (4, (4, 4)));
+    assert_eq!(l.index.passages_without_vectors("topics").unwrap(), 0);
+    assert_eq!(
+        l.index
+            .embed_passages(&Topics, None, &mut |_, _| {})
+            .unwrap(),
+        0
+    );
+
+    let hits = l
+        .index
+        .search_with("restaurant", 10, Some(&Topics))
+        .unwrap();
+    assert_eq!(hits[0].id, dinner);
+    assert!(hits[0].moment.by_meaning);
+    assert!(!hits[0].moment.all_words);
+    assert!(
+        hits[0].moment.snippet.contains("lamb shoulder"),
+        "{}",
+        hits[0].moment.snippet
+    );
+    assert!(
+        !hits[0].moment.snippet.contains('['),
+        "nothing matched, nothing is marked"
+    );
+    assert!(hits[0].moment.start_ms >= 60_000, "{:?}", hits[0].moment);
+    // the other memory is further away, and comes after
+    assert_eq!(hits.last().unwrap().id, flat);
+
+    // a word that was said still leads: meaning orders what holds the same words
+    let hits = l.index.search_with("landlord", 10, Some(&Topics)).unwrap();
+    assert_eq!(hits[0].id, flat);
+    assert!(!hits[0].moment.by_meaning);
+    assert!(hits[0].moment.all_words);
+}
+
+#[test]
+fn vectors_follow_the_words_they_were_made_from() {
+    let l = lake();
+    let id = l.memory(
+        "Monday",
+        vec![said("Me", 0, "the landlord wants more rent")],
+    );
+    l.index
+        .embed_passages(&Topics, None, &mut |_, _| {})
+        .unwrap();
+    let dir = std::path::PathBuf::from(l.index.dir_of(&id).unwrap().unwrap());
+    let m = Library::read_memory(&dir).unwrap();
+
+    // reindex keeps a vector whose passage still says the same
+    l.index.rebuild(&l.lib).unwrap();
+    assert_eq!(l.index.passages_without_vectors("topics").unwrap(), 0);
+    assert_eq!(
+        l.index.search_with("apartment", 10, Some(&Topics)).unwrap()[0].id,
+        id
+    );
+
+    // new words: the old vector is not used for them, and is made again
+    let mut t = Transcript::new("test", "test");
+    t.segments = vec![said("Me", 0, "we had noodles for dinner")];
+    l.index.upsert(&dir, &m, Some(&t)).unwrap();
+    assert_eq!(
+        l.index
+            .embed_passages(&Topics, Some(&id), &mut |_, _| {})
+            .unwrap(),
+        1
+    );
+    let hits = l
+        .index
+        .search_with("restaurant", 10, Some(&Topics))
+        .unwrap();
+    assert!(
+        hits[0].moment.snippet.contains("noodles"),
+        "{}",
+        hits[0].moment.snippet
+    );
+
+    // another model's vectors are never compared
+    assert_eq!(
+        l.index.passages_without_vectors("another-model").unwrap(),
+        1
+    );
+
+    l.index.remove(&id).unwrap();
+    assert!(l
+        .index
+        .search_with("restaurant", 10, Some(&Topics))
+        .unwrap()
+        .is_empty());
 }
 
 #[test]
@@ -280,4 +489,56 @@ fn everyday_words_are_not_marked_beside_a_rare_one() {
     // one entry in the JSON a script reads, not two
     let json = serde_json::to_string(&hits[0]).unwrap();
     assert_eq!(json.matches("\"snippet\"").count(), 1, "{json}");
+}
+
+#[test]
+fn results_come_in_the_order_of_why_they_fit() {
+    use lake_core::search::Fit;
+    let l = lake();
+    // one of the two typed words, said as typed and often
+    let some = l.memory(
+        "Bank",
+        vec![said(
+            "Me",
+            0,
+            "the deposit the deposit they kept the deposit",
+        )],
+    );
+    // both, the first only as a near spelling, in a long passage
+    let near = l.memory(
+        "Flat",
+        vec![
+            filler(0, 40),
+            said(
+                "Me",
+                40,
+                "we sign the lease on Friday and pay the deposit then",
+            ),
+        ],
+    );
+    // a near spelling of one word and the other word missing: that is a missing word
+    let half = l.memory(
+        "Walk",
+        vec![said("Me", 0, "the lease again and nothing else was said")],
+    );
+    let hits = l.index.search("laese deposit", 10).unwrap();
+    let at = |id: &String| hits.iter().position(|h| &h.id == id).unwrap();
+    assert_eq!(hits[at(&near)].moment.fit, Fit::Near);
+    assert_eq!(hits[at(&some)].moment.fit, Fit::Some);
+    assert_eq!(hits[at(&half)].moment.fit, Fit::Some);
+    assert_eq!(hits[at(&half)].moment.near, ["lease"]);
+    assert_eq!(at(&near), 0);
+    let fits: Vec<Fit> = hits.iter().map(|h| h.moment.fit).collect();
+    let mut sorted = fits.clone();
+    sorted.sort();
+    assert_eq!(fits, sorted, "{fits:?}");
+    // within a kind the better score still comes first
+    for pair in hits.windows(2) {
+        if pair[0].moment.fit == pair[1].moment.fit {
+            assert!(pair[0].moment.score >= pair[1].moment.score);
+        }
+    }
+    // the kind is part of what a search prints
+    let json = serde_json::to_string(&hits[0]).unwrap();
+    assert!(json.contains("\"fit\":\"near\""), "{json}");
 }
