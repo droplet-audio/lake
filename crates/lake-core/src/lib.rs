@@ -16,6 +16,7 @@ pub mod memory;
 pub mod needs;
 pub mod pipeline;
 pub mod plugins;
+pub mod prompts;
 pub mod rules;
 pub mod search;
 pub mod searches;

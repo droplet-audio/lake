@@ -433,6 +433,12 @@ export interface SimpleAct {
   fields?: Record<string, SimpleField>;
 }
 
+/** A prompt kept in the library's prompts folder. A rule copies it in; changing it later changes no rule. */
+export interface SavedPrompt {
+  name: string;
+  text: string;
+}
+
 /** What a rule says about one field: always this value (which may use `{{ … }}`), or always empty. */
 export interface SimpleField {
   name: string;
@@ -624,6 +630,11 @@ export interface LakeApi {
   /** Answer a step that asks: send it (and maybe stop asking), do not send it, retry from a step, or say it was done. */
   answerStep(id: string, rule: string, answer: StepAnswer, opts?: { step?: number; stopAsking?: boolean }): Promise<Memory>;
   listPlugins(): Promise<PluginList>;
+  /** The prompts the person keeps to start a rule's prompt from, by name. */
+  listPrompts(): Promise<SavedPrompt[]>;
+  /** Keep a prompt under a name (in place of the one that had it); answers the new list. */
+  savePrompt(name: string, text: string): Promise<SavedPrompt[]>;
+  removePrompt(name: string): Promise<SavedPrompt[]>;
   listConnections(): Promise<ConnectionStatus[]>;
   /** Try a pasted key (or the kept one) without keeping it. Resolves with what was checked. */
   testConnection(id: string, key: string | null): Promise<string>;

@@ -7,6 +7,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+- My prompts: save a prompt you wrote for Ask Claude under a name and start another rule from it. Each is a file in your library's `prompts` folder (`lake prompts`), and a rule keeps its own copy, so changing a saved prompt changes no rule.
+
 - The rule builder can make rules with Ask Claude and Make a Notion page: steps are numbered, each shows what it makes, a page takes its text and fields from the report above it without you naming anything, and for each Notion field you choose whether Claude fills it, it always gets a value, it comes from the memory, or it stays empty.
 
 - Notion: a rule can make a page in one of your Notion databases (`notion.create-page`), with the fields filled by Claude from an earlier step's report. Lake checks every filled value against the report before you see it, shows the sentence each one came from, and empties a value it cannot confirm, saying why. Set it up with a Notion integration token in Settings > Connections or `lake connect notion`.

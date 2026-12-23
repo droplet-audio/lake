@@ -199,6 +199,8 @@ const connections: ConnectionStatus[] = [
   },
 ];
 
+const prompts = [{ name: "Deal hunt", text: "Find the three best current deals for what I asked about in {{ text }}. Short pick first, then the options with prices and links." }];
+
 const WAITING_RULE = { id: "ideas.send", title: "Ideas go to my workflow" };
 
 const THRESHOLDS: Record<SpecificId, number> = { conversation: 0.67, reminder: 0.66, research: 0.65 };
@@ -1338,6 +1340,18 @@ export function createMockApi(): LakeApi {
       }
       touched(id);
       return structuredClone(s.memory);
+    },
+    listPrompts: async () => structuredClone(prompts),
+    savePrompt: async (name, text) => {
+      if (!name.trim() || !text.trim()) throw new Error("a prompt needs a name and some text");
+      const at = prompts.findIndex((p) => p.name === name.trim());
+      if (at >= 0) prompts[at].text = text;
+      else prompts.push({ name: name.trim(), text });
+      return structuredClone(prompts);
+    },
+    removePrompt: async (name) => {
+      prompts.splice(0, prompts.length, ...prompts.filter((p) => p.name !== name));
+      return structuredClone(prompts);
     },
     listConnections: async () => structuredClone(connections),
     testConnection: async (id, key) => {

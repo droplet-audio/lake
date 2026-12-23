@@ -989,6 +989,31 @@ fn answer_step(
     Ok(m)
 }
 
+/// The prompts the person keeps to start a rule's prompt from.
+#[tauri::command]
+fn list_prompts(state: State<AppState>) -> CmdResult<Vec<lake_core::prompts::Prompt>> {
+    lake_core::prompts::list(&state.lib).map_err(err)
+}
+
+#[tauri::command]
+fn save_prompt(
+    state: State<AppState>,
+    name: String,
+    text: String,
+) -> CmdResult<Vec<lake_core::prompts::Prompt>> {
+    lake_core::prompts::save(&state.lib, &name, &text).map_err(err)?;
+    lake_core::prompts::list(&state.lib).map_err(err)
+}
+
+#[tauri::command]
+fn remove_prompt(
+    state: State<AppState>,
+    name: String,
+) -> CmdResult<Vec<lake_core::prompts::Prompt>> {
+    lake_core::prompts::remove(&state.lib, &name).map_err(err)?;
+    lake_core::prompts::list(&state.lib).map_err(err)
+}
+
 /// Every connection Lake has, with how it is set up and today's use.
 #[tauri::command]
 fn list_connections(state: State<AppState>) -> CmdResult<Vec<lake_core::connections::Status>> {
@@ -2065,6 +2090,9 @@ pub fn run() {
             set_step_value,
             answer_step,
             list_plugins,
+            list_prompts,
+            save_prompt,
+            remove_prompt,
             list_connections,
             test_connection,
             connection_choices,

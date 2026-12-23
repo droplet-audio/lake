@@ -12,6 +12,7 @@ import type {
   PluginList,
   ConnectionChoice,
   ConnectionStatus,
+  SavedPrompt,
   RuleActivity,
   StepValue,
   RuleListing,
@@ -71,6 +72,9 @@ export const tauriApi: LakeApi = {
   answerStep: (id, rule, answer, opts) =>
     invoke<Memory>("answer_step", { id, rule, answer, step: opts?.step ?? null, stopAsking: opts?.stopAsking ?? null }),
   listPlugins: () => invoke<PluginList>("list_plugins"),
+  listPrompts: () => invoke<SavedPrompt[]>("list_prompts"),
+  savePrompt: (name, text) => invoke<SavedPrompt[]>("save_prompt", { name, text }),
+  removePrompt: (name) => invoke<SavedPrompt[]>("remove_prompt", { name }),
   listConnections: () => invoke<ConnectionStatus[]>("list_connections"),
   testConnection: (id, key) => invoke<string>("test_connection", { id, key }),
   connectionChoices: (id, step, key) => invoke<ConnectionChoice[]>("connection_choices", { id, step, key }),
