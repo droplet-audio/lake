@@ -120,9 +120,32 @@ fn starts_plain(path: &Path) -> Result<Option<bool>> {
     Ok((!start.is_empty()).then(|| start == PLAIN_START))
 }
 
+/// Whether this build of Lake can keep an index locked: whether its SQLite
+/// is SQLCipher. Plain SQLite takes a key without a word and goes on
+/// writing a plain file, so everything that locks asks this first.
+pub fn can_lock() -> bool {
+    Connection::open_in_memory()
+        .and_then(|conn| {
+            conn.query_row("PRAGMA cipher_version", [], |r| r.get::<_, String>(0))
+                .optional()
+        })
+        .is_ok_and(|version| version.is_some())
+}
+
+fn must_lock() -> Result<()> {
+    if !can_lock() {
+        bail!(
+            "this build of Lake cannot keep an index locked, so it cannot open or make a \
+             protected library (not yet on Windows)"
+        );
+    }
+    Ok(())
+}
+
 /// Gives `conn` the key its file is, or is to be, locked with. Must come
 /// before anything else is asked of the connection.
 fn give_key(conn: &Connection, key: &Key) -> Result<()> {
+    must_lock()?;
     // a key that does not fit is told to the caller, as an error; SQLCipher
     // would also write its own lines about it to the terminal
     conn.execute_batch("PRAGMA cipher_log_level = NONE;")?;
@@ -158,6 +181,7 @@ pub fn unlock_file(path: &Path, key: &Key) -> Result<()> {
 }
 
 fn rewrite(path: &Path, key: &Key, lock: bool) -> Result<()> {
+    must_lock()?;
     match starts_plain(path)? {
         None => return Ok(()),
         Some(plain) if plain != lock => {
@@ -299,6 +323,7 @@ impl Index {
     /// refused rather than read: in a protected library it would go on
     /// holding every transcript in the open (`lock_file` rewrites it).
     pub fn open_locked(path: &Path, key: &Key) -> Result<Index> {
+        must_lock()?;
         if starts_plain(path)? == Some(true) {
             bail!(
                 "{} is not locked, though its library is protected",
@@ -659,10 +684,34 @@ mod tests {
     use super::*;
 
     /// Not a secret: the key the files in `vault/testdata` are locked with.
+    #[cfg(not(windows))]
     const TEST_WORDS: &str = "hamster diagram private dutch cause delay private meat slide \
         toddler razor book happy fancy gospel tennis maple dilemma loan word shrug inflict \
         delay length";
 
+    /// Where this build cannot lock an index it says so, before anything is
+    /// read or written, and never leaves a plain file where a locked one
+    /// was asked for.
+    #[test]
+    fn a_build_that_cannot_lock_says_so_and_writes_nothing() {
+        assert_eq!(can_lock(), !cfg!(windows));
+        if can_lock() {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("lake.sqlite");
+        let key = Key::generate();
+        let refused = Index::open_locked(&path, &key).err().unwrap();
+        assert!(format!("{refused:#}").contains("cannot keep an index locked"));
+        assert!(!path.exists());
+        drop(Index::open_path(&path).unwrap());
+        let plain = std::fs::read(&path).unwrap();
+        assert!(lock_file(&path, &key).is_err());
+        assert!(unlock_file(&path, &key).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), plain);
+    }
+
+    #[cfg(not(windows))]
     #[test]
     fn an_index_locked_long_ago_still_opens() {
         // written by SQLCipher 4.19 with the settings it comes with; the
@@ -696,6 +745,7 @@ mod tests {
         assert_eq!(said(&index).unwrap(), "Locked long ago, opened today.");
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn there_is_nothing_to_lock_where_there_is_no_index() {
         let tmp = tempfile::tempdir().unwrap();

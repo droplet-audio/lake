@@ -1,6 +1,11 @@
 //! A protected library (docs/VAULT.md) through the same code as a plain one:
 //! import, edits, speakers, searches, trash, export and a rebuilt index, with
 //! nothing made from the recording left readable in the library's files.
+// A Windows build cannot lock an index yet (`index::can_lock`), so it has no
+// protected library to test here. What it does have is tested in
+// `library.rs` and `index.rs`: the files of one, and that it refuses the rest.
+#![cfg(not(windows))]
+
 use std::path::{Path, PathBuf};
 
 use age::secrecy::SecretString;
