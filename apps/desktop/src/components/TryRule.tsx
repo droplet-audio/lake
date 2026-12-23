@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { LakeApi, MemorySummary, TriedRule } from "../api/types";
 import { errorMessage, formatTime } from "../lib/format";
+import { madeNames } from "../lib/rules";
 import { ValueTable } from "./StepCard";
 import { strings } from "../strings";
 
@@ -67,7 +68,8 @@ export function TryRule({ api, rule, unsaved }: Props) {
       {shown && !shown.holds && <p className="builder__hint try__note">{t.wouldNotRun}</p>}
       {shown && (
         <ol className="try__steps">
-          {shown.steps.map((s, i) => {
+          {shown.steps.map((s, i, steps) => {
+            const names = madeNames(steps);
             const text = s.made?.kind === "document" ? s.made.body : "";
             return (
               <li key={i} className={`try__step${s.ok ? "" : " try__step--failed"}`}>
@@ -77,7 +79,7 @@ export function TryRule({ api, rule, unsaved }: Props) {
                 </div>
                 {s.made?.kind === "document" && (
                   <div className="try__made">
-                    <div className="try__from">{s.reused ? t.reused(s.into ?? "", formatTime(s.reused)) : t.notYet(s.into ?? "")}</div>
+                    <div className="try__from">{s.reused ? t.reused(names[i], formatTime(s.reused)) : t.notYet(names[i])}</div>
                     {s.reused && (
                       <>
                         {s.made.title && <div className="try__title">{s.made.title}</div>}

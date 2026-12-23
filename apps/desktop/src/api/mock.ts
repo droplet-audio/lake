@@ -1331,7 +1331,7 @@ export function createMockApi(): LakeApi {
         holds: true,
         steps: (found.simple?.then ?? []).map((a) =>
           a.action === "anthropic.ask" || a.action === "openai.ask"
-            ? { action: a.action, ok: true, note: a.action === "openai.ask" ? "asked ChatGPT" : "asked Claude", into: "report", reused: new Date(Date.now() - 86400000).toISOString(), made: { kind: "document" as const, title: "Powder skis", body: "Pick the Maverick: it is $449.99 at Evo, the lowest price this week.\n\n- Maverick 105, $449.99, Evo\n- Sender 104, $499.00, REI" } }
+            ? { action: a.action, ok: true, note: a.action === "openai.ask" ? "asked ChatGPT" : "asked Claude", into: a.args.into ?? "claude", reused: new Date(Date.now() - 86400000).toISOString(), made: { kind: "document" as const, title: "Powder skis", body: "Pick the Maverick: it is $449.99 at Evo, the lowest price this week.\n\n- Maverick 105, $449.99, Evo\n- Sender 104, $499.00, REI" } }
             : a.action === "title.set"
               ? { action: a.action, ok: true, note: "titled it Powder skis" }
               : a.action === "memory.add"

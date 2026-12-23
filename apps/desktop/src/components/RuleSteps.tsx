@@ -13,20 +13,23 @@ export interface StepProps {
   args: Record<string, string>;
   flags: Record<string, boolean>;
   fields: Record<string, SimpleField>;
-  /** What the steps above make, by the names later steps use. */
-  above: string[];
+  /** What the steps above make: the name later steps use, and how it reads. */
+  above: Made[];
   /** The model this step asks, or the one that fills its fields. */
   who: string;
   onChange: (patch: { value?: string; args?: Record<string, string>; flags?: Record<string, boolean>; fields?: Record<string, SimpleField> }) => void;
 }
 
-const shown = (name: string) => name.charAt(0).toUpperCase() + name.slice(1);
+export interface Made {
+  name: string;
+  shown: string;
+}
 
-/** "Makes Report": what a step hands to the ones below. */
+/** "Makes Claude response": what a step hands to the ones below. */
 export function MakesChip({ name }: { name: string }) {
   return (
     <span className="builder__makes">
-      {strings.rules.steps.makes} <span className="chip chip--made">{shown(name)}</span>
+      {strings.rules.steps.makes} <span className="chip chip--made">{name}</span>
     </span>
   );
 }
@@ -102,9 +105,9 @@ export function PromptStep({ api, value, flags, above, who, onChange }: StepProp
               {t.chips[c.name]}
             </option>
           ))}
-          {above.map((name) => (
-            <option key={name} value={`{{ ${name} }}`}>
-              {shown(name)}
+          {above.map((made) => (
+            <option key={made.name} value={`{{ ${made.name} }}`}>
+              {made.shown}
             </option>
           ))}
         </select>

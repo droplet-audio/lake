@@ -11,8 +11,8 @@ interface Props {
   value: string;
   /** The model the prompt is for. */
   who: string;
-  /** What the steps above make, by the names a prompt uses. */
-  above: string[];
+  /** What the steps above make: the name a prompt uses, and how it reads. */
+  above: { name: string; shown: string }[];
   /** Done: the text the step takes, or null to leave it as it was. */
   onClose: (text: string | null) => void;
 }
@@ -128,8 +128,8 @@ export function PromptEditor({ api, value, above, who, onClose }: Props) {
               </button>
             ))}
             {above.map((made) => (
-              <button key={made} type="button" className="btn btn--small chip--made" onClick={() => change((e) => insert(e, `{{ ${made} }}`))}>
-                {made.charAt(0).toUpperCase() + made.slice(1)}
+              <button key={made.name} type="button" className="btn btn--small chip--made" onClick={() => change((e) => insert(e, `{{ ${made.name} }}`))}>
+                {made.shown}
               </button>
             ))}
           </div>

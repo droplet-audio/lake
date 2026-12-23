@@ -2,8 +2,9 @@ import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import type { LabelInfo, LakeApi, PluginList, RuleActivity, RuleListing, RuleView, SimpleField, SimpleRule } from "../api/types";
 import { dayKey, dayLabel, errorMessage, formatTime } from "../lib/format";
 import { runsByDay } from "../lib/runs";
-import { ACT_KINDS, ASKERS, MAKES, SUBJECTS, fromGroups, missing, needsBrackets, phrasesOf, sayCond, sayThen, suggestTitle, toGroups, wire, type Join } from "../lib/rules";
-import { MakesChip, PromptStep } from "./RuleSteps";
+import { ACT_KINDS, ASKERS, SUBJECTS, freshName, fromGroups, madeNames, missing, needsBrackets, phrasesOf, sayCond, sayThen, suggestTitle, takes, toGroups, use, wire, type Join } from "../lib/rules";
+import { ActionPicker } from "./ActionPicker";
+import { MakesChip, PromptStep, type Made } from "./RuleSteps";
 import { TryRule } from "./TryRule";
 import { undoLeavesScript } from "../lib/today";
 import { PlusIcon } from "./Icons";
@@ -98,7 +99,9 @@ function toRule(draft: Draft, made: ReadonlyMap<string, string>): SimpleRule {
         const arg = argOf(a.action);
         const value = a.value === NEW_LABEL ? (made.get(a.fresh.trim()) ?? a.fresh.trim()) : a.value.trim();
         const more = { ...(Object.keys(a.flags).length > 0 && { flags: a.flags }), ...(Object.keys(a.fields).length > 0 && { fields: a.fields }) };
-        return { action: a.action, args: arg ? { ...a.args, [arg]: value } : a.args, ...more };
+        // a step that uses a response keeps which one in its args as they are
+        const fills = arg && ACT_KINDS.find((k) => k.action === a.action)?.input !== "above";
+        return { action: a.action, args: fills ? { ...a.args, [arg]: value } : a.args, ...more };
       }),
     ),
   };
@@ -130,8 +133,23 @@ function Editor({ api, rule, labels, scripts, onSave, onCancel, onDelete }: Edit
   const lacks = missing(asRule) ?? (draft.then.some((a) => a.value === NEW_LABEL && !a.fresh.trim()) ? t.needsValue : null);
   const suggested = lacks ? "" : suggestTitle(asRule, labels);
   const bracketed = needsBrackets(asRule.groups);
-  // what each step makes, by the name the steps below use
-  const made = asRule.then.map((a) => (MAKES[a.action] ? (a.args.into ?? "") : ""));
+  // what each step makes: the name the steps below use, and how it reads
+  const shown = madeNames(asRule.then);
+  const made = asRule.then.map((a, n): Made | null => (shown[n] ? { name: a.args.into ?? "", shown: shown[n] } : null));
+  const madeAbove = (i: number) => made.slice(0, i).filter((m): m is Made => m !== null);
+  // the step whose action is being picked; "new" for one being added
+  const [picking, setPicking] = useState<number | "new" | null>(null);
+  const picked = (action: string | null) => {
+    const at = picking;
+    setPicking(null);
+    if (action === null || at === null) return;
+    setDraft((d) => {
+      // what the step makes is named once, so steps that use it keep their choice when another step goes
+      const into = freshName(d.then, action);
+      const act: ActRow = { ...newAct(action), args: into ? { into } : {} };
+      return { ...d, then: at === "new" ? [...d.then, act] : d.then.map((a, n) => (n === at ? act : a)) };
+    });
+  };
   const save = () => {
     setSaving(true);
     setError(null);
@@ -235,19 +253,15 @@ function Editor({ api, rule, labels, scripts, onSave, onCancel, onDelete }: Edit
         {draft.then.map((a, i) => {
           const input = ACT_KINDS.find((k) => k.action === a.action)?.input ?? "none";
           // what a label does and what a tag does, said where the choice between them is made
-          const hint = a.action === "label.add" ? t.labelHint : a.action === "tag.add" ? t.tagHint : null;
+          const keeps = input === "above" && madeAbove(i).length > 0;
+          const hint = a.action === "label.add" ? t.labelHint : a.action === "tag.add" ? t.tagHint : keeps ? (a.action === "title.set" ? t.steps.takesTitle : t.steps.addsReport) : null;
           return (
             <Fragment key={i}>
             <div className="builder__row builder__row--act">
               <span className="builder__number">{draft.then.length > 1 ? `${i + 1}.` : ""}</span>
-              <select className="select" value={a.action} onChange={(e) => setAct(i, newAct(e.target.value))}>
-                {!ACT_KINDS.some((k) => k.action === a.action) && <option value={a.action}>{a.action}</option>}
-                {ACT_KINDS.map((k) => (
-                  <option key={k.action} value={k.action}>
-                    {t.actKinds[k.action]}
-                  </option>
-                ))}
-              </select>
+              <button type="button" className="select builder__kind" aria-haspopup="dialog" aria-label={`${t.picker.change}: ${t.actKinds[a.action] ?? a.action}`} onClick={() => setPicking(i)}>
+                {t.actKinds[a.action] ?? a.action}
+              </button>
               {input === "label" ? (
                 <>
                   <select className="select builder__value" value={a.value} onChange={(e) => setAct(i, { value: e.target.value })}>
@@ -282,16 +296,33 @@ function Editor({ api, rule, labels, scripts, onSave, onCancel, onDelete }: Edit
                   onChange={(e) => setAct(i, { value: e.target.value })}
                 />
               ) : input === "above" ? (
-                <span className="builder__value builder__fills">
-                  {(() => {
-                    const from = made.slice(0, i).filter((name, n) => name && draft.then[n].action in ASKERS).pop();
-                    if (!from) return t.needsReport;
-                    const shown = from.charAt(0).toUpperCase() + from.slice(1);
-                    return a.action === "title.set" ? t.steps.takesTitle(shown) : t.steps.addsReport(shown);
-                  })()}
-                </span>
+                (() => {
+                  const above = madeAbove(i);
+                  if (above.length === 0) return <span className="builder__value builder__fills">{t.needsReport}</span>;
+                  const from = above.find((m) => m.name === takes(asRule.then[i])) ?? above[above.length - 1];
+                  return (
+                    <span className="builder__value builder__uses">
+                      {above.length > 1 ? (
+                        <>
+                          {t.steps.uses}
+                          <select className="select select--small" aria-label={t.steps.usesWhich} value={from.name} onChange={(e) => setAct(i, { args: use({ action: a.action, args: a.args }, e.target.value).args })}>
+                            {above.map((m) => (
+                              <option key={m.name} value={m.name}>
+                                {m.shown}
+                              </option>
+                            ))}
+                          </select>
+                        </>
+                      ) : (
+                        <>
+                          {t.steps.uses} <span className="chip chip--made">{from.shown}</span>
+                        </>
+                      )}
+                    </span>
+                  );
+                })()
               ) : (
-                <span className="builder__value">{made[i] && <MakesChip name={made[i]} />}</span>
+                <span className="builder__value">{made[i] && <MakesChip name={made[i].shown} />}</span>
               )}
               {draft.then.length > 1 && (
                 <button type="button" className="btn btn--quiet btn--small" onClick={() => setDraft((d) => ({ ...d, then: d.then.filter((_, n) => n !== i) }))}>
@@ -300,19 +331,22 @@ function Editor({ api, rule, labels, scripts, onSave, onCancel, onDelete }: Edit
               )}
             </div>
             {hint && <p className="builder__hint">{hint}</p>}
-            {input === "prompt" && <PromptStep api={api} value={a.value} args={a.args} flags={a.flags} fields={a.fields} above={made.slice(0, i).filter(Boolean)} who={ASKERS[a.action]} onChange={(patch) => setAct(i, patch)} />}
+            {input === "prompt" && <PromptStep api={api} value={a.value} args={a.args} flags={a.flags} fields={a.fields} above={madeAbove(i)} who={ASKERS[a.action]} onChange={(patch) => setAct(i, patch)} />}
             </Fragment>
           );
         })}
         <button
           type="button"
           className="btn btn--small builder__add"
-          onClick={() => setDraft((d) => ({ ...d, then: [...d.then, newAct("label.add")] }))}
+          aria-haspopup="dialog"
+          onClick={() => setPicking("new")}
         >
           <PlusIcon />
           {t.addAct}
         </button>
       </div>
+
+      {picking !== null && <ActionPicker current={picking === "new" ? undefined : draft.then[picking]?.action} hasResponse={madeAbove(picking === "new" ? draft.then.length : picking).length > 0} onClose={picked} />}
 
       <label className="builder__part builder__name">
         <span className="rule__word">{t.name}</span>

@@ -29,8 +29,16 @@ export const ACT_KINDS: { action: string; arg: string; input: ActInput }[] = [
   { action: "memory.add", arg: "text", input: "above" },
 ];
 
-/** What a step makes, by the name the steps below use for it. */
-export const MAKES: Record<string, string> = { "anthropic.ask": "report", "openai.ask": "report" };
+/** The actions as the picker lists them, by what they are for. */
+export const ACT_GROUPS: { group: "ask" | "use" | "sort" | "own"; actions: string[] }[] = [
+  { group: "ask", actions: ["anthropic.ask", "openai.ask"] },
+  { group: "use", actions: ["title.set", "memory.add"] },
+  { group: "sort", actions: ["label.add", "tag.add", "note.append", "needs-you.add"] },
+  { group: "own", actions: ["script.run"] },
+];
+
+/** What a step makes, by the name the steps below use for it when the rule gives none. */
+export const MAKES: Record<string, string> = { "anthropic.ask": "claude", "openai.ask": "chatgpt" };
 
 /** The steps that ask a model, with the name people know it by. */
 export const ASKERS: Record<string, string> = { "anthropic.ask": "Claude", "openai.ask": "ChatGPT" };
@@ -45,21 +53,58 @@ export const MEMORY_CHIPS: { name: "text" | "title" | "aboutMe"; chip: string; f
   { name: "aboutMe", chip: "{{ about_me }}", field: false },
 ];
 
+/** What each step makes, as people read it: "Claude response", and "Claude response 2" for a second one. */
+export function madeNames(then: { action: string }[]): string[] {
+  const seen: Record<string, number> = {};
+  return then.map((a) => {
+    const who = ASKERS[a.action];
+    if (!who) return "";
+    seen[who] = (seen[who] ?? 0) + 1;
+    return strings.rules.steps.response(who, seen[who]);
+  });
+}
+
+/** A name for what a new step of this kind makes that no step of the rule has; "" when it makes nothing. */
+export function freshName(then: SimpleAct[], action: string): string {
+  const base = MAKES[action];
+  if (!base) return "";
+  const taken = new Set(then.map((a) => a.args.into));
+  let name = base;
+  for (let n = 2; taken.has(name); n++) name = `${base}${n}`;
+  return name;
+}
+
+/** The response a Change title or Add to memory step uses, by its name; null when it names none. */
+export function takes(a: SimpleAct): string | null {
+  return /^\{\{\s*([A-Za-z0-9_-]+)/.exec(a.args.text ?? a.args.title ?? "")?.[1] ?? null;
+}
+
+/** The step, using the response of that name. */
+export function use(a: SimpleAct, name: string): SimpleAct {
+  const args = { ...a.args };
+  delete args.text;
+  args.title = `{{ ${name}.title }}`;
+  if (a.action === "memory.add") args.text = `{{ ${name} }}`;
+  return { ...a, args };
+}
+
 /**
  * The steps with their results joined up, so nobody has to: each step that
- * makes something gets a name (`into`), and a step that keeps a report
- * (Change title, Add to memory) takes the one above it.
+ * makes something gets a name (`into`), and a step that keeps a response
+ * (Change title, Add to memory) takes the one the person chose, or else the
+ * one just above it.
  */
 export function wire(then: SimpleAct[]): SimpleAct[] {
   const taken = new Set<string>();
-  let report = "";
+  const responses: string[] = [];
   return then.map((a) => {
     if (a.action === "title.set" || a.action === "memory.add") {
+      const chosen = takes(a);
+      const from = chosen && responses.includes(chosen) ? chosen : responses[responses.length - 1];
+      if (from) return use(a, from);
       const args = { ...a.args };
       delete args.title;
       delete args.text;
-      if (report) args.title = `{{ ${report}.title }}`;
-      if (report && a.action === "memory.add") args.text = `{{ ${report} }}`;
       return { ...a, args };
     }
     const base = MAKES[a.action];
@@ -69,7 +114,7 @@ export function wire(then: SimpleAct[]): SimpleAct[] {
     for (let n = 2; taken.has(name); n++) name = `${base}${n}`;
     taken.add(name);
     args.into = name;
-    if (a.action in ASKERS) report = name;
+    if (a.action in ASKERS) responses.push(name);
     return { ...a, args };
   });
 }

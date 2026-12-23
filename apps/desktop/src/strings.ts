@@ -234,6 +234,9 @@ export const strings = {
     // the steps a connection does, in the builder
     steps: {
       makes: "Makes",
+      response: (who: string, n: number) => `${who} response${n > 1 ? ` ${n}` : ""}`,
+      uses: "Uses",
+      usesWhich: "Which response this step uses",
       prompt: (who: string) => `What ${who} should do`,
       promptPlaceholder: "Find the three best current deals for what I asked about. Short pick first, then the options with prices and links.",
       insert: "Insert…",
@@ -246,9 +249,28 @@ export const strings = {
       promptName: "Name for this prompt",
       save: "Save",
       savedAs: (name: string) => `Saved as “${name}”. Rules that used it before keep their own copy.`,
-      takesTitle: (from: string) => `Uses the title of ${from}. A title you typed yourself is left alone.`,
-      addsReport: (from: string) => `Adds ${from} to the memory, on its own tab beside what was said.`,
+      takesTitle: "Its title becomes the memory's. A title you typed yourself is left alone.",
+      addsReport: "It goes on the memory, on its own tab beside what was said.",
       runsOnce: "Runs once, when a memory gets this label.",
+    },
+    // the pop-up that lists what a step can do
+    picker: {
+      title: "What should this step do?",
+      close: "Close",
+      change: "Change what this step does",
+      groups: { ask: "Ask a model", use: "Use a response", sort: "Sort and keep", own: "Your own" } as Record<string, string>,
+      does: {
+        "anthropic.ask": "Sends your prompt, with what was said, to Claude. The steps below can use what it writes.",
+        "openai.ask": "Sends your prompt, with what was said, to ChatGPT. The steps below can use what it writes.",
+        "title.set": "Names the memory after a response. A title you typed yourself is left alone.",
+        "memory.add": "Keeps a response on the memory, on its own tab beside what was said.",
+        "label.add": "Sorts the memory under one of your labels.",
+        "tag.add": "Adds a tag you can search for.",
+        "note.append": "Adds a line for the memory to a note of that name.",
+        "needs-you.add": "Puts a line in Needs you until you tick it off.",
+        "script.run": "Runs a script from your scripts folder on the memory.",
+      } as Record<string, string>,
+      needsAsk: "Needs an Ask step above it",
     },
     // the builder's menus: an action before its value is chosen
     actKinds: {
@@ -288,7 +310,7 @@ export const strings = {
     deleteRule: "Delete rule",
     needsAction: "Pick what the rule should do.",
     needsValue: "Fill in the empty field.",
-    needsReport: "Put an Ask Claude or Ask ChatGPT step above it: it uses that step’s report.",
+    needsReport: "Put an Ask Claude or Ask ChatGPT step above it: it uses that step’s response.",
     fromNowOn: "A new rule acts on memories that arrive from now on.",
   },
 
