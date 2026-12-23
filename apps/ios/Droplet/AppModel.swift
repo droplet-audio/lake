@@ -33,6 +33,8 @@ final class AppModel: ObservableObject {
     @Published var speechFirst = true
     @Published var opened: [String] = []
     @Published var demoClips = 0
+    /// What the last "Add clips" did, in words.
+    @Published var clipsNote: String?
 
     let bluetooth = BluetoothLink()
     private let pairing = Pairing()
@@ -52,6 +54,8 @@ final class AppModel: ObservableObject {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
     }
     var timingsFile: URL { AppModel.documents.appendingPathComponent("timings.jsonl") }
+    /// Clips the person added on the phone, from Files or by AirDrop.
+    private let shelf = ClipShelf(folder: AppModel.documents.appendingPathComponent("DemoClips"))
 
     /// Called at every launch, also the ones iOS makes in the background.
     func start() {
@@ -71,6 +75,8 @@ final class AppModel: ObservableObject {
     }
 
     private func prepare() async {
+        // known before the speech model is ready, which takes a while
+        demoClips = demoClipData().count
         do {
             let core = try LakeCore(library: AppModel.documents.appendingPathComponent("Lake"))
             self.core = core
@@ -90,11 +96,9 @@ final class AppModel: ObservableObject {
                 DispatchQueue.main.async { self?.reload() }
             }
             self.flow = flow
-            let clips = AppModel.bundledClips()
+            let clips = demoClipData()
             demoClips = clips.count
-            // nothing bundled: a few seconds of silence still shows the path
-            simulated = SimulatedDroplet(
-                clips: clips.isEmpty ? [SimulatedDroplet.silentClip(seconds: 5)] : clips)
+            simulated = SimulatedDroplet(clips: AppModel.served(clips))
             ready = .ready
             // a Droplet that connected while the model loaded
             if link == .connected { sync(real: true, began: Date()) }
@@ -103,7 +107,8 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Clips the demo script copied into the app, as a Droplet stores them.
+    /// Clips built into the app by a build on the person's own Mac, as a
+    /// Droplet stores them. A build from GitHub carries none.
     private static func bundledClips() -> [Data] {
         guard let folder = Bundle.main.resourceURL?.appendingPathComponent("DemoClips"),
             let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path)
@@ -111,6 +116,37 @@ final class AppModel: ObservableObject {
         return names.filter { $0.hasSuffix(".drp") }.sorted().compactMap {
             try? Data(contentsOf: folder.appendingPathComponent($0))
         }
+    }
+
+    private func demoClipData() -> [Data] { AppModel.bundledClips() + shelf.clips() }
+
+    /// No clip at all: a few seconds of silence still shows the path.
+    private static func served(_ clips: [Data]) -> [Data] {
+        clips.isEmpty ? [SimulatedDroplet.silentClip(seconds: 5)] : clips
+    }
+
+    /// Keeps clip files the person chose in Files, or sent to the app by
+    /// AirDrop, for the simulated Droplet. They stay in this app.
+    func addClips(_ files: [URL]) {
+        let inbox = AppModel.documents.appendingPathComponent("Inbox").standardizedFileURL.path
+        var added = 0, known = 0, refused = 0
+        for file in files {
+            let scoped = file.startAccessingSecurityScopedResource()
+            do {
+                if try shelf.add(file) { added += 1 } else { known += 1 }
+            } catch {
+                refused += 1
+            }
+            if scoped { file.stopAccessingSecurityScopedResource() }
+            // a file sent to the app arrives as a copy of the app's own
+            if file.standardizedFileURL.path.hasPrefix(inbox + "/") {
+                try? FileManager.default.removeItem(at: file)
+            }
+        }
+        let clips = demoClipData()
+        demoClips = clips.count
+        simulated?.load(AppModel.served(clips))
+        clipsNote = Strings.clipsAdded(added, known: known, refused: refused)
     }
 
     func reload() {

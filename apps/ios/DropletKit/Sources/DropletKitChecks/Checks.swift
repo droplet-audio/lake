@@ -323,6 +323,43 @@ func checkSyncWithoutReadChannel() async throws {
     try? FileManager.default.removeItem(at: folder)
 }
 
+func checkAddedClipsAreServed() async throws {
+    let root = try scratchFolder("shelf")
+    let shelf = ClipShelf(folder: root.appendingPathComponent("DemoClips"))
+    try expectEqual(shelf.clips().count, 0, "an empty shelf")
+    // a file that is no recording is refused and leaves nothing behind
+    let other = root.appendingPathComponent("notes.txt")
+    try Data("not a clip".utf8).write(to: other)
+    do {
+        try shelf.add(other)
+        throw CheckFailure(description: "a text file was taken for a clip")
+    } catch ClipShelf.Refusal.notAClip {}
+    try expectEqual(shelf.clips().count, 0, "after a refusal")
+    // a clip is kept once, however often it is added
+    let long = SimulatedDroplet.silentClip(seconds: 3)
+    let file = root.appendingPathComponent("0001.drp")
+    try long.write(to: file)
+    try expect(try shelf.add(file), "a new clip")
+    try expect(try !shelf.add(file), "the same clip again")
+    try expectEqual(shelf.clips(), [long], "what the shelf holds")
+
+    // a Droplet that had only silence serves the added clip from the next press on
+    let droplet = SimulatedDroplet(clips: [SimulatedDroplet.silentClip(seconds: 1)])
+    droplet.press()
+    droplet.load(shelf.clips())
+    droplet.press()
+    let client = DropletClient(link: droplet)
+    let clips = try await client.clips()
+    try expectEqual(clips.map(\.durationMs), [1000, 3000], "the clips' lengths")
+    let puller = Puller(folder: root.appendingPathComponent("pull"))
+    try FileManager.default.createDirectory(at: puller.folder, withIntermediateDirectories: true)
+    let stamp = try await client.stamp(of: clips[1])
+    let whole = try Data(
+        contentsOf: try await puller.pull(.whole, of: clips[1], key: clipKey(clips[1], stamp), from: client))
+    try expectEqual(whole.dropFirst(36), long.dropFirst(36), "the added clip's bytes")
+    try? FileManager.default.removeItem(at: root)
+}
+
 func checkEventReachesTheApp() async throws {
     let droplet = SimulatedDroplet(clips: [SimulatedDroplet.silentClip(seconds: 1)])
     let box = Notices()
@@ -449,6 +486,7 @@ public let protocolChecks: [Check] = [
     Check(name: "sync fetches each new clip once", run: checkSyncFetchesNewClipsOnce),
     Check(name: "sync without READ_CHANNEL", run: checkSyncWithoutReadChannel),
     Check(name: "a press reaches the app", run: checkEventReachesTheApp),
+    Check(name: "clips a person adds are served", run: checkAddedClipsAreServed),
 ]
 
 /// Checks that run Lake's core (liblake_ffi).

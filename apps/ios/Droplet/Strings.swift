@@ -38,8 +38,20 @@ enum Strings {
     static let cloudNotConnected = "Not connected in this demo"
 
     static let simulate = "Simulate a press"
-    static let simulateBody = "Plays one of the clips built into this demo through the same code a real Droplet uses."
-    static let noDemoClips = "No clips are built into this demo, so a simulated press records silence."
+    static func simulateBody(_ clips: Int) -> String {
+        "Plays one of the \(clips == 1 ? "1 clip" : "\(clips) clips") in this demo through the same code a real Droplet uses."
+    }
+    static let noDemoClips =
+        "No clips are in this demo yet, so a simulated press records silence. Add your own: AirDrop clip files (.drp) from your Mac and choose Droplet, or pick them from Files. They stay on this phone."
+    static let addClips = "Add clips from Files"
+    static func clipsAdded(_ added: Int, known: Int, refused: Int) -> String {
+        var parts = [added == 1 ? "1 clip added." : "\(added) clips added."]
+        if known > 0 { parts.append(known == 1 ? "1 was here already." : "\(known) were here already.") }
+        if refused > 0 {
+            parts.append(refused == 1 ? "1 file is not a Droplet clip." : "\(refused) files are not Droplet clips.")
+        }
+        return parts.joined(separator: " ")
+    }
     static let scenario = "Arrives"
     static let scenarioInstant = "At once"
     static let scenarioRadio = "At Bluetooth speed"

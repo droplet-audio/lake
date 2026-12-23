@@ -27,9 +27,10 @@ in this demo"), Timings, and the Droplet tab.
 
 The Droplet is one of two things:
 
-- **Simulated**: "Simulate a press" serves a clip built into the app through the same
+- **Simulated**: "Simulate a press" serves one of the demo's clips through the same
   protocol code, at once or paced at 600 kbit/s, about what an iPhone gets from an nRF5340.
   Only the radio is simulated; speech, rules, storage and the notification are real.
+  With no clip in the demo it serves five seconds of silence ([Your own clips](#your-own-clips)).
 - **Real**: the nRF5340 DK running `firmware/ble_standin` of droplet-device, which serves
   stored clips over the protocol in that repository's `docs/BLE.md`. Set it up from the
   Droplet tab (AccessorySetupKit). The app holds a connection request open, so iOS wakes or
@@ -45,7 +46,7 @@ traits, which needs Swift 6.2), Rust, CMake and XcodeGen, and an iPhone on iOS 1
 
 ```sh
 apps/ios/scripts/fetch-model.sh          # the speech model, about 630 MB, once
-apps/ios/scripts/copy-clips.sh           # optional: your own clips for the simulated Droplet
+apps/ios/scripts/copy-clips.sh           # optional: your own clips, built in
 mkdir -p apps/ios/Models apps/ios/DemoClips
 xcodegen generate --spec apps/ios/project.yml
 open apps/ios/Droplet.xcodeproj          # pick your team under Signing, then Run
@@ -59,6 +60,28 @@ Why FluidAudio without traits: its text-normalising and text-to-speech parts lin
 prebuilt Rust library, and two Rust static libraries in one binary clash (FluidAudio issues
 880 and 888). The app needs neither part.
 
+## Your own clips
+
+The simulated Droplet plays clip files as a Droplet stores them (`raw/*.drp` in a Lake
+library). They reach the app in one of three ways, and never through this repository:
+
+- **AirDrop**: send the files from the Mac to the phone and choose Droplet. The app says it
+  opens `.drp` files, so iOS offers it.
+- **Files**: "Add clips from Files" on the Droplet tab, for clips already on the phone.
+- **Built in**, for a build on your own Mac: `scripts/copy-clips.sh` copies a few into
+  `apps/ios/DemoClips` before the build.
+
+`scripts/bench/ios-demo-clips.sh` gathers your newest clips into a folder on the Desktop,
+ready to AirDrop. Added clips are kept in the app's `Documents/DemoClips`, each once; a
+file that holds no recording is refused. Deleting the app removes them.
+
+## What an upload to Apple needs
+
+The app carries what App Store Connect checks before it takes a build for TestFlight: an
+icon (Lake's), `PrivacyInfo.xcprivacy` (nothing collected, nobody tracked, and the reasons
+for the system calls Apple wants one for), a line saying why it uses Bluetooth, and
+`ITSAppUsesNonExemptEncryption`. None of it has been through an upload yet.
+
 ## Checks
 
 ```sh
@@ -70,8 +93,8 @@ swift test -Xlinker -L../../../target/debug                      # where XCTest 
 
 They cover the protocol's bytes, answers split at every packet size, a damaged answer, a
 fetch that resumes after the link drops, a sync that fetches each clip once, a Droplet
-without `READ_CHANNEL`, and a clip going through Lake's real core to a memory with the
-label the rules give it. The app target (screens, Bluetooth, pairing, speech) has no
+without `READ_CHANNEL`, clips a person adds being kept once and served, and a clip going
+through Lake's real core to a memory with the label the rules give it. The app target (screens, Bluetooth, pairing, speech) has no
 automated test; it is tried on a phone.
 
 ## Network

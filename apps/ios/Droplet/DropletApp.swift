@@ -41,5 +41,7 @@ struct RootView: View {
             NavigationStack { TimingsView() }
                 .tabItem { Label(Strings.timings, systemImage: "stopwatch") }
         }
+        // a clip file sent to the app, by AirDrop or "Open in" from Files
+        .onOpenURL { model.addClips([$0]) }
     }
 }

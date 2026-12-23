@@ -49,6 +49,7 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         GENERATE_INFOPLIST_FILE: YES
         ENABLE_USER_SCRIPT_SANDBOXING: NO
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGN_STYLE: Automatic
         # liblake_ffi.a, from scripts/build-core.sh
         LIBRARY_SEARCH_PATHS: "$(inherited) $(PROJECT_DIR)/build/core/$(PLATFORM_NAME)"
@@ -63,4 +64,20 @@ targets:
         UIBackgroundModes: [bluetooth-central]
         NSAccessorySetupKitSupports: [Bluetooth]
         NSAccessorySetupBluetoothServices: ["49340001-06F3-487D-88B0-D09F8783301E"]
+        # Apple's upload check asks for this line of every app that uses Bluetooth
+        NSBluetoothAlwaysUsageDescription: Droplet uses Bluetooth to fetch the clips your Droplet saved.
         ITSAppUsesNonExemptEncryption: false
+        # a Droplet's clip file (.drp), so AirDrop and Files can hand one to the app
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: audio.droplet.clip
+            UTTypeDescription: Droplet clip
+            UTTypeConformsTo: [public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [drp]
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Droplet clip
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Owner
+            LSItemContentTypes: [audio.droplet.clip]
+        # the app is given a copy of the file, and keeps its own
+        LSSupportsOpeningDocumentsInPlace: false
