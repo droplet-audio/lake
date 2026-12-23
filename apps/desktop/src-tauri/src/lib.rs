@@ -938,6 +938,57 @@ fn undo_rule(
     Ok(m)
 }
 
+/// The values a step that waits for the person's yes would send.
+#[tauri::command]
+fn step_values(
+    state: State<AppState>,
+    id: String,
+    rule: String,
+) -> CmdResult<Vec<lake_core::rules::made::Field>> {
+    lake_core::rules::waiting_values(&state.lib, &id, &rule).map_err(err)
+}
+
+/// Change one of the values a waiting step would send.
+#[tauri::command]
+fn set_step_value(
+    state: State<AppState>,
+    id: String,
+    rule: String,
+    name: String,
+    value: serde_json::Value,
+) -> CmdResult<Vec<lake_core::rules::made::Field>> {
+    lake_core::rules::set_value(&state.lib, &id, &rule, &name, value).map_err(err)
+}
+
+/// What the person decided about a step of a rule that stopped for them:
+/// `send` (with `stop_asking`), `dont_send`, `retry` (from `step`, or from
+/// where it stopped) or `done` (a step that may have run did).
+#[tauri::command]
+fn answer_step(
+    app: AppHandle,
+    state: State<AppState>,
+    id: String,
+    rule: String,
+    answer: String,
+    step: Option<usize>,
+    stop_asking: Option<bool>,
+) -> CmdResult<Memory> {
+    let m = {
+        let index = state.index.lock().unwrap();
+        let (lib, i) = (&state.lib, &*index);
+        match answer.as_str() {
+            "send" => lake_core::rules::approve(lib, i, &id, &rule, stop_asking.unwrap_or(false)),
+            "dont_send" => lake_core::rules::reject(lib, i, &id, &rule),
+            "retry" => lake_core::rules::retry(lib, i, &id, &rule, step),
+            "done" => lake_core::rules::mark_done(lib, i, &id, &rule),
+            other => Err(anyhow::anyhow!("{other} is not an answer to a step")),
+        }
+        .map_err(err)?
+    };
+    let _ = app.emit("lake://memory-updated", &id);
+    Ok(m)
+}
+
 #[derive(Serialize)]
 pub struct PluginList {
     folder: String,
@@ -1905,6 +1956,9 @@ pub fn run() {
             delete_rule,
             rule_activity,
             undo_rule,
+            step_values,
+            set_step_value,
+            answer_step,
             list_plugins,
             set_config,
             export_all,

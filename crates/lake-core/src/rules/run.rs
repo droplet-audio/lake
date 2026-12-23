@@ -16,8 +16,10 @@ use super::{load, read_state, write_state, CONSUMER};
 use crate::events::{self, Event};
 use crate::index::Index;
 use crate::library::Library;
-use crate::memory::{Added, Ask, Memory, Need, Run, DONE, FAILED, STARTED, UNKNOWN};
-use crate::plugins::{self, Plugin};
+use crate::memory::{
+    Added, Ask, Memory, Need, Run, DECLINED, DONE, FAILED, STARTED, UNKNOWN, WAITING,
+};
+use crate::plugins::{self, Plugin, Reach};
 use crate::transcript::Transcript;
 
 /// What one event set in motion.
@@ -53,6 +55,9 @@ pub struct Acted {
     /// On paper: the result is the one a real run made at this time.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reused: Option<String>,
+    /// For a step that sends something out: the exact values.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub values: Vec<made::Field>,
 }
 
 /// A memory (or none), the library's state, and whether acting changed them.
@@ -328,11 +333,11 @@ fn handle(set: &RuleSet, host: &mut dyn Host, event: &Event, zone: &TimeZone) ->
             continue;
         }
         let acted = if rule.stepped() {
-            advance(host, &mut world, rule, 0, event, zone, &captures)?
+            advance(host, &mut world, rule, 0, None, event, zone, &captures)?
         } else {
             let mut acted = Vec::new();
             for (n, action) in rule.then.iter().enumerate() {
-                let did = perform(host, &mut world, rule, action, event, zone, &captures);
+                let did = perform(host, &mut world, rule, action, None, event, zone, &captures);
                 let (ok, note, added, mut emitted) = match did {
                     Ok(did) => (true, did.note, did.added, did.emitted),
                     Err(why) => (false, why, Added::default(), Vec::new()),
@@ -358,6 +363,7 @@ fn handle(set: &RuleSet, host: &mut dyn Host, event: &Event, zone: &TimeZone) ->
                     into: None,
                     made: None,
                     reused: None,
+                    values: Vec::new(),
                 });
                 if !ok && !action.keep_going {
                     break;
@@ -397,7 +403,7 @@ fn announce(
     for (n, a) in acted {
         let kind = match (a.ok, a.state.as_deref()) {
             (true, _) => events::ACTION_RAN,
-            (false, Some(UNKNOWN)) => events::ACTION_WAITING,
+            (false, Some(UNKNOWN | WAITING)) => events::ACTION_WAITING,
             (false, _) => events::ACTION_FAILED,
         };
         let mut data = json!({ "rule": rule, "action": a.action, "n": n + 1, "note": a.note });
@@ -423,12 +429,39 @@ fn announce(
     Ok(())
 }
 
-/// Do one action of a rule for the world in hand.
+/// The values a step that reaches outside Lake would send, in the order
+/// the rule wrote them.
+fn propose(
+    action: &Action,
+    facts: &Facts,
+    captures: &BTreeMap<String, String>,
+) -> Vec<made::Field> {
+    match plan(action, facts, captures) {
+        Deed::Plugin {
+            args: Value::Object(args),
+            ..
+        } => args
+            .into_iter()
+            .map(|(name, value)| made::Field {
+                name,
+                value,
+                by: Some("rule".into()),
+                ..Default::default()
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Do one action of a rule for the world in hand. `values` stand in for
+/// what the rule would hand it: what the person saw and said yes to.
+#[allow(clippy::too_many_arguments)]
 fn perform(
     host: &mut dyn Host,
     world: &mut World,
     rule: &Rule,
     action: &Action,
+    values: Option<&[made::Field]>,
     event: &Event,
     zone: &TimeZone,
     captures: &BTreeMap<String, String>,
@@ -436,6 +469,15 @@ fn perform(
     let by = format!("rule:{}", rule.id);
     match plan(action, &world.facts(event, zone), captures) {
         Deed::Plugin { id, args } => {
+            let args = match values {
+                Some(values) => Value::Object(
+                    values
+                        .iter()
+                        .map(|f| (f.name.clone(), f.value.clone()))
+                        .collect(),
+                ),
+                None => args,
+            };
             let told = json!({ "args": args, "rule": rule.id, "trigger": event });
             let inside = match (&world.dir, &mut world.memory) {
                 (Some(dir), Some(m)) => {
@@ -479,6 +521,17 @@ fn repeatable(action: &Action) -> bool {
 
 /// Put a step that needs the person in Needs you.
 fn ask(m: &mut Memory, rule: &Rule, step: usize, kind: &str, text: String) {
+    ask_about(m, rule, step, kind, text, None)
+}
+
+fn ask_about(
+    m: &mut Memory,
+    rule: &Rule,
+    step: usize,
+    kind: &str,
+    text: String,
+    reach: Option<&str>,
+) {
     let same = |n: &Need| {
         n.ask
             .as_ref()
@@ -494,6 +547,7 @@ fn ask(m: &mut Memory, rule: &Rule, step: usize, kind: &str, text: String) {
             kind: kind.to_string(),
             rule: rule.id.clone(),
             step,
+            reach: reach.map(str::to_string),
         }),
     });
 }
@@ -502,11 +556,13 @@ fn ask(m: &mut Memory, rule: &Rule, step: usize, kind: &str, text: String) {
 /// the first that stops it. Each step's result is a file in the memory's
 /// folder and its state is in the memory before the next step starts, so
 /// a run that is cut short continues where it was (`resume`).
+#[allow(clippy::too_many_arguments)]
 fn advance(
     host: &mut dyn Host,
     world: &mut World,
     rule: &Rule,
     from: usize,
+    approved: Option<usize>,
     event: &Event,
     zone: &TimeZone,
     captures: &BTreeMap<String, String>,
@@ -528,6 +584,90 @@ fn advance(
     }
     let mut acted = Vec::new();
     for (n, action) in rule.then.iter().enumerate().skip(from) {
+        // a step that reaches outside Lake: the exact values, on file
+        // before anything is sent
+        let reach = plugins::reach(&action.name);
+        let yes = approved == Some(n);
+        let mut values_rel = None;
+        let listed: Result<Option<Vec<made::Field>>, String> = if reach == Reach::Inside {
+            Ok(None)
+        } else if yes {
+            // what the person saw, and may have changed
+            let rel = world
+                .memory
+                .as_ref()
+                .and_then(|m| m.runs.get(&key(n))?.values.clone());
+            values_rel = rel.clone();
+            match (&world.dir, rel) {
+                (Some(dir), Some(rel)) => made::read_fields(dir, &rel)
+                    .map(Some)
+                    .map_err(|e| format!("the values it was to send cannot be read: {e:#}")),
+                _ => Err("the values it was to send are gone".to_string()),
+            }
+        } else {
+            let fields = propose(action, &world.facts(event, zone), captures);
+            match &world.dir {
+                Some(dir) if !host.dry() => {
+                    let rel = made::values_path(&rule.id, n + 1);
+                    let fields_made = Made::Fields {
+                        fields: fields.clone(),
+                    };
+                    values_rel = Some(rel.clone());
+                    made::save(dir, &rel, &fields_made)
+                        .map(|()| Some(fields))
+                        .map_err(|e| format!("{e:#}"))
+                }
+                _ => Ok(Some(fields)),
+            }
+        };
+        let asks = action.ask_first
+            && !yes
+            && !host.dry()
+            && !host
+                .lib()
+                .config()
+                .is_ok_and(|c| c.rules.ask_off.contains(&format!("{}/{}", rule.id, n + 1)));
+        if let (true, Ok(Some(fields)), Some(m)) = (asks, &listed, &mut world.memory) {
+            let note = "waits for your yes before it sends".to_string();
+            let waiting = Run {
+                at: crate::now_rfc3339(),
+                state: Some(WAITING.to_string()),
+                event: Some(event.seq),
+                steps: Some(rule.steps()),
+                values: values_rel.clone(),
+                added: Added {
+                    files: values_rel.into_iter().collect(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            m.runs.insert(key(n), waiting);
+            let text = format!(
+                "{} is ready to send step {} ({}). Check what it sends first",
+                rule.title,
+                n + 1,
+                action.name
+            );
+            ask_about(m, rule, n + 1, "approve", text, reach.name());
+            world.memory_changed = true;
+            host.save(world)?;
+            acted.push((
+                n,
+                Acted {
+                    action: action.name.clone(),
+                    ok: false,
+                    note,
+                    emitted: Vec::new(),
+                    state: Some(WAITING.to_string()),
+                    into: action.into.clone(),
+                    made: None,
+                    reused: None,
+                    values: fields.clone(),
+                },
+            ));
+            break;
+        }
+        let sent = listed.as_ref().ok().cloned().flatten().unwrap_or_default();
         if !repeatable(action) && !host.dry() {
             // on disk before the program starts: if Lake stops now, nobody
             // can tell whether it ran
@@ -537,6 +677,7 @@ fn advance(
                     state: Some(STARTED.to_string()),
                     event: Some(event.seq),
                     steps: Some(rule.steps()),
+                    values: values_rel.clone(),
                     ..Default::default()
                 };
                 m.runs.insert(key(n), started);
@@ -545,41 +686,47 @@ fn advance(
             }
         }
         let mut reused = None;
-        let did = perform(host, world, rule, action, event, zone, captures).and_then(|mut did| {
-            let Some(name) = &action.into else {
-                return Ok((did, None));
-            };
-            if host.dry() && did.made.is_none() {
-                // on paper nothing is run: the last real result stands in
-                let last = world.kept.get(&key(n)).and_then(|run| {
-                    let made = made::read(world.dir.as_ref()?, run.result.as_ref()?).ok()?;
-                    Some((made, run.at.clone()))
-                });
-                let (made, at) = last.unzip();
-                reused = at;
-                did.made = made.or_else(|| {
-                    Some(Made::Document(made::Document {
-                        body: format!("({name}: made when the rule really runs)"),
-                        ..Default::default()
-                    }))
-                });
-            }
-            let made = did
-                .made
-                .take()
-                .ok_or_else(|| format!("it made nothing to call {name}"))?;
-            if host.dry() {
-                return Ok((did, Some((made, None))));
-            }
-            let dir = world.dir.as_ref().ok_or(NO_MEMORY)?;
-            let rel = made::path_of(&rule.id, n + 1, name, &made);
-            let wrote = made::write(dir, &rel, &made, None).map_err(|e| format!("{e:#}"))?;
-            Ok((did, Some((made, Some((rel, wrote))))))
-        });
+        let did = listed
+            .and_then(|values| {
+                let values = values.as_deref();
+                perform(host, world, rule, action, values, event, zone, captures)
+            })
+            .and_then(|mut did| {
+                let Some(name) = &action.into else {
+                    return Ok((did, None));
+                };
+                if host.dry() && did.made.is_none() {
+                    // on paper nothing is run: the last real result stands in
+                    let last = world.kept.get(&key(n)).and_then(|run| {
+                        let made = made::read(world.dir.as_ref()?, run.result.as_ref()?).ok()?;
+                        Some((made, run.at.clone()))
+                    });
+                    let (made, at) = last.unzip();
+                    reused = at;
+                    did.made = made.or_else(|| {
+                        Some(Made::Document(made::Document {
+                            body: format!("({name}: made when the rule really runs)"),
+                            ..Default::default()
+                        }))
+                    });
+                }
+                let made = did
+                    .made
+                    .take()
+                    .ok_or_else(|| format!("it made nothing to call {name}"))?;
+                if host.dry() {
+                    return Ok((did, Some((made, None))));
+                }
+                let dir = world.dir.as_ref().ok_or(NO_MEMORY)?;
+                let rel = made::path_of(&rule.id, n + 1, name, &made);
+                let wrote = made::write(dir, &rel, &made, None).map_err(|e| format!("{e:#}"))?;
+                Ok((did, Some((made, Some((rel, wrote))))))
+            });
         let mut run = Run {
             at: crate::now_rfc3339(),
             event: Some(event.seq),
             steps: Some(rule.steps()),
+            values: values_rel.clone(),
             ..Default::default()
         };
         let (note, mut emitted, result) = match did {
@@ -619,6 +766,7 @@ fn advance(
             shown = Some(made);
         }
         emitted.extend(changes(&run.added));
+        run.added.files.extend(values_rel);
         let ok = run.ok;
         if let Some(m) = &mut world.memory {
             if !ok && !host.dry() {
@@ -642,6 +790,7 @@ fn advance(
                 into: action.into.clone(),
                 made: shown,
                 reused,
+                values: sent,
             },
         ));
         if !ok && !action.keep_going {
@@ -1002,10 +1151,11 @@ fn take_back(
         m.extra.retain(|name, _| !added.properties.contains(name));
         let run = m.runs.get_mut(&k).expect("listed by the caller");
         for rel in &added.files {
-            let was = (run.result.as_ref() == Some(rel))
-                .then_some(run.result_sha256.as_deref())
-                .flatten();
-            made::remove(dir, rel, was);
+            if run.values.as_ref() == Some(rel) {
+                made::remove_record(dir, rel);
+            } else if run.result.as_ref() == Some(rel) {
+                made::remove(dir, rel, run.result_sha256.as_deref());
+            }
         }
         run.undone = Some(crate::now_rfc3339());
     }
@@ -1113,6 +1263,7 @@ fn go_on(
     memory_id: &str,
     rule: &Rule,
     from: usize,
+    approved: Option<usize>,
     seq: Option<i64>,
 ) -> Result<usize> {
     let mut world = host.world(Some(memory_id))?;
@@ -1125,7 +1276,9 @@ fn go_on(
         let facts = world.facts(&event, &zone);
         Judge::new(set, &facts).captures(rule)
     };
-    let acted = advance(host, &mut world, rule, from, &event, &zone, &captures)?;
+    let acted = advance(
+        host, &mut world, rule, from, approved, &event, &zone, &captures,
+    )?;
     host.save(&mut world)?;
     announce(host, &event, &rule.id, &acted, None)?;
     Ok(acted.len())
@@ -1150,7 +1303,7 @@ pub fn resume(lib: &Library, index: &Index) -> Result<usize> {
         for rule in &stepped {
             let went = match next_step(&m, rule) {
                 None => continue,
-                Some(Next::Run(n)) => go_on(&set, &mut host, &m.id, rule, n, None),
+                Some(Next::Run(n)) => go_on(&set, &mut host, &m.id, rule, n, None, None),
                 Some(Next::Lost(n)) => lost(&mut host, &m.id, rule, n).map(|()| 0),
             };
             match went {
@@ -1194,6 +1347,7 @@ fn lost(host: &mut dyn Host, memory_id: &str, rule: &Rule, n: usize) -> Result<(
         into: rule.then[n].into.clone(),
         made: None,
         reused: None,
+        values: Vec::new(),
     };
     announce(host, &event, &rule.id, &[(n, acted)], None)
 }
@@ -1205,7 +1359,7 @@ fn stepped<'a>(set: &'a RuleSet, rule: &str) -> Result<&'a Rule> {
     };
     anyhow::ensure!(
         found.stepped(),
-        "{rule} has no steps to go back to: none of its actions names a result with into"
+        "{rule} has no steps to go back to: none of its actions names a result with into or asks first"
     );
     Ok(found)
 }
@@ -1271,7 +1425,7 @@ pub fn retry(
     }
     crate::pipeline::refresh_outputs(lib, index, &dir, &mut m, world.transcript.as_ref())?;
     let mut host = Live::new(lib, index);
-    go_on(&set, &mut host, memory_id, rule, from - 1, seq)?;
+    go_on(&set, &mut host, memory_id, rule, from - 1, None, seq)?;
     super::settle(lib, index);
     Library::read_memory(&dir)
 }
@@ -1308,8 +1462,168 @@ pub fn mark_done(lib: &Library, index: &Index, memory_id: &str, rule: &str) -> R
     crate::pipeline::refresh_outputs(lib, index, &dir, &mut m, world.transcript.as_ref())?;
     if n < rule.steps() {
         let mut host = Live::new(lib, index);
-        go_on(&set, &mut host, memory_id, rule, n, None)?;
+        go_on(&set, &mut host, memory_id, rule, n, None, None)?;
         super::settle(lib, index);
     }
     Library::read_memory(&dir)
+}
+
+/// The step of a rule that waits for the person's yes in this memory, from 1.
+fn waiting_step(m: &Memory, rule: &Rule) -> Result<usize> {
+    (1..=rule.steps())
+        .find(|n| {
+            m.runs
+                .get(&format!("rule:{}/{n}", rule.id))
+                .is_some_and(|run| run.state.as_deref() == Some(WAITING))
+        })
+        .ok_or_else(|| {
+            anyhow::anyhow!("no step of {} is waiting for a yes in this memory", rule.id)
+        })
+}
+
+/// The values a waiting step would send, as they are on file now.
+pub fn waiting_values(lib: &Library, memory_id: &str, rule: &str) -> Result<Vec<made::Field>> {
+    let set = load(lib)?;
+    let rule = stepped(&set, rule)?;
+    let dir = lib
+        .find_dir(memory_id)
+        .ok_or_else(|| anyhow::anyhow!("memory {memory_id} not found"))?;
+    let m = Library::read_memory(&dir)?;
+    let n = waiting_step(&m, rule)?;
+    let rel = m.runs[&format!("rule:{}/{n}", rule.id)]
+        .values
+        .clone()
+        .ok_or_else(|| anyhow::anyhow!("the values it was to send are gone"))?;
+    made::read_fields(&dir, &rel)
+}
+
+/// The person's own act, before a yes: change one of the values a waiting
+/// step would send. The value is marked as theirs.
+pub fn set_value(
+    lib: &Library,
+    memory_id: &str,
+    rule: &str,
+    name: &str,
+    value: Value,
+) -> Result<Vec<made::Field>> {
+    let set = load(lib)?;
+    let rule = stepped(&set, rule)?;
+    let dir = lib
+        .find_dir(memory_id)
+        .ok_or_else(|| anyhow::anyhow!("memory {memory_id} not found"))?;
+    let m = Library::read_memory(&dir)?;
+    let n = waiting_step(&m, rule)?;
+    let rel = m.runs[&format!("rule:{}/{n}", rule.id)]
+        .values
+        .clone()
+        .ok_or_else(|| anyhow::anyhow!("the values it was to send are gone"))?;
+    let mut fields = made::read_fields(&dir, &rel)?;
+    let Some(field) = fields.iter_mut().find(|f| f.name == name) else {
+        let names: Vec<&str> = fields.iter().map(|f| f.name.as_str()).collect();
+        anyhow::bail!("step {n} sends no {name}; it sends {}", names.join(", "));
+    };
+    field.value = value;
+    field.by = Some("you".into());
+    field.source = None;
+    field.note = None;
+    made::save(
+        &dir,
+        &rel,
+        &Made::Fields {
+            fields: fields.clone(),
+        },
+    )?;
+    Ok(fields)
+}
+
+/// The person's yes: the waiting step sends the values on file and the
+/// run goes on. With `stop_asking`, this step of this rule does not ask
+/// again, in any memory (kept in `lake.toml`).
+pub fn approve(
+    lib: &Library,
+    index: &Index,
+    memory_id: &str,
+    rule: &str,
+    stop_asking: bool,
+) -> Result<Memory> {
+    let set = load(lib)?;
+    let rule = stepped(&set, rule)?;
+    let mut world = world_of(lib, index, Some(memory_id))?;
+    let (Some(dir), Some(mut m)) = (world.dir.take(), world.memory.take()) else {
+        anyhow::bail!("memory {memory_id} not found");
+    };
+    let n = waiting_step(&m, rule)?;
+    if stop_asking {
+        let mut cfg = lib.config()?;
+        let step = format!("{}/{n}", rule.id);
+        if !cfg.rules.ask_off.contains(&step) {
+            cfg.rules.ask_off.push(step);
+            cfg.rules.ask_off.sort();
+            cfg.save(&lib.config_path())?;
+        }
+    }
+    m.needs.retain(|need| {
+        need.ask
+            .as_ref()
+            .is_none_or(|a| a.rule != rule.id || a.step != n)
+    });
+    crate::pipeline::refresh_outputs(lib, index, &dir, &mut m, world.transcript.as_ref())?;
+    let mut host = Live::new(lib, index);
+    go_on(&set, &mut host, memory_id, rule, n - 1, Some(n - 1), None)?;
+    super::settle(lib, index);
+    Library::read_memory(&dir)
+}
+
+/// The person's no: the waiting step is not sent and the run ends there.
+/// The results so far are kept.
+pub fn reject(lib: &Library, index: &Index, memory_id: &str, rule: &str) -> Result<Memory> {
+    let set = load(lib)?;
+    let rule = stepped(&set, rule)?;
+    let mut world = world_of(lib, index, Some(memory_id))?;
+    let (Some(dir), Some(mut m)) = (world.dir.take(), world.memory.take()) else {
+        anyhow::bail!("memory {memory_id} not found");
+    };
+    let n = waiting_step(&m, rule)?;
+    let note = "you chose not to send it".to_string();
+    let run = m
+        .runs
+        .get_mut(&format!("rule:{}/{n}", rule.id))
+        .expect("found above");
+    run.state = Some(DECLINED.to_string());
+    run.error = Some(note.clone());
+    run.at = crate::now_rfc3339();
+    m.needs.retain(|need| {
+        need.ask
+            .as_ref()
+            .is_none_or(|a| a.rule != rule.id || a.step != n)
+    });
+    crate::pipeline::refresh_outputs(lib, index, &dir, &mut m, world.transcript.as_ref())?;
+    let mut host = Live::new(lib, index);
+    let event = began_with(&host, &m, rule, None)?;
+    let acted = Acted {
+        action: rule.then[n - 1].name.clone(),
+        ok: false,
+        note,
+        emitted: Vec::new(),
+        state: Some(DECLINED.to_string()),
+        into: rule.then[n - 1].into.clone(),
+        made: None,
+        reused: None,
+        values: Vec::new(),
+    };
+    announce(&mut host, &event, &rule.id, &[(n - 1, acted)], None)?;
+    Ok(m)
+}
+
+/// Let a step of a rule ask before it sends again (`approve` with
+/// `stop_asking` turned that off).
+pub fn ask_again(lib: &Library, rule: &str, step: usize) -> Result<()> {
+    let mut cfg = lib.config()?;
+    let key = format!("{rule}/{step}");
+    anyhow::ensure!(
+        cfg.rules.ask_off.contains(&key),
+        "step {step} of {rule} already asks, if its rule says ask_first"
+    );
+    cfg.rules.ask_off.retain(|s| *s != key);
+    cfg.save(&lib.config_path())
 }

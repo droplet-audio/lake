@@ -119,9 +119,17 @@ pub fn list(lib: &Library, index: &Index) -> Result<Listing> {
 /// How one action of a rule went.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Did {
+    /// Which of the rule's actions, from 1.
+    pub step: usize,
     pub action: String,
     pub ok: bool,
     pub note: String,
+    /// For a step of a rule with steps: `done`, `waiting`, `failed`, …
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    /// The exact values a step sent out, or would once the person says yes.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub values: Vec<super::made::Field>,
 }
 
 /// One time a rule acted: on which memory, what it did, and whether that can
@@ -151,15 +159,30 @@ pub fn activity(
     let mut out: Vec<(Option<i64>, Activity)> = Vec::new();
     for e in index.actions(memory, limit.saturating_mul(4))? {
         let rule = e.data["rule"].as_str().unwrap_or("").to_string();
+        // the values are read from the memory's folder: the log never holds them
+        let values = || {
+            let dir = lib.find_dir(e.memory_id.as_deref()?)?;
+            let n = e.data["n"].as_u64()?;
+            let run = Library::read_memory(&dir).ok()?;
+            let rel = run.runs.get(&format!("rule:{rule}/{n}"))?.values.clone()?;
+            super::made::read_fields(&dir, &rel).ok()
+        };
+        let state = e.data["state"].as_str().map(str::to_string);
         let did = Did {
+            step: e.data["n"].as_u64().unwrap_or(0) as usize,
             action: e.data["action"].as_str().unwrap_or("").to_string(),
             ok: e.kind == events::ACTION_RAN,
             note: e.data["note"].as_str().unwrap_or("").to_string(),
+            values: state.as_ref().and_then(|_| values()).unwrap_or_default(),
+            state,
         };
         // a rule's actions for one event are one entry, in the order they ran
         if let Some((cause, last)) = out.last_mut() {
             if *cause == e.cause && last.rule == rule && last.memory_id == e.memory_id {
-                last.did.insert(0, did);
+                // a step that waited or failed and then ran shows as it ended
+                if did.state.is_none() || last.did.iter().all(|d| d.step != did.step) {
+                    last.did.insert(0, did);
+                }
                 continue;
             }
         }

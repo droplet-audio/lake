@@ -121,6 +121,10 @@ pub struct RulesConfig {
     /// Ids of the rules that are switched off.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub off: Vec<String>,
+    /// Steps the person said need not ask before sending any more, as
+    /// `<rule id>/<step>` (docs/RULES.md, "Asking before a step sends").
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ask_off: Vec<String>,
 }
 
 /// Search itself has no settings; this is about what Lake keeps of its use.

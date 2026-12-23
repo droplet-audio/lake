@@ -34,6 +34,9 @@ without Tauri) the UI runs against a mock that implements the same contract.
 | `set_rule_on` | `{ rule, on: boolean }` | `RuleListing`; switches a rule on or off (kept in `lake.toml`, the rule file is not touched) |
 | `rule_activity` | `{ id: string \| null, limit }` | `RuleActivity[]`, newest first: each time a rule acted on that memory, or on any (`null`), with what it did and whether it can still be taken back |
 | `undo_rule` | `{ id, rule }` | `Memory`; takes back what the rule added to the memory. Emits `lake://memory-updated` |
+| `step_values` | `{ id, rule }` | `StepValue[]` (`name`, `value`, `source`, `by`, `note`): the exact values the rule's step that waits for a yes in this memory would send. A memory's `needs` entry for such a step carries `ask` (`kind`: `approve`, `failed`, `unknown` or `edited`; `rule`; `step`; `reach`: `own` or `others`) |
+| `set_step_value` | `{ id, rule, name, value }` | `StepValue[]`; changes one of those values before the yes and marks it `by: "you"` |
+| `answer_step` | `{ id, rule, answer, step?, stop_asking? }` | `Memory`. `answer` is `send` (the waiting step sends the values on file and the rule goes on; `stop_asking` makes this step not ask again), `dont_send` (the rule ends there), `retry` (run again from `step`, or from where it stopped) or `done` (a step that may have run when Lake stopped did). Emits `lake://memory-updated`. CLI twins: `lake rules approve`, `reject`, `retry`, `done` |
 | `list_plugins` | none | `PluginList`: `{ folder, scripts_folder, scripts, plugins }`, the scripts a rule can run and the plugins inside Lake and in the library, each with its actions and, when it is not loaded, why |
 | `delete_memory` | `{ id }` | – |
 | `models_status` | – | `[{ spec: ModelSpec, installed, path }]` |

@@ -3,6 +3,7 @@ import { formatDuration, formatTime, listJoin } from "../lib/format";
 import { groupByLabel, undoLeavesScript, type Completed, type Need } from "../lib/today";
 import { strings } from "../strings";
 import { CheckIcon } from "./Icons";
+import { StepCard, type StepActions } from "./StepCard";
 
 interface Props {
   /** Local "YYYY-MM-DD" of the day on show. */
@@ -20,6 +21,8 @@ interface Props {
   onOpen: (id: string) => void;
   onDone: (memoryId: string, text: string) => void;
   onResume: (id: string) => void;
+  /** How a card shows and answers a step of a rule that asks. */
+  steps: StepActions;
 }
 
 function longDate(day: string): string {
@@ -37,9 +40,23 @@ function spokenDuration(ms: number): string {
   return [h > 0 ? t.hours(h) : null, m > 0 ? t.minutes(m) : null].filter(Boolean).join(" ");
 }
 
-function NeedCard({ need, memory, ruleTitles, onOpen, onDone, onResume }: { need: Need; memory: MemorySummary } & Pick<Props, "ruleTitles" | "onOpen" | "onDone" | "onResume">) {
+function NeedCard({ need, memory, ruleTitles, steps, onOpen, onDone, onResume }: { need: Need; memory: MemorySummary } & Pick<Props, "ruleTitles" | "steps" | "onOpen" | "onDone" | "onResume">) {
   const t = strings.today;
   const from = t.from(memory.title, formatTime(memory.when));
+  if (need.kind === "action" && need.ask) {
+    const s = strings.steps;
+    const kind = need.ask.kind === "approve" ? s.kindApprove : need.ask.kind === "failed" ? s.kindStopped : s.kindCheck;
+    return (
+      <li className={`need need--step need--${need.ask.kind}`} data-memory={memory.id}>
+        <div className="need__kind">
+          <span className="need__dot" aria-hidden="true" />
+          {kind}
+        </div>
+        <StepCard memoryId={memory.id} text={need.text} ask={need.ask} steps={steps} onOpen={() => onOpen(memory.id)} onDismiss={() => onDone(memory.id, need.text)} />
+        <div className="need__from ellipsis" title={from}>{from}</div>
+      </li>
+    );
+  }
   const kind = need.kind === "failed" ? t.kindFailed : t.kindAction;
   const text = need.kind === "failed" ? memory.title : need.text;
   const rule = need.kind === "action" && need.rule ? t.byRule(ruleTitles.get(need.rule) || need.rule) : null;
@@ -125,7 +142,7 @@ export function RanItem({ ran, onUndo }: { ran: RuleActivity; onUndo: (memoryId:
  * left with the ones already dealt with as thin rows under them, and every
  * memory of the day as a card, sorted by label, on the right.
  */
-export function Today({ day, memories, labels, needs, needsReady, completed, ruleTitles, onOpen, onDone, onResume }: Props) {
+export function Today({ day, memories, labels, needs, needsReady, completed, ruleTitles, steps, onOpen, onDone, onResume }: Props) {
   const t = strings.today;
   const byId = new Map(memories.map((m) => [m.id, m]));
   // A label a rule or the person gave says more than the one Lake sorted it under, so it groups first.
@@ -154,7 +171,7 @@ export function Today({ day, memories, labels, needs, needsReady, completed, rul
             <ul className="today__needlist">
               {needs.map((n) => {
                 const m = byId.get(n.memoryId);
-                return m ? <NeedCard key={n.key} need={n} memory={m} ruleTitles={ruleTitles} onOpen={onOpen} onDone={onDone} onResume={onResume} /> : null;
+                return m ? <NeedCard key={n.key} need={n} memory={m} ruleTitles={ruleTitles} steps={steps} onOpen={onOpen} onDone={onDone} onResume={onResume} /> : null;
               })}
             </ul>
           )}

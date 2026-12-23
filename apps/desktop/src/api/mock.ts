@@ -3,6 +3,7 @@
 // `?empty=1` with an empty library, `?recording=1` mid-recording.
 import type {
   Config,
+  StepValue,
   KnownVoice,
   RuleActivity,
   RuleListing,
@@ -166,6 +167,9 @@ const LABELS = [
 ] as const;
 type LabelId = (typeof LABELS)[number]["id"];
 type SpecificId = Exclude<LabelId, "memory">;
+/** A rule with steps the mock pretends is waiting for a yes. */
+const WAITING_RULE = { id: "ideas.send", title: "Ideas go to my workflow" };
+
 const THRESHOLDS: Record<SpecificId, number> = { conversation: 0.67, reminder: 0.66, research: 0.65 };
 
 /** Lake's labels with the person's overrides on top, in LABELS order (memory.rs settle_labels). */
@@ -555,7 +559,11 @@ function build(seed: SeedMemory, libraryPath: string): Stored {
     actions: seed.actions,
     // as the rule Lake starts with does: a reminder without to-dos shows itself
     needs: base.labels.includes("reminder") && seed.actions.length === 0 && seed.status === "done"
-      ? [{ text: seed.title, by: "rule:default.reminders", at: stageAt }] : undefined,
+      ? [{ text: seed.title, by: "rule:default.reminders", at: stageAt }]
+      // a rule with steps that waits for a yes before it sends, so the card can be seen
+      : seed.title.startsWith("Idea") && seed.status === "done"
+      ? [{ text: `${WAITING_RULE.title} is ready to send step 2 (web.send). Check what it sends first`, by: `rule:${WAITING_RULE.id}`, at: stageAt, ask: { kind: "approve", rule: WAITING_RULE.id, step: 2, reach: "others" } }]
+      : undefined,
     consent: seed.sourceKind === "droplet" ? "announced" : "unknown",
     stages,
     provenance: {
@@ -719,7 +727,7 @@ export function createMockApi(): LakeApi {
         const ran = (rule: string, ...did: [action: string, note: string][]): RuleActivity => ({
           at: m.created_at, memory_id: m.id, memory_title: m.title, rule,
           rule_title: MOCK_RULES.find((r) => r.id === rule)?.title ?? "",
-          did: did.map(([action, note]) => ({ action, ok: true, note })),
+          did: did.map(([action, note], i) => ({ step: i + 1, action, ok: true, note })),
           undone: undone.has(`${m.id}/${rule}`), can_undo: !undone.has(`${m.id}/${rule}`),
         });
         return [
@@ -843,6 +851,18 @@ export function createMockApi(): LakeApi {
     bus.emit("lake://status", s);
   };
   const touched = (id: string) => bus.emit("lake://memory-updated", id);
+  const waiting = new Map<string, StepValue[]>();
+  const waitingValues = (id: string): StepValue[] => {
+    if (!waiting.has(id)) {
+      waiting.set(id, [
+        { name: "url", value: "https://hooks.example.com/lake", by: "rule" },
+        { name: "title", value: get(id).memory.title, by: "memory" },
+        { name: "part", value: "0.8 mm silicone gasket", by: "claude", source: "A moulded silicone gasket, 0.8 mm, between the two shell halves." },
+        { name: "quantity", value: 500, by: "claude", source: "Ask for a quote on 500 pieces." },
+      ]);
+    }
+    return waiting.get(id)!;
+  };
 
   const sorted = () =>
     [...store.values()].map((s) => s.summary).sort((a, b) => (a.when < b.when ? 1 : a.when > b.when ? -1 : 0));
@@ -1262,6 +1282,20 @@ export function createMockApi(): LakeApi {
       ruleRuns()
         .filter((a) => id === null || a.memory_id === id)
         .slice(0, limit),
+    stepValues: async (id) => structuredClone(waitingValues(id)),
+    setStepValue: async (id, _rule, name, value) => {
+      const values = waitingValues(id);
+      const field = values.find((v) => v.name === name);
+      if (!field) throw `this step sends no ${name}`;
+      Object.assign(field, { value, by: "you", source: undefined });
+      return structuredClone(values);
+    },
+    answerStep: async (id, rule) => {
+      const s = get(id);
+      s.memory.needs = (s.memory.needs ?? []).filter((n) => n.ask?.rule !== rule);
+      touched(id);
+      return structuredClone(s.memory);
+    },
     undoRule: async (id, rule) => {
       const s = get(id);
       undone.add(`${id}/${rule}`);

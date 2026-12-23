@@ -5,6 +5,7 @@ import { runsByDay } from "../lib/runs";
 import { ACT_KINDS, SUBJECTS, fromGroups, missing, needsBrackets, phrasesOf, sayCond, sayThen, suggestTitle, toGroups, type Join } from "../lib/rules";
 import { undoLeavesScript } from "../lib/today";
 import { PlusIcon } from "./Icons";
+import { ValueTable } from "./StepCard";
 import { strings } from "../strings";
 
 interface Props {
@@ -588,8 +589,17 @@ export function Rules({ api, labels, onReveal, onError, onLabelsChanged, onOpen,
                       </td>
                       <td className="runs__did">
                         {a.did.map((x, n) => (
-                          <div key={n} className={x.ok ? undefined : "ran__what--failed"}>
-                            {x.ok ? x.note.charAt(0).toUpperCase() + x.note.slice(1) : strings.today.couldNot(x.note)}
+                          <div key={n} className={x.ok || x.state === "waiting" || x.state === "declined" ? undefined : "ran__what--failed"}>
+                            {x.state === "waiting" ? strings.steps.stateWaiting
+                              : x.state === "declined" ? strings.steps.stateDeclined
+                              : x.ok ? x.note.charAt(0).toUpperCase() + x.note.slice(1)
+                              : strings.today.couldNot(x.note)}
+                            {x.values && x.values.length > 0 && (
+                              <details className="runs__values">
+                                <summary>{x.state === "done" ? strings.steps.sent : strings.steps.wouldSend}</summary>
+                                <ValueTable values={x.values} />
+                              </details>
+                            )}
                           </div>
                         ))}
                       </td>

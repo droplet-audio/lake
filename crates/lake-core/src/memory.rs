@@ -200,6 +200,10 @@ pub struct Run {
     /// The event that started the run this step is part of.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub event: Option<i64>,
+    /// The file listing the values this step sent, or would send while it
+    /// waits for the person, inside the memory's folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub values: Option<String>,
     /// How many steps the rule had when this one ran.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub steps: Option<usize>,
@@ -211,6 +215,8 @@ pub const DONE: &str = "done";
 pub const WAITING: &str = "waiting";
 pub const FAILED: &str = "failed";
 pub const UNKNOWN: &str = "unknown";
+/// The person said not to send it. The run ended there.
+pub const DECLINED: &str = "declined";
 
 /// What one action added to a memory. Undo removes exactly this.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -265,12 +271,17 @@ pub struct Need {
 /// A step of a rule that stopped and needs the person.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Ask {
-    /// `failed` (retry it), `unknown` (it may have been sent: check) or
-    /// `edited` (a result was made again beside the one the person changed).
+    /// `failed` (retry it), `unknown` (it may have been sent: check),
+    /// `edited` (a result was made again beside the one the person changed)
+    /// or `approve` (it waits for a yes before it sends).
     pub kind: String,
     pub rule: String,
     /// Which of the rule's steps, from 1.
     pub step: usize,
+    /// For `approve`: `own` when the step only touches the person's own
+    /// space, `others` when what it sends can reach other people.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reach: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

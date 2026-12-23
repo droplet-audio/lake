@@ -11,6 +11,7 @@ import type {
   KnownVoice,
   PluginList,
   RuleActivity,
+  StepValue,
   RuleListing,
   SyncEvent,
   GestureRule,
@@ -63,6 +64,10 @@ export const tauriApi: LakeApi = {
   setRuleOn: (rule, on) => invoke<RuleListing>("set_rule_on", { rule, on }),
   ruleActivity: (id, limit) => invoke<RuleActivity[]>("rule_activity", { id, limit }),
   undoRule: (id, rule) => invoke<Memory>("undo_rule", { id, rule }),
+  stepValues: (id, rule) => invoke<StepValue[]>("step_values", { id, rule }),
+  setStepValue: (id, rule, name, value) => invoke<StepValue[]>("set_step_value", { id, rule, name, value }),
+  answerStep: (id, rule, answer, opts) =>
+    invoke<Memory>("answer_step", { id, rule, answer, step: opts?.step ?? null, stopAsking: opts?.stopAsking ?? null }),
   listPlugins: () => invoke<PluginList>("list_plugins"),
   nameSpeaker: (id, speaker, name) => invoke<MemoryDetail>("name_speaker", { id, speaker, name }),
   knownVoices: () => invoke<KnownVoice[]>("known_voices"),
