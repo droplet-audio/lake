@@ -521,9 +521,10 @@ export interface LakeApi {
   stopRecording(): Promise<RecordingResult>;
   recordingState(): Promise<RecordingStatus>;
   resumeMemory(id: string): Promise<void>;
-  search(query: string): Promise<SearchHit[]>;
+  /** `since` (RFC 3339): only memories recorded from then on. */
+  search(query: string, since?: string | null): Promise<SearchHit[]>;
   /** Keeps a search and the results opened from it on this computer. Noted again with the same `at` as more are opened, it stays one entry. `false`: the person switched that off. */
-  noteSearch(at: string, query: string, shown: ShownResult[], opened: OpenedResult[]): Promise<boolean>;
+  noteSearch(at: string, query: string, shown: ShownResult[], opened: OpenedResult[], since?: string | null): Promise<boolean>;
   /** How many searches are kept. */
   searchesKept(): Promise<number>;
   /** Forgets every kept search; returns how many there were. */

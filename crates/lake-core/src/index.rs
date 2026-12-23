@@ -294,10 +294,21 @@ impl Index {
         limit: usize,
         embedder: Option<&dyn Embedder>,
     ) -> Result<Vec<SearchHit>> {
+        self.search_in(query, limit, embedder, &search::Period::default())
+    }
+
+    /// A search kept to the memories recorded in a period.
+    pub fn search_in(
+        &self,
+        query: &str,
+        limit: usize,
+        embedder: Option<&dyn Embedder>,
+        period: &search::Period,
+    ) -> Result<Vec<SearchHit>> {
         // Ordered as the app lists them: by why a result fits, then by score.
         // The kinds are sorted among as many results as the app asks for, so
         // a shorter list is the top of the same order.
-        let mut found = search::search(&self.conn, query, limit.max(LISTED), embedder)?;
+        let mut found = search::search(&self.conn, query, limit.max(LISTED), embedder, period)?;
         found.sort_by_key(|f| f.best.fit);
         found.truncate(limit);
         Ok(found

@@ -41,7 +41,7 @@ const T3: &str = "2026-12-22T10:02:00Z";
 #[test]
 fn a_search_is_one_line_however_many_results_are_opened() {
     let (_tmp, lib) = library();
-    assert!(searches::note(&lib, T1, "march", &shown(&["a"]), &[], true).unwrap());
+    assert!(searches::note(&lib, T1, "march", &shown(&["a"]), &[], true, None).unwrap());
     // the same search, noted again as results are opened, replaces its line
     assert!(searches::note(
         &lib,
@@ -49,7 +49,8 @@ fn a_search_is_one_line_however_many_results_are_opened() {
         "  santiago lease ",
         &shown(&["a", "b"]),
         &[opened("a")],
-        false
+        false,
+        None,
     )
     .unwrap());
     assert!(searches::note(
@@ -58,7 +59,8 @@ fn a_search_is_one_line_however_many_results_are_opened() {
         "santiago lease",
         &shown(&["a", "b"]),
         &[opened("a"), opened("b")],
-        false
+        false,
+        None,
     )
     .unwrap());
 
@@ -83,6 +85,22 @@ fn a_search_is_one_line_however_many_results_are_opened() {
     assert_eq!(text.lines().count(), 2);
     assert!(!text.lines().nth(1).unwrap().contains("by_words"));
     assert!(!text.contains("in_title"));
+    assert!(!text.contains("since"));
+    // a search kept to a period says so
+    searches::note(
+        &lib,
+        T3,
+        "rent",
+        &shown(&["a"]),
+        &[],
+        false,
+        Some("2026-12-15T08:00:00Z"),
+    )
+    .unwrap();
+    assert_eq!(
+        searches::list(&lib).unwrap()[2].since.as_deref(),
+        Some("2026-12-15T08:00:00Z")
+    );
 }
 
 #[test]
@@ -90,7 +108,7 @@ fn a_line_names_at_most_the_first_ten_results() {
     let (_tmp, lib) = library();
     let many: Vec<String> = (0..25).map(|i| format!("m{i}")).collect();
     let refs: Vec<&str> = many.iter().map(String::as_str).collect();
-    searches::note(&lib, T1, "boards", &shown(&refs), &[], false).unwrap();
+    searches::note(&lib, T1, "boards", &shown(&refs), &[], false, None).unwrap();
     assert_eq!(searches::list(&lib).unwrap()[0].shown.len(), 10);
 }
 
@@ -102,7 +120,16 @@ fn nothing_is_kept_while_remembering_is_off() {
     cfg.search.remember = false;
     cfg.save(&lib.config_path()).unwrap();
 
-    assert!(!searches::note(&lib, T1, "lease", &shown(&["a"]), &[opened("a")], false).unwrap());
+    assert!(!searches::note(
+        &lib,
+        T1,
+        "lease",
+        &shown(&["a"]),
+        &[opened("a")],
+        false,
+        None
+    )
+    .unwrap());
     assert!(searches::list(&lib).unwrap().is_empty());
     assert!(!lib.root.join("searches.jsonl").exists());
 }
@@ -110,8 +137,17 @@ fn nothing_is_kept_while_remembering_is_off() {
 #[test]
 fn clearing_forgets_everything() {
     let (_tmp, lib) = library();
-    searches::note(&lib, T1, "lease", &shown(&["a"]), &[], false).unwrap();
-    searches::note(&lib, T2, "rent", &shown(&["a"]), &[opened("a")], false).unwrap();
+    searches::note(&lib, T1, "lease", &shown(&["a"]), &[], false, None).unwrap();
+    searches::note(
+        &lib,
+        T2,
+        "rent",
+        &shown(&["a"]),
+        &[opened("a")],
+        false,
+        None,
+    )
+    .unwrap();
     assert_eq!(searches::clear(&lib).unwrap(), 2);
     assert!(searches::list(&lib).unwrap().is_empty());
     assert!(!lib.root.join("searches.jsonl").exists());
@@ -137,6 +173,7 @@ fn a_deleted_memory_leaves_the_history() {
         &shown(&[&gone, "other"]),
         &[opened(&gone)],
         false,
+        None,
     )
     .unwrap();
     searches::note(
@@ -146,9 +183,10 @@ fn a_deleted_memory_leaves_the_history() {
         &shown(&[&gone, "other"]),
         &[opened(&gone), opened("other")],
         false,
+        None,
     )
     .unwrap();
-    searches::note(&lib, T3, "march", &shown(&["other"]), &[], false).unwrap();
+    searches::note(&lib, T3, "march", &shown(&["other"]), &[], false, None).unwrap();
 
     lake_core::edit::delete(&lib, &index, &gone).unwrap();
 

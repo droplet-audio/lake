@@ -699,7 +699,19 @@ impl Embedder for Embedded {
 // Off the main thread (`async`): a search is asked for as the person types,
 // and the window must keep taking keys while one runs.
 #[tauri::command(async)]
-fn search(state: State<AppState>, query: String) -> CmdResult<Vec<SearchHit>> {
+fn search(
+    state: State<AppState>,
+    query: String,
+    since: Option<String>,
+) -> CmdResult<Vec<SearchHit>> {
+    // "Past week" and the like: only memories recorded from `since` on
+    let period = lake_core::search::Period {
+        since: match since.as_deref() {
+            Some(s) => Some(s.parse().map_err(|e| format!("since: {e}"))?),
+            None => None,
+        },
+        until: None,
+    };
     let turn = state.searches.fetch_add(1, Ordering::SeqCst) + 1;
     let newest = || state.searches.load(Ordering::SeqCst) == turn;
     // By meaning too while the model is in memory. When it is not, or is
@@ -740,7 +752,7 @@ fn search(state: State<AppState>, query: String) -> CmdResult<Vec<SearchHit>> {
         .index
         .lock()
         .unwrap()
-        .search_with(&query, lake_core::index::LISTED, embedder)
+        .search_in(&query, lake_core::index::LISTED, embedder, &period)
         .map_err(err)
 }
 
@@ -754,6 +766,7 @@ fn note_search(
     query: String,
     shown: Vec<lake_core::searches::Shown>,
     opened: Vec<lake_core::searches::Opened>,
+    since: Option<String>,
 ) -> CmdResult<bool> {
     let by_words = state
         .last_search
@@ -761,7 +774,16 @@ fn note_search(
         .unwrap()
         .as_ref()
         .is_some_and(|(q, by_words)| q == query.trim() && *by_words);
-    lake_core::searches::note(&state.lib, &at, &query, &shown, &opened, by_words).map_err(err)
+    lake_core::searches::note(
+        &state.lib,
+        &at,
+        &query,
+        &shown,
+        &opened,
+        by_words,
+        since.as_deref(),
+    )
+    .map_err(err)
 }
 
 /// How many searches are kept.

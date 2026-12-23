@@ -1077,7 +1077,7 @@ export function createMockApi(): LakeApi {
       s.failure = undefined;
       enqueue(s);
     },
-    search: async (query) => {
+    search: async (query, since) => {
       // A stand-in for Lake's search: moments are sentences of the transcript, best first.
       const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
       if (terms.length === 0) return [];
@@ -1089,6 +1089,7 @@ export function createMockApi(): LakeApi {
           .join(" ");
       const hits: SearchHit[] = [];
       for (const s of store.values()) {
+        if (since && Date.parse(s.memory.started_at ?? s.memory.created_at) < Date.parse(since)) continue;
         const inTitle = has(s.memory.title);
         const segs = s.transcript?.segments ?? [];
         const moments: Moment[] = segs

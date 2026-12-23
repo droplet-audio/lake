@@ -542,3 +542,73 @@ fn results_come_in_the_order_of_why_they_fit() {
     let json = serde_json::to_string(&hits[0]).unwrap();
     assert!(json.contains("\"fit\":\"near\""), "{json}");
 }
+
+#[test]
+fn a_search_can_be_kept_to_a_period() {
+    use lake_core::search::Period;
+    let l = lake();
+    // the same words said in October and in December (one written with an offset, as a recorder may)
+    let at = |title: &str, when: &str| {
+        let id = ulid::Ulid::generate().to_string();
+        let dir = l.lib.new_memory_dir(&id).unwrap();
+        let mut m = Memory::new(
+            id.clone(),
+            Source {
+                kind: "file".into(),
+                ..Default::default()
+            },
+        );
+        m.title = title.into();
+        m.started_at = Some(when.into());
+        let mut t = Transcript::new("test", "test");
+        t.segments = vec![said("Me", 0, "the lease ends in March he said")];
+        Library::write_memory(&dir, &m).unwrap();
+        Library::write_transcript(&dir, &t).unwrap();
+        l.index.upsert(&dir, &m, Some(&t)).unwrap();
+        id
+    };
+    let october = at("Old", "2026-10-30T12:00:00Z");
+    let december = at("New", "2026-12-20T23:30:00-08:00");
+    let ids = |p: Period| -> Vec<String> {
+        let mut v: Vec<String> = l
+            .index
+            .search_in("lease", 10, None, &p)
+            .unwrap()
+            .into_iter()
+            .map(|h| h.id)
+            .collect();
+        v.sort();
+        v
+    };
+    let t = |s: &str| Some(s.parse::<jiff::Timestamp>().unwrap());
+    let mut both = vec![october.clone(), december.clone()];
+    both.sort();
+    assert_eq!(ids(Period::default()), both);
+    assert_eq!(
+        ids(Period {
+            since: t("2026-12-01T00:00:00Z"),
+            until: None
+        }),
+        [december.as_str()]
+    );
+    assert_eq!(
+        ids(Period {
+            since: None,
+            until: t("2026-12-01T00:00:00Z")
+        }),
+        [october.as_str()]
+    );
+    // 23:30 at -08:00 is the 21st in UTC: the offset is read, not compared as text
+    assert_eq!(
+        ids(Period {
+            since: t("2026-12-21T07:00:00Z"),
+            until: None
+        }),
+        [december.as_str()]
+    );
+    assert!(ids(Period {
+        since: t("2027-01-01T00:00:00Z"),
+        until: None
+    })
+    .is_empty());
+}

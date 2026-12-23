@@ -77,9 +77,13 @@ the last results left standing meanwhile. The Tauri `search` command runs off th
 the query's vector before it locks the index, and never waits for the model: while it is loading (it
 is asked for when the search field is entered) a search answers by words.
 
+A search can be kept to a period (`search::Period`, `Index::search_in`): the memories recorded in
+it are found first (`memories.whenat`), and words, near spellings and the closest passages by
+meaning are all taken among those, so the period never empties a list that has results in it.
+
 `lake-core/src/searches.rs`: the app keeps what was searched and which results were opened in
 `<library>/searches.jsonl`, one JSON object per search (`at`, `lake`, `query`, `shown`, `opened`, and
-`by_words` when the meaning model was not in memory), so search can be judged by real use. `shown`
+`by_words` when the meaning model was not in memory, `since` when it was kept to a period), so search can be judged by real use. `shown`
 and each `rank` follow the order of the screen, top to bottom, which is the order `lake search` prints. A result counts as opened when it stood for two seconds or was
 played. The format only grows. It is the person's file, not an index: `lake reindex` leaves it alone.
 Only the app writes it, `[search] remember = false` stops that, `lake searches clear` empties it, and

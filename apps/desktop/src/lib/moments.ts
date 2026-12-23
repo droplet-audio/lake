@@ -101,6 +101,18 @@ export function openedOf(ordered: SearchHit[], id: string, at: { start_ms: numbe
 }
 
 /** Now, as the history writes a time: RFC 3339, UTC, to the second. */
+/** How far back a search looks. */
+export const PERIODS = ["any", "week", "month", "year"] as const;
+export type Period = (typeof PERIODS)[number];
+const PERIOD_DAYS: Record<Exclude<Period, "any">, number> = { week: 7, month: 30, year: 365 };
+
+/** The moment a period starts: the start of the day that many days ago, by this computer's clock. `null`: any time. */
+export function sinceOf(period: Period, now: Date = new Date()): string | null {
+  if (period === "any") return null;
+  const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() - PERIOD_DAYS[period]);
+  return `${day.toISOString().slice(0, 19)}Z`;
+}
+
 export function stamp(now: Date = new Date()): string {
   return `${now.toISOString().slice(0, 19)}Z`;
 }

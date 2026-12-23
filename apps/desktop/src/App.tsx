@@ -26,7 +26,7 @@ import { Droplet } from "./components/Droplet";
 import { DropOverlay, EmptyState } from "./components/EmptyState";
 import { MemoryList, type PickHow, type RowItem } from "./components/MemoryList";
 import { Moments } from "./components/Moments";
-import { landingOf, openedOf, shownOf, stamp, type Landing, type OpenedResult } from "./lib/moments";
+import { landingOf, openedOf, shownOf, sinceOf, stamp, type Landing, type OpenedResult, type Period } from "./lib/moments";
 import { ModelCard } from "./components/ModelCard";
 import type { PlayerHandle } from "./components/Player";
 import { Rail, type View } from "./components/Rail";
@@ -107,7 +107,8 @@ function Shell({ api }: { api: LakeApi }) {
   const [detail, setDetail] = useState<MemoryDetail | null>(null);
   const [detailTick, setDetailTick] = useState(0);
   const [query, setQuery] = useState("");
-  const [hits, setHits] = useState<{ q: string; items: SearchHit[] } | null>(null);
+  const [hits, setHits] = useState<{ q: string; since: string | null; items: SearchHit[] } | null>(null);
+  const [period, setPeriod] = useState<Period>("any");
   // the moment of a search result that was clicked, until another memory or moment is opened
   const [searchesKept, setSearchesKept] = useState<number | null>(null);
   const [opened, setOpened] = useState<{ id: string; moment: Moment; play: boolean; turn: number } | null>(null);
@@ -181,9 +182,15 @@ function Shell({ api }: { api: LakeApi }) {
   const byId = useMemo(() => new Map(memories.map((m) => [m.id, m])), [memories]);
   const trimmedQuery = query.trim();
   const searching = trimmedQuery !== "";
+  // "Past week" and the like; a new search starts at any time again
+  const since = useMemo(() => sinceOf(period), [period]);
+  const typeQuery = useCallback((q: string) => {
+    setQuery(q);
+    if (!q.trim()) setPeriod("any");
+  }, []);
   // "#idea" lists the memories with that tag; anything else searches the words.
   const tag = tagQuery(trimmedQuery);
-  const searchPending = searching && tag === null && (!hits || hits.q !== trimmedQuery);
+  const searchPending = searching && tag === null && (!hits || hits.q !== trimmedQuery || hits.since !== since);
   // A selection only counts while the memory is still in the library.
   const activeId = selectedId && byId.has(selectedId) ? selectedId : null;
 
@@ -270,9 +277,9 @@ function Shell({ api }: { api: LakeApi }) {
     const req = { live: true };
     const t = window.setTimeout(() => {
       api
-        .search(trimmedQuery)
+        .search(trimmedQuery, since)
         .then((items) => {
-          if (req.live) setHits({ q: trimmedQuery, items });
+          if (req.live) setHits({ q: trimmedQuery, since, items });
         })
         .catch((e: unknown) => {
           if (req.live) fail(e);
@@ -282,7 +289,7 @@ function Shell({ api }: { api: LakeApi }) {
       req.live = false;
       window.clearTimeout(t);
     };
-  }, [api, trimmedQuery, tag, fail]);
+  }, [api, trimmedQuery, since, tag, fail]);
   // Entering the search field loads the meaning model, so it is there by the first search.
   const warmSearch = useCallback(() => {
     api.warmRouter().catch(() => undefined);
@@ -314,19 +321,19 @@ function Shell({ api }: { api: LakeApi }) {
   }, [api, onSettings]);
   // Lake keeps what was searched and what was opened from it, where the person lets it (Settings > Search).
   // A result counts as opened once it stood for a while or was played, so results passed with the arrow keys do not.
-  const standing = useRef<{ q: string; at: string; items: SearchHit[]; since: number; opened: OpenedResult[] } | null>(null);
+  const standing = useRef<{ q: string; from: string | null; at: string; items: SearchHit[]; since: number; opened: OpenedResult[] } | null>(null);
   const noteStanding = useCallback(() => {
     const s = standing.current;
-    if (s) api.noteSearch(s.at, s.q, shownOf(s.items), s.opened).catch(() => undefined);
+    if (s) api.noteSearch(s.at, s.q, shownOf(s.items), s.opened, s.from).catch(() => undefined);
   }, [api]);
   // A search that stood for a while and was left without opening anything is kept too: it did not find what was wanted.
   useEffect(() => {
-    const now = searching && tag === null && hits && hits.q === trimmedQuery ? hits : null;
+    const now = searching && tag === null && hits && hits.q === trimmedQuery && hits.since === since ? hits : null;
     const was = standing.current;
-    if (was && was.q === now?.q) return;
+    if (was && was.q === now?.q && was.from === now.since) return;
     if (was && was.opened.length === 0 && Date.now() - was.since >= STOOD_MS) noteStanding();
-    standing.current = now ? { q: now.q, at: stamp(), items: now.items, since: Date.now(), opened: [] } : null;
-  }, [searching, tag, hits, trimmedQuery, noteStanding]);
+    standing.current = now ? { q: now.q, from: now.since, at: stamp(), items: now.items, since: Date.now(), opened: [] } : null;
+  }, [searching, tag, hits, trimmedQuery, since, noteStanding]);
   const countOpen = useCallback(
     (id: string, at: { start_ms: number; end_ms: number }, played: boolean) => {
       const s = standing.current;
@@ -1015,7 +1022,7 @@ function Shell({ api }: { api: LakeApi }) {
   const listPane = (
     <section className="listpane" style={{ width: showMoments ? Math.max(layout.list, MOMENTS_MIN) : layout.list }}>
       <header className="listpane__head">
-        <SearchField query={query} onQueryChange={setQuery} searchRef={searchRef} platform={platform} tags={tagChoices} busy={searchPending} onEnter={warmSearch} />
+        <SearchField query={query} onQueryChange={typeQuery} searchRef={searchRef} platform={platform} tags={tagChoices} busy={searchPending} onEnter={warmSearch} period={showMoments ? period : undefined} onPeriodChange={setPeriod} />
         {pickedIds.length > 0 && (
           <div className="pickbar" role="toolbar" aria-label={strings.pick.bar}>
             {confirmingDelete ? (
@@ -1075,7 +1082,12 @@ function Shell({ api }: { api: LakeApi }) {
           {tag !== null
             ? tagsInUse.length === 0 ? strings.tags.none : strings.tags.noneWith(tag)
             : searching
-            ? searchPending ? null : strings.list.noResults(trimmedQuery)
+            ? searchPending ? null : period !== "any" && tag === null ? (
+                <>
+                  {strings.search.noneIn(trimmedQuery, strings.search.periods[period])}{" "}
+                  <button type="button" className="link" onClick={() => setPeriod("any")}>{strings.search.anyTime}</button>
+                </>
+              ) : strings.list.noResults(trimmedQuery)
             : view.kind === "label" ? strings.list.noneWithLabel : null}
         </div>
       ) : showMoments ? (
@@ -1254,7 +1266,7 @@ function Shell({ api }: { api: LakeApi }) {
             onImport={() => void onImport()}
             onSelect={(v) => {
               setView(v);
-              setQuery("");
+              typeQuery("");
               clearPick();
             }}
           />
