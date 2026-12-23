@@ -1318,6 +1318,75 @@ fn deleting_a_memory_removes_the_other_copies_of_its_recording() -> Result<()> {
     Ok(())
 }
 
+/// A clip from a Droplet carries where its button was pressed from the
+/// sync's note into the memory and its note; a memory an older Lake imported
+/// gets it the next time it is worked on.
+#[test]
+fn a_droplet_clip_keeps_where_the_button_was_pressed() -> Result<()> {
+    use lake_core::clip_note::ClipNote;
+    let tmp = tempfile::tempdir()?;
+    let lib = Library::open_or_create(tmp.path().join("Lake"))?;
+    let index = Index::open(&lib)?;
+    let clips = lib.root.join("droplet").join("AB12");
+    std::fs::create_dir_all(&clips)?;
+    let flac = clips.join("Droplet 2026-12-20 11.44.34.wav");
+    write_wav(&flac);
+    let note = ClipNote {
+        serial: Some("AB12".into()),
+        clip_id: 3,
+        start_unix: 1_797_767_074,
+        start_estimated: false,
+        duration_ms: 1_500,
+        press_ms: Some(1_000),
+        boot_id: Some(7),
+        boot_ms: Some(3_000),
+        raw: "raw/3.drp".into(),
+        raw_sha256: "00".into(),
+    };
+    std::fs::write(ClipNote::path_for(&flac), serde_json::to_vec(&note)?)?;
+    let router = FixedRouter::new(&[]);
+    let mut engines = Engines {
+        transcriber: &FakeTranscriber,
+        router: Some(&router),
+        enricher: &FixedEnricher,
+        diarizer: None,
+        embedder: None,
+    };
+    let mut on = |_: lake_core::pipeline::Progress| {};
+    let m = lake_core::pipeline::import_file(&lib, &index, &mut engines, &flac, &mut on)?;
+    assert_eq!(m.source.press_ms, Some(1_000));
+    assert_eq!(m.pressed_at(), Some(1_000));
+    let dir = lib.find_dir(&m.id).unwrap();
+    let on_disk: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.join("memory.json"))?)?;
+    assert_eq!(on_disk["source"]["press_ms"], 1_000);
+    let md = std::fs::read_to_string(dir.join("memory.md"))?;
+    assert!(md.contains("\nbutton_pressed: 0:01\n"), "{md}");
+    assert!(md.ends_with("`00:00:01` _Button pressed_\n\n"), "{md}");
+
+    // as an older Lake left it: no press in the record or the note
+    let mut old = Library::read_memory(&dir)?;
+    old.source.press_ms = None;
+    Library::write_memory(&dir, &old)?;
+    std::fs::write(dir.join("memory.md"), "old note\n")?;
+    let again = lake_core::pipeline::process(&lib, &index, &mut engines, &dir, &mut on)?;
+    assert_eq!(again.source.press_ms, Some(1_000));
+    assert_eq!(again.title, m.title);
+    let md = std::fs::read_to_string(dir.join("memory.md"))?;
+    assert!(md.contains("\nbutton_pressed: 0:01\n"), "{md}");
+
+    // a file somebody imported has no press
+    let wav = tmp.path().join("memo.wav");
+    write_wav_hz(&wav, 660.0);
+    let file = lake_core::pipeline::import_file(&lib, &index, &mut engines, &wav, &mut on)?;
+    assert_eq!(file.source.press_ms, None);
+    let file_dir = lib.find_dir(&file.id).unwrap();
+    let on_disk: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(file_dir.join("memory.json"))?)?;
+    assert!(on_disk["source"].get("press_ms").is_none());
+    Ok(())
+}
+
 /// A diarizer that hears the voices it is given: (print, start ms, end ms).
 struct Hears {
     id: &'static str,
