@@ -1,5 +1,6 @@
 import type { LabelInfo, MemorySummary, RuleActivity } from "../api/types";
 import { formatDuration, formatTime, listJoin } from "../lib/format";
+import { didLine } from "../lib/runs";
 import { groupByLabel, undoLeavesScript, type Completed, type Need } from "../lib/today";
 import { strings } from "../strings";
 import { CheckIcon } from "./Icons";
@@ -111,19 +112,20 @@ function Card({ memory, onOpen }: { memory: MemorySummary; onOpen: (id: string) 
   );
 }
 
-const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-
 /** One time a rule acted: what it did, which rule, and a way to take it back. */
 export function RanItem({ ran, onUndo }: { ran: RuleActivity; onUndo: (memoryId: string, rule: string) => void }) {
   const t = strings.today;
   return (
     <li className="ran" data-memory={ran.memory_id ?? undefined}>
       <div className="ran__main">
-        {ran.did.map((d, i) => (
-          <div key={i} className={`ran__what${d.ok ? "" : " ran__what--failed"}`}>
-            {d.ok ? sentence(d.note) : t.couldNot(d.note)}
-          </div>
-        ))}
+        {ran.did.map((d, i) => {
+          const line = didLine(d);
+          return (
+            <div key={i} className={`ran__what${line.failed ? " ran__what--failed" : ""}`}>
+              {line.text}
+            </div>
+          );
+        })}
         <div className="ran__rule ellipsis">{t.byRule(ran.rule_title || ran.rule)}</div>
         {ran.can_undo && undoLeavesScript(ran) && <div className="ran__rule">{t.undoKeepsScript}</div>}
       </div>

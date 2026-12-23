@@ -70,6 +70,7 @@ export const strings = {
     stateWaiting: "Waiting for your yes",
     stateDeclined: "Not sent: you said no",
     stateQueued: "Working on it in the background",
+    stateWorking: (who: string) => `${who} is working on it…`,
     sent: "Sent",
     wouldSend: "Would send",
     openConnections: "Open Connections",
