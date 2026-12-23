@@ -42,7 +42,14 @@ export interface StageRecord {
 
 export interface Memory extends Omit<MemorySummary, "dir" | "when" | "status" | "source_kind" | "source_name"> {
   schema: number;
-  source: { kind: string; original_name?: string; original_path?: string; file?: string };
+  source: {
+    kind: string;
+    original_name?: string;
+    original_path?: string;
+    file?: string;
+    /** Where the button press that made a Droplet clip falls, in ms from its start. Absent for a file and for a clip no press made. */
+    press_ms?: number;
+  };
   start_estimated: boolean;
   /** Every label's score from the router, with the passage behind each label that is on. */
   routing: LabelScore[];

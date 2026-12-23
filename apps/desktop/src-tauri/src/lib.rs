@@ -1350,8 +1350,9 @@ fn reindex(state: State<AppState>) -> CmdResult<usize> {
     state.index.lock().unwrap().rebuild(&state.lib).map_err(err)
 }
 
-/// `path` as the disk has it, links followed. A path that is not there yet
-/// is taken as written, unless it climbs with `..`.
+/// `path` as the disk has it, links followed. Of a path that is not there
+/// yet, the part that exists is resolved and the rest kept as written; one
+/// that climbs with `..` is refused.
 fn resolved(path: &Path) -> Option<PathBuf> {
     if let Ok(p) = std::fs::canonicalize(path) {
         return Some(p);
@@ -1359,7 +1360,21 @@ fn resolved(path: &Path) -> Option<PathBuf> {
     let climbs = path
         .components()
         .any(|c| matches!(c, std::path::Component::ParentDir));
-    (path.is_absolute() && !climbs).then(|| path.to_path_buf())
+    if !path.is_absolute() || climbs {
+        return None;
+    }
+    // the part that exists is spelled the way the disk spells it, so that
+    // a path that is not there yet compares with one that is
+    let mut rest = Vec::new();
+    let mut at = path;
+    while let (Some(parent), Some(name)) = (at.parent(), at.file_name()) {
+        rest.push(name);
+        if let Ok(p) = std::fs::canonicalize(parent) {
+            return Some(rest.iter().rev().fold(p, |p, n| p.join(n)));
+        }
+        at = parent;
+    }
+    Some(path.to_path_buf())
 }
 
 /// Whether `path` is one of `roots` or lies inside one.

@@ -478,6 +478,17 @@ export const strings = {
     waveformLabel: "Waveform, click to seek",
     seekTo: (time: string) => `Jump to ${time}`,
     mediaWords: "Lake heard this as TV, radio or a podcast, not as you",
+    pressed: "Button pressed",
+    pressedAt: (time: string) => `The button was pressed here, at ${time}. Click to play from it.`,
+    pressedOnWave: (time: string) => `Button pressed at ${time}`,
+    kept: (before: string | null, after: string | null) =>
+      before && after
+        ? `${before} from before the button press, then ${after} more`
+        : before
+          ? `${before} from before the button press`
+          : after
+            ? `${after} from the button press on`
+            : "Made by a button press",
     speakerUnknown: "Speaker",
     provenance: (model: string) => `Transcribed with ${model}`,
     provenanceUnknown: "Not transcribed yet",
