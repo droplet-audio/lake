@@ -113,6 +113,7 @@ function Shell({ api }: { api: LakeApi }) {
   const [period, setPeriod] = useState<Period>("any");
   // the moment of a search result that was clicked, until another memory or moment is opened
   const [searchesKept, setSearchesKept] = useState<number | null>(null);
+  const [trashCount, setTrashCount] = useState<number | null>(null);
   const [opened, setOpened] = useState<{ id: string; moment: Moment; play: boolean; turn: number } | null>(null);
   // A notice is either sticky (an error) or transient: gone when the worker goes idle.
   const [notice, setNoticeState] = useState<{ text: string; transient: boolean } | null>(null);
@@ -320,6 +321,7 @@ function Shell({ api }: { api: LakeApi }) {
   const onSettings = view.kind === "settings";
   useEffect(() => {
     if (onSettings) api.searchesKept().then(setSearchesKept, () => undefined);
+    if (onSettings) api.trashCount().then(setTrashCount, () => undefined);
   }, [api, onSettings]);
   // Lake keeps what was searched and what was opened from it, where the person lets it (Settings > Search).
   // A result counts as opened once it stood for a while or was played, so results passed with the arrow keys do not.
@@ -1148,6 +1150,8 @@ function Shell({ api }: { api: LakeApi }) {
           onReindex={reindex}
           searchesKept={searchesKept}
           onClearSearches={() => api.clearSearches().then(() => setSearchesKept(0), fail)}
+          trashCount={trashCount}
+          onEmptyTrash={() => api.emptyTrash().then(() => setTrashCount(0), fail)}
           update={update}
           updateBusyReason={updateBusyReason}
           onUpdateCheck={updateCheck}

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Config, ExportTemplate, KnownVoice, LabelInfo, LoginItem, ModelProgressEvent, ModelStatus, UpdateChannel, UpdateInfo } from "../api/types";
 import { errorMessage, formatMB, formatPercent } from "../lib/format";
+import { modelStage } from "../lib/modelProgress";
 import { currentPlatform } from "../lib/platform";
 import { applyTheme, loadTheme, type Theme } from "../lib/theme";
 import { strings } from "../strings";
@@ -23,6 +24,9 @@ interface Props {
   /** How many past searches Lake keeps; `null` until it has answered. */
   searchesKept: number | null;
   onClearSearches: () => Promise<void>;
+  /** How many deleted memories are in the trash; `null` until Lake has answered. */
+  trashCount: number | null;
+  onEmptyTrash: () => Promise<void>;
   update: UpdateInfo | null;
   updateBusyReason: string | null;
   onUpdateCheck: () => Promise<void>;
@@ -56,6 +60,8 @@ export function Settings({
   onReindex,
   searchesKept,
   onClearSearches,
+  trashCount,
+  onEmptyTrash,
   update,
   updateBusyReason,
   onUpdateCheck,
@@ -73,6 +79,7 @@ export function Settings({
   const [newLabel, setNewLabel] = useState("");
   const [labelError, setLabelError] = useState<string | null>(null);
   const [forgetting, setForgetting] = useState<string | null>(null);
+  const [emptying, setEmptying] = useState(false);
   const [draft, setDraft] = useState<Config>(config);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -416,6 +423,7 @@ export function Settings({
             m.spec.id === config.models.vad ||
             (config.models.speakers && m.spec.kind.startsWith("diarize"));
           const downloading = downloadingId === m.spec.id;
+          const stage = modelStage(modelProgress ?? { done: 0, total: 0 });
           return (
             <div className="field" key={m.spec.id}>
               <div className="field__label">
@@ -438,14 +446,16 @@ export function Settings({
                 ) : downloading && modelProgress ? (
                   <div className="model-row__progress">
                     <span className="mono faint">
-                      {modelProgress.total > 0
-                        ? `${formatMB(modelProgress.done)} / ${formatMB(modelProgress.total)}`
-                        : s.models.downloading}
+                      {stage.stage === "starting" ? s.models.downloading
+                        : stage.stage === "checking" ? s.models.checking(formatPercent(stage.fraction))
+                        : stage.stage === "unpacking" ? s.models.unpacking(formatPercent(stage.fraction))
+                        : `${formatMB(modelProgress.done)} / ${formatMB(modelProgress.total)}`}
                     </span>
                     <div className="progress" style={{ width: "100%" }}>
                       <div
+                        key={stage.stage}
                         className="progress__fill"
-                        style={{ width: `${formatPercent(modelProgress.total ? modelProgress.done / modelProgress.total : 0)}%` }}
+                        style={{ width: `${formatPercent(stage.fraction)}%` }}
                       />
                     </div>
                   </div>
@@ -518,6 +528,35 @@ export function Settings({
             </button>
           </div>
         </div>
+        {trashCount !== null && (
+          <div className="field">
+            <div className="field__label">
+              <span>{s.maintenance.trash(trashCount)}</span>
+              <span className="field__hint">{s.maintenance.trashHint}</span>
+            </div>
+            <div className="field__control">
+              {emptying ? (
+                <span className="confirm" role="alertdialog" aria-label={s.maintenance.emptyTrashConfirm}>
+                  <button
+                    type="button"
+                    className="btn btn--small btn--danger"
+                    disabled={busy === "trash"}
+                    onClick={() => void run("trash", async () => { await onEmptyTrash(); setEmptying(false); })}
+                  >
+                    {s.maintenance.emptyTrashYes}
+                  </button>
+                  <button type="button" className="btn btn--quiet btn--small" autoFocus onClick={() => setEmptying(false)}>
+                    {s.maintenance.emptyTrashNo}
+                  </button>
+                </span>
+              ) : (
+                <button type="button" className="btn btn--small" disabled={trashCount === 0} onClick={() => setEmptying(true)}>
+                  {s.maintenance.emptyTrash}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
       </section>
     </div>
   );

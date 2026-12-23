@@ -1,5 +1,6 @@
 import type { ModelProgressEvent, ModelSpec } from "../api/types";
 import { formatMB, formatPercent } from "../lib/format";
+import { modelStage } from "../lib/modelProgress";
 import { strings } from "../strings";
 
 interface Props {
@@ -17,7 +18,7 @@ interface Props {
  */
 export function ModelCard({ spec, routerSpec, progress, busy, onDownload }: Props) {
   const downloading = !!progress && !progress.finished && !progress.error;
-  const fraction = progress && progress.total > 0 ? progress.done / progress.total : 0;
+  const { stage, fraction } = modelStage(progress ?? { done: 0, total: 0 });
   const sorting = !!routerSpec && progress?.id === routerSpec.id;
   const title = sorting ? strings.modelCard.routerTitle : strings.modelCard.title;
   return (
@@ -35,13 +36,15 @@ export function ModelCard({ spec, routerSpec, progress, busy, onDownload }: Prop
       ) : downloading ? (
         <>
           <div className="progress" aria-hidden="true">
-            <div className="progress__fill" style={{ width: `${formatPercent(fraction)}%` }} />
+            {/* keyed by the step, so a new step starts empty instead of sliding back from full */}
+            <div key={stage} className="progress__fill" style={{ width: `${formatPercent(fraction)}%` }} />
           </div>
           <div className="card__row">
             <span className="muted mono">
-              {progress.total > 0
-                ? strings.modelCard.downloading(formatMB(progress.done), formatMB(progress.total))
-                : strings.modelCard.starting}
+              {stage === "starting" ? strings.modelCard.starting
+                : stage === "checking" ? strings.modelCard.checking(formatPercent(fraction))
+                : stage === "unpacking" ? strings.modelCard.unpacking(formatPercent(fraction))
+                : strings.modelCard.downloading(formatMB(progress.done), formatMB(progress.total))}
             </span>
           </div>
         </>

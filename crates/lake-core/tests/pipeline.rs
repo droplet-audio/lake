@@ -1136,6 +1136,85 @@ fn repeated_edits_change_nothing_the_second_time() -> Result<()> {
     Ok(())
 }
 
+/// Deleting a memory leaves one copy of its recording, in the trash: the
+/// files a Droplet sync left under `droplet/` and the player's copy go, and
+/// other clips' files stay.
+#[test]
+fn deleting_a_memory_removes_the_other_copies_of_its_recording() -> Result<()> {
+    use lake_core::clip_note::ClipNote;
+    let tmp = tempfile::tempdir()?;
+    let lib = Library::open_or_create(tmp.path().join("Lake"))?;
+    let index = Index::open(&lib)?;
+    let playback = tmp.path().join("cache").join("playback");
+    let clips = lib.root.join("droplet").join("AB12");
+    std::fs::create_dir_all(clips.join("raw"))?;
+    std::fs::create_dir_all(&playback)?;
+    std::fs::write(
+        clips.join("synced.txt"),
+        "v2 100 1 4 7 1000\nv2 200 2 4 7 2000\n",
+    )?;
+    let mut on = |_: lake_core::pipeline::Progress| {};
+    // two clips as a sync leaves them: FLAC, note, the device's bytes
+    let mut synced = |n: u32, hz: f32| -> Result<(std::path::PathBuf, String)> {
+        let flac = clips.join(format!("Droplet clip {n}.flac"));
+        write_wav_hz(&flac, hz);
+        std::fs::write(clips.join("raw").join(format!("{n}.drp")), b"raw!")?;
+        let note = ClipNote {
+            serial: Some("AB12".into()),
+            clip_id: n,
+            start_unix: 1_797_767_000 + n,
+            start_estimated: false,
+            duration_ms: 1_500,
+            press_ms: None,
+            boot_id: Some(7),
+            boot_ms: Some(1_000 * n as u64),
+            raw: format!("raw/{n}.drp"),
+            raw_sha256: "00".into(),
+        };
+        std::fs::write(ClipNote::path_for(&flac), serde_json::to_vec(&note)?)?;
+        let made = lake_core::pipeline::ingest(&lib, &index, &flac, &mut on)?;
+        let id = Library::id_from_dir(&made.dir)?;
+        std::fs::write(playback.join(format!("{id}.wav")), b"RIFF")?;
+        Ok((flac, id))
+    };
+    let (gone, gone_id) = synced(1, 440.0)?;
+    let (stays, stays_id) = synced(2, 660.0)?;
+    let dir = lib.find_dir(&gone_id).unwrap();
+
+    lake_core::edit::delete_from(&lib, &index, &gone_id, Some(&playback))?;
+    // one copy is left, in the trash, with the day it was deleted
+    let kept = lib.root.join("trash").join(dir.file_name().unwrap());
+    assert!(kept.join("source.flac").is_file());
+    let listed = lake_core::trash::list(&lib)?;
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, gone_id);
+    assert!(listed[0].goes_at > listed[0].deleted_at);
+    // the sync's copies and the player's are gone
+    assert!(!gone.exists());
+    assert!(!ClipNote::path_for(&gone).exists());
+    assert!(!clips.join("raw").join("1.drp").exists());
+    assert!(!playback.join(format!("{gone_id}.wav")).exists());
+    // the other clip is whole, and the Droplet's list of synced clips too
+    assert!(stays.is_file() && ClipNote::path_for(&stays).is_file());
+    assert!(clips.join("raw").join("2.drp").is_file());
+    assert!(playback.join(format!("{stays_id}.wav")).is_file());
+    assert_eq!(
+        std::fs::read_to_string(clips.join("synced.txt"))?,
+        "v2 100 1 4 7 1000\nv2 200 2 4 7 2000\n"
+    );
+
+    // a note that points out of its folder removes nothing there
+    let outside = tmp.path().join("keep.txt");
+    std::fs::write(&outside, "x")?;
+    let mut note = ClipNote::read(&stays).unwrap();
+    note.raw = "../../../../keep.txt".into();
+    std::fs::write(ClipNote::path_for(&stays), serde_json::to_vec(&note)?)?;
+    lake_core::edit::delete_from(&lib, &index, &stays_id, Some(&playback))?;
+    assert!(outside.is_file());
+    assert!(!stays.exists());
+    Ok(())
+}
+
 /// A diarizer that hears the voices it is given: (print, start ms, end ms).
 struct Hears {
     id: &'static str,

@@ -200,8 +200,13 @@ enum Cmd {
         #[arg(long)]
         undo: bool,
     },
-    /// Delete a memory (it moves to <library>/trash)
+    /// Delete a memory (it moves to <library>/trash and goes for good after 30 days)
     Delete { id: String },
+    /// Deleted memories still in the trash; `trash empty` removes them for good now
+    Trash {
+        #[command(subcommand)]
+        cmd: Option<TrashCmd>,
+    },
     /// Settings: print lake.toml, or set one key (`config set export.enabled true`)
     Config {
         #[command(subcommand)]
@@ -289,6 +294,14 @@ fn moment_of(text: &str, end: bool) -> Result<jiff::Timestamp> {
         .map_err(|_| anyhow::anyhow!("{text}: give a day like 2026-12-01 or an RFC 3339 time"))?;
     let day = if end { day.tomorrow()? } else { day };
     Ok(day.to_zoned(jiff::tz::TimeZone::system())?.timestamp())
+}
+
+#[derive(Subcommand)]
+enum TrashCmd {
+    /// Print them, the longest deleted first (or --json)
+    List,
+    /// Remove them all for good, now
+    Empty,
 }
 
 #[derive(Subcommand)]
@@ -1260,7 +1273,35 @@ fn main() -> Result<()> {
         Cmd::Delete { id } => {
             let (lib, index) = open(&cli)?;
             lake_core::edit::delete(&lib, &index, id)?;
-            eprintln!("{id} moved to {}", lib.root.join("trash").display());
+            eprintln!(
+                "{id} moved to {}; it goes for good in {} days (`lake trash`)",
+                lib.root.join("trash").display(),
+                lake_core::trash::KEEP_DAYS
+            );
+        }
+        Cmd::Trash { cmd } => {
+            let (lib, _index) = open(&cli)?;
+            match cmd {
+                None | Some(TrashCmd::List) => {
+                    // what is past its days goes first, as it does when the app starts
+                    lake_core::trash::sweep(&lib)?;
+                    let all = lake_core::trash::list(&lib)?;
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&all)?);
+                    } else {
+                        for t in &all {
+                            println!(
+                                "{}  deleted {}  goes {}  {}",
+                                t.id, t.deleted_at, t.goes_at, t.title
+                            );
+                        }
+                    }
+                }
+                Some(TrashCmd::Empty) => {
+                    let n = lake_core::trash::empty(&lib)?;
+                    eprintln!("{n} removed for good");
+                }
+            }
         }
         Cmd::Searches { cmd } => {
             let (lib, _index) = open(&cli)?;
@@ -2007,9 +2048,24 @@ fn main() -> Result<()> {
                     }
                 }
                 ModelsCmd::Pull { id } => {
+                    use lake_ml::models::PullStep;
                     let mut last = 0u64;
-                    let mut on = |done: u64, total: u64| {
-                        if done - last > 20_000_000 || done == total {
+                    let mut step = PullStep::Download;
+                    let mut on = |now: PullStep, done: u64, total: u64| {
+                        // after the last byte comes a check and, for an
+                        // archive, an unpack that takes a while: say so
+                        if now != step {
+                            step = now;
+                            match now {
+                                PullStep::Download => {}
+                                PullStep::Check => eprintln!("  checking the download"),
+                                PullStep::Unpack => eprintln!("  unpacking"),
+                            }
+                        }
+                        if now != PullStep::Download {
+                            return;
+                        }
+                        if done < last || done - last > 20_000_000 || done == total {
                             eprintln!("  {} / {} MB", done / 1_000_000, total / 1_000_000);
                             last = done;
                         }
