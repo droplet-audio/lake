@@ -144,6 +144,16 @@ pub(crate) fn lock_for(path: &Path) -> Result<Option<Lock>, VaultError> {
     Ok(None)
 }
 
+/// The key of the library at `root`: `None` for a plain library, and
+/// [`VaultError::Locked`] for a protected one that is locked.
+pub(crate) fn key_of(root: &Path) -> Result<Option<Arc<Key>>, VaultError> {
+    let open = OPEN.read().unwrap_or_else(|e| e.into_inner());
+    match open.iter().find(|o| o.root == root) {
+        None => Ok(None),
+        Some(o) => o.key.clone().map(Some).ok_or(VaultError::Locked),
+    }
+}
+
 /// The key that opens a locked file found at `path`.
 pub(crate) fn key_for(path: &Path) -> Result<Arc<Key>, VaultError> {
     let open = OPEN.read().unwrap_or_else(|e| e.into_inner());

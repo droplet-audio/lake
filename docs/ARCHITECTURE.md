@@ -169,8 +169,10 @@ library with a `vault.json` is a protected one: `library::read`, `open`, `write_
 `append`, `copy`, `decode` and `sha256_file` are the door every file of a memory goes through,
 and for such a library they lock on the way in and unlock on the way out (`vault::open` keeps
 which libraries are unlocked). For any other library they are the plain file calls they were.
-Nothing turns a library into a protected one yet, and the index is not locked. Format and
-what is still missing: docs/VAULT.md.
+Its index is a SQLCipher file locked with a key made from the library's
+(`Index::open`, `index::lock_file`); SQLCipher is the SQLite every library's index is read
+with, and without a key it reads and writes plain SQLite files. Nothing turns a library into
+a protected one yet. Format and what is still missing: docs/VAULT.md.
 
 ## Labels and learning
 

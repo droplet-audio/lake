@@ -3,14 +3,13 @@
 A library can be locked with a key of its own, so that its files are unreadable without it.
 This file is the format. It only grows.
 
-What exists today: the key, its recovery words and a passphrase (`lake-core/src/vault/`), and
-Lake's own reading and writing of a protected library's files (below). No command and no
+What exists today: the key, its recovery words and a passphrase (`lake-core/src/vault/`),
+Lake's own reading and writing of a protected library's files, and its locked index (below). No command and no
 screen turns a library into a protected one yet, so the only protected libraries are the ones
 the tests make. A library without `vault.json` is read and written exactly as before.
 
-Not locked yet, and so not safe to rely on: the index (`lake.sqlite` holds every transcript),
-the copies a Droplet sync keeps under `droplet/`, a recording in progress under `inbox/`, and
-the player's copy in the app's cache. A hook or a plugin's program is still handed the paths
+Not locked yet, and so not safe to rely on: the copies a Droplet sync keeps under `droplet/`,
+a recording in progress under `inbox/`, and the player's copy in the app's cache. A hook or a plugin's program is still handed the paths
 of a memory's files, which in a protected library are locked files it cannot read.
 
 ## The key
@@ -119,6 +118,37 @@ end in a file written over.
 
 A path that reaches the library by another name (through a link) is the same library.
 
+## The index
+
+`lake.sqlite` of a protected library is a SQLCipher 4 file with the settings SQLCipher comes
+with: every 4 KiB page sealed with AES-256 and checked with HMAC-SHA512, and so are the pages
+SQLite keeps beside it while it is open (`lake.sqlite-wal`). The file starts with 16 random
+bytes where a plain index starts with `SQLite format 3`.
+
+Its key is made from the library key, so that nothing more has to be kept: HKDF-SHA256 of the
+key's 32 bytes, no salt, the text `lake index 1` as the info (`Key::derived`), given to
+SQLCipher as 32 raw bytes (`PRAGMA key = "x'…'"`), not as a passphrase.
+
+- `Index::open` gives the locked index of an unlocked protected library, and makes it if
+  there is none. For a locked library it fails, and a plain index in a protected library is
+  refused, not read. A plain library's index is the plain SQLite file it always was, opened
+  with no key, and a locked file in its place is refused.
+- `index::lock_file` rewrites a plain index as a locked one, with every row (what was found
+  in the recordings, the event log, what the person corrected), and `index::unlock_file` does
+  the reverse. The copy is written beside the index, opened on its own and counted table by
+  table before it takes the index's place. No other program may have the index open
+  meanwhile. The bytes of the file it replaces stay on the disk until the system reuses them,
+  as with any deleted file.
+- A locked index is unlocked page by page as it is read, where the system keeps a plain one
+  in memory by itself. Each connection may keep up to 256 MB of pages unlocked in its own
+  memory: with SQLite's usual 2 MB a search took about twice as long as on a plain index
+  (measured on libraries of 35 to 700 hours), with room for the whole index as long.
+- An index that is open stays readable through that `Index` after `Library::lock`. Whoever
+  locks a library drops its indexes.
+
+The index is still a cache: `lake reindex` rebuilds what was found in the recordings from
+the locked files. Only the event log lives nowhere else (docs/EVENTS.md).
+
 ## Without Lake
 
 The files are age's own, so the `age` tool (1.3 or newer, for the post-quantum key) opens them:
@@ -131,3 +161,13 @@ age -d -i identity.txt transcript.json > transcript.plain.json
 passphrase entry of `vault.json` holds (`age -d` on its `key`, with the passphrase). Two
 files in `lake-core/src/vault/testdata` hold Lake to this: one locked by `age` 1.3.1 that Lake
 must open, one locked by Lake when this format was new that every later Lake must open.
+
+The index opens with the `sqlcipher` tool (4.x) and the key described above, as 64 hex
+digits:
+
+```sh
+sqlcipher lake.sqlite "PRAGMA key = \"x'…'\"; SELECT title FROM memories;"
+```
+
+A third file in `testdata` is an index locked by SQLCipher 4.19 that every later Lake must
+open.
