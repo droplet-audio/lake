@@ -226,6 +226,7 @@ fn import_writes_note_index_export_and_learns() -> Result<()> {
             router: Some(&router),
             enricher: &FixedEnricher,
             diarizer: Some(&FakeDiarizer),
+            embedder: None,
         };
         let mut on = |p: lake_core::pipeline::Progress| stages.push(p.stage);
         lake_core::pipeline::import_file(&lib, &index, &mut engines, &wav, &mut on)?
@@ -368,6 +369,7 @@ fn import_writes_note_index_export_and_learns() -> Result<()> {
         router: Some(&router),
         enricher: &FixedEnricher,
         diarizer: None,
+        embedder: None,
     };
     let mut on2 = |_p: lake_core::pipeline::Progress| {};
     let m5 = lake_core::pipeline::process(&lib, &index, &mut engines, &dir, &mut on2)?;
@@ -387,6 +389,7 @@ fn import(
         router,
         enricher: &FixedEnricher,
         diarizer: None,
+        embedder: None,
     };
     let mut on = |_p: lake_core::pipeline::Progress| {};
     lake_core::pipeline::import_file(lib, index, &mut engines, wav, &mut on)
@@ -419,6 +422,7 @@ fn routing_waits_for_its_model_and_catches_up() -> Result<()> {
         router: Some(&router),
         enricher: &FixedEnricher,
         diarizer: None,
+        embedder: None,
     };
     let mut on = |_p: lake_core::pipeline::Progress| {};
     let m = lake_core::pipeline::process(&lib, &index, &mut engines, &dir, &mut on)?;
@@ -467,6 +471,7 @@ fn every_clip_has_a_label_and_overrides_stick() -> Result<()> {
         router: Some(&router),
         enricher: &FixedEnricher,
         diarizer: None,
+        embedder: None,
     };
     let mut on = |_p: lake_core::pipeline::Progress| {};
     let m = lake_core::pipeline::process(&lib, &index, &mut engines, &dir, &mut on)?;
@@ -539,6 +544,7 @@ fn older_libraries_open_and_route() -> Result<()> {
         router: Some(&router),
         enricher: &FixedEnricher,
         diarizer: None,
+        embedder: None,
     };
     let mut on = |_p: lake_core::pipeline::Progress| {};
     let m = lake_core::pipeline::process(&lib, &index, &mut engines, &dir, &mut on)?;
@@ -564,6 +570,7 @@ fn speakers_are_labelled_named_and_remembered() -> Result<()> {
             router: None,
             enricher: &FixedEnricher,
             diarizer: Some(&FakeDiarizer),
+            embedder: None,
         };
         let mut on = |_: lake_core::pipeline::Progress| {};
         let m = lake_core::pipeline::import_file(&lib, &index, &mut engines, &wav, &mut on)?;
@@ -665,6 +672,7 @@ fn a_typed_title_survives_transcribing_again() -> Result<()> {
             router: None,
             enricher: &FixedEnricher,
             diarizer: None,
+            embedder: None,
         };
         let mut on = |_: lake_core::pipeline::Progress| {};
         lake_core::pipeline::process(&lib, &index, &mut engines, dir, &mut on)
@@ -695,6 +703,7 @@ fn a_voice_is_taught_once_and_corrections_take_it_back() -> Result<()> {
             router: None,
             enricher: &FixedEnricher,
             diarizer: Some(&FakeDiarizer),
+            embedder: None,
         };
         let mut on = |_: lake_core::pipeline::Progress| {};
         match dir {
@@ -792,6 +801,7 @@ fn speakers_wait_for_their_models() -> Result<()> {
             router: None,
             enricher: &FixedEnricher,
             diarizer: None,
+            embedder: None,
         };
         lake_core::pipeline::import_file(&lib, &index, &mut engines, &wav, &mut on)?
     };
@@ -804,6 +814,7 @@ fn speakers_wait_for_their_models() -> Result<()> {
         router: None,
         enricher: &FixedEnricher,
         diarizer: Some(&FakeDiarizer),
+        embedder: None,
     };
     let m = lake_core::pipeline::process(&lib, &index, &mut engines, &dir, &mut on)?;
     assert!(m.stage_done("speakers"));
@@ -838,6 +849,7 @@ fn ingest_lists_the_memory_before_any_model() -> Result<()> {
         router: Some(&router),
         enricher: &FixedEnricher,
         diarizer: None,
+        embedder: None,
     };
     let m = lake_core::pipeline::process(&lib, &index, &mut engines, &dir, &mut on)?;
     assert_eq!(m.status(), "done");
@@ -887,6 +899,7 @@ fn a_new_router_sorts_again_and_retitles() -> Result<()> {
             router: Some(router),
             enricher: &PartsEnricher,
             diarizer: None,
+            embedder: None,
         };
         let mut on = |_p: lake_core::pipeline::Progress| {};
         lake_core::pipeline::process(&lib, &index, &mut engines, dir, &mut on)
@@ -996,6 +1009,7 @@ fn importing_the_same_audio_again_gives_the_same_memory() -> Result<()> {
         router: Some(&router),
         enricher: &FixedEnricher,
         diarizer: None,
+        embedder: None,
     };
     let m1 = lake_core::pipeline::import_file(&lib, &index, &mut engines, &a, &mut on)?;
     let m2 = lake_core::pipeline::import_file(&lib, &index, &mut engines, &a, &mut on)?;
@@ -1083,6 +1097,7 @@ fn repeated_edits_change_nothing_the_second_time() -> Result<()> {
         router: Some(&router),
         enricher: &FixedEnricher,
         diarizer: None,
+        embedder: None,
     };
     let mut on = |_: lake_core::pipeline::Progress| {};
     let m = lake_core::pipeline::import_file(&lib, &index, &mut engines, &wav, &mut on)?;
@@ -1176,6 +1191,7 @@ fn a_known_person_is_one_speaker_and_a_new_diarizer_labels_again() -> Result<()>
             router: None,
             enricher: &FixedEnricher,
             diarizer: Some(d),
+            embedder: None,
         };
         let mut on = |_: lake_core::pipeline::Progress| {};
         match dir {
@@ -1295,6 +1311,7 @@ fn the_event_log_tells_a_memorys_story() -> Result<()> {
             router: Some(router),
             enricher: &FixedEnricher,
             diarizer: None,
+            embedder: None,
         };
         let mut on = |_p: lake_core::pipeline::Progress| {};
         lake_core::pipeline::process(&lib, &index, &mut engines, &dir, &mut on)
@@ -1392,6 +1409,7 @@ fn a_ticked_todo_stays_ticked() -> Result<()> {
         router: Some(&router),
         enricher: &FixedEnricher,
         diarizer: None,
+        embedder: None,
     };
     let mut on = |_p: lake_core::pipeline::Progress| {};
     let m = lake_core::pipeline::process(&lib, &index, &mut engines, &dir, &mut on)?;
@@ -1514,6 +1532,7 @@ fn hooks_fire_are_recorded_and_failed_ones_are_retried() -> Result<()> {
             router: Some(&router),
             enricher: &FixedEnricher,
             diarizer: None,
+            embedder: None,
         };
         let mut on = |_p: lake_core::pipeline::Progress| {};
         lake_core::pipeline::process(&lib, &index, &mut engines, &dir, &mut on)
