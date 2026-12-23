@@ -3,24 +3,25 @@
 # by Lake and searched for, and the answers are scored against the human
 # transcripts. See docs/RECALL.md.
 #
-#   scripts/recall-bench/bench.sh                 # both sets
-#   scripts/recall-bench/bench.sh videos          # the smaller one
+#   scripts/recall-bench/bench.sh                 # all three sets
+#   scripts/recall-bench/bench.sh videos          # the smallest one
 #   LAKE_BIN=/path/to/lake LABEL=mine scripts/recall-bench/bench.sh
 #   JOBS=3 scripts/recall-bench/bench.sh          # three imports at a time (default 2)
 #   PART=tune scripts/recall-bench/bench.sh       # only the searches to tune a search on (held-out: the rest)
 #
-# Downloads 9.3 GB once into $BENCH (default ~/.cache/lake-recall-bench): 6.6 GB
-# for the conversations, 2.7 GB for the videos, and Lake's own models (1.1 GB).
-# The first run sends 15 hours of audio through `lake import`, about an hour on
-# four cores. A later run, or another build of Lake, reuses the library: it
-# makes its own index over it and runs only the searches again.
+# Downloads 12 GB once into $BENCH (default ~/.cache/lake-recall-bench): 6.6 GB
+# for the conversations, 2.7 GB for the videos, 2.7 GB for the meetings, and
+# Lake's own models (1.1 GB). The first run sends 35 hours of audio through
+# `lake import`, about three hours on four cores. A later run, or another build
+# of Lake, reuses the library: it makes its own index over it and runs only the
+# searches again.
 # Results: the printed tables and $BENCH/<set>/results-$LABEL.json.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 export BENCH="${BENCH:-$HOME/.cache/lake-recall-bench}"
 export LAKE_BIN="${LAKE_BIN:-$ROOT/target/release/lake}"
-SETS="${*:-conversations videos}"
+SETS="${*:-conversations videos meetings}"
 HF=https://huggingface.co/datasets
 get() { # url dest: download once; a broken download continues where it stopped
   if [ ! -s "$2" ]; then curl -fL --retry 3 -C - -o "$2.part" "$1" && mv "$2.part" "$2"; fi
@@ -51,7 +52,13 @@ for set in $SETS; do
         get "$HF/espnet/yodas2.1/resolve/1b8ee741784192802c676d3a168eb5f6bbda5059/data/en000/text/$s.json" "$D/$s.json"
         get "$HF/espnet/yodas2.1/resolve/1b8ee741784192802c676d3a168eb5f6bbda5059/data/en000/audio/$s.tar.gz" "$D/$s.tar.gz"
       done ;;
-    *) echo "unknown set: $set (there are: conversations, videos)" >&2; exit 2 ;;
+    meetings)
+      echo "== meetings: NOTSOFAR-1 recorded meetings, one room microphone each (CC BY 4.0), 2.7 GB"
+      while read -r m <&3; do # a line of meetings.txt is a meeting's folder; its last part names the files here
+        get "$HF/microsoft/NOTSOFAR/resolve/ba8fd0f034ce185fe4d24f47e53b4b8194795f07/benchmark-datasets/$m/gt_transcription.json" "$D/${m##*/}.json"
+        get "$HF/microsoft/NOTSOFAR/resolve/ba8fd0f034ce185fe4d24f47e53b4b8194795f07/benchmark-datasets/$m/sc_meetup_0/ch0.wav" "$D/${m##*/}.wav"
+      done 3< "$HERE/sets/meetings/meetings.txt" ;;
+    *) echo "unknown set: $set (there are: conversations, videos, meetings)" >&2; exit 2 ;;
   esac
 done
 

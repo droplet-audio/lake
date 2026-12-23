@@ -1,7 +1,7 @@
 """Test sets for the recall benchmark: real recordings cut into clips of 150 s
 (a Droplet press keeps up to 300 s), each with its human transcript.
 
-  prepare.py [conversations] [videos]
+  prepare.py [conversations] [videos] [meetings]
 
 Reads what bench.sh downloaded into $BENCH/data/<set>/ and writes $BENCH/<set>/:
 
@@ -18,6 +18,11 @@ The audio is cut once; a later run only places the searches again.
 - videos: 50 Creative Commons YouTube videos whose captions were typed by their
   uploaders, from YODAS2 (espnet/yodas2.1, subset en000, CC BY 4.0); the ids are
   in sets/videos/videos.txt. The first 7.5 minutes of each.
+- meetings: 236 meetings of three to eight people, each on a topic of its own,
+  from the NOTSOFAR-1 recorded meeting dataset (Microsoft, CC BY 4.0), as
+  published on Hugging Face in microsoft/NOTSOFAR; the ids are in
+  sets/meetings/meetings.txt. One room microphone (the device `sc_meetup_0`), the
+  first 5 minutes of each.
 
 A clip with fewer than 60 transcribed words is left out. Nothing this writes
 belongs in the repository: recordings and transcripts stay in $BENCH.
@@ -73,6 +78,16 @@ def videos():
                 if member.isfile() and vid in lines:
                     with sf.SoundFile(io.BytesIO(tar.extractfile(member).read())) as f:
                         yield vid, f.read(frames=int(450 * f.samplerate), dtype="int16"), f.samplerate, lines[vid]
+
+
+def meetings():
+    """(id, samples, rate, lines) of the meetings in sets/meetings/meetings.txt, the first 300 s of each."""
+    for path in open(os.path.join(HERE, "sets", "meetings", "meetings.txt")).read().split():
+        file = os.path.join(BENCH, "data", "meetings", path.rsplit("/", 1)[-1])
+        said = json.load(open(file + ".json", encoding="utf-8"))  # one entry per stretch of one speaker; a note to the transcribers starts with #
+        lines = [(round(float(s["start_time"]), 2), round(float(s["end_time"]), 2), re.sub(r"#\S+", " ", s["text"])) for s in said]
+        with sf.SoundFile(file + ".wav") as f:
+            yield os.path.basename(file), f.read(frames=int(300 * f.samplerate), dtype="int16"), f.samplerate, lines
 
 
 def cut(name, recordings):
@@ -139,10 +154,10 @@ def place(name, reference, lines_of):
 
 
 if __name__ == "__main__":
-    for name in sys.argv[1:] or ["conversations", "videos"]:
+    for name in sys.argv[1:] or ["conversations", "videos", "meetings"]:
         out = os.path.join(BENCH, name)
         if not os.path.exists(os.path.join(out, "reference.json")):  # cut once; delete the folder to cut again
-            cut(name, {"conversations": conversations, "videos": videos}[name]())
+            cut(name, {"conversations": conversations, "videos": videos, "meetings": meetings}[name]())
         reference, lines_of = (json.load(open(os.path.join(out, f), encoding="utf-8")) for f in ("reference.json", "lines.json"))
         questions = place(name, reference, lines_of)
         json.dump(questions, open(os.path.join(out, "questions.json"), "w", encoding="utf-8"), indent=0)
