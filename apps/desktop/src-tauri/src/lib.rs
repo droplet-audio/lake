@@ -1971,6 +1971,31 @@ pub fn run() {
             std::thread::spawn(login_item::refresh);
             let lib2 = app.state::<AppState>().lib.clone();
             std::thread::spawn(move || seek_tables(&lib2));
+            // connections reach the network through one client, and steps
+            // that take minutes (asking Claude) run on a thread of their
+            // own with their own index, so nothing in the app waits on them
+            lake_ml::net::carry_connections();
+            let (wake, woken) = std::sync::mpsc::channel::<()>();
+            let waker = std::sync::Mutex::new(wake.clone());
+            lake_core::rules::queue::put_off(move || {
+                let _ = waker.lock().map(|w| w.send(()));
+            });
+            let app3 = app.handle().clone();
+            std::thread::spawn(move || {
+                let lib = app3.state::<AppState>().lib.clone();
+                while woken.recv().is_ok() {
+                    while woken.try_recv().is_ok() {}
+                    let worked = lake_core::Index::open(&lib)
+                        .and_then(|index| lake_core::rules::work(&lib, &index))
+                        .inspect_err(|e| tracing::warn!("rules: {e:#}"))
+                        .unwrap_or_default();
+                    for id in worked {
+                        let _ = app3.emit("lake://memory-updated", &id);
+                    }
+                }
+            });
+            // what the last quit left queued
+            let _ = wake.send(());
             // events the rules have not heard yet, from `lake` or a run cut short
             let app2 = app.handle().clone();
             std::thread::spawn(move || {

@@ -7,6 +7,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+- Ask Claude: a rule can hand a memory to Claude with a prompt you write and keep the answer as a report (`anthropic.ask`), with a web search if you turn it on. Set it up with your own Anthropic key in Settings > Connections or `lake connect anthropic`. Nothing is sent until you do, and Lake's privacy wording now says so: nothing leaves your computer unless you connect a service.
+
 - Lake can keep connections to outside services, each with your own key in the system keychain (Settings > Connections, `lake connect`). A connection can only reach the service it names, has a daily limit, and every call is on the record. None ships yet: this is the groundwork for Ask Claude and Notion.
 
 - A rule's step that sends something out can ask first (`ask_first = true`): it waits in Needs you showing the exact values, with Send, Edit, Don't send and "Don't ask again for this step" (`lake rules approve`, `lake rules reject`). Rule runs lists the values each step sent.

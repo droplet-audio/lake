@@ -589,9 +589,10 @@ export function Rules({ api, labels, onReveal, onError, onLabelsChanged, onOpen,
                       </td>
                       <td className="runs__did">
                         {a.did.map((x, n) => (
-                          <div key={n} className={x.ok || x.state === "waiting" || x.state === "declined" ? undefined : "ran__what--failed"}>
+                          <div key={n} className={x.ok || x.state === "waiting" || x.state === "declined" || x.state === "queued" ? undefined : "ran__what--failed"}>
                             {x.state === "waiting" ? strings.steps.stateWaiting
                               : x.state === "declined" ? strings.steps.stateDeclined
+                              : x.state === "queued" ? strings.steps.stateQueued
                               : x.ok ? x.note.charAt(0).toUpperCase() + x.note.slice(1)
                               : strings.today.couldNot(x.note)}
                             {x.values && x.values.length > 0 && (

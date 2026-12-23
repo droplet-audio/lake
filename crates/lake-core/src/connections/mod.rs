@@ -4,6 +4,7 @@
 //! what it sends. Lake makes every call: through `call`, which checks that
 //! the connection is set up and under its daily cap, lets only declared
 //! hosts through (`http::Guard`), and writes `connector.called` to the log.
+pub mod anthropic;
 pub mod http;
 pub mod keys;
 
@@ -237,7 +238,7 @@ fn registry() -> &'static Registry {
 
 /// The connections compiled into Lake.
 fn built_in() -> Vec<Arc<dyn Connection>> {
-    Vec::new()
+    vec![Arc::new(anthropic::Anthropic::default())]
 }
 
 /// Every connection Lake has.

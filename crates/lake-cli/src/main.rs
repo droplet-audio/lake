@@ -244,7 +244,8 @@ enum Cmd {
     /// (docs/CONNECTIONS.md). Alone: list them. `lake connect <id>` sets one
     /// up: the key is read from the prompt or from standard input, never
     /// from an argument. Also: `test <id>`, `off <id>`, `forget <id>`,
-    /// `cap <id> <name> <a day>`
+    /// `cap <id> <name> <a day>`, and for plugins `call <action>` (JSON in on
+    /// standard input, JSON out)
     Connect {
         words: Vec<String>,
         /// A choice of setup, such as --set model=...; repeat for more
@@ -716,8 +717,50 @@ fn connect(
             connections::set_cap(lib, id, name, n)?;
             println!("{id}: at most {n} {name} a day.");
         }
-        ["test" | "off" | "forget" | "cap", ..] => anyhow::bail!(
-            "usage: lake connect [<id> | test <id> | off <id> | forget <id> | cap <id> <name> <a day>]"
+        ["call", action] => {
+            // JSON in on standard input, JSON out: for plugins and scripts
+            let mut text = String::new();
+            std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)?;
+            let input: serde_json::Value =
+                serde_json::from_str(&text).context("the input is not JSON")?;
+            let plugin = std::env::var("LAKE_PLUGIN").ok().filter(|p| !p.is_empty());
+            let connection = connections::action(action)
+                .map(|(c, _)| c.declaration().id)
+                .ok_or_else(|| anyhow!("Lake has no action {action}"))?;
+            if let Some(name) = &plugin {
+                let plugins = lake_core::plugins::load(lib);
+                let listed = plugins
+                    .iter()
+                    .any(|p| &p.name == name && p.problem.is_none() && p.uses.contains(&connection));
+                anyhow::ensure!(
+                    listed,
+                    "the plugin {name} does not list {connection} under `uses` in its plugin.toml, so Lake does not let it call {action}"
+                );
+            }
+            let who = connections::For {
+                plugin: plugin.as_deref(),
+                memory: None,
+                rule: None,
+            };
+            let memory = std::env::var("LAKE_MEMORY_ID").ok();
+            let who = connections::For {
+                memory: memory.as_deref().filter(|_| plugin.is_some()),
+                ..who
+            };
+            match connections::call(lib, Some(index), who, action, &input) {
+                Ok(out) => {
+                    let said = serde_json::json!({
+                        "ok": out.fail.is_none(),
+                        "note": out.fail.unwrap_or(out.note),
+                        "result": out.made,
+                    });
+                    println!("{said}");
+                }
+                Err(stop) => anyhow::bail!("{}", stop.message),
+            }
+        }
+        ["test" | "off" | "forget" | "cap" | "call", ..] => anyhow::bail!(
+            "usage: lake connect [<id> | test <id> | off <id> | forget <id> | cap <id> <name> <a day> | call <action>]"
         ),
         [id] => {
             let all = connections::list(lib, Some(index))?;
@@ -758,7 +801,7 @@ fn connect(
             }
         }
         _ => anyhow::bail!(
-            "usage: lake connect [<id> | test <id> | off <id> | forget <id> | cap <id> <name> <a day>]"
+            "usage: lake connect [<id> | test <id> | off <id> | forget <id> | cap <id> <name> <a day> | call <action>]"
         ),
     }
     Ok(())
@@ -777,6 +820,7 @@ fn main() -> Result<()> {
         .without_time()
         .init();
     let cli = Cli::parse();
+    lake_ml::net::carry_connections();
     match &cli.cmd {
         Cmd::Dataset { file, checked } => {
             let (lib, _index) = open(&cli)?;
@@ -1059,6 +1103,9 @@ fn main() -> Result<()> {
                     p.version,
                     p.os.join(", ")
                 );
+                if !p.uses.is_empty() {
+                    println!("  uses the connections: {}", p.uses.join(", "));
+                }
                 for a in &p.actions {
                     let last = match lake_core::plugins::last_run(&index, &a.id) {
                         None => "never ran".to_string(),

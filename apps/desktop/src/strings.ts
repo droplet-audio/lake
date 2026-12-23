@@ -69,6 +69,7 @@ export const strings = {
     source: (sentence: string) => `From: “${sentence}”`,
     stateWaiting: "Waiting for your yes",
     stateDeclined: "Not sent: you said no",
+    stateQueued: "Working on it in the background",
     sent: "Sent",
     wouldSend: "Would send",
     openConnections: "Open Connections",
@@ -332,7 +333,7 @@ export const strings = {
 
   empty: {
     title: "Record something, or drop an audio file here",
-    body: "Lake transcribes it on this computer and files it as a memory. Nothing leaves your Mac or PC.",
+    body: "Lake transcribes it on this computer and files it as a memory. Nothing leaves your Mac or PC unless you connect a service.",
     record: "Record",
     button: "Import…",
   },
