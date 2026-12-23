@@ -3,20 +3,52 @@
 A library can be locked with a key of its own, so that its files are unreadable without it.
 This file is the format. It only grows.
 
-What exists today: the key, its recovery words and a passphrase (`lake-core/src/vault/`),
-Lake's own reading and writing of a protected library's files, its locked index, and turning
-a library into a protected one and back (`vault::switch`, below). No command and no screen
-calls that yet, so the only protected libraries are the ones the tests make. A library
-without `vault.json` is read and written exactly as before.
+What exists today: `lake protect` turns a library into a protected one and `lake unprotect`
+turns it back (below), on a Mac and on Linux. A library without `vault.json` is read and
+written exactly as before.
 
-Not locked yet, and so not safe to rely on: the copies a Droplet sync keeps under `droplet/`
-as it writes them, a recording in progress under `inbox/`, and the player's copy in the app's
-cache.
+What a protected library does not do yet:
 
-What a protected library does not do yet: run hooks, plugins' programs or your own scripts
-(they are handed the paths of a memory's files, which are locked files there, so Lake does
-not start them: docs/HOOKS.md, docs/PLUGINS.md), and open in the app, which has no screen to
-ask for the key and says so in a message box.
+- open in the app, which has no screen to ask for the key and says so in a message box;
+- run hooks, plugins' programs or your own scripts (they are handed the paths of a memory's
+  files, which are locked files there, so Lake does not start them: docs/HOOKS.md,
+  docs/PLUGINS.md);
+- record (`lake record` writes a plain file as the sound comes in, and refuses);
+- work on Windows (see "The index").
+
+Not locked yet, and so not safe to rely on once the app opens such a library: the copies a
+Droplet sync keeps under `droplet/` as it writes them, and the copy the player makes in the
+app's cache when it plays a recording. `lake protect` removes the player's copies that are
+there and, run again, locks any plain file it finds where locked files live.
+
+Protection is against whoever gets at the files: a copied folder, a backup, a lost disk,
+another account, a program that reads files. It does not hide a library from a program that
+watches the terminal while the passphrase is typed, or that reads Lake's memory while the
+library is unlocked.
+
+## From a terminal
+
+`lake protect` on a plain library, after a plain "yes":
+
+1. asks for a passphrase twice (at least 8 characters; not shown as it is typed);
+2. shows the 24 recovery words, on the terminal only, and asks three of them back by number;
+3. only then locks the library (`vault::switch::turn_on`, below), with a line of progress.
+
+Anything wrong up to step 3 ends it with nothing changed. Stopped during step 3 (Ctrl-C, a
+crash), `lake protect` again asks for the passphrase and goes on, and `lake unprotect` takes
+it back; every other command says which of the two to run.
+
+On a protected library `lake protect` locks any plain file found where locked files live, and
+`lake protect --check` reads every locked file to its end and opens the index, changing
+nothing.
+
+`lake unprotect` asks for the passphrase and a "yes", and unlocks everything
+(`switch::turn_off`).
+
+Every other `lake` command on a protected library first prints "This library is protected."
+and asks for the passphrase or the 24 recovery words (three tries at a terminal, one line
+when it is piped in). The key is held for that one run. So a script can use `lake` on a
+protected library only if it has been given the passphrase.
 
 ## The key
 
@@ -163,7 +195,8 @@ the locked files. Only the event log lives nowhere else (docs/EVENTS.md).
 ## Turning it on and off
 
 `vault::switch::turn_on` makes a plain library a protected one and `turn_off` makes it plain
-again. Nothing else may be using the library meanwhile.
+again; `lake protect` and `lake unprotect` call them. Nothing else may be using the library
+meanwhile, and nothing checks that: the command says to close the app first.
 
 Both go file by file through the places where locked files live, and a file is never changed
 where it lies:

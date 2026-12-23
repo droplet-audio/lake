@@ -86,6 +86,7 @@ from a terminal (or by an agent) and the UI alone can be checked in a browser:
 | Rules: New rule, Edit, Save rule, Delete rule | `lake rules save <file\|->`, `lake rules remove <rule>` |
 | Settings: Add label, Remove | `lake labels add <name>`, `lake labels remove <id>`, `lake labels` |
 | Needs you, Done | `lake needs`, `lake done <memory> "<text>"` |
+| (no screen yet) lock a library with a key of its own, check it, make it plain again | `lake protect`, `lake protect --check`, `lake unprotect` (docs/VAULT.md; not on Windows yet) |
 | (no screen yet) what happened, installed hooks, checking and testing rules | `lake events`, `lake hooks`, `lake rules check`, `test`, `explain`, `run` |
 
 The UI itself runs against a browser mock with `pnpm dev`; the mock simulates imports,
