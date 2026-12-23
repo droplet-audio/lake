@@ -1110,7 +1110,20 @@ fn connect(
     Ok(())
 }
 
+/// The stack `lake` runs on. The first thread of a program gets 1 MB on
+/// Windows, and in a build without optimisation the table of commands alone
+/// needs more than that, so `lake` does its work on a thread of its own.
+const STACK: usize = 8 * 1024 * 1024;
+
 fn main() -> Result<()> {
+    std::thread::Builder::new()
+        .stack_size(STACK)
+        .spawn(run)?
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
+fn run() -> Result<()> {
     #[cfg(unix)]
     unsafe {
         libc::signal(libc::SIGPIPE, libc::SIG_DFL);
