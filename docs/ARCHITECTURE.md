@@ -65,8 +65,11 @@ older Lake indexed (at the app's start and before `lake search`).
 
 In the app a result is a card per memory (`components/Moments.tsx`): the quote, who said it, when, and
 why it is there when it lacks a typed word. `Index::search_with` orders results by that reason
-(`Moment::fit`: all of the words, a near spelling, some of the words, close in meaning) and by score
-within each, so `lake search` prints the order the app shows; `lib/moments.ts` only puts the headings in. Opening one hands the moment to the
+(each moment's `fit`: `words` when every typed word is there, `near` when every word is there once
+near spellings count, `some` when a word is missing, `meaning` when none is there) and by score
+within each, so `lake search` prints the order the app shows; `lib/moments.ts` only puts the headings
+in. One near spelling beside a missing word is `some`: listing it above results that hold the other
+words as typed cost up to seven points of recall on the benchmark. Opening one hands the moment to the
 detail view, which moves the player to `start_ms`, marks the sentences it covers and puts a tick on
 the waveform for each moment of that memory.
 

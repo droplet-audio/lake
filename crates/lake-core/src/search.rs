@@ -87,30 +87,19 @@ CREATE TABLE IF NOT EXISTS passage_vectors (
 
 /// Why a result is listed, strongest reason first. Results are ordered by it
 /// before their score, and the app puts each kind under its own heading.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Fit {
     /// Every typed word is there.
+    #[default]
     Words,
-    /// A typed word is there only as a near spelling.
+    /// Every typed word is there once near spellings count ("least" for a
+    /// typed "lease"). One near spelling beside a missing word is `Some`.
     Near,
     /// Some of the typed words are missing.
     Some,
     /// None of the typed words is there: close in meaning.
     Meaning,
-}
-
-impl Moment {
-    pub fn fit(&self) -> Fit {
-        if self.by_meaning {
-            Fit::Meaning
-        } else if !self.near.is_empty() {
-            Fit::Near
-        } else if !self.all_words {
-            Fit::Some
-        } else {
-            Fit::Words
-        }
-    }
 }
 
 /// One place in a memory that fits a search.
@@ -140,6 +129,9 @@ pub struct Moment {
     /// snippet like any match.
     #[serde(default)]
     pub near: Vec<String>,
+    /// Why it is listed. Results come ordered by this, then by `score`.
+    #[serde(default)]
+    pub fit: Fit,
 }
 
 /// A memory's time marks for one passage: when each word starts, and where a
@@ -508,6 +500,8 @@ struct Scored {
     own: f64,
     /// The typed words this passage only holds a near spelling of.
     near: Vec<String>,
+    /// Coverage if a near spelling counted as the word itself.
+    reach: f64,
 }
 
 /// One memory in the results: its best moment, then others worth a look.
@@ -652,16 +646,20 @@ pub(crate) fn search(
     let mut own: HashMap<i64, f64> = HashMap::new();
     let mut lent: HashMap<i64, f64> = HashMap::new();
     let mut nearly: HashMap<i64, Vec<String>> = HashMap::new();
+    // what a near spelling falls short of the word itself, per passage
+    let mut short: HashMap<i64, f64> = HashMap::new();
     for ((ids, w), word) in near.iter().zip(&weights).zip(&words) {
         for (place, id) in ids {
             let fade = 1.0 - *place as f64 / NEAR_PASSAGES as f64;
             *own.entry(*id).or_default() += w * NEAR_WORTH * fade;
+            *short.entry(*id).or_default() += w * (1.0 - NEAR_WORTH * fade);
             nearly.entry(*id).or_default().push(word.clone());
         }
     }
     for ((ids, w), word) in close.iter().zip(&weights).zip(&words) {
         for id in ids {
             *own.entry(*id).or_default() += w * NEAR_WORTH;
+            *short.entry(*id).or_default() += w * (1.0 - NEAR_WORTH);
             nearly.entry(*id).or_default().push(word.clone());
         }
     }
@@ -739,6 +737,7 @@ pub(crate) fn search(
                 coverage,
                 own,
                 near: nearly.remove(&id).unwrap_or_default(),
+                reach: coverage + short.get(&id).copied().unwrap_or(0.0) / all,
             }
         })
         .collect();
@@ -913,6 +912,15 @@ fn moment(conn: &Connection, s: &Scored, any: &str, late: bool) -> Result<Moment
         out
     };
     let all_words = s.coverage > 0.999;
+    let fit = if s.coverage == 0.0 {
+        Fit::Meaning
+    } else if all_words {
+        Fit::Words
+    } else if !s.near.is_empty() && s.reach > 0.999 {
+        Fit::Near
+    } else {
+        Fit::Some
+    };
     if s.seq == TITLE_SEQ || marks.ms.len() != words.len() {
         return Ok(Moment {
             start_ms,
@@ -924,6 +932,7 @@ fn moment(conn: &Connection, s: &Scored, any: &str, late: bool) -> Result<Moment
             in_title: s.seq == TITLE_SEQ,
             by_meaning: s.coverage == 0.0,
             near: heard,
+            fit,
         });
     }
     // The stretch with the most matched words, the earliest such.
@@ -965,5 +974,6 @@ fn moment(conn: &Connection, s: &Scored, any: &str, late: bool) -> Result<Moment
         in_title: false,
         by_meaning: s.coverage == 0.0,
         near: heard,
+        fit,
     })
 }

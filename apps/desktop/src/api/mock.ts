@@ -1101,10 +1101,11 @@ export function createMockApi(): LakeApi {
             in_title: inTitle > 0,
             by_meaning: false,
             near: [],
+            fit: (has(`${seg.text} ${next?.text ?? ""} ${s.memory.title}`) === terms.length ? "words" : "some") as Moment["fit"],
           }))
           .sort((a, b) => b.score - a.score || a.start_ms - b.start_ms);
         if (moments.length === 0 && inTitle > 0) {
-          moments.push({ start_ms: 0, end_ms: 0, snippet: mark(s.memory.title), speaker: null, score: inTitle / terms.length, all_words: inTitle === terms.length, in_title: true, by_meaning: false, near: [] });
+          moments.push({ start_ms: 0, end_ms: 0, snippet: mark(s.memory.title), speaker: null, score: inTitle / terms.length, all_words: inTitle === terms.length, in_title: true, by_meaning: false, near: [], fit: inTitle === terms.length ? "words" : "some" });
         }
         if (moments.length === 0) continue;
         const [best, ...rest] = moments;

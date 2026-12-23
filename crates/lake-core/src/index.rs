@@ -298,7 +298,7 @@ impl Index {
         // The kinds are sorted among as many results as the app asks for, so
         // a shorter list is the top of the same order.
         let mut found = search::search(&self.conn, query, limit.max(LISTED), embedder)?;
-        found.sort_by_key(|f| f.best.fit());
+        found.sort_by_key(|f| f.best.fit);
         found.truncate(limit);
         Ok(found
             .into_iter()

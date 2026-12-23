@@ -235,6 +235,8 @@ export interface Moment {
   by_meaning: boolean;
   /** Words of the quote that stand for a typed word nobody said as typed (the nearest spelling). */
   near: string[];
+  /** Why it is listed: every word is there, every word once near spellings count, some words are missing, or none is there and it is close in meaning. Results come ordered by this, then by `score`. */
+  fit: "words" | "near" | "some" | "meaning";
 }
 
 /** A memory a search found: its best moment, then other moments of it that fit. */

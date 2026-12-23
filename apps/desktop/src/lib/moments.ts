@@ -4,13 +4,11 @@
 import type { Moment, SearchHit } from "../api/types";
 
 /** Why a result is in the list, strongest reason first. */
-export type Fit = "words" | "near" | "some" | "meaning";
+export type Fit = Moment["fit"];
 
+/** Lake says why each result is listed (`fit`), and orders the results by it. */
 export function fitOf(m: Moment): Fit {
-  // the same test, in the same order, as `Moment::fit` in lake-core, which orders the results
-  if (m.by_meaning) return "meaning";
-  if (m.near.length > 0) return "near";
-  return m.all_words ? "words" : "some";
+  return m.fit;
 }
 
 const ORDER: Fit[] = ["words", "near", "some", "meaning"];
