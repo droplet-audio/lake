@@ -10,7 +10,8 @@
 //!    (`said_check`), a filler word, or the same word twice; the model then
 //!    titles a few passages further into the clip, and the first title that
 //!    passes is taken;
-//! 3. nothing passes, a short clip, or a language the model does not know: the
+//! 3. nothing passes, a short clip, or words that are not English (the
+//!    recogniser's language, or too few ordinary English words): the
 //!    first-sentence title of `HeuristicEnricher` stays.
 //!
 //! Picking the candidate closest to the clip by the router's vectors was
@@ -128,6 +129,10 @@ impl TitlingEnricher {
         let mut passages = vec![words[..words.len().min(OPENING_WORDS)].join(" ")];
         if words.len() > OPENING_WORDS {
             passages.extend(spread(&words, PASSAGES, PASSAGE_WORDS));
+        }
+        // the recogniser does not always name the language, so the words decide
+        if !self.rules.reads_as_english(&words) {
+            return None;
         }
         let said = said_words(text);
         for p in &passages {
@@ -283,6 +288,22 @@ impl Rules {
         out.join(" ")
     }
 
+    /// English speech has more than half of its words in the ordinary-word
+    /// list; the other languages measured (Hungarian, German, Spanish, French,
+    /// Dutch, Italian) have under a sixth.
+    fn reads_as_english(&self, words: &[&str]) -> bool {
+        let known = words
+            .iter()
+            .filter(|w| {
+                let w = w
+                    .trim_matches(|c: char| !c.is_alphanumeric())
+                    .to_lowercase();
+                self.ordinary.contains(w.as_str())
+            })
+            .count();
+        known * 3 >= words.len()
+    }
+
     /// None when `title` may stand, else why not. Every word of a title was
     /// said in the clip, or is an ordinary word. A name or a number that was
     /// never said fails: "Puerto Rico Horse Park" for a clip about the
@@ -428,6 +449,10 @@ mod tests {
         );
         let first = "We drove down to the Kentucky Horse Park on Saturday with the kids";
         assert_eq!(title_of(&e, &clip(HORSES, Some("hu")), &[]), first);
+        // the recogniser named no language: the words decide
+        let magyar = "Szóval tegnap elmentünk a piacra és vettünk egy csomó zöldséget, mert a hétvégén jönnek a nagyszülők. Anyám azt mondta, hogy főzzünk valami rendeset, nem csak tésztát, mint mindig. Aztán a gyerekek is segítettek pakolni, és este még süteményt is sütöttünk a szomszédoknak, akik nagyon örültek neki.";
+        let any = TitlingEnricher::new(Some(Arc::new(Fake(vec![("", "Csomó Zöldséget Vettünk")]))));
+        assert!(title_of(&any, &clip(magyar, None), &[]).starts_with("Szóval tegnap"));
         let none = TitlingEnricher::new(None);
         assert_eq!(none.id(), "heuristic-v2");
         assert_eq!(title_of(&none, &clip(HORSES, Some("en")), &[]), first);

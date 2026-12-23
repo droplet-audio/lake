@@ -90,7 +90,8 @@ A title is the clip's first sentence that says something (`lake-ml/src/enrich.rs
 title model is downloaded (`[models] titler` in `lake.toml`, default `titler-v2`: 5.8 million
 parameters, one 4 MB file, English only, run on the CPU by the pure-Rust `titler` crate, vendored in `vendor/titler`),
 `lake-ml/src/title.rs` asks it instead, for clips in English with at least 40 of the wearer's
-own words:
+own words. Where the recogniser names no language the words decide: under a third of them in
+`ordinary_words.txt` means the clip is not English and keeps its first sentence.
 
 1. The words are tidied (sentences that are only "Yeah." or "Mm-hmm." and hesitations go) and
    the model titles the first 170 of them.
