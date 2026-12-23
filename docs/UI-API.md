@@ -120,6 +120,7 @@ interface MemorySummary {
   duration_ms: number; title: string; labels: string[]; tags: string[]; people: string[];
   summary: string | null; language: string | null; source_kind: "file" | "droplet"; source_name: string | null;
   status: "transcribing" | "labelling" | "done" | "failed";
+  added_by?: string[];   // list rows only: the services that wrote something a rule added, "claude" | "chatgpt"
 }
 
 interface Memory extends Omit<MemorySummary, "dir" | "when" | "status" | "source_kind" | "source_name"> {
@@ -128,7 +129,7 @@ interface Memory extends Omit<MemorySummary, "dir" | "when" | "status" | "source
   start_estimated: boolean;
   routing: { label: string; score: number; on: boolean; evidence?: { text: string; start_ms: number | null } }[];
   label_overrides: Record<string, boolean>; hook_labels: string[];
-  title_by?: string; additions?: { id: string; title: string; text: string; at: string }[];
+  title_by?: string; additions?: { id: string; title: string; text: string; at: string; by?: string }[]; // by: "claude" | "chatgpt", the service that wrote it
   actions: string[]; done?: Record<string, string>; consent: "unknown" | "announced" | "oneparty";
   stages: Record<string, { state: "pending" | "done" | "failed"; at: string; error?: string }>;
   provenance: { lake_version: string; transcriber?: string; transcriber_model?: string; router?: string; route_ms?: number; enricher?: string; transcribe_seconds?: number };

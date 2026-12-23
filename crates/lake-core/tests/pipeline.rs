@@ -1387,6 +1387,70 @@ fn a_droplet_clip_keeps_where_the_button_was_pressed() -> Result<()> {
     Ok(())
 }
 
+/// The enricher is told where the button was pressed, so a title can be about
+/// what was said around the press; for a file it is told there was none.
+#[test]
+fn the_enricher_is_told_where_the_button_was_pressed() -> Result<()> {
+    use lake_core::clip_note::ClipNote;
+    struct TitlesByPress;
+    impl Enricher for TitlesByPress {
+        fn id(&self) -> &str {
+            "by-press"
+        }
+        fn enrich(&self, input: &EnrichInput) -> Result<Enrichment> {
+            Ok(Enrichment {
+                title: match input.press_ms {
+                    Some(ms) => format!("Pressed at {ms}"),
+                    None => "No press".into(),
+                },
+                ..Default::default()
+            })
+        }
+    }
+    let tmp = tempfile::tempdir()?;
+    let lib = Library::open_or_create(tmp.path().join("Lake"))?;
+    let index = Index::open(&lib)?;
+    let clip = tmp.path().join("Droplet 2026-12-20 11.44.34.wav");
+    write_wav(&clip);
+    let mut note = ClipNote {
+        serial: Some("AB12".into()),
+        clip_id: 3,
+        start_unix: 1_797_767_074,
+        start_estimated: false,
+        duration_ms: 1_500,
+        press_ms: Some(1_200),
+        boot_id: None,
+        boot_ms: None,
+        raw: "raw/3.drp".into(),
+        raw_sha256: "00".into(),
+    };
+    std::fs::write(ClipNote::path_for(&clip), serde_json::to_vec(&note)?)?;
+    let mut engines = Engines {
+        transcriber: &FakeTranscriber,
+        router: None,
+        enricher: &TitlesByPress,
+        diarizer: None,
+        embedder: None,
+    };
+    let mut on = |_: lake_core::pipeline::Progress| {};
+    let m = lake_core::pipeline::import_file(&lib, &index, &mut engines, &clip, &mut on)?;
+    assert_eq!(m.title, "Pressed at 1200");
+
+    // a stamp past the end of the recording is not passed on
+    let late = tmp.path().join("Droplet 2026-12-20 11.50.00.wav");
+    write_wav_hz(&late, 550.0);
+    note.press_ms = Some(9_000);
+    std::fs::write(ClipNote::path_for(&late), serde_json::to_vec(&note)?)?;
+    let m = lake_core::pipeline::import_file(&lib, &index, &mut engines, &late, &mut on)?;
+    assert_eq!(m.title, "No press");
+
+    let file = tmp.path().join("memo.wav");
+    write_wav_hz(&file, 660.0);
+    let m = lake_core::pipeline::import_file(&lib, &index, &mut engines, &file, &mut on)?;
+    assert_eq!(m.title, "No press");
+    Ok(())
+}
+
 /// A diarizer that hears the voices it is given: (print, start ms, end ms).
 struct Hears {
     id: &'static str,

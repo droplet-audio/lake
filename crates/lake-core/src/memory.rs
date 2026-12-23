@@ -271,6 +271,22 @@ pub struct Addition {
     /// Markdown.
     pub text: String,
     pub at: String,
+    /// The service that wrote it, when one did: "claude" or "chatgpt".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+}
+
+impl Memory {
+    /// The services that wrote something a rule added, each once, in order.
+    pub fn added_by(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for by in self.additions.iter().filter_map(|a| a.by.as_ref()) {
+            if !out.contains(by) {
+                out.push(by.clone());
+            }
+        }
+        out
+    }
 }
 
 /// A title as it stood before a rule set another, so undo can put it back.

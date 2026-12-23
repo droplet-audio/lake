@@ -3,11 +3,22 @@
 //! A title is the clip's first sentence (`HeuristicEnricher`) until a title
 //! model is in the library's models directory: a fine-tuned flan-t5 in a
 //! folder (`title_t5.rs`). Then, for a clip in English with at least 40 of
-//! the wearer's own words:
+//! the wearer's own words, the model titles 170 of them and its title is
+//! taken as written.
 //!
-//! 1. the words are tidied (no "Yeah." sentences, no "um");
-//! 2. the model titles the first 170 of them, and its title is taken as
-//!    written.
+//! Which 170 goes by the button press that made the clip, because what the
+//! person kept it for was said around the press, wherever the clip begins:
+//!
+//! - a look-back save (nothing said after the press): the last 170;
+//! - a recording that went on: 60 from before the press and 110 after it;
+//! - no press (an imported file): the first 170.
+//!
+//! How the words are handed over is the model's own business, since a model
+//! reads well only what it was taught on: `input.json` in its folder
+//! (`Reading`) says whether sentences that are only "Yeah." and hesitations
+//! go first, and how a change of voice and the press are marked. A folder
+//! without the file gets tidied words with no marks, as the first title
+//! models were taught.
 //!
 //! A short clip, words that are not English (the recogniser's language, or
 //! too few ordinary English words) or no title from the model: the first
@@ -24,18 +35,148 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 
-use anyhow::Result;
+use anyhow::{bail, Context, Result};
 use lake_core::engines::{EnrichInput, Enricher, Enrichment};
 use regex::Regex;
+use serde::Deserialize;
 
-use crate::enrich::{own_text, HeuristicEnricher};
+use crate::enrich::{own_words, Heard, HeuristicEnricher};
 use crate::title_t5::T5Titler;
 
 /// Clips with fewer of the wearer's words than this keep their first sentence:
 /// it is the whole clip, and nothing reads better.
 pub const MIN_WORDS: usize = 40;
-/// Words of the clip's opening that the model titles.
-const OPENING_WORDS: usize = 170;
+
+/// The file in a title model's folder that says how it reads a clip.
+pub const READING_FILE: &str = "input.json";
+
+/// How a title model was taught to read a clip: which words, and with which
+/// marks. `input.json` in the model's folder; a field left out has the value
+/// the first title models were taught with, and a field Lake does not know
+/// means it cannot hand the clip over as the model expects, so the folder is
+/// not used.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Reading {
+    /// What stands before the passage.
+    pub prefix: String,
+    /// How a change of voice is marked.
+    pub voice: VoiceMark,
+    /// What stands where the button was pressed; none: the press is not marked.
+    pub press: Option<String>,
+    /// What joins the voice turns and the press mark.
+    pub sep: String,
+    /// How many of the clip's words the model reads.
+    pub window: usize,
+    /// How many of them come from before the press, in a clip that went on
+    /// after it.
+    pub before: usize,
+    /// Whether sentences that are only "Yeah." or "Mm-hmm." and hesitations
+    /// are taken out first.
+    pub tidy: bool,
+}
+
+/// How a title model is told that another voice speaks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum VoiceMark {
+    /// "A: " before each turn, the voices lettered as they come up.
+    Letter,
+    /// ">> " before each turn.
+    Arrow,
+    /// T5's spare tokens: "<extra_id_0> " before each turn of the first voice.
+    Sentinel,
+    /// Not at all.
+    #[default]
+    None,
+}
+
+impl Default for Reading {
+    fn default() -> Reading {
+        Reading {
+            prefix: "Title this transcript: ".into(),
+            voice: VoiceMark::None,
+            press: None,
+            sep: " ".into(),
+            window: 170,
+            before: 60,
+            tidy: true,
+        }
+    }
+}
+
+impl Reading {
+    /// What the model folder `dir` says; the default where it says nothing.
+    pub fn of_folder(dir: &Path) -> Result<Reading> {
+        let path = dir.join(READING_FILE);
+        if !path.is_file() {
+            return Ok(Reading::default());
+        }
+        let text = std::fs::read_to_string(&path).with_context(|| path.display().to_string())?;
+        let reading: Reading =
+            serde_json::from_str(&text).with_context(|| path.display().to_string())?;
+        if reading.window == 0 || reading.before > reading.window {
+            bail!("{}: no such window", path.display());
+        }
+        Ok(reading)
+    }
+
+    /// The passage for a clip: `words` in order, each with its voice, of
+    /// which the first `press` were said before the button was pressed.
+    fn render(&self, words: &[(Option<&str>, String)], press: Option<usize>) -> String {
+        let n = words.len();
+        let (lo, hi) = match press {
+            None => (0, n.min(self.window)),
+            // nothing after the press: what led up to it
+            Some(k) if k >= n => (n.saturating_sub(self.window), n),
+            Some(k) => {
+                let lo = k.saturating_sub(self.before);
+                (lo, n.min(lo + self.window))
+            }
+        };
+        // voice turns, and the press between two of them
+        let mut pieces: Vec<Option<(Option<&str>, String)>> = Vec::new();
+        for (i, (voice, word)) in words.iter().enumerate().take(hi).skip(lo) {
+            if press == Some(i) {
+                pieces.push(None);
+            }
+            match pieces.last_mut() {
+                Some(Some((v, text))) if v == voice => {
+                    text.push(' ');
+                    text.push_str(word);
+                }
+                _ => pieces.push(Some((*voice, word.clone()))),
+            }
+        }
+        if press.is_some_and(|k| k >= hi) {
+            pieces.push(None);
+        }
+        let mut voices: Vec<Option<&str>> = Vec::new();
+        let mut out: Vec<String> = Vec::new();
+        // the voice of the turn before; none at the start and after the press
+        let mut last: Option<Option<&str>> = None;
+        for piece in &pieces {
+            let Some((voice, text)) = piece else {
+                out.extend(self.press.clone());
+                last = None;
+                continue;
+            };
+            let nth = voices.iter().position(|v| v == voice).unwrap_or_else(|| {
+                voices.push(*voice);
+                voices.len() - 1
+            });
+            out.push(match self.voice {
+                VoiceMark::None => text.clone(),
+                VoiceMark::Arrow if last == Some(*voice) => text.clone(),
+                VoiceMark::Arrow => format!(">> {text}"),
+                VoiceMark::Sentinel => format!("<extra_id_{}> {text}", nth % 20),
+                VoiceMark::Letter => format!("{}: {text}", (b'A' + (nth % 26) as u8) as char),
+            });
+            last = Some(*voice);
+        }
+        out.join(&self.sep)
+    }
+}
 
 /// Ordinary English words (lower case), one a line, counted from captions
 /// that write them in lower case. Names are not in it.
@@ -44,6 +185,12 @@ const ORDINARY: &str = include_str!("ordinary_words.txt");
 /// Writes a title for a passage.
 pub trait TitleModel: Send + Sync {
     fn id(&self) -> &str;
+    /// How the model was taught to read a clip.
+    fn reading(&self) -> Reading {
+        Reading::default()
+    }
+    /// The title for a passage made the way `reading` says, without its
+    /// prefix.
     fn title(&self, passage: &str) -> Result<String>;
 }
 
@@ -91,19 +238,65 @@ impl TitlingEnricher {
         }
     }
 
-    /// The model's title for `text`, or None when it gets none.
-    fn model_title(&self, model: &dyn TitleModel, text: &str) -> Option<String> {
-        let tidy = self.rules.tidy(text);
-        let words: Vec<&str> = tidy.split_whitespace().collect();
+    /// The model's title for the clip `heard`, or None when it gets none.
+    fn model_title(
+        &self,
+        model: &dyn TitleModel,
+        heard: &[Heard],
+        press_ms: Option<u32>,
+    ) -> Option<String> {
+        let reading = model.reading();
+        let marks_voices = reading.voice != VoiceMark::None;
+        // how many words were said before the press
+        let pressed = press_ms.map(|p| heard.iter().filter(|w| w.start_ms < p).count());
+        // Stretches of the clip, each read on its own: cut at the press, and
+        // where the model reads voices at every change of voice.
+        let mut runs: Vec<(Option<&str>, Vec<&str>)> = Vec::new();
+        let mut runs_before = None;
+        for (i, w) in heard.iter().enumerate() {
+            let at_press = pressed == Some(i);
+            if at_press {
+                runs_before = Some(runs.len());
+            }
+            let turn = runs
+                .last()
+                .is_none_or(|(voice, _)| marks_voices && *voice != w.voice);
+            if at_press || turn {
+                runs.push((w.voice, Vec::new()));
+            }
+            runs.last_mut().unwrap().1.push(w.text);
+        }
+        if pressed == Some(heard.len()) {
+            runs_before = Some(runs.len());
+        }
+        let mut words: Vec<(Option<&str>, String)> = Vec::new();
+        let mut press = None;
+        for (i, (voice, run)) in runs.iter().enumerate() {
+            if runs_before == Some(i) {
+                press = Some(words.len());
+            }
+            let text = run.join(" ");
+            let text = if reading.tidy {
+                self.rules.tidy(&text)
+            } else {
+                text
+            };
+            words.extend(text.split_whitespace().map(|w| (*voice, w.to_string())));
+        }
+        if runs_before == Some(runs.len()) {
+            press = Some(words.len());
+        }
         if words.len() < MIN_WORDS {
             return None;
         }
         // the recogniser does not always name the language, so the words decide
-        if !self.rules.reads_as_english(&words) {
+        if !self
+            .rules
+            .reads_as_english(words.iter().map(|(_, w)| w.as_str()))
+        {
             return None;
         }
-        let opening = words[..words.len().min(OPENING_WORDS)].join(" ");
-        match model.title(&opening) {
+        match model.title(&reading.render(&words, press)) {
             Ok(t) => Some(t.trim().to_string()).filter(|t| !t.is_empty()),
             Err(e) => {
                 tracing::warn!("{e:#}");
@@ -133,8 +326,8 @@ impl Enricher for TitlingEnricher {
             return Ok(e);
         }
         // the wearer's own words; a clip that is all programme keeps the base title
-        let own = own_text(input.transcript, input.media);
-        if let Some(title) = self.model_title(model, &own) {
+        let own = own_words(input.transcript, input.media);
+        if let Some(title) = self.model_title(model, &own, input.press_ms) {
             e.title = title;
         }
         Ok(e)
@@ -183,17 +376,16 @@ impl Rules {
     /// English speech has more than half of its words in the ordinary-word
     /// list; the other languages measured (Hungarian, German, Spanish, French,
     /// Dutch, Italian) have under a sixth.
-    fn reads_as_english(&self, words: &[&str]) -> bool {
-        let known = words
-            .iter()
-            .filter(|w| {
-                let w = w
-                    .trim_matches(|c: char| !c.is_alphanumeric())
-                    .to_lowercase();
-                self.ordinary.contains(w.as_str())
-            })
-            .count();
-        known * 3 >= words.len()
+    fn reads_as_english<'a>(&self, words: impl Iterator<Item = &'a str>) -> bool {
+        let (mut known, mut all) = (0, 0);
+        for w in words {
+            let w = w
+                .trim_matches(|c: char| !c.is_alphanumeric())
+                .to_lowercase();
+            all += 1;
+            known += usize::from(self.ordinary.contains(w.as_str()));
+        }
+        known * 3 >= all
     }
 }
 
@@ -201,22 +393,32 @@ impl Rules {
 mod tests {
     use super::*;
     use lake_core::engines::TimeRange;
-    use lake_core::transcript::{Segment, Transcript};
+    use lake_core::transcript::{Segment, Transcript, Word};
 
     /// A model with one title, that counts how often it is asked and keeps
     /// what it was last shown.
-    struct Fake(&'static str, std::sync::Mutex<(usize, String)>);
+    struct Fake(&'static str, std::sync::Mutex<(usize, String)>, Reading);
     impl Fake {
         fn new(title: &'static str) -> Arc<Fake> {
-            Arc::new(Fake(title, Default::default()))
+            Fake::taught(title, Reading::default())
+        }
+        /// A model taught to read clips another way.
+        fn taught(title: &'static str, reading: Reading) -> Arc<Fake> {
+            Arc::new(Fake(title, Default::default(), reading))
         }
         fn asked(&self) -> usize {
             self.1.lock().unwrap().0
+        }
+        fn shown(&self) -> String {
+            self.1.lock().unwrap().1.clone()
         }
     }
     impl TitleModel for Fake {
         fn id(&self) -> &str {
             "fake-titler"
+        }
+        fn reading(&self) -> Reading {
+            self.2.clone()
         }
         fn title(&self, passage: &str) -> Result<String> {
             *self.1.lock().unwrap() = (self.asked() + 1, passage.to_string());
@@ -240,13 +442,85 @@ mod tests {
     }
 
     fn title_of(e: &TitlingEnricher, t: &Transcript, media: &[TimeRange]) -> String {
+        pressed(e, t, media, None)
+    }
+
+    /// The title of a clip whose button was pressed at `press_ms`.
+    fn pressed(
+        e: &TitlingEnricher,
+        t: &Transcript,
+        media: &[TimeRange],
+        press_ms: Option<u32>,
+    ) -> String {
         e.enrich(&EnrichInput {
             transcript: t,
             duration_ms: 60_000,
             media,
+            press_ms,
         })
         .unwrap()
         .title
+    }
+
+    /// Voice turns as (speaker id, what was said), heard a word a second.
+    fn talk(turns: &[(&str, &str)]) -> Transcript {
+        let mut at = 0;
+        let segments = turns
+            .iter()
+            .map(|(voice, text)| {
+                let words: Vec<Word> = text
+                    .split_whitespace()
+                    .map(|w| {
+                        at += 1_000;
+                        Word {
+                            start_ms: at - 1_000,
+                            end_ms: at - 200,
+                            text: w.into(),
+                            confidence: None,
+                        }
+                    })
+                    .collect();
+                Segment {
+                    start_ms: words[0].start_ms,
+                    end_ms: at,
+                    text: text.to_string(),
+                    speaker: None,
+                    speaker_id: (!voice.is_empty()).then(|| voice.to_string()),
+                    words,
+                }
+            })
+            .collect();
+        Transcript {
+            language: Some("en".into()),
+            segments,
+            ..Default::default()
+        }
+    }
+
+    /// 400 words, one a second: "the" and, at every odd second, that second's number.
+    fn counting() -> Transcript {
+        let words: Vec<String> = (0..400)
+            .map(|i| {
+                if i % 2 == 1 {
+                    format!("k{i}")
+                } else {
+                    "the".into()
+                }
+            })
+            .collect();
+        talk(&[("", &words.join(" "))])
+    }
+
+    /// The first and the last numbered word of what a model was shown, and
+    /// how many words it was shown.
+    fn span(shown: &str) -> (String, String, usize) {
+        let words: Vec<&str> = shown.split_whitespace().collect();
+        let numbered = |w: &&&str| w.to_lowercase().starts_with('k');
+        (
+            words.iter().find(numbered).unwrap().to_lowercase(),
+            words.iter().rev().find(numbered).unwrap().to_lowercase(),
+            words.len(),
+        )
     }
 
     const HORSES: &str = "We drove down to the Kentucky Horse Park on Saturday with the kids. \
@@ -267,9 +541,162 @@ mod tests {
             "Draft Horses and Carriage Horses"
         );
         assert_eq!(model.asked(), 1);
-        let shown = model.1.lock().unwrap().1.clone();
+        let shown = model.shown();
         assert!(shown.starts_with("We drove down to the Kentucky Horse Park"));
-        assert_eq!(shown.split_whitespace().count(), OPENING_WORDS);
+        assert_eq!(shown.split_whitespace().count(), 170);
+    }
+
+    #[test]
+    fn a_droplet_clip_is_titled_from_the_words_around_its_button_press() {
+        let model = Fake::new("Counting");
+        let e = TitlingEnricher::new(Some(model.clone()));
+        let t = counting();
+        let shown = |press_ms: Option<u32>| {
+            assert_eq!(pressed(&e, &t, &[], press_ms), "Counting");
+            span(&model.shown())
+        };
+        let k = |a: u32, b: u32, n: usize| (format!("k{a}"), format!("k{b}"), n);
+        // no press, as an imported file: the opening
+        assert_eq!(shown(None), k(1, 169, 170));
+        // a look-back save, pressed after everything was said: what led up to it
+        assert_eq!(shown(Some(400_000)), k(231, 399, 170));
+        // a recording that went on: 60 words from before the press, 110 after
+        assert_eq!(shown(Some(100_500)), k(41, 209, 170));
+        assert_eq!(model.shown().split_whitespace().nth(60), Some("K101"));
+        // nothing kept from before the press, or little: from the start
+        assert_eq!(shown(Some(0)), k(1, 169, 170));
+        assert_eq!(shown(Some(10_500)), k(1, 169, 170));
+        // stopped soon after the press: no further than the clip goes
+        assert_eq!(shown(Some(395_500)), k(337, 399, 64));
+        // words Lake heard as a programme are not counted: they are not read
+        let film = [TimeRange {
+            start_ms: 0,
+            end_ms: 100_000,
+        }];
+        assert_eq!(pressed(&e, &t, &film, Some(200_500)), "Counting");
+        assert_eq!(span(&model.shown()), k(141, 309, 170));
+    }
+
+    const DINNER: [(&str, &str); 4] = [
+        (
+            "S1",
+            "So we drove out to the lake house on Friday and the whole road was closed for the race.",
+        ),
+        ("S2", "Yeah. Um, that happens every year, you know."),
+        (
+            "S1",
+            "We had to go all the way around through the next town and it took two more hours.",
+        ),
+        ("S2", "Did you at least stop for the pie on the way?"),
+    ];
+
+    #[test]
+    fn a_model_taught_on_marked_clips_gets_the_voices_and_the_press_marked() {
+        let t = talk(&DINNER);
+        let taught = |voice: VoiceMark, press: Option<&str>| {
+            let model = Fake::taught(
+                "Road closed for the race",
+                Reading {
+                    voice,
+                    press: press.map(str::to_string),
+                    window: 14,
+                    before: 4,
+                    tidy: false,
+                    ..Reading::default()
+                },
+            );
+            let e = TitlingEnricher::new(Some(model.clone()));
+            // pressed while the second voice was speaking, after "happens"
+            assert_eq!(
+                pressed(&e, &t, &[], Some(22_500)),
+                "Road closed for the race"
+            );
+            model.shown()
+        };
+        // as heard: "Yeah." and "Um," stay, the voices are lettered as they
+        // come up in what is read, and the voice is named again after the press
+        assert_eq!(
+            taught(VoiceMark::Letter, Some("^")),
+            "A: Yeah. Um, that happens ^ A: every year, you know. B: We had to go all the"
+        );
+        assert_eq!(
+            taught(VoiceMark::Arrow, Some("^")),
+            ">> Yeah. Um, that happens ^ >> every year, you know. >> We had to go all the"
+        );
+        assert_eq!(
+            taught(VoiceMark::Sentinel, Some("<extra_id_99>")),
+            "<extra_id_0> Yeah. Um, that happens <extra_id_99> <extra_id_0> every year, you know. \
+             <extra_id_1> We had to go all the"
+        );
+        assert_eq!(
+            taught(VoiceMark::None, None),
+            "Yeah. Um, that happens every year, you know. We had to go all the"
+        );
+        // a look-back save: the mark closes what is read
+        let model = Fake::taught(
+            "Pie on the way",
+            Reading {
+                voice: VoiceMark::Letter,
+                press: Some("^".into()),
+                window: 14,
+                tidy: false,
+                ..Reading::default()
+            },
+        );
+        let e = TitlingEnricher::new(Some(model.clone()));
+        assert_eq!(pressed(&e, &t, &[], Some(60_000)), "Pie on the way");
+        assert_eq!(
+            model.shown(),
+            "A: two more hours. B: Did you at least stop for the pie on the way? ^"
+        );
+        // the same model, the same clip as a file: the opening, no mark
+        assert_eq!(title_of(&e, &t, &[]), "Pie on the way");
+        assert_eq!(
+            model.shown(),
+            "A: So we drove out to the lake house on Friday and the whole road"
+        );
+    }
+
+    #[test]
+    fn a_model_folder_says_how_the_model_reads_a_clip() {
+        let dir = tempfile::tempdir().unwrap();
+        // nothing said: as the first title models were taught
+        assert_eq!(Reading::of_folder(dir.path()).unwrap(), Reading::default());
+        let write = |json: &str| std::fs::write(dir.path().join(READING_FILE), json).unwrap();
+        write(
+            r#"{"prefix": "Summarize: ", "voice": "letter", "press": "^", "sep": " ",
+                "window": 170, "before": 60, "tidy": false}"#,
+        );
+        assert_eq!(
+            Reading::of_folder(dir.path()).unwrap(),
+            Reading {
+                prefix: "Summarize: ".into(),
+                voice: VoiceMark::Letter,
+                press: Some("^".into()),
+                tidy: false,
+                ..Reading::default()
+            }
+        );
+        // what is left out stays as it was
+        write(r#"{"press": null, "tidy": false}"#);
+        assert_eq!(
+            Reading::of_folder(dir.path()).unwrap(),
+            Reading {
+                tidy: false,
+                ..Reading::default()
+            }
+        );
+        // something Lake does not know how to do, or cannot do: the folder is not used
+        for bad in [
+            r#"{"voice": "letter", "wearer": "me"}"#,
+            r#"{"voice": "names"}"#,
+            r#"{"window": 0}"#,
+            r#"{"window": 50, "before": 60}"#,
+            "not json",
+        ] {
+            write(bad);
+            assert!(Reading::of_folder(dir.path()).is_err(), "{bad}");
+        }
     }
 
     #[test]
@@ -318,7 +745,21 @@ mod tests {
         for f in ["model.gguf", "config.json", "tokenizer.json"] {
             std::fs::copy(fixture.join(f), dir.path().join("my-flan-t5").join(f)).unwrap();
         }
-        assert_eq!(load(&models, "my-flan-t5").unwrap().id(), "my-flan-t5");
+        let model = load(&models, "my-flan-t5").unwrap();
+        assert_eq!(model.id(), "my-flan-t5");
+        assert_eq!(model.reading(), Reading::default());
+        // the folder says how its model reads; a file Lake cannot follow, and no titles from it
+        let reading = dir.path().join("my-flan-t5").join(READING_FILE);
+        std::fs::write(
+            &reading,
+            r#"{"voice": "letter", "press": "^", "tidy": false}"#,
+        )
+        .unwrap();
+        let marked = load(&models, "my-flan-t5").unwrap().reading();
+        assert_eq!((marked.voice, marked.tidy), (VoiceMark::Letter, false));
+        std::fs::write(&reading, r#"{"voice": "letter", "wearer": "me"}"#).unwrap();
+        assert!(load(&models, "my-flan-t5").is_none());
+        std::fs::remove_file(&reading).unwrap();
         // a name, never a path out of the models directory
         let outside = format!(
             "../{}/my-flan-t5",
