@@ -18,6 +18,14 @@ What differs from the original:
 - the buckets come from the new `relative_position_bucket` function, which follows the Python
   reference (`T5Attention._relative_position_bucket`), and `T5Attention` remembers whether it
   belongs to the decoder (`bidirectional`);
+- with `use_cache` on, the decoder's cross-attention computes the keys and values of the encoder's
+  output once and keeps them until `clear_kv_cache` (the original computes them at every step).
+  Call `clear_kv_cache` before decoding for another input;
+- the encoder's output may be one row for a whole batch of candidates: attention multiplies with
+  `broadcast_matmul`;
+- the new `T5ForConditionalGeneration::reorder_kv_cache(rows)` makes row `i` of the decoder's
+  self-attention cache what row `rows[i]` held, so that in a beam search each candidate goes on
+  from the one it grew out of;
 - the `use` lines name the crates (`candle_core`, `candle_transformers`) instead of `crate`,
   and the file went through `cargo fmt`, which Lake's check runs over it.
 

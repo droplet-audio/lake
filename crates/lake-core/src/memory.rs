@@ -113,6 +113,12 @@ pub struct Source {
     pub clip_id: Option<u32>,
     #[serde(default)]
     pub clip_start_unix: Option<u32>,
+    /// Where the button press that made a Droplet clip falls, in ms from the
+    /// clip's start, as the Droplet stamped it. What lies before it was kept
+    /// from before the press; what follows was recorded after it. Absent for
+    /// a file, and for a clip no press made (the next part of a long one).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub press_ms: Option<u32>,
     #[serde(default)]
     pub flags: Vec<String>,
     /// SHA-256 of the source audio as it was imported. Importing the same
@@ -265,6 +271,22 @@ pub struct Addition {
     /// Markdown.
     pub text: String,
     pub at: String,
+    /// The service that wrote it, when one did: "claude" or "chatgpt".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+}
+
+impl Memory {
+    /// The services that wrote something a rule added, each once, in order.
+    pub fn added_by(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for by in self.additions.iter().filter_map(|a| a.by.as_ref()) {
+            if !out.contains(by) {
+                out.push(by.clone());
+            }
+        }
+        out
+    }
 }
 
 /// A title as it stood before a rule set another, so undo can put it back.
@@ -511,6 +533,15 @@ impl Memory {
     /// router found them. No title, action item or name is read from them.
     pub fn quiet_parts(&self) -> Vec<TimeRange> {
         self.media_parts.clone()
+    }
+
+    /// Where in the recording the button was pressed, in ms from its start:
+    /// only for a Droplet clip a press made. A stamp past the end of the
+    /// recording is not believed.
+    pub fn pressed_at(&self) -> Option<u32> {
+        self.source
+            .press_ms
+            .filter(|&p| self.duration_ms == 0 || u64::from(p) <= self.duration_ms)
     }
 
     /// The best time to show for the memory: the recording start if known,

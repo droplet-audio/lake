@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import type { LabelInfo, LakeApi, PluginList, RuleActivity, RuleListing, RuleView, SimpleField, SimpleRule } from "../api/types";
 import { dayKey, dayLabel, errorMessage, formatTime } from "../lib/format";
-import { runsByDay } from "../lib/runs";
+import { didLine, runsByDay } from "../lib/runs";
 import { ACT_KINDS, ASKERS, SUBJECTS, freshName, fromGroups, madeNames, missing, needsBrackets, phrasesOf, sayCond, sayThen, suggestTitle, takes, toGroups, use, wire, type Join } from "../lib/rules";
 import { ActionPicker } from "./ActionPicker";
 import { MakesChip, PromptStep, type Made } from "./RuleSteps";
@@ -652,12 +652,8 @@ export function Rules({ api, labels, onReveal, onError, onLabelsChanged, onOpen,
                       </td>
                       <td className="runs__did">
                         {a.did.map((x, n) => (
-                          <div key={n} className={x.ok || x.state === "waiting" || x.state === "declined" || x.state === "queued" ? undefined : "ran__what--failed"}>
-                            {x.state === "waiting" ? strings.steps.stateWaiting
-                              : x.state === "declined" ? strings.steps.stateDeclined
-                              : x.state === "queued" ? strings.steps.stateQueued
-                              : x.ok ? x.note.charAt(0).toUpperCase() + x.note.slice(1)
-                              : strings.today.couldNot(x.note)}
+                          <div key={n} className={didLine(x).failed ? "ran__what--failed" : undefined}>
+                            {didLine(x).text}
                             {x.values && x.values.length > 0 && (
                               <details className="runs__values">
                                 <summary>{x.state === "done" ? strings.steps.sent : strings.steps.wouldSend}</summary>
