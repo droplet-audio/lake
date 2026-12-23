@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { KnownVoice, LabelInfo, Memory, MemoryDetail, MemoryStatus, MemorySummary, ModelStatus, RuleActivity, SpeakerInfo } from "../api/types";
 import { formatDateTime, formatDuration } from "../lib/format";
+import type { Landing } from "../lib/moments";
 import { speakerColors } from "../lib/speakers";
 import { strings } from "../strings";
 import { WarningIcon } from "./Icons";
@@ -33,6 +34,10 @@ interface Props {
   /** What rules did to this memory, newest first. */
   ran: RuleActivity[];
   onUndoRule: (id: string, rule: string) => void;
+  /** The moment a search opened this memory at. */
+  found?: Landing | null;
+  /** Audio started playing. */
+  onPlayed?: () => void;
 }
 
 function statusOf(memory: Memory, summary: MemorySummary | undefined): MemoryStatus {
@@ -283,7 +288,7 @@ function Details({ memory, transcript, dir }: { memory: Memory; transcript: Memo
   );
 }
 
-export function Detail({ detail, summary, labels, models, audioUrl, playbackAudio, player, onSetTitle, onSetLabel, voices, onNameSpeaker, onRenameVoice, onDelete, onTag, onResume, onReveal, onDone, ran, onUndoRule }: Props) {
+export function Detail({ detail, summary, labels, models, audioUrl, playbackAudio, player, onSetTitle, onSetLabel, voices, onNameSpeaker, onRenameVoice, onDelete, onTag, onResume, onReveal, onDone, ran, onUndoRule, found = null, onPlayed }: Props) {
   const { memory, transcript, peaks, audio_path, dir } = detail;
   const todos = todosOf(memory);
   const speakers = detail.speakers ?? [];
@@ -332,6 +337,15 @@ export function Detail({ detail, summary, labels, models, audioUrl, playbackAudi
 
   const onTime = useCallback((ms: number) => setCurrentMs(ms), []);
   const seek = useCallback((ms: number) => player.current?.seek(ms), [player]);
+
+  // A search result opens the memory on its moment; once the audio is there, the player goes to it.
+  const landed = useRef<number | null>(null);
+  useEffect(() => {
+    if (!found || !src || landed.current === found.turn) return;
+    landed.current = found.turn;
+    if (found.play) player.current?.playFrom(found.start_ms);
+    else player.current?.seek(found.start_ms);
+  }, [found, src, player]);
 
   const modelId = transcript?.model ?? memory.provenance.transcriber_model;
   const modelName = modelId ? (models.find((m) => m.spec.id === modelId)?.spec.name ?? modelId) : null;
@@ -384,7 +398,7 @@ export function Detail({ detail, summary, labels, models, audioUrl, playbackAudi
         <SpeakerChips speakers={speakers} colors={colors} active={naming?.speaker.id ?? null} onOpen={openSpeaker} />
       </header>
 
-      <Player ref={player} strip={strip} src={src} peaks={peaks} durationMs={durationMs} onTime={onTime} />
+      <Player ref={player} strip={strip} ticks={found?.ticks} src={src} peaks={peaks} durationMs={durationMs} onTime={onTime} onPlayed={onPlayed} />
 
       {status === "failed" ? (
         <div className="state state--failed">
@@ -445,6 +459,7 @@ export function Detail({ detail, summary, labels, models, audioUrl, playbackAudi
             colors={colors}
             onSpeaker={openSpeaker}
             media={memory.media_parts}
+            found={found}
           />
         </section>
       )}

@@ -18,8 +18,8 @@
 #                 never stops: installed
 #   9 stalled     a download that hangs after the first megabyte: given up
 #                 after 30 s of silence, nothing installed
-#  10 restart     OLD finds NEW; a click on "Restart to update" installs it and
-#                 reopens Lake as NEW
+#  10 restart     OLD finds NEW and says so in a pop-up; a click on its Update
+#                 button installs it and reopens Lake as NEW
 #
 #   scripts/release/e2e-linux.sh            (needs: pnpm install in apps/desktop,
 #                                            Tauri's apt packages, xvfb, xdotool,
@@ -292,7 +292,7 @@ installed_is "$SHA_OLD" || fail "something was installed from a stalled download
 ok "a download that hangs is given up after $took s of silence; nothing is installed"
 
 # 10
-step "10 restart: the Restart to update button installs $NEW and reopens Lake"
+step "10 restart: Update in the pop-up installs $NEW and reopens Lake"
 fresh_feed; serve_feed
 install_app "$WORK/dist-$OLD/Lake_${OLD}_amd64.AppImage"
 echo '{"auto": true, "channel": "stable"}' > "$CONFIG/updates.json"
@@ -307,10 +307,11 @@ until grep -q "update $NEW downloaded and verified" "$WORK/run.log"; do
   sleep 1; t=$((t + 1)); (( t < 120 )) || fail "no download within 120 s"
 done
 sleep 1
-# the button sits at the right end of the bar above every page (window 1180 wide,
-# no window manager): 156 px wide from x=1008, in a bar 56 px high
+# "An update is available" is open in the middle of the window (1180 x 760, no
+# window manager). Its Update button is 74 px wide from x=682 and 28 px high
+# from y=409.
 win="$(xdotool search --sync --name '^Lake$' | head -1)"
-xdotool mousemove --window "$win" 1086 28 click 1
+xdotool mousemove --window "$win" 719 423 click 1
 t=0
 until grep -q "installed $NEW; restarting" "$WORK/run.log"; do
   sleep 1; t=$((t + 1)); (( t < 30 )) || fail "the click did not install and restart"
@@ -324,6 +325,6 @@ t=0
 while pgrep -f "$APP" >/dev/null; do
   sleep 1; t=$((t + 1)); (( t < 60 )) || { pkill -f "$APP"; fail "the reopened Lake did not quit"; }
 done
-ok "Restart to update installed $NEW and reopened Lake"
+ok "Update in the pop-up installed $NEW and reopened Lake"
 
 printf '\n\033[32m%d checks passed\033[0m (work folder %s)\n' "$pass" "$WORK"
