@@ -66,7 +66,7 @@ export function SearchField({ query, onQueryChange, searchRef, platform, tags, b
     </div>
     {period && onPeriodChange && (
       <select
-        className="select search__period"
+        className={`select search__period${period === "any" ? "" : " search__period--on"}`}
         value={period}
         aria-label={strings.search.period}
         onChange={(e) => onPeriodChange(e.target.value as Period)}

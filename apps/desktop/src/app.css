@@ -1155,11 +1155,26 @@ p {
 }
 
 .search__period {
-  align-self: flex-start;
-  height: 24px;
-  font-size: var(--fs-sm);
-  color: var(--text-2);
-  background-position: calc(100% - 13px) 10px, calc(100% - 9px) 10px;
+  /* a quiet line of text, not a control that asks to be used */
+  align-self: flex-end;
+  height: 16px;
+  margin: -6px 0 -4px;
+  padding: 0 12px 0 0;
+  border: 0;
+  background-color: transparent;
+  background-position: calc(100% - 4px) 7px, 100% 7px;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+}
+
+.search__period:hover,
+.search__period--on {
+  color: var(--text);
+}
+
+.search__period:focus {
+  box-shadow: none;
+  text-decoration: underline;
 }
 
 /* ---------- status pill (the only animated element) ---------- */
