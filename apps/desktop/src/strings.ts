@@ -454,7 +454,7 @@ export const strings = {
     tabAddedBy: (who: string) => `Added by ${who}`,
     addedUntitled: "Added by a rule",
     addedAt: (when: string) => `Added ${when}`,
-    addedMark: (who: string) => `${who} added to this memory`,
+    addedMark: (who: string) => `A rule that uses ${who} added to this memory`,
     placeholder: "Select a memory to read it.",
     titleLabel: "Title",
     titleHint: "Click to edit",
