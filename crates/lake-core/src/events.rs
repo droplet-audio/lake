@@ -26,6 +26,7 @@ pub const ACTION_RAN: &str = "action.ran";
 pub const ACTION_FAILED: &str = "action.failed";
 pub const ACTION_WAITING: &str = "action.waiting";
 pub const RULE_LOOP: &str = "rule.loop";
+pub const CONNECTOR_CALLED: &str = "connector.called";
 
 /// Who caused an event: Lake's own pipeline or the person. Rules and plugins
 /// name themselves (`rule:<id>`, `plugin:<name>`).
@@ -200,12 +201,24 @@ impl Index {
     /// about one memory or about anything.
     pub fn actions(&self, memory: Option<&str>, limit: usize) -> Result<Vec<Event>> {
         let sql = format!(
-            "SELECT {COLS} FROM events WHERE kind IN ('action.ran', 'action.failed')
+            "SELECT {COLS} FROM events WHERE kind IN ('action.ran', 'action.failed', 'action.waiting')
              AND (?1 IS NULL OR memory_id = ?1) ORDER BY seq DESC LIMIT ?2"
         );
         let mut st = self.conn.prepare_cached(&sql)?;
         let rows = st.query_map(params![memory, limit as i64], row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// How many calls of a connection counted under one cap since `since`.
+    pub fn connector_calls(&self, connection: &str, meter: &str, since: &str) -> Result<usize> {
+        let n: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM events WHERE kind = 'connector.called' AND at >= ?3
+             AND json_extract(data, '$.connection') = ?1 AND json_extract(data, '$.meter') = ?2
+             AND json_extract(data, '$.counts') = 1",
+            params![connection, meter, since],
+            |r| r.get(0),
+        )?;
+        Ok(n as usize)
     }
 
     /// Per rule: how many memories (or events without one) it acted on since

@@ -441,3 +441,175 @@ fn a_rule_file_that_is_not_a_straight_list_of_steps_is_refused_by_name() {
         assert!(set.rule("r").is_none());
     }
 }
+
+const SEND: &str = r#"
+    [[rule]]
+    id = "tell"
+    title = "Tell the team"
+
+    [[rule.then]]
+    action = "script.run"
+    script = "report.sh"
+    into = "report"
+
+    [[rule.then]]
+    action = "script.run"
+    script = "send.sh"
+    to = "team"
+    words = "{{ report }}"
+    ask_first = true
+    into = "reply"
+
+    [[rule.then]]
+    action = "needs-you.add"
+    text = "Sent. They said: {{ reply }}"
+"#;
+
+/// A library with the rule above, a script that makes a report and a
+/// stand-in for something that sends: it keeps what it was handed.
+fn sender() -> (Lake, std::path::PathBuf) {
+    let l = lake(SEND);
+    l.script(
+        "report.sh",
+        r#"printf '%s' '{"result":"We ship on Friday."}'"#,
+    );
+    let sent = l.lib.root.join("sent.json");
+    let body = format!(
+        "#!/bin/sh\ncat > '{}'\necho x >> '{}'\nprintf '%s' '{{\"result\":\"thanks\"}}'\n",
+        sent.display(),
+        l.lib.root.join("send.sh.ran").display()
+    );
+    std::fs::write(l.lib.scripts_dir().join("send.sh"), body).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    let mode = std::fs::Permissions::from_mode(0o755);
+    std::fs::set_permissions(l.lib.scripts_dir().join("send.sh"), mode).unwrap();
+    (l, sent)
+}
+
+#[test]
+fn a_step_that_asks_first_waits_and_sends_exactly_what_the_person_saw() {
+    let (l, sent) = sender();
+    let id = l.memory("Tell the team when we ship");
+    assert_eq!(l.states(&id), ["rule:tell/1 done", "rule:tell/2 waiting"]);
+    assert_eq!(l.ran("send.sh"), 0, "nothing is sent before the yes");
+    let open = needs::open(&l.lib).unwrap();
+    assert_eq!(open.len(), 1);
+    assert!(open[0]
+        .text
+        .starts_with("Tell the team is ready to send step 2 (script.run)"));
+    let ask = open[0].ask.clone().unwrap();
+    assert_eq!(
+        (ask.kind.as_str(), ask.step, ask.reach.as_deref()),
+        ("approve", 2, Some("others"))
+    );
+    // the card and Rule runs show the same values, read from the memory's folder
+    let values = rules::waiting_values(&l.lib, &id, "tell").unwrap();
+    let shown: Vec<_> = values
+        .iter()
+        .map(|f| (f.name.as_str(), f.value.clone()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("script", json!("send.sh")),
+            ("to", json!("team")),
+            ("words", json!("We ship on Friday."))
+        ]
+    );
+    let log = rules::activity(&l.lib, &l.index, Some(&id), 10).unwrap();
+    let waiting = &log[0].did[1];
+    assert_eq!(
+        (waiting.step, waiting.state.as_deref()),
+        (2, Some("waiting"))
+    );
+    assert_eq!(waiting.values, values);
+    // quitting and starting again does not send it either
+    assert_eq!(rules::resume(&l.lib, &l.index).unwrap(), 0);
+    assert_eq!(l.ran("send.sh"), 0);
+
+    // the person changes a value, then says yes
+    assert!(rules::set_value(&l.lib, &id, "tell", "cc", json!("x")).is_err());
+    rules::set_value(&l.lib, &id, "tell", "words", json!("We ship on Monday.")).unwrap();
+    rules::approve(&l.lib, &l.index, &id, "tell", false).unwrap();
+    let told: serde_json::Value = serde_json::from_slice(&std::fs::read(&sent).unwrap()).unwrap();
+    assert_eq!(
+        told["args"],
+        json!({ "script": "send.sh", "to": "team", "words": "We ship on Monday." })
+    );
+    assert_eq!(l.ran("send.sh"), 1);
+    assert_eq!(l.states(&id)[1..], ["rule:tell/2 done", "rule:tell/3 done"]);
+    assert_eq!(
+        l.open(),
+        ["Sent. They said: thanks"],
+        "the card is gone, the run went on"
+    );
+    let log = rules::activity(&l.lib, &l.index, Some(&id), 10).unwrap();
+    let steps: Vec<_> = log[0]
+        .did
+        .iter()
+        .map(|d| (d.step, d.state.as_deref()))
+        .collect();
+    assert_eq!(
+        steps,
+        [(1, Some("done")), (2, Some("done")), (3, Some("done"))]
+    );
+    assert_eq!(log[0].did[1].values[2].by.as_deref(), Some("you"));
+    assert!(
+        rules::approve(&l.lib, &l.index, &id, "tell", false).is_err(),
+        "only once"
+    );
+    assert_eq!(l.ran("send.sh"), 1);
+
+    // it asks again for the next memory, until the person says it need not
+    let second = l.memory("Tell the team again");
+    assert_eq!(l.states(&second)[1], "rule:tell/2 waiting");
+    rules::approve(&l.lib, &l.index, &second, "tell", true).unwrap();
+    assert_eq!(l.lib.config().unwrap().rules.ask_off, ["tell/2"]);
+    let third = l.memory("And once more");
+    assert_eq!(l.states(&third).len(), 3);
+    assert_eq!(l.ran("send.sh"), 3);
+    rules::ask_again(&l.lib, "tell", 2).unwrap();
+    let fourth = l.memory("And now ask");
+    assert_eq!(l.states(&fourth)[1], "rule:tell/2 waiting");
+
+    // undo takes the values file with the rest
+    rules::undo(&l.lib, &l.index, &fourth, "tell").unwrap();
+    assert!(!l.dir(&fourth).join("runs").exists());
+    assert!(needs::open(&l.lib)
+        .unwrap()
+        .iter()
+        .all(|n| n.memory_id != fourth));
+}
+
+#[test]
+fn saying_no_ends_the_run_and_keeps_the_results() {
+    let (l, _sent) = sender();
+    let id = l.memory("Tell the team when we ship");
+    rules::reject(&l.lib, &l.index, &id, "tell").unwrap();
+    assert_eq!(l.states(&id), ["rule:tell/1 done", "rule:tell/2 declined"]);
+    assert_eq!(l.ran("send.sh"), 0);
+    assert!(l.open().is_empty());
+    assert!(l.dir(&id).join("runs/tell/1-report.md").exists());
+    assert_eq!(rules::resume(&l.lib, &l.index).unwrap(), 0);
+    assert!(rules::reject(&l.lib, &l.index, &id, "tell").is_err());
+    let log = rules::activity(&l.lib, &l.index, Some(&id), 10).unwrap();
+    assert_eq!(log[0].did[1].state.as_deref(), Some("declined"));
+    // a change of mind is the person's own act
+    rules::retry(&l.lib, &l.index, &id, "tell", Some(2)).unwrap();
+    assert_eq!(l.states(&id)[1], "rule:tell/2 waiting");
+
+    // on paper nothing waits and nothing is sent: the values are shown
+    let steps = rules::test(&l.lib, &l.index, &id, MEMORY_READY).unwrap();
+    let acted = &steps[0].fired[0].acted;
+    assert_eq!(acted.len(), 3);
+    assert_eq!(acted[1].values[2].value, json!("We ship on Friday."));
+    assert_eq!(l.ran("send.sh"), 0);
+
+    let l = lake(
+        "[[rule]]\nid = \"r\"\nthen = [{ action = \"tag.add\", tag = \"x\", ask_first = true }]\n",
+    );
+    let set = rules::load(&l.lib).unwrap();
+    assert!(set
+        .errors()
+        .any(|p| p.message.contains("sends nothing outside Lake")));
+}

@@ -30,6 +30,7 @@ undo.macos = "./macos/remove-reminder"
 |---|---|
 | `name`, `version` | For people. |
 | `os` | The systems it runs on: any of `macos`, `windows`, `linux`. Lake does not load a plugin that leaves out the computer it is on. It is listed as "not for this system", and a rule that uses one of its actions is reported by `lake rules`. |
+| `uses` | The connections its programs call through `lake connect call`, such as `["anthropic"]` ([CONNECTIONS.md](CONNECTIONS.md)). Lake refuses a call to one it did not list, and does not load a plugin that names a connection Lake does not have. |
 | `network` | Leave it out, or `false`. A plugin that says `true` is not loaded: nothing in Lake sends your recordings anywhere, and a plugin may not either. |
 | `[[action]]` `id`, `title` | The name rules use, and the name people see. An id is offered by one plugin: the first folder by name wins. |
 | `run` | The program, relative to the folder: one for every system (`run = "./add"`) or one each (`run.macos = …`). One plugin can so carry a version per system. |

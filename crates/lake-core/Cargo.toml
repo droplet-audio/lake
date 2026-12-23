@@ -25,6 +25,7 @@ hex = "0.4"
 aho-corasick = "1"
 regex = "1"
 regex-syntax = "0.8"
+keyring = "4.2.0"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

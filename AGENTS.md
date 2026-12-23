@@ -26,7 +26,7 @@ If a rule blocks the task, stop and say so. Do not work around it.
   from a Droplet before a verified copy exists.
 - **Files are the truth.** `lake.sqlite` is an index that `lake reindex` rebuilds.
 - **Pipeline stages are idempotent** and mark themselves in `memory.json`.
-- **Nothing leaves the computer.** No network request that `docs/NETWORK.md` does not list.
+- **Nothing leaves the computer unasked.** No network request that `docs/NETWORK.md` does not list.
 - **The person wins.** A model, a hook or a re-run never overwrites their edits, labels or
   names.
 - **Boundaries hold.** Engines sit behind the traits in `lake-core::engines`; backends live in

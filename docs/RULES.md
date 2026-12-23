@@ -23,6 +23,9 @@ lake rules log [<memory>]         # what rules did, newest first
 lake rules run                # hand the rules any event they have not seen yet, and go on with runs cut short
 lake rules retry <memory> <rule> [--step N]   # run a rule's steps again, from where it stopped or from step N
 lake rules done <memory> <rule>   # a step that may have been done when Lake stopped was done: go on
+lake rules approve <memory> <rule> [--set "Name=value"] [--stop-asking]   # say yes to a step that waits before it sends
+lake rules reject <memory> <rule>   # say no: the rule ends there for this memory
+lake rules ask <rule> <step>      # make a step ask again after --stop-asking
 ```
 
 ## A rule
@@ -62,6 +65,7 @@ all = [
 | `source` | `droplet` or `file`. |
 | `duration` | Its length. Compared in seconds, or as `"90s"`, `"5m"`, `"1h30m"`. |
 | `time` | The time of day it was recorded, on this computer's clock: `"07:30"`. |
+| `about_me` | What you wrote about yourself in `<library>/about-me.md`, for prompts: `{{ about_me }}`. Empty when there is no such file. |
 | `properties.<name>` | What a hook stored (docs/HOOKS.md). |
 | `state.<name>` | What a rule stored about this memory. |
 | `library.<name>` | What a rule stored for the whole library. |
@@ -106,6 +110,12 @@ look-around and no back-references. Write `(?i)` to ignore case. A named group
 list on the rail and its own group in Today, and the person can turn it on or off. A tag is
 only a keyword. Nothing is sorted by it, but it finds the memory again (`#idea` in the app's
 search, `lake list --tag idea`) and another rule can test it (`tags.has = "idea"`).
+
+Connections offer actions that reach a service you set up ([CONNECTIONS.md](CONNECTIONS.md)):
+
+| Action | Does | Takes | Makes |
+|---|---|---|---|
+| `anthropic.ask` | asks Claude and keeps the answer | `prompt` (what Claude should do, with `{{ … }}` for what it should read; a prompt that names nothing of the memory gets what was said added under it), `search = true` to let Claude search the web | a document: title, Markdown text, the pages it cites, what it assumed |
 
 Plugins offer more actions (docs/PLUGINS.md): `needs-you.add`, `note.append` and
 `script.run` ship inside Lake, and `lake plugins` lists the rest. Whatever else a rule writes beside a plugin's action is handed
@@ -187,9 +197,9 @@ that have one.
 **Files are the truth.** Each result is written into the memory's folder before the next
 step starts: `runs/<rule id>/<step>-<name>.md` for a document, `.json` for fields. A later
 step reads the file as it is then, so what you change in it is what gets used. The memory's
-`runs` gains, per step, its `state` (`done`, `failed`, `unknown`; `started` while a
-program runs), the `result` file, the `event` that started the run and how many `steps`
-the rule had.
+`runs` gains, per step, its `state` (`done`, `failed`, `unknown`, `waiting`, `declined`;
+`started` while a program runs), the `result` file, the `values` file of a step that
+sends, the `event` that started the run and how many `steps` the rule had.
 
 **A step that fails** stops the rule there and shows in Needs you, saying which step and
 why. The results so far are kept. `lake rules retry <memory> <rule>` runs that step and
@@ -210,6 +220,37 @@ you changed.
 
 `lake rules test` runs nothing outside Lake: for a step that would make something it
 shows the result of the last real run, when there is one.
+
+## Asking before a step sends
+
+A step that reaches outside Lake can wait for your yes: `ask_first = true` on the action.
+Every action says where it reaches. Lake's own actions (`tag.add`, `needs-you.add`, …)
+stay inside Lake and never ask; `ask_first` on one is a mistake `lake rules check` names.
+An action that runs a program (`script.run`, a plugin's) counts as reaching other people,
+since Lake cannot know what the program does with what it is handed. An action of a
+connection ([CONNECTIONS.md](CONNECTIONS.md)) says for itself whether it stays in your own
+space in the service or can reach other people. A step whose connection is not set up, or
+is over today's limit, stops like a failed step and Needs you says which.
+
+- When the rule gets to such a step, Lake writes the exact values it would send to
+  `runs/<rule id>/<step>-values.json` in the memory's folder, marks the step `waiting`
+  and shows it in Needs you with those values. Nothing has been sent. `lake needs`
+  lists it with the values and the two commands below.
+- **Send** (`lake rules approve <memory> <rule>`) sends the values as they are on file
+  then, so what you changed (Edit on the card, `--set "Name=value"`, or the file itself)
+  is what goes. The rule then carries on with its next step.
+- **Don't send** (`lake rules reject`) ends the rule for that memory. The step is
+  `declined`, and what the steps above made is kept. `lake rules retry` is still there
+  if you change your mind.
+- **Don't ask again for this step** (`--stop-asking`) is kept in `lake.toml` under
+  `[rules] ask_off` as `<rule id>/<step>`, never in your rule file. The app offers it
+  already ticked for a step that only touches your own space and unticked for one that
+  reaches others. `lake rules ask <rule> <step>` turns asking back on.
+- A waiting step survives quitting: it is never sent by a restart or by `lake rules run`.
+- Every step that reaches outside Lake in a rule with steps keeps that values file,
+  asked or not, and Rule runs (`lake rules log --json`) lists the values per run and step.
+  The event log never holds them.
+- `lake rules test` sends nothing and waits for nothing: it shows the values that would go.
 
 ## Chains
 

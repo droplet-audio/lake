@@ -31,10 +31,12 @@ import { ModelCard } from "./components/ModelCard";
 import type { PlayerHandle } from "./components/Player";
 import { Rail, type View } from "./components/Rail";
 import { SearchField } from "./components/SearchField";
+import { Connections } from "./components/Connections";
 import { Settings } from "./components/Settings";
 import { StatusPill } from "./components/StatusPill";
 import { Rules } from "./components/Rules";
 import { Today } from "./components/Today";
+import type { StepActions } from "./components/StepCard";
 import { UpdateChip } from "./components/UpdateChip";
 import { UpdateDialog } from "./components/UpdateDialog";
 import { UpdatePrompt } from "./components/UpdatePrompt";
@@ -917,6 +919,23 @@ function Shell({ api }: { api: LakeApi }) {
     (id: string, todo: string, on: boolean) => void api.setDone(id, todo, on).then(applied).catch(fail),
     [api, applied, fail],
   );
+  const steps = useMemo<StepActions>(
+    () => ({
+      values: (id, rule) => api.stepValues(id, rule),
+      setValue: (id, rule, name, value) => api.setStepValue(id, rule, name, value),
+      answer: (id, rule, answer, opts) =>
+        api.answerStep(id, rule, answer, opts).then((m) => {
+          applied(m);
+          scheduleRefresh();
+        }),
+      openConnections: () => {
+        setView({ kind: "settings" });
+        // the panel is on the page once Settings has drawn
+        window.setTimeout(() => document.getElementById("connections")?.scrollIntoView({ block: "start" }), 50);
+      },
+    }),
+    [api, applied, scheduleRefresh],
+  );
   const undoRule = useCallback(
     (id: string, rule: string) =>
       api
@@ -1115,6 +1134,7 @@ function Shell({ api }: { api: LakeApi }) {
           labels={info.labels}
           onAddLabel={(name) => api.addLabel(name).then(() => refresh())}
           onRemoveLabel={(id) => api.removeLabel(id).then(() => refresh())}
+          connections={<Connections api={api} />}
           libraryPath={info.path}
           version={info.version}
           models={models}
@@ -1213,6 +1233,7 @@ function Shell({ api }: { api: LakeApi }) {
           onOpen={select}
           completed={dealtWith}
           ruleTitles={ruleTitles}
+          steps={steps}
           onDone={(id, text) => setDone(id, text, true)}
           onResume={(id) => void resume(id)}
         />

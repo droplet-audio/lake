@@ -1,8 +1,9 @@
 # Network activity
 
 Lake makes no network connection unless one of these happens. Your recordings, transcripts
-and everything made from them never leave this computer in any of them. Nothing else is permitted;
-a change to this list is a change to this file first.
+and everything made from them never leave this computer in any of them, except through a
+connection you set up yourself (below). Nothing else is permitted; a change to this list is a
+change to this file first.
 
 | When | Host | What | Opt-in? |
 |---|---|---|---|
@@ -12,6 +13,26 @@ a change to this list is a change to this file first.
 | Building from source | `github.com` (sherpa-onnx release assets) | the prebuilt speech-engine library, fetched by the `sherpa-onnx-sys` build script | developers only |
 | Running the recall benchmark (`scripts/recall-bench/bench.sh`, docs/RECALL.md) | `huggingface.co` and the download hosts it redirects to; `pypi.org` → `files.pythonhosted.org` | downloads three public sets of recordings with their transcripts (12 GB) into a cache folder, and two Python packages that read them when they are missing; Lake's models come by `lake models pull` as in the first row. Nothing is sent | developers only: the script is not part of Lake and nothing starts it for you |
 
-Not present: telemetry, crash reporting, any
-cloud model, any integration that sends text elsewhere (Notion and Google Docs exporters are
-planned as explicit opt-ins and will be listed here when they exist).
+## Connections the person sets up
+
+Nothing leaves your computer unless you connect a service. A connection can only reach the
+service it names and send what it lists, and Lake keeps a record of what went where
+([CONNECTIONS.md](CONNECTIONS.md)). Each is off until you set it up with your own key, sends
+text only, never audio or voiceprints, and is held to its row here by Lake itself: a request
+to any other host is refused before it leaves.
+
+Plugins and scripts you install yourself are programs that run with your rights. Lake does not
+fence them yet, so install only what you would run yourself ([PLUGINS.md](PLUGINS.md),
+[HOOKS.md](HOOKS.md)).
+
+| Connection | Hosts | What is sent | Never sent | Opt-in? |
+|---|---|---|---|---|
+| Claude (`anthropic`) | `api.anthropic.com` | The words of the one memory a rule picked, the rule's prompt, your About me note if the prompt uses it, and any earlier result the prompt names | Audio, voices, other memories, file paths, or your name unless it is in those words | yes: off until the person sets it up with their own key; `lake connect off anthropic` turns it off |
+
+The table is written from each connection's declaration in `lake-core::connections`, and a
+test fails when the two differ. Setting Claude up, and `lake connect test anthropic`, send one
+request that lists the models the key can use and none of your text. Anthropic keeps requests
+for up to 30 days.
+
+Not present: telemetry, crash reporting, any cloud model or integration that is not a
+connection listed above.

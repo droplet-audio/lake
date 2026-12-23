@@ -51,7 +51,44 @@ pub const CORE_ACTIONS: [&str; 4] = ["emit", "state.set", "tag.add", "label.add"
 /// program can hand back a `result` (docs/PLUGINS.md); Lake's own actions
 /// and the two that only write inside Lake make nothing.
 pub fn makes(action: &str) -> bool {
+    if let Some((_, info)) = crate::connections::action(action) {
+        return info.makes.is_some();
+    }
     !CORE_ACTIONS.contains(&action) && !["needs-you.add", "note.append"].contains(&action)
+}
+
+/// Where what an action sends can end up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reach {
+    /// Nowhere: it only writes inside Lake.
+    Inside,
+    /// The person's own space in a service, such as their Notion.
+    Own,
+    /// Anywhere, other people included.
+    Others,
+}
+
+impl Reach {
+    pub fn name(self) -> Option<&'static str> {
+        match self {
+            Reach::Inside => None,
+            Reach::Own => Some("own"),
+            Reach::Others => Some("others"),
+        }
+    }
+}
+
+/// Where an action reaches. A program can do anything with what it is
+/// handed, so every action that runs one counts as reaching others.
+pub fn reach(action: &str) -> Reach {
+    if let Some((_, info)) = crate::connections::action(action) {
+        return info.reach;
+    }
+    if makes(action) {
+        Reach::Others
+    } else {
+        Reach::Inside
+    }
 }
 
 /// What an action came to: what it did in words, what it added, and what
@@ -76,6 +113,9 @@ struct Manifest {
     os: Vec<String>,
     #[serde(default)]
     network: bool,
+    /// The connections its programs call through `lake connect call`.
+    #[serde(default)]
+    uses: Vec<String>,
     #[serde(default)]
     action: Vec<ActionManifest>,
 }
@@ -100,6 +140,10 @@ pub struct Plugin {
     /// Its folder, or `None` for a plugin that ships inside Lake.
     pub dir: Option<PathBuf>,
     pub actions: Vec<Action>,
+    /// The connections it says it uses (docs/CONNECTIONS.md). It may call
+    /// no other.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub uses: Vec<String>,
     /// Why Lake does not load it, if it does not. Its actions are then not
     /// offered to rules.
     pub problem: Option<String>,
@@ -107,6 +151,9 @@ pub struct Plugin {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Action {
+    /// The plugin that offers it.
+    #[serde(skip)]
+    pub plugin: String,
     pub id: String,
     pub title: String,
     /// The program behind it on this system. `None` inside Lake.
@@ -145,6 +192,7 @@ fn parse(text: &str, dir: Option<&Path>, system: &str) -> Result<Plugin, String>
         os: manifest.os,
         dir: dir.map(Path::to_path_buf),
         actions: Vec::new(),
+        uses: manifest.uses,
         problem: None,
     };
     let program = |per: &Option<PerSystem>| -> Option<PathBuf> {
@@ -156,6 +204,7 @@ fn parse(text: &str, dir: Option<&Path>, system: &str) -> Result<Plugin, String>
     };
     for a in &manifest.action {
         plugin.actions.push(Action {
+            plugin: plugin.name.clone(),
             id: a.id.clone(),
             title: a.title.clone(),
             run: program(&a.run),
@@ -179,6 +228,14 @@ fn parse(text: &str, dir: Option<&Path>, system: &str) -> Result<Plugin, String>
         Some("not for this system".to_string())
     } else if manifest.network {
         Some("it says it uses the network, and nothing in Lake may".to_string())
+    } else if let Some(unknown) = plugin
+        .uses
+        .iter()
+        .find(|id| crate::connections::find(id).is_none())
+    {
+        Some(format!(
+            "it uses {unknown}, and Lake has no such connection"
+        ))
     } else if let Some(a) = taken {
         Some(format!("{} is one of Lake's own actions", a.id))
     } else {
@@ -221,6 +278,7 @@ pub fn load_for(lib: &Library, system: &str) -> Vec<Plugin> {
             os: Vec::new(),
             dir: Some(dir.clone()),
             actions: Vec::new(),
+            uses: Vec::new(),
             problem: Some(why),
         });
         // an action belongs to the first plugin that offers it
@@ -237,10 +295,14 @@ pub fn load_for(lib: &Library, system: &str) -> Vec<Plugin> {
     plugins
 }
 
-/// The actions plugins offer to rules: `None` when one can be used, or why
-/// it cannot.
+/// The actions plugins and connections offer to rules: `None` when one can
+/// be used, or why it cannot. A connection's action is offered whether or
+/// not it is set up: a step that needs one that is not stops and says so.
 pub fn offered(plugins: &[Plugin]) -> BTreeMap<String, Option<String>> {
     let mut actions = BTreeMap::new();
+    for c in crate::connections::all() {
+        actions.extend(c.actions().into_iter().map(|a| (a.id, None)));
+    }
     for p in plugins {
         for a in &p.actions {
             let why = p
@@ -444,6 +506,7 @@ pub(crate) fn built_in(
                 ));
             }
             let action = Action {
+                plugin: "scripts".to_string(),
                 id: id.to_string(),
                 title: String::new(),
                 run: Some(program.clone()),
@@ -495,6 +558,12 @@ pub(crate) fn run_program(
         &m.id,
         event,
         timeout,
+        // so a `lake connect call` it makes is for this library, and Lake
+        // knows which plugin is asking
+        &[
+            ("LAKE_LIBRARY", lib.root.to_string_lossy().into_owned()),
+            ("LAKE_PLUGIN", action.plugin.clone()),
+        ],
     );
     hooks::result_ok(&result).map_err(|e| e.to_string())?;
     if event == "undo" {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Config, ExportTemplate, KnownVoice, LabelInfo, LoginItem, ModelProgressEvent, ModelStatus, UpdateChannel, UpdateInfo } from "../api/types";
 import { errorMessage, formatMB, formatPercent } from "../lib/format";
 import { modelStage } from "../lib/modelProgress";
@@ -37,6 +37,8 @@ interface Props {
   onForgetVoice: (voice: string) => Promise<void>;
   onAddLabel: (name: string) => Promise<void>;
   onRemoveLabel: (id: string) => Promise<void>;
+  /** The Connections panel, when this build has connections. */
+  connections?: ReactNode;
 }
 
 export function Settings({
@@ -67,6 +69,7 @@ export function Settings({
   onForgetVoice,
   onAddLabel,
   onRemoveLabel,
+  connections,
 }: Props) {
   const [newLabel, setNewLabel] = useState("");
   const [labelError, setLabelError] = useState<string | null>(null);
@@ -340,6 +343,8 @@ export function Settings({
           </span>
         </form>
       </section>
+
+      {connections}
 
       <section className="panel" aria-label={s.speakers.title}>
         <h2 className="panel__title">{s.speakers.title}</h2>

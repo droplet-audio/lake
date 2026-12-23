@@ -240,6 +240,18 @@ enum Cmd {
     /// What is waiting for you: to-dos Lake heard and what your rules put
     /// in Needs you, until ticked off with `lake done`
     Needs,
+    /// Connections to outside services, each with your own key
+    /// (docs/CONNECTIONS.md). Alone: list them. `lake connect <id>` sets one
+    /// up: the key is read from the prompt or from standard input, never
+    /// from an argument. Also: `test <id>`, `off <id>`, `forget <id>`,
+    /// `cap <id> <name> <a day>`, and for plugins `call <action>` (JSON in on
+    /// standard input, JSON out)
+    Connect {
+        words: Vec<String>,
+        /// A choice of setup, such as --set model=...; repeat for more
+        #[arg(long, value_name = "NAME=VALUE")]
+        set: Vec<String>,
+    },
     /// The plugins Lake knows, what each offers to rules, and how its
     /// actions last went (docs/PLUGINS.md)
     Plugins,
@@ -325,6 +337,23 @@ enum RulesCmd {
     /// Say that a step which may have been done when Lake stopped was
     /// done, and go on with the step after it
     Done { id: String, rule: String },
+    /// Say yes to a step that waits before it sends (`lake needs` lists
+    /// them): it sends the values shown and the rule goes on
+    Approve {
+        id: String,
+        rule: String,
+        /// Change a value first: --set "Name=value" (the value as JSON, or as text)
+        #[arg(long)]
+        set: Vec<String>,
+        /// This step of this rule need not ask again
+        #[arg(long)]
+        stop_asking: bool,
+    },
+    /// Say no to a step that waits before it sends. The rule ends there
+    /// for this memory and what it made so far is kept
+    Reject { id: String, rule: String },
+    /// Make a step ask before it sends again, after `approve --stop-asking`
+    Ask { rule: String, step: usize },
     /// Save a rule the way the Rules page does, from JSON in a file or on
     /// standard input (-): {"title", "groups": [[{"field", "op", "values"}]],
     /// "then": [{"action", "args"}]}. The tests of a group must all hold and
@@ -590,6 +619,194 @@ fn collect_files(paths: &[PathBuf]) -> Vec<PathBuf> {
     out
 }
 
+/// Read a key without showing it: from the prompt when a person is
+/// typing, from standard input when it is piped in.
+fn read_key(prompt: &str) -> Result<String> {
+    use std::io::{IsTerminal, Write};
+    let stdin = std::io::stdin();
+    let typed = stdin.is_terminal();
+    let mut key = String::new();
+    if typed {
+        eprint!("{prompt}");
+        std::io::stderr().flush()?;
+        #[cfg(unix)]
+        {
+            // echo off while the key is typed or pasted, and back on after
+            let mut old = std::mem::MaybeUninit::<libc::termios>::uninit();
+            let had = unsafe { libc::tcgetattr(0, old.as_mut_ptr()) } == 0;
+            if had {
+                let old = unsafe { old.assume_init() };
+                let mut quiet = old;
+                quiet.c_lflag &= !libc::ECHO;
+                unsafe { libc::tcsetattr(0, libc::TCSANOW, &quiet) };
+                let read = stdin.read_line(&mut key);
+                unsafe { libc::tcsetattr(0, libc::TCSANOW, &old) };
+                eprintln!();
+                read?;
+            } else {
+                stdin.read_line(&mut key)?;
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            eprintln!("(the key shows as you type on this system; clear the window after)");
+            stdin.read_line(&mut key)?;
+        }
+    } else {
+        stdin.read_line(&mut key)?;
+    }
+    let key = key.trim().to_string();
+    anyhow::ensure!(!key.is_empty(), "no key was given");
+    Ok(key)
+}
+
+fn connect(
+    lib: &Library,
+    index: &Index,
+    words: &[String],
+    set: &[String],
+    json: bool,
+) -> Result<()> {
+    use lake_core::connections;
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    match words[..] {
+        [] => {
+            let all = connections::list(lib, Some(index))?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&all)?);
+                return Ok(());
+            }
+            if all.is_empty() {
+                println!("This build of Lake has no connections.");
+            }
+            for c in all {
+                let d = &c.declaration;
+                let state = match (c.on, c.has_key) {
+                    (true, Some(true)) => "on",
+                    (true, Some(false)) => "on, but its key is gone from the keychain",
+                    (true, None) => "on, but the keychain cannot be reached",
+                    (false, _) => "not set up",
+                };
+                println!("{} ({}) · {state}", d.name, d.id);
+                println!("    goes to      {}", d.hosts.join(", "));
+                println!("    sends        {}", d.sends);
+                println!("    never sends  {}", d.never);
+                println!("    costs        {}", d.costs);
+                for (name, value) in &c.settings {
+                    println!("    {name:<12} {value}");
+                }
+                for u in c.used.iter().filter(|_| c.on) {
+                    println!("    today        {} of {} {}", u.today, u.cap, u.label);
+                }
+                if !c.on {
+                    println!("    lake connect {}   sets it up", d.id);
+                }
+            }
+        }
+        ["test", id] => println!("{}", connections::test(lib, id, None)?),
+        ["off", id] => {
+            connections::off(lib, id)?;
+            println!("{id} is off. Its key is still in the keychain; `lake connect forget {id}` removes it.");
+        }
+        ["forget", id] => {
+            connections::forget(lib, id)?;
+            println!("{id} is off and its key is deleted from the keychain.");
+        }
+        ["cap", id, name, n] => {
+            let n: u32 = n.parse().map_err(|_| anyhow::anyhow!("{n} is not a number"))?;
+            connections::set_cap(lib, id, name, n)?;
+            println!("{id}: at most {n} {name} a day.");
+        }
+        ["call", action] => {
+            // JSON in on standard input, JSON out: for plugins and scripts
+            let mut text = String::new();
+            std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)?;
+            let input: serde_json::Value =
+                serde_json::from_str(&text).context("the input is not JSON")?;
+            let plugin = std::env::var("LAKE_PLUGIN").ok().filter(|p| !p.is_empty());
+            let connection = connections::action(action)
+                .map(|(c, _)| c.declaration().id)
+                .ok_or_else(|| anyhow!("Lake has no action {action}"))?;
+            if let Some(name) = &plugin {
+                let plugins = lake_core::plugins::load(lib);
+                let listed = plugins
+                    .iter()
+                    .any(|p| &p.name == name && p.problem.is_none() && p.uses.contains(&connection));
+                anyhow::ensure!(
+                    listed,
+                    "the plugin {name} does not list {connection} under `uses` in its plugin.toml, so Lake does not let it call {action}"
+                );
+            }
+            let who = connections::For {
+                plugin: plugin.as_deref(),
+                memory: None,
+                rule: None,
+            };
+            let memory = std::env::var("LAKE_MEMORY_ID").ok();
+            let who = connections::For {
+                memory: memory.as_deref().filter(|_| plugin.is_some()),
+                ..who
+            };
+            match connections::call(lib, Some(index), who, action, &input) {
+                Ok(out) => {
+                    let said = serde_json::json!({
+                        "ok": out.fail.is_none(),
+                        "note": out.fail.unwrap_or(out.note),
+                        "result": out.made,
+                    });
+                    println!("{said}");
+                }
+                Err(stop) => anyhow::bail!("{}", stop.message),
+            }
+        }
+        ["test" | "off" | "forget" | "cap" | "call", ..] => anyhow::bail!(
+            "usage: lake connect [<id> | test <id> | off <id> | forget <id> | cap <id> <name> <a day> | call <action>]"
+        ),
+        [id] => {
+            let all = connections::list(lib, Some(index))?;
+            let Some(c) = all.iter().find(|c| c.declaration.id == id) else {
+                let ids: Vec<&str> = all.iter().map(|c| c.declaration.id.as_str()).collect();
+                anyhow::bail!("Lake has no connection {id}; it has: {}", ids.join(", "));
+            };
+            let d = &c.declaration;
+            let mut chosen = std::collections::BTreeMap::new();
+            for pair in set {
+                let (name, value) = pair
+                    .split_once('=')
+                    .ok_or_else(|| anyhow::anyhow!("--set takes NAME=VALUE, not {pair}"))?;
+                chosen.insert(name.to_string(), value.to_string());
+            }
+            eprintln!("{}: {}", d.name, d.about);
+            eprintln!("    goes to      {}", d.hosts.join(", "));
+            eprintln!("    sends        {}", d.sends);
+            eprintln!("    never sends  {}", d.never);
+            eprintln!("    costs        {}", d.costs);
+            eprintln!("    it keeps     {}", d.keeps);
+            eprintln!("Nothing is sent until this is finished, and then only when a rule you made runs.");
+            let mut key = None;
+            for step in &c.setup {
+                if let connections::SetupStep::Key { label, page, .. } = step {
+                    if c.has_key == Some(true) && !chosen.is_empty() {
+                        continue; // only changing a choice: the kept key is used
+                    }
+                    eprintln!("Make a key at {page}");
+                    key = Some(read_key(&format!("{label}: "))?);
+                }
+            }
+            let note = connections::connect(lib, id, key.as_deref(), &chosen)?;
+            println!("{} is on. {note}", d.name);
+            let now = lib.config()?.connections.get(id).cloned().unwrap_or_default();
+            for (name, value) in now.settings {
+                println!("    {name:<12} {value}   (change: lake connect {id} --set {name}=...)");
+            }
+        }
+        _ => anyhow::bail!(
+            "usage: lake connect [<id> | test <id> | off <id> | forget <id> | cap <id> <name> <a day> | call <action>]"
+        ),
+    }
+    Ok(())
+}
+
 fn main() -> Result<()> {
     #[cfg(unix)]
     unsafe {
@@ -603,6 +820,7 @@ fn main() -> Result<()> {
         .without_time()
         .init();
     let cli = Cli::parse();
+    lake_ml::net::carry_connections();
     match &cli.cmd {
         Cmd::Dataset { file, checked } => {
             let (lib, _index) = open(&cli)?;
@@ -773,6 +991,31 @@ fn main() -> Result<()> {
                     lake_core::rules::mark_done(&lib, &index, id, rule)?;
                     eprintln!("marked as done; {rule} went on for {id}");
                 }
+                Some(RulesCmd::Approve {
+                    id,
+                    rule,
+                    set,
+                    stop_asking,
+                }) => {
+                    for pair in set {
+                        let (name, value) = pair
+                            .split_once('=')
+                            .ok_or_else(|| anyhow::anyhow!("--set takes Name=value, not {pair}"))?;
+                        let value = serde_json::from_str(value)
+                            .unwrap_or_else(|_| serde_json::Value::String(value.to_string()));
+                        lake_core::rules::set_value(&lib, id, rule, name, value)?;
+                    }
+                    lake_core::rules::approve(&lib, &index, id, rule, *stop_asking)?;
+                    eprintln!("sent; {rule} went on for {id}");
+                }
+                Some(RulesCmd::Reject { id, rule }) => {
+                    lake_core::rules::reject(&lib, &index, id, rule)?;
+                    eprintln!("not sent; {rule} ended for {id}");
+                }
+                Some(RulesCmd::Ask { rule, step }) => {
+                    lake_core::rules::ask_again(&lib, rule, *step)?;
+                    eprintln!("step {step} of {rule} asks before it sends again");
+                }
                 Some(RulesCmd::Run) => {
                     let fired = lake_core::rules::drain(&lib, &index)?;
                     let steps = lake_core::rules::resume(&lib, &index)?;
@@ -815,7 +1058,29 @@ fn main() -> Result<()> {
             }
             for n in needs.iter().filter(|_| !cli.json) {
                 println!("{}  [ ] {}  ({})", n.memory_id, n.text, n.title);
+                // a step waiting for a yes: what it would send, and how to answer
+                let Some(ask) = n.ask.as_ref().filter(|a| a.kind == "approve") else {
+                    continue;
+                };
+                let values = lake_core::rules::waiting_values(&lib, &n.memory_id, &ask.rule);
+                for f in values.unwrap_or_default() {
+                    let by =
+                        f.by.as_deref()
+                            .map_or(String::new(), |by| format!("  ({by})"));
+                    println!("      {}: {}{by}", f.name, f.value);
+                    if let Some(source) = &f.source {
+                        println!("        from: \"{source}\"");
+                    }
+                }
+                println!(
+                    "      lake rules approve {0} {1}   or   lake rules reject {0} {1}",
+                    n.memory_id, ask.rule
+                );
             }
+        }
+        Cmd::Connect { words, set } => {
+            let (lib, index) = open(&cli)?;
+            connect(&lib, &index, words, set, cli.json)?;
         }
         Cmd::Plugins => {
             let (lib, index) = open(&cli)?;
@@ -838,6 +1103,9 @@ fn main() -> Result<()> {
                     p.version,
                     p.os.join(", ")
                 );
+                if !p.uses.is_empty() {
+                    println!("  uses the connections: {}", p.uses.join(", "));
+                }
                 for a in &p.actions {
                     let last = match lake_core::plugins::last_run(&index, &a.id) {
                         None => "never ran".to_string(),

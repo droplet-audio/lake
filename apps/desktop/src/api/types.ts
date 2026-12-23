@@ -58,7 +58,7 @@ export interface Memory extends Omit<MemorySummary, "dir" | "when" | "status" | 
   /** To-dos the person ticked off: text to when. Absent when none are. */
   done?: Record<string, string>;
   /** What rules put in Needs you for this memory. Absent when nothing. */
-  needs?: { text: string; by: string; at: string }[];
+  needs?: { text: string; by: string; at: string; ask?: StepAsk }[];
   consent: "unknown" | "announced" | "oneparty";
   stages: Record<string, StageRecord>;
   provenance: {
@@ -482,6 +482,34 @@ export interface RuleListing {
   problems: RuleProblem[];
 }
 
+/** A step of a rule that stopped and asks for the person (docs/RULES.md). */
+export interface StepAsk {
+  /** `approve`: it waits for a yes before it sends. `failed`: retry it. `unknown`: it may have run when Lake stopped. `edited`: a result was made again beside the person's. */
+  kind: "approve" | "failed" | "unknown" | "edited" | "setup" | "cap";
+  rule: string;
+  /** Which of the rule's steps, from 1. */
+  step: number;
+  /** For `setup` and `cap`: the connection the step needs. */
+  connection?: string;
+  /** For `approve`: `own` when the step only touches the person's own space. */
+  reach?: "own" | "others";
+}
+
+/** One value a step sends out, with where it came from. */
+export interface StepValue {
+  name: string;
+  value: unknown;
+  /** The sentence the value was read from. */
+  source?: string;
+  /** Who chose it: `claude`, `rule`, `memory`, `lake` or `you`. */
+  by?: string;
+  /** Why it is empty, when a check emptied it. */
+  note?: string;
+}
+
+/** What the person decides about a step that asks. */
+export type StepAnswer = "send" | "dont_send" | "retry" | "done";
+
 /** One time a rule acted. */
 export interface RuleActivity {
   at: string; // RFC 3339
@@ -489,7 +517,8 @@ export interface RuleActivity {
   memory_title: string;
   rule: string;
   rule_title: string;
-  did: { action: string; ok: boolean; note: string }[];
+  /** `state` and `values` are there for a step of a rule with steps: how it stands, and what it sent or would send. */
+  did: { step: number; action: string; ok: boolean; note: string; state?: string; values?: StepValue[] }[];
   undone: boolean;
   can_undo: boolean;
 }
@@ -503,6 +532,37 @@ export interface PluginView {
   actions: { id: string; title: string }[];
   /** Why Lake does not load it, if it does not. */
   problem: string | null;
+}
+
+/** One screen of setting a connection up. */
+export type ConnectionSetupStep =
+  | { kind: "key"; label: string; help: string; page: string }
+  | { kind: "choose"; id: string; label: string; help: string; default: string };
+
+export interface ConnectionChoice {
+  value: string;
+  label: string;
+}
+
+/** A connection to one outside service, as its declaration and the person's setup say (docs/CONNECTIONS.md). */
+export interface ConnectionStatus {
+  id: string;
+  name: string;
+  about: string;
+  /** The only hosts it may reach. */
+  hosts: string[];
+  sends: string;
+  never: string;
+  costs: string;
+  keeps: string;
+  caps: { name: string; label: string; default: number }[];
+  on: boolean;
+  /** `null` when the keychain could not be asked. */
+  has_key: boolean | null;
+  settings: Record<string, string>;
+  setup: ConnectionSetupStep[];
+  actions: { id: string; title: string; reach: "inside" | "own" | "others"; makes: "document" | "fields" | null; slow: boolean }[];
+  used: { name: string; label: string; cap: number; today: number }[];
 }
 
 export interface PluginList {
@@ -552,7 +612,23 @@ export interface LakeApi {
   ruleActivity(id: string | null, limit: number): Promise<RuleActivity[]>;
   /** Take back what a rule added to a memory. */
   undoRule(id: string, rule: string): Promise<Memory>;
+  /** The values a step that waits for a yes would send. */
+  stepValues(id: string, rule: string): Promise<StepValue[]>;
+  /** Change one of them before the yes. */
+  setStepValue(id: string, rule: string, name: string, value: unknown): Promise<StepValue[]>;
+  /** Answer a step that asks: send it (and maybe stop asking), do not send it, retry from a step, or say it was done. */
+  answerStep(id: string, rule: string, answer: StepAnswer, opts?: { step?: number; stopAsking?: boolean }): Promise<Memory>;
   listPlugins(): Promise<PluginList>;
+  listConnections(): Promise<ConnectionStatus[]>;
+  /** Try a pasted key (or the kept one) without keeping it. Resolves with what was checked. */
+  testConnection(id: string, key: string | null): Promise<string>;
+  connectionChoices(id: string, step: string, key: string | null): Promise<ConnectionChoice[]>;
+  /** Finish setup. The key is kept in the system keychain only if the service takes it. */
+  connect(id: string, key: string | null, settings: Record<string, string>, caps: Record<string, number>): Promise<string>;
+  /** Turn a connection off; with `forget`, delete its key too. */
+  disconnect(id: string, forget: boolean): Promise<void>;
+  /** Open the service's own key page in the browser. */
+  openKeyPage(id: string): Promise<void>;
   /** A memory is open: load the sorting model in the background if it was unloaded while idle. */
   warmRouter(): Promise<void>;
   /** Says who a speaker is ("me" for the wearer, "" to unname). Lake remembers the voice. */

@@ -22,6 +22,8 @@ pub(crate) struct Facts<'a> {
     pub zone: &'a jiff::tz::TimeZone,
     /// What the earlier steps of the rule being run made, by name.
     pub made: &'a BTreeMap<String, super::made::Made>,
+    /// The text of `<library>/about-me.md`, empty when there is none.
+    pub about_me: &'a str,
 }
 
 pub(crate) enum Val<'a> {
@@ -95,6 +97,9 @@ impl<'a> Facts<'a> {
                 key => of_json(self.event.data.get(key)),
             };
         }
+        if let Field::AboutMe = field {
+            return text(self.about_me);
+        }
         let Some(m) = self.memory else {
             return Val::Missing;
         };
@@ -121,7 +126,7 @@ impl<'a> Facts<'a> {
                 }),
             Field::Property(key) => of_json(m.extra.get(key)),
             Field::State(key) => of_json(m.state.get(key)),
-            Field::Library(_) | Field::Event(_) => Val::Missing,
+            Field::Library(_) | Field::Event(_) | Field::AboutMe => Val::Missing,
         }
     }
 }

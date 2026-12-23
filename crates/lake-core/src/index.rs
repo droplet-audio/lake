@@ -100,7 +100,9 @@ impl Index {
 
     pub fn open_path(path: &Path) -> Result<Index> {
         let conn = Connection::open(path).with_context(|| format!("open {}", path.display()))?;
-        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;")?;
+        conn.execute_batch(
+            "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;",
+        )?;
         conn.execute_batch(SCHEMA_SQL)
             .context("create index schema")?;
         // Indexes made before labels lack the column. The index is a cache, so

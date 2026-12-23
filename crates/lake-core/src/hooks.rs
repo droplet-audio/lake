@@ -184,7 +184,7 @@ pub fn run_scripts(
     let payload = serde_json::to_vec(&event_for(lib, event, dir, m)).unwrap_or_default();
     scripts
         .iter()
-        .map(|script| run_one(script, &payload, dir, &m.id, event, timeout))
+        .map(|script| run_one(script, &payload, dir, &m.id, event, timeout, &[]))
         .collect()
 }
 
@@ -275,6 +275,7 @@ pub(crate) fn run_one(
     memory_id: &str,
     event: &str,
     timeout: Duration,
+    env: &[(&str, String)],
 ) -> HookResult {
     let name = script
         .file_name()
@@ -300,6 +301,7 @@ pub(crate) fn run_one(
         .env("LAKE_MEMORY_ID", memory_id)
         .env("LAKE_MEMORY_DIR", dir)
         .env("LAKE_VERSION", crate::LAKE_VERSION)
+        .envs(env.iter().map(|(k, v)| (*k, v.as_str())))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

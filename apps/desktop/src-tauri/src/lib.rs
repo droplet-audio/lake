@@ -938,6 +938,125 @@ fn undo_rule(
     Ok(m)
 }
 
+/// The values a step that waits for the person's yes would send.
+#[tauri::command]
+fn step_values(
+    state: State<AppState>,
+    id: String,
+    rule: String,
+) -> CmdResult<Vec<lake_core::rules::made::Field>> {
+    lake_core::rules::waiting_values(&state.lib, &id, &rule).map_err(err)
+}
+
+/// Change one of the values a waiting step would send.
+#[tauri::command]
+fn set_step_value(
+    state: State<AppState>,
+    id: String,
+    rule: String,
+    name: String,
+    value: serde_json::Value,
+) -> CmdResult<Vec<lake_core::rules::made::Field>> {
+    lake_core::rules::set_value(&state.lib, &id, &rule, &name, value).map_err(err)
+}
+
+/// What the person decided about a step of a rule that stopped for them:
+/// `send` (with `stop_asking`), `dont_send`, `retry` (from `step`, or from
+/// where it stopped) or `done` (a step that may have run did).
+#[tauri::command]
+fn answer_step(
+    app: AppHandle,
+    state: State<AppState>,
+    id: String,
+    rule: String,
+    answer: String,
+    step: Option<usize>,
+    stop_asking: Option<bool>,
+) -> CmdResult<Memory> {
+    let m = {
+        let index = state.index.lock().unwrap();
+        let (lib, i) = (&state.lib, &*index);
+        match answer.as_str() {
+            "send" => lake_core::rules::approve(lib, i, &id, &rule, stop_asking.unwrap_or(false)),
+            "dont_send" => lake_core::rules::reject(lib, i, &id, &rule),
+            "retry" => lake_core::rules::retry(lib, i, &id, &rule, step),
+            "done" => lake_core::rules::mark_done(lib, i, &id, &rule),
+            other => Err(anyhow::anyhow!("{other} is not an answer to a step")),
+        }
+        .map_err(err)?
+    };
+    let _ = app.emit("lake://memory-updated", &id);
+    Ok(m)
+}
+
+/// Every connection Lake has, with how it is set up and today's use.
+#[tauri::command]
+fn list_connections(state: State<AppState>) -> CmdResult<Vec<lake_core::connections::Status>> {
+    let index = state.index.lock().unwrap();
+    lake_core::connections::list(&state.lib, Some(&index)).map_err(err)
+}
+
+/// Try a key the person pasted (or the kept one) without keeping anything.
+#[tauri::command(async)]
+fn test_connection(state: State<AppState>, id: String, key: Option<String>) -> CmdResult<String> {
+    lake_core::connections::test(&state.lib, &id, key.as_deref()).map_err(err)
+}
+
+/// What a "choose" step of setup offers, fetched with the pasted or kept key.
+#[tauri::command(async)]
+fn connection_choices(
+    state: State<AppState>,
+    id: String,
+    step: String,
+    key: Option<String>,
+) -> CmdResult<Vec<lake_core::connections::Choice>> {
+    lake_core::connections::choices(&state.lib, &id, &step, key.as_deref()).map_err(err)
+}
+
+/// Finish setup: the key goes to the keychain only if the service takes it.
+#[tauri::command(async)]
+fn connect(
+    state: State<AppState>,
+    id: String,
+    key: Option<String>,
+    settings: std::collections::BTreeMap<String, String>,
+    caps: std::collections::BTreeMap<String, u32>,
+) -> CmdResult<String> {
+    let note =
+        lake_core::connections::connect(&state.lib, &id, key.as_deref(), &settings).map_err(err)?;
+    for (name, cap) in caps {
+        lake_core::connections::set_cap(&state.lib, &id, &name, cap).map_err(err)?;
+    }
+    Ok(note)
+}
+
+/// Turn a connection off; with `forget`, delete its key and choices too.
+#[tauri::command]
+fn disconnect(state: State<AppState>, id: String, forget: bool) -> CmdResult<()> {
+    match forget {
+        true => lake_core::connections::forget(&state.lib, &id),
+        false => lake_core::connections::off(&state.lib, &id),
+    }
+    .map_err(err)
+}
+
+/// Open the service's own page where a key is made, in the browser. Only
+/// the page the connection itself names can be opened this way.
+#[tauri::command]
+fn open_key_page(app: AppHandle, id: String) -> CmdResult<()> {
+    use lake_core::connections::SetupStep;
+    use tauri_plugin_opener::OpenerExt;
+    let connection = lake_core::connections::find(&id).ok_or("no such connection")?;
+    let page = connection.setup().into_iter().find_map(|s| match s {
+        SetupStep::Key { page, .. } => Some(page),
+        SetupStep::Choose { .. } => None,
+    });
+    let page = page
+        .filter(|p| p.starts_with("https://"))
+        .ok_or("it has no key page")?;
+    app.opener().open_url(page, None::<&str>).map_err(err)
+}
+
 #[derive(Serialize)]
 pub struct PluginList {
     folder: String,
@@ -1852,6 +1971,31 @@ pub fn run() {
             std::thread::spawn(login_item::refresh);
             let lib2 = app.state::<AppState>().lib.clone();
             std::thread::spawn(move || seek_tables(&lib2));
+            // connections reach the network through one client, and steps
+            // that take minutes (asking Claude) run on a thread of their
+            // own with their own index, so nothing in the app waits on them
+            lake_ml::net::carry_connections();
+            let (wake, woken) = std::sync::mpsc::channel::<()>();
+            let waker = std::sync::Mutex::new(wake.clone());
+            lake_core::rules::queue::put_off(move || {
+                let _ = waker.lock().map(|w| w.send(()));
+            });
+            let app3 = app.handle().clone();
+            std::thread::spawn(move || {
+                let lib = app3.state::<AppState>().lib.clone();
+                while woken.recv().is_ok() {
+                    while woken.try_recv().is_ok() {}
+                    let worked = lake_core::Index::open(&lib)
+                        .and_then(|index| lake_core::rules::work(&lib, &index))
+                        .inspect_err(|e| tracing::warn!("rules: {e:#}"))
+                        .unwrap_or_default();
+                    for id in worked {
+                        let _ = app3.emit("lake://memory-updated", &id);
+                    }
+                }
+            });
+            // what the last quit left queued
+            let _ = wake.send(());
             // events the rules have not heard yet, from `lake` or a run cut short
             let app2 = app.handle().clone();
             std::thread::spawn(move || {
@@ -1905,7 +2049,16 @@ pub fn run() {
             delete_rule,
             rule_activity,
             undo_rule,
+            step_values,
+            set_step_value,
+            answer_step,
             list_plugins,
+            list_connections,
+            test_connection,
+            connection_choices,
+            connect,
+            disconnect,
+            open_key_page,
             set_config,
             export_all,
             reindex,

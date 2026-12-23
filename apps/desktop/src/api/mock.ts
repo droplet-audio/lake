@@ -3,6 +3,8 @@
 // `?empty=1` with an empty library, `?recording=1` mid-recording.
 import type {
   Config,
+  ConnectionStatus,
+  StepValue,
   KnownVoice,
   RuleActivity,
   RuleListing,
@@ -166,6 +168,39 @@ const LABELS = [
 ] as const;
 type LabelId = (typeof LABELS)[number]["id"];
 type SpecificId = Exclude<LabelId, "memory">;
+/** A rule with steps the mock pretends is waiting for a yes. */
+/** Claude as the real app declares it, never set up here, so the setup screens can be seen without a key. */
+const connections: ConnectionStatus[] = [
+  {
+    id: "anthropic",
+    name: "Claude",
+    about: "Lets your rules ask Claude to read a memory and write about it, with a web search when you turn that on.",
+    hosts: ["api.anthropic.com"],
+    sends: "The words of the one memory a rule picked, the rule's prompt, your About me note if the prompt uses it, and any earlier result the prompt names",
+    never: "Audio, voices, other memories, file paths, or your name unless it is in those words",
+    costs: "Billed by Anthropic to your own key",
+    keeps: "Anthropic keeps requests for up to 30 days",
+    caps: [
+      { name: "search", label: "questions with a web search a day", default: 20 },
+      { name: "plain", label: "questions without a web search a day", default: 200 },
+    ],
+    on: false,
+    has_key: false,
+    settings: {},
+    setup: [
+      { kind: "key", label: "Paste your key", help: "Make a key in the Claude Console, then paste it here. Lake keeps it in this computer's keychain and nowhere else.", page: "https://platform.claude.com/docs/en/get-api-key" },
+      { kind: "choose", id: "model", label: "Model", help: "Larger models answer better and cost more.", default: "claude-opus-5-6" },
+    ],
+    actions: [{ id: "anthropic.ask", title: "Ask Claude", reach: "inside", makes: "document", slow: true }],
+    used: [
+      { name: "search", label: "questions with a web search a day", cap: 20, today: 0 },
+      { name: "plain", label: "questions without a web search a day", cap: 200, today: 0 },
+    ],
+  },
+];
+
+const WAITING_RULE = { id: "ideas.send", title: "Ideas go to my workflow" };
+
 const THRESHOLDS: Record<SpecificId, number> = { conversation: 0.67, reminder: 0.66, research: 0.65 };
 
 /** Lake's labels with the person's overrides on top, in LABELS order (memory.rs settle_labels). */
@@ -555,7 +590,11 @@ function build(seed: SeedMemory, libraryPath: string): Stored {
     actions: seed.actions,
     // as the rule Lake starts with does: a reminder without to-dos shows itself
     needs: base.labels.includes("reminder") && seed.actions.length === 0 && seed.status === "done"
-      ? [{ text: seed.title, by: "rule:default.reminders", at: stageAt }] : undefined,
+      ? [{ text: seed.title, by: "rule:default.reminders", at: stageAt }]
+      // a rule with steps that waits for a yes before it sends, so the card can be seen
+      : seed.title.startsWith("Idea") && seed.status === "done"
+      ? [{ text: `${WAITING_RULE.title} is ready to send step 2 (web.send). Check what it sends first`, by: `rule:${WAITING_RULE.id}`, at: stageAt, ask: { kind: "approve", rule: WAITING_RULE.id, step: 2, reach: "others" } }]
+      : undefined,
     consent: seed.sourceKind === "droplet" ? "announced" : "unknown",
     stages,
     provenance: {
@@ -719,7 +758,7 @@ export function createMockApi(): LakeApi {
         const ran = (rule: string, ...did: [action: string, note: string][]): RuleActivity => ({
           at: m.created_at, memory_id: m.id, memory_title: m.title, rule,
           rule_title: MOCK_RULES.find((r) => r.id === rule)?.title ?? "",
-          did: did.map(([action, note]) => ({ action, ok: true, note })),
+          did: did.map(([action, note], i) => ({ step: i + 1, action, ok: true, note })),
           undone: undone.has(`${m.id}/${rule}`), can_undo: !undone.has(`${m.id}/${rule}`),
         });
         return [
@@ -843,6 +882,18 @@ export function createMockApi(): LakeApi {
     bus.emit("lake://status", s);
   };
   const touched = (id: string) => bus.emit("lake://memory-updated", id);
+  const waiting = new Map<string, StepValue[]>();
+  const waitingValues = (id: string): StepValue[] => {
+    if (!waiting.has(id)) {
+      waiting.set(id, [
+        { name: "url", value: "https://hooks.example.com/lake", by: "rule" },
+        { name: "title", value: get(id).memory.title, by: "memory" },
+        { name: "part", value: "0.8 mm silicone gasket", by: "claude", source: "A moulded silicone gasket, 0.8 mm, between the two shell halves." },
+        { name: "quantity", value: 500, by: "claude", source: "Ask for a quote on 500 pieces." },
+      ]);
+    }
+    return waiting.get(id)!;
+  };
 
   const sorted = () =>
     [...store.values()].map((s) => s.summary).sort((a, b) => (a.when < b.when ? 1 : a.when > b.when ? -1 : 0));
@@ -1262,6 +1313,20 @@ export function createMockApi(): LakeApi {
       ruleRuns()
         .filter((a) => id === null || a.memory_id === id)
         .slice(0, limit),
+    stepValues: async (id) => structuredClone(waitingValues(id)),
+    setStepValue: async (id, _rule, name, value) => {
+      const values = waitingValues(id);
+      const field = values.find((v) => v.name === name);
+      if (!field) throw `this step sends no ${name}`;
+      Object.assign(field, { value, by: "you", source: undefined });
+      return structuredClone(values);
+    },
+    answerStep: async (id, rule) => {
+      const s = get(id);
+      s.memory.needs = (s.memory.needs ?? []).filter((n) => n.ask?.rule !== rule);
+      touched(id);
+      return structuredClone(s.memory);
+    },
     undoRule: async (id, rule) => {
       const s = get(id);
       undone.add(`${id}/${rule}`);
@@ -1274,6 +1339,39 @@ export function createMockApi(): LakeApi {
       touched(id);
       return structuredClone(s.memory);
     },
+    listConnections: async () => structuredClone(connections),
+    testConnection: async (id, key) => {
+      await sleep(400);
+      const c = connections.find((x) => x.id === id);
+      if (!c) throw new Error(`Lake has no connection ${id}`);
+      if (key === null && !c.has_key) throw new Error(`${id} has no key yet`);
+      if (key !== null && !key.startsWith("sk-")) throw new Error(`${c.name} does not know this key. Copy it again from its key page.`);
+      return "Checked by listing the models it can use. Nothing was billed and none of your text was sent.";
+    },
+    connectionChoices: async () => [
+      { value: "claude-opus-5-6", label: "Claude Opus 5.6" },
+      { value: "claude-sonnet-5-6", label: "Claude Sonnet 5.6" },
+      { value: "claude-haiku-5-5", label: "Claude Haiku 5.5" },
+    ],
+    connect: async (id, key, settings, caps) => {
+      const c = connections.find((x) => x.id === id);
+      if (!c) throw new Error(`Lake has no connection ${id}`);
+      c.on = true;
+      c.has_key = c.has_key || key !== null;
+      c.settings = { model: "claude-opus-5-6", ...c.settings, ...settings };
+      c.used = c.used.map((u) => ({ ...u, cap: caps[u.name] ?? u.cap }));
+      return "Checked by listing the models it can use.";
+    },
+    disconnect: async (id, forget) => {
+      const c = connections.find((x) => x.id === id);
+      if (!c) throw new Error(`Lake has no connection ${id}`);
+      c.on = false;
+      if (forget) {
+        c.has_key = false;
+        c.settings = {};
+      }
+    },
+    openKeyPage: async () => {},
     listPlugins: async () => ({
       folder: `${libraryPath}/plugins`,
       scripts_folder: `${libraryPath}/scripts`,
