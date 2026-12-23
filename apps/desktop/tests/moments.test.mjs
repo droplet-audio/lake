@@ -76,7 +76,7 @@ test("the history names results in the order of the screen, and what was opened"
   const { openedOf, screenOrder, shownOf, stamp } = await import("../src/lib/moments.ts");
   const other = moment({ start_ms: 60_000, end_ms: 70_000 });
   // the search lists a close-spelling result first; the screen puts it under its own heading, lower
-  const hits = [hit("near", { near: ["lease"] }), hit("a"), hit("b", {}, [other]), hit("t", { start_ms: 0, end_ms: 0, in_title: true }), ...Array.from({ length: 12 }, (_, i) => hit(`x${i}`))];
+  const hits = [hit("near", { all_words: false, near: ["lease"], fit: "near" }), hit("a"), hit("b", {}, [other]), hit("t", { start_ms: 0, end_ms: 0, in_title: true }), ...Array.from({ length: 12 }, (_, i) => hit(`x${i}`))];
   const ordered = screenOrder(hits);
   assert.deepEqual(ordered.slice(0, 3).map((h) => h.id), ["a", "b", "t"]);
   assert.equal(ordered.at(-1).id, "near");
