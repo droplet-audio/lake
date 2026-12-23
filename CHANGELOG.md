@@ -7,6 +7,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+- Your library folder is now yours alone: on a Mac or on Linux, other accounts on the same computer can no longer open it. Lake sets this each time it opens the library.
+
 - Building a rule: what a step does is picked from a list that says what each action is for, not from a menu. What Claude or ChatGPT writes is called "Claude response" or "ChatGPT response" (it was "Report"), and when a rule asks more than once, Change the title and Add to the memory let you pick which response they use.
 
 - An answer on a memory's Added tab shows a table as a table, and a link inside bold text as its words and address.
