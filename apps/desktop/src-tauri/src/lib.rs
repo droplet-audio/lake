@@ -315,6 +315,8 @@ async fn playback_audio(
         return Ok(None);
     };
     let cache = app.path().app_cache_dir().map_err(err)?.join("playback");
+    // the copies are recordings: as closed to other accounts as the library
+    lake_core::library::create_private(&cache).map_err(err)?;
     tauri::async_runtime::spawn_blocking(move || {
         lake_audio::playback::playable(&source, &memory.id, &cache, PLAYBACK_CACHE_BYTES)
             .map(|p| Some(p.to_string_lossy().into_owned()))

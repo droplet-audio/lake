@@ -135,6 +135,13 @@ with an index of its own. Contract: docs/CONNECTIONS.md.
 `inbox/` holds a recording from the moment Record is pressed until its import succeeds
 (then the copy inside the memory is the only one). A crash leaves the WAV there.
 
+The library folder belongs to one account: on macOS and Linux `Library::open_or_create` makes
+it with rights for its owner only (`0700`) and takes the group's and everyone else's rights
+away from one that is already there (`library::create_private`), each time it is opened. The
+rights of what is inside are left as they are, since nobody else can get that far, and a hook
+stays runnable. The app keeps its playback copies in a folder closed the same way. On Windows
+the folder keeps the rights of the place it is in; a home folder there is its account's alone.
+
 ## Labels and learning
 
 Four fixed labels (`lake-core/src/labels.rs`), at least one per memory: conversation, reminder
