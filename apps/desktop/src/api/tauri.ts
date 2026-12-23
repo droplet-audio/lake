@@ -46,8 +46,9 @@ export const tauriApi: LakeApi = {
   stopRecording: () => invoke<RecordingResult>("stop_recording"),
   recordingState: () => invoke<RecordingStatus>("recording_state"),
   resumeMemory: (id) => invoke<void>("resume_memory", { id }),
-  search: (query) => invoke<SearchHit[]>("search", { query }),
-  noteSearch: (at, query, shown, opened) => invoke<boolean>("note_search", { at, query, shown, opened }),
+  search: (query, since) => invoke<SearchHit[]>("search", { query, since: since ?? null }),
+  noteSearch: (at, query, shown, opened, since) =>
+    invoke<boolean>("note_search", { at, query, shown, opened, since: since ?? null }),
   searchesKept: () => invoke<number>("searches_kept"),
   clearSearches: () => invoke<number>("clear_searches"),
   setLabel: (id, label, on) => invoke<Memory>("set_label", { id, label, on }),

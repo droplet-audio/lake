@@ -145,6 +145,12 @@ enum Cmd {
         /// or two to load)
         #[arg(long)]
         words_only: bool,
+        /// Only memories recorded on or after this day (2026-12-01) or moment (RFC 3339)
+        #[arg(long)]
+        since: Option<String>,
+        /// Only memories recorded up to and including this day, or before this moment
+        #[arg(long)]
+        until: Option<String>,
     },
     /// List the labels, or make or remove one of your own: `lake labels add
     /// "Shopping list"`, `lake labels remove shopping-list`
@@ -253,6 +259,19 @@ enum Cmd {
         #[arg(long)]
         follow: bool,
     },
+}
+
+/// A day ("2026-12-01", on this computer's clock) or a moment (RFC 3339) as
+/// a point in time. A day given as an end means through the end of that day.
+fn moment_of(text: &str, end: bool) -> Result<jiff::Timestamp> {
+    if let Ok(t) = text.parse::<jiff::Timestamp>() {
+        return Ok(t);
+    }
+    let day: jiff::civil::Date = text
+        .parse()
+        .map_err(|_| anyhow::anyhow!("{text}: give a day like 2026-12-01 or an RFC 3339 time"))?;
+    let day = if end { day.tomorrow()? } else { day };
+    Ok(day.to_zoned(jiff::tz::TimeZone::system())?.timestamp())
 }
 
 #[derive(Subcommand)]
@@ -1366,6 +1385,8 @@ fn main() -> Result<()> {
             query,
             limit,
             words_only,
+            since,
+            until,
         } => {
             let (lib, index) = open(&cli)?;
             // a library an older Lake indexed has no passages yet
@@ -1377,7 +1398,11 @@ fn main() -> Result<()> {
                 load_embedder(&lib)?
             };
             let embedder = router.as_ref().map(|r| r as &dyn Embedder);
-            let hits = index.search_with(query, *limit, embedder)?;
+            let period = lake_core::search::Period {
+                since: since.as_deref().map(|s| moment_of(s, false)).transpose()?,
+                until: until.as_deref().map(|s| moment_of(s, true)).transpose()?,
+            };
+            let hits = index.search_in(query, *limit, embedder, &period)?;
             if cli.json {
                 println!("{}", serde_json::to_string_pretty(&hits)?);
             } else {

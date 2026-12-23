@@ -1,7 +1,8 @@
 import type { RefObject } from "react";
 import type { Platform } from "../lib/platform";
+import { PERIODS, type Period } from "../lib/moments";
 import { strings } from "../strings";
-import { CloseIcon, SearchIcon } from "./Icons";
+import { ClockIcon, CloseIcon, SearchIcon } from "./Icons";
 
 interface Props {
   query: string;
@@ -14,13 +15,16 @@ interface Props {
   busy?: boolean;
   /** The field was entered: a search is likely to follow. */
   onEnter?: () => void;
+  /** While results show: how far back the search looks. */
+  period?: Period;
+  onPeriodChange?: (p: Period) => void;
 }
 
-export function SearchField({ query, onQueryChange, searchRef, platform, tags, busy, onEnter }: Props) {
+export function SearchField({ query, onQueryChange, searchRef, platform, tags, busy, onEnter, period, onPeriodChange }: Props) {
   const asked = query.trim().slice(1).toLowerCase();
   return (
     <>
-    <div className="search">
+    <div className={period ? "search search--period" : "search"}>
       <SearchIcon />
       <input
         ref={searchRef}
@@ -42,6 +46,21 @@ export function SearchField({ query, onQueryChange, searchRef, platform, tags, b
         }}
       />
       {busy && <span className="search__busy" role="status" aria-label={strings.topbar.searching} />}
+      {period && onPeriodChange && (
+        <label
+          className={period === "any" ? "search__period" : "search__period search__period--on"}
+          title={period === "any" ? strings.search.period : strings.search.periods[period]}
+        >
+          <ClockIcon />
+          <select value={period} aria-label={strings.search.period} onChange={(e) => onPeriodChange(e.target.value as Period)}>
+            {PERIODS.map((p) => (
+              <option key={p} value={p}>
+                {strings.search.periods[p]}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       {query ? (
         <button
           type="button"

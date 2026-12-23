@@ -67,6 +67,9 @@ pub struct Entry {
     /// The results were made without the meaning model (it was not in memory).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub by_words: bool,
+    /// The search was kept to memories recorded from this time on (RFC 3339).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<String>,
 }
 
 pub fn path(lib: &Library) -> PathBuf {
@@ -83,6 +86,7 @@ pub fn note(
     shown: &[Shown],
     opened: &[Opened],
     by_words: bool,
+    since: Option<&str>,
 ) -> Result<bool> {
     let query = query.trim();
     if query.is_empty() || !lib.config()?.search.remember {
@@ -95,6 +99,7 @@ pub fn note(
         shown: shown.iter().take(SHOWN).cloned().collect(),
         opened: opened.to_vec(),
         by_words,
+        since: since.map(str::to_string),
     };
     let mut all = list(lib)?;
     if all

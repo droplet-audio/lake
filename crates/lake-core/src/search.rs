@@ -376,7 +376,53 @@ pub(crate) fn embed_passages(
 
 /// The passages closest in meaning to `query`, closest first, each with its
 /// closeness scaled so the first is 1 and the last of `CLOSEST` is 0.
-fn closest(conn: &Connection, embedder: &dyn Embedder, query: &str) -> Result<Vec<(i64, f64)>> {
+/// A stretch of time a search is kept to, by when a memory was recorded.
+/// Either end may be open.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Period {
+    /// From this moment on.
+    pub since: Option<jiff::Timestamp>,
+    /// Before this moment.
+    pub until: Option<jiff::Timestamp>,
+}
+
+impl Period {
+    pub fn is_open(&self) -> bool {
+        self.since.is_none() && self.until.is_none()
+    }
+
+    fn holds(&self, when: &str) -> bool {
+        // a memory whose time cannot be read is in no period
+        let Ok(t) = when.parse::<jiff::Timestamp>() else {
+            return false;
+        };
+        self.since.is_none_or(|s| t >= s) && self.until.is_none_or(|u| t < u)
+    }
+}
+
+/// The memories recorded in a period; `None` when the period is open (all of them).
+fn within(conn: &Connection, period: &Period) -> Result<Option<HashSet<String>>> {
+    if period.is_open() {
+        return Ok(None);
+    }
+    let mut st = conn.prepare("SELECT id, whenat FROM memories")?;
+    let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+    let mut ids = HashSet::new();
+    for row in rows {
+        let (id, when) = row?;
+        if period.holds(&when) {
+            ids.insert(id);
+        }
+    }
+    Ok(Some(ids))
+}
+
+fn closest(
+    conn: &Connection,
+    embedder: &dyn Embedder,
+    query: &str,
+    only: Option<&HashSet<String>>,
+) -> Result<Vec<(i64, f64)>> {
     let q = embedder.embed_query(query)?;
     let mut all: Vec<(f32, String, i64)> = Vec::new();
     let mut st =
@@ -387,8 +433,13 @@ fn closest(conn: &Connection, embedder: &dyn Embedder, query: &str) -> Result<Ve
         if vec.len() != q.len() {
             continue;
         }
+        let memory_id: String = r.get(0)?;
+        // the closest passages are picked among those of the period, not cut down to it after
+        if only.is_some_and(|ids| !ids.contains(&memory_id)) {
+            continue;
+        }
         let dot: f32 = vec.iter().zip(&q).map(|(b, x)| (*b as i8) as f32 * x).sum();
-        all.push((dot, r.get(0)?, r.get(1)?));
+        all.push((dot, memory_id, r.get(1)?));
     }
     all.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
     all.truncate(CLOSEST);
@@ -517,9 +568,14 @@ pub(crate) fn search(
     query: &str,
     limit: usize,
     embedder: Option<&dyn Embedder>,
+    period: &Period,
 ) -> Result<Vec<Found>> {
     let words = query_words(query);
     if words.is_empty() || limit == 0 {
+        return Ok(Vec::new());
+    }
+    let only = within(conn, period)?;
+    if only.as_ref().is_some_and(|ids| ids.is_empty()) {
         return Ok(Vec::new());
     }
     // While a word is still being typed it finds the words that start with
@@ -624,7 +680,9 @@ pub(crate) fn search(
     }
     // What is close in meaning, where there are vectors to compare.
     let meaning: HashMap<i64, f64> = match embedder {
-        Some(e) => closest(conn, e, query)?.into_iter().collect(),
+        Some(e) => closest(conn, e, query, only.as_ref())?
+            .into_iter()
+            .collect(),
         None => HashMap::new(),
     };
     seen.extend(meaning.keys());
@@ -639,8 +697,19 @@ pub(crate) fn search(
     {
         let mut st = conn.prepare("SELECT memory_id, seq FROM passages WHERE id = ?1")?;
         for id in &seen {
-            let at = st.query_row(params![id], |r| Ok((r.get(0)?, r.get(1)?)))?;
-            place.insert(*id, at);
+            let at: (String, i64) = st.query_row(params![id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            if only.as_ref().is_none_or(|ids| ids.contains(&at.0)) {
+                place.insert(*id, at);
+            }
+        }
+    }
+    if only.is_some() {
+        // passages of memories outside the period take no further part
+        for ids in holders.iter_mut().chain(close.iter_mut()) {
+            ids.retain(|id| place.contains_key(id));
+        }
+        for ids in near.iter_mut() {
+            ids.retain(|(_, id)| place.contains_key(id));
         }
     }
     let mut own: HashMap<i64, f64> = HashMap::new();
