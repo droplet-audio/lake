@@ -7,7 +7,7 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
-- Editing a connection no longer asks for its key again: the key in the keychain shows as saved, and you can go straight on to the limits. The button on the Connections page is called "Edit…".
+- Editing a connection no longer asks for its key again: the key in the keychain shows as saved, and you can go straight on to the limits. The button on the Connections page is called "Edit…". The daily limits step says where a web search is turned on: in the rule, on its Ask step.
 
 - Your library folder is now yours alone: on a Mac or on Linux, other accounts on the same computer can no longer open it. Lake sets this each time it opens the library.
 

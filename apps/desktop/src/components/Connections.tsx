@@ -150,6 +150,7 @@ function Setup({ c, api, onClose }: { c: ConnectionStatus; api: Api; onClose: (c
         </>
       )}
 
+      {step === 2 && c.caps.some((cap) => cap.name === "search") && <p className="setup__body">{t.limitsNotSwitch(c.name)}</p>}
       {step === 2 &&
         c.caps.map((cap) => (
           <label key={cap.name} className="setup__field">

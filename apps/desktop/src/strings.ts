@@ -109,6 +109,7 @@ export const strings = {
     works: "The key works",
     limitsTitle: "Daily limits",
     limitsBody: "Lake stops a rule that would go past these and tells you in Needs you. Change them whenever you like.",
+    limitsNotSwitch: (name: string) => `These are limits, not switches. A web search is turned on in the rule: tick “Let ${name} search the web” on its Ask ${name} step.`,
     perDay: (label: string) => `At most, ${label}`,
     cancel: "Cancel",
     back: "Back",
