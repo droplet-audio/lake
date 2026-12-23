@@ -176,6 +176,8 @@ pub(crate) struct Template(pub Vec<Piece>);
 pub(crate) enum Arg {
     Fixed(serde_json::Value),
     Template(Template),
+    /// A table: its texts are templates too.
+    Table(Vec<(String, Arg)>),
 }
 
 pub(crate) enum Act {
@@ -190,6 +192,12 @@ pub(crate) enum Act {
     },
     AddTag(Template),
     AddLabel(String),
+    SetTitle(Template),
+    /// A text added to the memory, under a name of its own.
+    AddToMemory {
+        title: Option<Template>,
+        text: Template,
+    },
     /// An action a plugin offers, with what the rule hands it.
     Plugin {
         id: String,
@@ -242,6 +250,8 @@ struct Scope<'a> {
     captures: &'a [String],
     /// Results of the steps above this one.
     made: &'a [String],
+    /// The action of each of those steps, in the same order.
+    makers: &'a [String],
     /// Results of this step and the ones below: not there yet.
     later: &'a [String],
 }
@@ -749,6 +759,19 @@ fn template(text: &str, names: Scope) -> Result<Template, String> {
     Ok(Template(pieces))
 }
 
+/// An argument of a connection's action: the texts inside its tables are
+/// templates too, so a field's value can name a result.
+fn deep(v: &Value, names: Scope) -> Result<Arg, String> {
+    match v {
+        Value::Table(t) => Ok(Arg::Table(
+            t.iter()
+                .map(|(k, v)| Ok((k.clone(), deep(v, names)?)))
+                .collect::<Result<_, String>>()?,
+        )),
+        v => arg(v, names),
+    }
+}
+
 fn arg(v: &Value, names: Scope) -> Result<Arg, String> {
     Ok(match v {
         Value::String(s) => Arg::Template(template(s, names)?),
@@ -902,7 +925,44 @@ fn action(
         },
         "tag.add" => Act::AddTag(template(&text(&mut t, "tag", "tag.add")?, names)?),
         "label.add" => Act::AddLabel(label(&text(&mut t, "label", "label.add")?, labels)?),
+        "title.set" => Act::SetTitle(template(&text(&mut t, "title", "title.set")?, names)?),
+        "memory.add" => Act::AddToMemory {
+            text: template(&text(&mut t, "text", "memory.add")?, names)?,
+            title: match t.remove("title") {
+                None => None,
+                Some(Value::String(s)) => Some(template(&s, names)?),
+                Some(v) => return Err(format!("title is text such as \"Report\", not {v}")),
+            },
+        },
         other => match offered.get(other) {
+            Some(None) if crate::connections::action(other).is_some() => {
+                // the result a connection fills fields from, by its name
+                if let Some(Value::String(from)) = t.get("fill_from").cloned() {
+                    if !names.made.contains(&from) {
+                        return Err(format!(
+                            "fill_from = \"{from}\" names a result no earlier step makes"
+                        ));
+                    }
+                    // the service that wrote it fills from it, so the text
+                    // goes to no second one
+                    let maker = names.made.iter().position(|n| *n == from);
+                    let with = maker.and_then(|n| crate::connections::filler(&names.makers[n]));
+                    if let (Some(with), false) = (with, t.contains_key("fill_with")) {
+                        t.insert("fill_with".into(), Value::String(with));
+                    }
+                    t.insert(
+                        "fill_from".into(),
+                        Value::String(format!("{{{{ {from} }}}}")),
+                    );
+                }
+                Act::Plugin {
+                    id: name.clone(),
+                    args: std::mem::take(&mut t)
+                        .iter()
+                        .map(|(k, v)| Ok((k.clone(), deep(v, names)?)))
+                        .collect::<Result<_, String>>()?,
+                }
+            }
             Some(None) => Act::Plugin {
                 id: name.clone(),
                 args: std::mem::take(&mut t)
@@ -996,11 +1056,20 @@ fn rule(
             _ => String::new(),
         })
         .collect();
+    let makers: Vec<String> = def
+        .then
+        .iter()
+        .map(|t| match t.get("action") {
+            Some(Value::String(s)) => s.clone(),
+            _ => String::new(),
+        })
+        .collect();
     let mut then = Vec::new();
     for (n, t) in def.then.iter().enumerate() {
         let scope = Scope {
             captures: &names,
             made: &into[..n],
+            makers: &makers[..n],
             later: &into[n..],
         };
         let step =

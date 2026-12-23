@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fromGroups, missing, needsBrackets, phrasesOf, sayAct, sayCond, sayThen, spokenLength, suggestTitle, toGroups } from "../src/lib/rules.ts";
+import { byModel, freshName, fromGroups, madeNames, missing, needsBrackets, phrasesOf, sayAct, sayCond, sayThen, spokenLength, suggestTitle, takes, toGroups, use, wire } from "../src/lib/rules.ts";
 
 const LABELS = [
   { id: "reminder", name: "Reminder" },
@@ -89,4 +89,58 @@ test("a rule cannot be saved with nothing to do or an empty field", () => {
 
 test("phrases are split at commas and empty ones dropped", () => {
   assert.deepEqual(phrasesOf(" note to self, , remember this,"), ["note to self", "remember this"]);
+});
+
+test("steps that make something are named without the person naming anything", () => {
+  const then = wire([act("anthropic.ask", { prompt: "Find deals." }), act("openai.ask", { prompt: "Shorter." }), act("needs-you.add")]);
+  assert.equal(then[0].args.into, "claude");
+  assert.equal(then[1].args.into, "chatgpt");
+  assert.equal(wire([act("openai.ask", { prompt: "a" }), act("openai.ask", { prompt: "b" })])[1].args.into, "chatgpt2");
+  assert.deepEqual(then[2], act("needs-you.add"));
+  // a name the rule already has is kept
+  assert.equal(wire([act("anthropic.ask", { prompt: "x", into: "deals" })])[0].args.into, "deals");
+});
+
+test("the ask steps read as plain sentences, and a value says which model filled it", () => {
+  assert.equal(sayThen([{ ...act("anthropic.ask", { prompt: "x" }), flags: { search: true } }, act("openai.ask", { prompt: "x" })], LABELS), "Ask Claude with a web search and ask ChatGPT");
+  assert.equal(sayThen([{ ...act("openai.ask", { prompt: "x" }), flags: { search: true } }], LABELS), "Ask ChatGPT with a web search");
+  assert.equal(missing({ id: "", title: "t", groups: [], then: [act("anthropic.ask", { prompt: " " })] }), "Fill in the empty field.");
+  assert.equal(missing({ id: "", title: "t", groups: [], then: [act("openai.ask", { prompt: " " })] }), "Fill in the empty field.");
+  assert.deepEqual([byModel("chatgpt"), byModel("claude"), byModel("rule"), byModel(undefined)], ["ChatGPT", "Claude", null, null]);
+});
+
+test("Change title and Add to memory take the response above them", () => {
+  const then = wire([act("title.set"), act("openai.ask", { prompt: "x" }), act("title.set", { title: "old" }), act("memory.add")]);
+  // nothing above the first one to take
+  assert.deepEqual(then[0].args, {});
+  assert.deepEqual(then[2].args, { title: "{{ chatgpt.title }}" });
+  assert.deepEqual(then[3].args, { title: "{{ chatgpt.title }}", text: "{{ chatgpt }}" });
+  assert.equal(missing({ id: "", title: "t", groups: [], then: [then[0]] }), "Put an Ask Claude or Ask ChatGPT step above it: it uses that step’s response.");
+  assert.equal(missing({ id: "", title: "t", groups: [], then: then.slice(1) }), null);
+  assert.equal(sayThen(then.slice(1), LABELS), "Ask ChatGPT and change the title and add it to the memory");
+});
+
+test("each response is called after the service that wrote it, and a rule made before keeps its names", () => {
+  const then = [act("anthropic.ask", { prompt: "a", into: "report" }), act("label.add", { label: "idea" }), act("openai.ask", { prompt: "b" }), act("anthropic.ask", { prompt: "c" })];
+  assert.deepEqual(madeNames(then), ["Claude response", "", "ChatGPT response", "Claude response 2"]);
+  // the name a new step gets is free in the rule, and stays the step's own when another is removed
+  assert.equal(freshName(then, "anthropic.ask"), "claude");
+  assert.equal(freshName([...then, act("anthropic.ask", { prompt: "d", into: "claude" })], "anthropic.ask"), "claude2");
+  assert.equal(freshName(then, "label.add"), "");
+});
+
+test("a step that keeps a response uses the one the person chose, else the one just above", () => {
+  const asks = [act("anthropic.ask", { prompt: "a", into: "claude" }), act("openai.ask", { prompt: "b", into: "chatgpt" })];
+  // nothing chosen: the nearest above
+  let then = wire([...asks, act("memory.add")]);
+  assert.equal(takes(then[2]), "chatgpt");
+  // chosen: kept, for the title and the text alike
+  then = wire([...asks, use(act("memory.add"), "claude"), use(act("title.set"), "claude")]);
+  assert.deepEqual(then[2].args, { title: "{{ claude.title }}", text: "{{ claude }}" });
+  assert.deepEqual(then[3].args, { title: "{{ claude.title }}" });
+  // a choice that is no longer above the step falls back to the nearest
+  then = wire([asks[1], use(act("memory.add"), "claude")]);
+  assert.equal(takes(then[1]), "chatgpt");
+  then = wire([use(act("title.set"), "chatgpt"), asks[1]]);
+  assert.equal(takes(then[0]), null);
 });

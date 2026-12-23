@@ -7,9 +7,29 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+- Building a rule: what a step does is picked from a list that says what each action is for, not from a menu. What Claude or ChatGPT writes is called "Claude response" or "ChatGPT response" (it was "Report"), and when a rule asks more than once, Change the title and Add to the memory let you pick which response they use.
+
+- An answer on a memory's Added tab shows a table as a table, and a link inside bold text as its words and address.
+
+- Checking a key in Settings > Connections no longer waits for ever: the check, and every step that asks Claude or ChatGPT from the app, now reaches the service.
+
+- Two new rule steps keep what Claude or ChatGPT wrote: "Change the title" names the memory after the report (a title you typed yourself is never replaced), and "Add to the memory" puts the report on the memory, on an Added tab beside what was said. Undo takes both back.
+
+- The Notion step is gone: rules can no longer make Notion pages, and Lake no longer talks to Notion.
+
+- Ask ChatGPT: a rule step can ask OpenAI's models the way Ask Claude asks Claude, with your own OpenAI API key (Settings > Connections, or `lake connect openai`). It is off until you set it up and sends only what Ask Claude would send.
+
+- Writing a prompt for Ask Claude has room now: "Open the editor" gives a large box with bold, italic, heading and list buttons, buttons that drop in what was said, the title or an earlier step's result, and your saved prompts beside it to load, rename, save over or remove.
+
+- Try it: a saved rule can be tried on any memory from the rule builder (`lake rules try <memory> <rule>`). It shows what each step would make and what a step would send, uses the report from the last real run instead of asking Claude again, and sends and changes nothing.
+
+- My prompts: save a prompt you wrote for Ask Claude under a name and start another rule from it. Each is a file in your library's `prompts` folder (`lake prompts`), and a rule keeps its own copy, so changing a saved prompt changes no rule.
+
+- The rule builder can make rules with Ask Claude: steps are numbered, each shows what it makes, and a later step takes the report above it without you naming anything.
+
 - Ask Claude: a rule can hand a memory to Claude with a prompt you write and keep the answer as a report (`anthropic.ask`), with a web search if you turn it on. Set it up with your own Anthropic key in Settings > Connections or `lake connect anthropic`. Nothing is sent until you do, and Lake's privacy wording now says so: nothing leaves your computer unless you connect a service.
 
-- Lake can keep connections to outside services, each with your own key in the system keychain (Settings > Connections, `lake connect`). A connection can only reach the service it names, has a daily limit, and every call is on the record. None ships yet: this is the groundwork for Ask Claude and Notion.
+- Lake can keep connections to outside services, each with your own key in the system keychain (Settings > Connections, `lake connect`). A connection can only reach the service it names, has a daily limit, and every call is on the record. None ships yet: this is the groundwork for Ask Claude.
 
 - A rule's step that sends something out can ask first (`ask_first = true`): it waits in Needs you showing the exact values, with Send, Edit, Don't send and "Don't ask again for this step" (`lake rules approve`, `lake rules reject`). Rule runs lists the values each step sent.
 

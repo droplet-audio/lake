@@ -102,6 +102,10 @@ Short pick first, then the options with prices and links."""
   ask back, list what you assumed), then your prompt with its `{{ … }}` filled in. A prompt
   that names nothing of the memory gets what was said added under a heading.
   `{{ about_me }}` is the text of `<library>/about-me.md`, which you write.
+- **My prompts.** A prompt can be kept under a name, one Markdown file each in
+  `<library>/prompts/` (`lake prompts`, `lake prompts show <name>`, `lake prompts save <name>`
+  with the text on standard input, `lake prompts remove <name>`). The rule builder copies one
+  in; a rule keeps its own text, so changing the file later changes no rule.
 - **What comes back** is a document: the title is the answer's first heading (else the
   memory's title), the text is Markdown, the sources are the pages Claude cites, and what it
   listed under "Assumptions" is kept as what it assumed.
@@ -117,6 +121,60 @@ Short pick first, then the options with prices and links."""
 - **Not done:** requests are not streamed, so an answer is limited to 16,000 tokens
   including Claude's thinking. Lake does not use Anthropic's fallback to another model after
   a refusal.
+
+## ChatGPT (`openai`)
+
+OpenAI's Responses API with your own API key from OpenAI's platform. A ChatGPT subscription
+does not come with one, and the two are billed apart. Setup checks the key by listing the
+models it can use, which spends nothing and sends none of your text, and lets you choose the
+model (`gpt-6.3-astra` to start with). OpenAI keeps requests for up to 30 days to watch for
+abuse; Lake sends `store: false`, which asks it not to keep them as conversations.
+
+`openai.ask` in a rule takes what `anthropic.ask` takes and makes the same kind of document:
+
+```toml
+[[rule.then]]
+action = "openai.ask"
+search = true
+into   = "report"
+prompt = "Research what I asked for in {{ text }} and find the best current deals."
+```
+
+Everything said above about Claude holds here (what goes, My prompts, what comes back, the
+background, the daily caps, `lake connect cap openai search 5`), because the two share that
+code (`connections/asker.rs`). What differs is the service:
+
+- **`search = true`** adds OpenAI's web search, at most 10 searches a question.
+- **When it stops:** a refusal, OpenAI's content filter, or a response OpenAI marks failed
+  fails the step with its reason. The rest is as for Claude.
+- **Not done:** requests are not streamed and not run in OpenAI's background mode, so an
+  answer is limited to 25,000 tokens including the model's reasoning.
+
+## Filling fields
+
+An action that takes fields can leave some of them to a model. No action that ships with
+Lake takes fields today (the Notion one was taken out; its code is kept with the tests, in
+`crates/lake-core/tests/support/notion.rs`), so this is groundwork for the next destination.
+Lake then makes one more short call (`anthropic.fill` or `openai.fill` in the record; a rule
+cannot write either) before the step shows or sends anything. The call goes to the service
+that wrote the result the fields are filled from, so a report ChatGPT wrote is never sent to
+Anthropic, nor Claude's to OpenAI. When they are filled from what was said, it goes to
+Claude, or to ChatGPT when that is the only one set up. `fill_with = "openai"` or
+`"anthropic"` on the step says it outright. A filled value is marked `claude` or `chatgpt`.
+
+- **What goes:** the result named by `fill_from`, the step's `fill_hint`, and for each field
+  its name, its kind and the names of its options. At most 12 fields a step.
+- **What comes back** is forced into JSON: for every field a value or nothing, and the one
+  sentence of the text the value comes from.
+- **Lake checks every value itself**, whatever came back: a choice is one of the options, a
+  link starts with `https://` and stands in the text, a day is a real one, the source
+  sentence stands in the text word for word, and a number's digits stand in its source
+  sentence. Claude reads a day as it is written ("next Friday"); Lake works out the date.
+- **A value that fails a check is emptied and says why** ("could not confirm: the number did
+  not match the text"). The step goes on without it, unless the field is the page's name or
+  the rule marks it `needed = true`: then the step stops in Needs you.
+- An answer that is not the form asked for is thrown away and asked for once more; after
+  that the step fails. It counts under the cap for calls without a web search.
 
 ## Plugins
 

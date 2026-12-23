@@ -6,7 +6,7 @@ This file tracks what exists.
 apps/desktop/src          React UI: views, tokens, strings; talks to the backend only through docs/UI-API.md
 apps/desktop/src-tauri    Tauri 2 backend: commands, one worker thread, events
 crates/lake-cli           `lake`: the same core from a terminal
-crates/lake-ml            engines: sherpa-onnx (Parakeet/Whisper/Moonshine + Silero VAD), label router (candle), enricher, model manager
+crates/lake-ml            engines: sherpa-onnx (Parakeet/Whisper/Moonshine + Silero VAD), label router (candle), enricher, title model (titler, pure Rust), model manager
 crates/lake-core          memory + transcript model, library, SQLite index, event log, pipeline, markdown, export, hooks, edits
 crates/lake-device        the Droplet over USB: clip sync, gesture map, device settings (nusb)
 crates/lake-audio         decode (Symphonia, libopus), resample, peaks, normalise, microphone capture (cpal)
@@ -17,7 +17,7 @@ crates/lake-audio         decode (Symphonia, libopus), resample, peaks, normalis
 `import_file` → `copy` (source into the memory dir) → `decode` (peaks, duration) → `transcribe`
 (16 kHz mono, RMS-normalised, VAD regions, recogniser) → `route` (labels, see docs/ROUTER.md;
 stays pending without its model and runs later, without holding the memory back) → `enrich` (title,
-summary, actions; media parts left out) →
+summary, actions; media parts left out; see Titles below) →
 `write` (memory.md, index) → `export` (optional, never fatal; an `on-export` hook can hold it
 back) → `hooks` (on-memory, see docs/HOOKS.md; the other hook events run where they happen,
 and a resume tries the failed ones again here). Stage
@@ -116,9 +116,13 @@ what it added (`memory::Added`, kept in `runs`), and `rules::undo` removes exact
 rules like a plugin's; `run.rs` hands them to `connections::call`, the one door: it checks the
 setup in `lake.toml` and the daily cap (counted from `connector.called` events), reads the key
 from the system keychain (`keys.rs`), wraps the transport in `http::Guard`, which refuses any
-host the declaration does not name, and logs the call. The transport is `lake-ml::net`
+host the declaration does not name, and logs the call. An action that takes fields
+hands back a form (none ships now; the tests keep one); `fill.rs` has a model fill what the rule left open and checks
+every value on the computer before the person sees it. Claude (`anthropic.rs`) and ChatGPT
+(`openai.rs`) hold only their service's request and answer shapes; what a question is made
+of and what is made of the answer is shared in `asker.rs`. The transport is `lake-ml::net`
 (`reqwest`), plugged in by `lake` and the app at start; without it every request is refused.
-A step that takes minutes (`anthropic.ask`) is marked `queued` first. `lake` runs it in
+A step that takes minutes (`anthropic.ask`, `openai.ask`) is marked `queued` first. `lake` runs it in
 place; the app asks for it to be put off (`rules::queue`) and runs `rules::work` on a thread
 with an index of its own. Contract: docs/CONNECTIONS.md.
 
@@ -155,3 +159,38 @@ Lake had said removes the example. Corrections are also logged in the index (`co
 
 Native audio playback, local LLM summaries, Notion/Google Docs exporters, WASM plugins, an MCP
 server, a tray agent, firmware updates from the Droplet tab.
+
+## Titles
+
+A title is the clip's first sentence that says something (`lake-ml/src/enrich.rs`), unless the
+library has a title model: a folder in its `models` directory, named by `[models] titler` in
+`lake.toml` (default `flan-t5-title`), holding a fine-tuned flan-t5 as `model.gguf` (the weights,
+quantized or not), `config.json` and `tokenizer.json` (as transformers saved them). Lake has no
+download for such a model and none is published; the folder is put there by hand. The name is a
+folder name, never a path.
+
+With the folder there, `lake-ml/src/title.rs` asks the model for clips in English with at least
+40 of the wearer's own words. Where the recogniser names no language the words decide: under a
+third of them in `ordinary_words.txt` (11,000 words that real captions write in lower case)
+means the clip is not English and keeps its first sentence. The words are tidied (sentences that
+are only "Yeah." or "Mm-hmm." and hesitations go), the model titles the first 170 of them, and
+its title is taken as written. No title keeps the first sentence. A check that refused a title
+holding a word nobody said, or one word twice, was measured on real speech and left out: of 140
+titles a fine-tuned flan-t5-large wrote it refused twelve, eight of them good and one bad.
+
+`provenance.enricher` says which wrote the title: `heuristic-v2`, or `heuristic-v2+<folder>`.
+Memories made before the folder was there keep their titles; a title typed by hand is never
+replaced.
+
+`lake-ml/src/title_t5.rs` runs the model on the CPU with candle. The model reads "Title this
+transcript: " and the passage, 400 tokens at most, and writes at most 20 tokens, the best of four
+candidates grown side by side (beam search as transformers' `generate` runs it). candle 0.11.1 computes T5's position buckets wrongly in its quantized model,
+so `vendor/t5-quantized` carries that one file corrected (its README says what differs). A T5 that
+scales its output (the first T5, not flan-t5) is refused: candle scales it the wrong way.
+
+A test holds Lake to PyTorch: `crates/lake-ml/tests/fixtures/tiny-t5` is a T5 of two layers
+with random weights, and Lake must write what PyTorch wrote for six passages.
+
+The weights stay in memory once loaded (about the size of the file). On four cloud CPU cores an
+8-bit flan-t5-base (263 MB) takes about 4 s a title and an 8-bit flan-t5-large (832 MB) about
+11 s; neither is measured on a Mac.

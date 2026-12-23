@@ -22,13 +22,14 @@ use std::time::SystemTime;
 use anyhow::{Context, Result};
 use serde_json::{Map, Value};
 
-pub use builder::{delete, save, Simple, SimpleAct, SimpleCond, APP_FILE};
+pub use builder::{delete, save, Simple, SimpleAct, SimpleCond, SimpleField, APP_FILE};
 pub use compile::{compile, Offered, Problem, Rule, RuleSet};
 pub use fold::fold;
 pub use run::{
     approve, ask_again, drain, explain, mark_done, queue, reject, resume, retry, set_value, test,
     undo, waiting_values, work, Acted, Explained, Fired, Step,
 };
+pub use run::{try_rule, Tried};
 pub use view::{activity, list, Activity, Did, Listing, RuleView, Then};
 
 use crate::library::Library;

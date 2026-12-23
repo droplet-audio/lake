@@ -81,7 +81,7 @@ function rng(seed: number): () => number {
 
 const defaultConfig = (): Config => ({
   library: { format: 1 },
-  models: { transcriber: "parakeet-tdt-0.6b-v3-int8", vad: "silero-vad", router: "multilingual-e5-base", language: "auto", threads: 0, speakers: true },
+  models: { transcriber: "parakeet-tdt-0.6b-v3-int8", vad: "silero-vad", router: "multilingual-e5-base", titler: "flan-t5-title", language: "auto", threads: 0, speakers: true },
   export: { enabled: false, path: "", folder: "Lake", template: "obsidian", attach_audio: true },
   hooks: { enabled: true, timeout_seconds: 60 },
   droplet: { auto_sync: true, delete_after_sync: true },
@@ -197,7 +197,35 @@ const connections: ConnectionStatus[] = [
       { name: "plain", label: "questions without a web search a day", cap: 200, today: 0 },
     ],
   },
+  {
+    id: "openai",
+    name: "ChatGPT",
+    about: "Lets your rules ask OpenAI's models, the ones behind ChatGPT, to read a memory and write about it, with a web search when you turn that on.",
+    hosts: ["api.openai.com"],
+    sends: "The words of the one memory a rule picked, the rule's prompt, your About me note if the prompt uses it, and any earlier result the prompt names",
+    never: "Audio, voices, other memories, file paths, or your name unless it is in those words",
+    costs: "Billed by OpenAI to your own API key, apart from any ChatGPT subscription",
+    keeps: "OpenAI keeps requests for up to 30 days to watch for abuse. Lake asks it not to store them as conversations",
+    caps: [
+      { name: "search", label: "questions with a web search a day", default: 20 },
+      { name: "plain", label: "questions without a web search a day", default: 200 },
+    ],
+    on: false,
+    has_key: false,
+    settings: {},
+    setup: [
+      { kind: "key", label: "Paste your key", help: "Make an API key on OpenAI's platform, then paste it here. A ChatGPT subscription does not come with one. Lake keeps it in this computer's keychain and nowhere else.", page: "https://platform.openai.com/api-keys" },
+      { kind: "choose", id: "model", label: "Model", help: "Larger models answer better and cost more.", default: "gpt-6.3-astra" },
+    ],
+    actions: [{ id: "openai.ask", title: "Ask ChatGPT", reach: "inside", makes: "document", slow: true }],
+    used: [
+      { name: "search", label: "questions with a web search a day", cap: 20, today: 0 },
+      { name: "plain", label: "questions without a web search a day", cap: 200, today: 0 },
+    ],
+  },
 ];
+
+const prompts = [{ name: "Deal hunt", text: "Find the three best current deals for what I asked about in {{ text }}. Short pick first, then the options with prices and links." }];
 
 const WAITING_RULE = { id: "ideas.send", title: "Ideas go to my workflow" };
 
@@ -587,6 +615,17 @@ function build(seed: SeedMemory, libraryPath: string): Stored {
     label_overrides: { ...seed.overrides } as Record<string, boolean>,
     // the mock has no words to search: a title that says "Idea" stands in for "note to self"
     hook_labels: seed.title.startsWith("Idea") && seed.status === "done" ? ["notes-to-self"] : [],
+    // one memory shows what a rule with Add to memory leaves behind
+    ...(seed.id === "m08" && {
+      additions: [
+        {
+          id: "01JADDED0000000000000000",
+          title: "Silicone gasket: who can mould it",
+          text: "Three moulders quote **0.8 mm silicone gaskets** at this volume.\n\n## Pick\n\nProtoLabs is quickest: 12 working days for a first tool.\n\n## Options\n\n| Moulder | Tool from | First parts |\n|---|---|---|\n| **ProtoLabs** | $1,900 | 12 days |\n| Xometry | $1,400 | 20 days |\n| A local shop | by phone | not known |\n\n- **[ProtoLabs quote page](https://www.protolabs.com/services/injection-molding/liquid-silicone-rubber/):** prices by part size\n\n## Assumptions\n\n- A thousand units in the first run.",
+          at: new Date(Date.now() - 3600_000).toISOString(),
+        },
+      ],
+    }),
     actions: seed.actions,
     // as the rule Lake starts with does: a reminder without to-dos shows itself
     needs: base.labels.includes("reminder") && seed.actions.length === 0 && seed.status === "done"
@@ -1284,6 +1323,23 @@ export function createMockApi(): LakeApi {
       else mockRules.push(view);
       return ruleListing();
     },
+    tryRule: async (_id, rule) => {
+      await sleep(200);
+      const found = mockRules.find((r) => r.id === rule);
+      if (!found) throw new Error(`there is no rule ${rule}`);
+      return {
+        holds: true,
+        steps: (found.simple?.then ?? []).map((a) =>
+          a.action === "anthropic.ask" || a.action === "openai.ask"
+            ? { action: a.action, ok: true, note: a.action === "openai.ask" ? "asked ChatGPT" : "asked Claude", into: a.args.into ?? "claude", reused: new Date(Date.now() - 86400000).toISOString(), made: { kind: "document" as const, title: "Powder skis", body: "Pick the Maverick: it is $449.99 at Evo, the lowest price this week.\n\n- Maverick 105, $449.99, Evo\n- Sender 104, $499.00, REI" } }
+            : a.action === "title.set"
+              ? { action: a.action, ok: true, note: "titled it Powder skis" }
+              : a.action === "memory.add"
+                ? { action: a.action, ok: true, note: "added Powder skis to the memory" }
+                : { action: a.action, ok: true, note: "would show it in Needs you" },
+        ),
+      };
+    },
     deleteRule: async (rule) => {
       const at = mockRules.findIndex((r) => r.id === rule && r.editable);
       if (at < 0) throw `${rule} was not made in the app; remove it from its file`;
@@ -1339,6 +1395,18 @@ export function createMockApi(): LakeApi {
       touched(id);
       return structuredClone(s.memory);
     },
+    listPrompts: async () => structuredClone(prompts),
+    savePrompt: async (name, text) => {
+      if (!name.trim() || !text.trim()) throw new Error("a prompt needs a name and some text");
+      const at = prompts.findIndex((p) => p.name === name.trim());
+      if (at >= 0) prompts[at].text = text;
+      else prompts.push({ name: name.trim(), text });
+      return structuredClone(prompts);
+    },
+    removePrompt: async (name) => {
+      prompts.splice(0, prompts.length, ...prompts.filter((p) => p.name !== name));
+      return structuredClone(prompts);
+    },
     listConnections: async () => structuredClone(connections),
     testConnection: async (id, key) => {
       await sleep(400);
@@ -1348,17 +1416,20 @@ export function createMockApi(): LakeApi {
       if (key !== null && !key.startsWith("sk-")) throw new Error(`${c.name} does not know this key. Copy it again from its key page.`);
       return "Checked by listing the models it can use. Nothing was billed and none of your text was sent.";
     },
-    connectionChoices: async () => [
-      { value: "claude-opus-5-6", label: "Claude Opus 5.6" },
-      { value: "claude-sonnet-5-6", label: "Claude Sonnet 5.6" },
-      { value: "claude-haiku-5-5", label: "Claude Haiku 5.5" },
-    ],
+    connectionChoices: async (id) => {
+      if (id === "openai") return [{ value: "gpt-6.3-astra", label: "gpt-6.3-astra" }, { value: "gpt-6.1-terra", label: "gpt-6.1-terra" }, { value: "gpt-6-luna", label: "gpt-6-luna" }];
+      return [
+        { value: "claude-opus-5-6", label: "Claude Opus 5.6" },
+        { value: "claude-sonnet-5-6", label: "Claude Sonnet 5.6" },
+        { value: "claude-haiku-5-5", label: "Claude Haiku 5.5" },
+      ];
+    },
     connect: async (id, key, settings, caps) => {
       const c = connections.find((x) => x.id === id);
       if (!c) throw new Error(`Lake has no connection ${id}`);
       c.on = true;
       c.has_key = c.has_key || key !== null;
-      c.settings = { model: "claude-opus-5-6", ...c.settings, ...settings };
+      c.settings = { model: id === "openai" ? "gpt-6.3-astra" : "claude-opus-5-6", ...c.settings, ...settings };
       c.used = c.used.map((u) => ({ ...u, cap: caps[u.name] ?? u.cap }));
       return "Checked by listing the models it can use.";
     },

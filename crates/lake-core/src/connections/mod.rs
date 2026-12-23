@@ -5,8 +5,11 @@
 //! the connection is set up and under its daily cap, lets only declared
 //! hosts through (`http::Guard`), and writes `connector.called` to the log.
 pub mod anthropic;
+pub(crate) mod asker;
+pub mod fill;
 pub mod http;
 pub mod keys;
+pub mod openai;
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -185,6 +188,10 @@ pub trait Connection: Send + Sync {
     fn declaration(&self) -> Declaration;
     fn setup(&self) -> Vec<SetupStep>;
     fn actions(&self) -> Vec<ActionInfo>;
+    /// Actions Lake itself uses and rules are not offered.
+    fn inner(&self) -> Vec<ActionInfo> {
+        Vec::new()
+    }
     /// Check the key without spending anything or sending any of the
     /// person's text. Says what was checked.
     fn test(&self, cx: &Ctx) -> Result<String, Stop>;
@@ -208,6 +215,21 @@ pub trait Connection: Send + Sync {
     fn propose(&self, _cx: &Ctx, _action: &str, input: &Value) -> Result<Vec<Field>, Stop> {
         Ok(fields_of(input))
     }
+    /// For an action that takes fields: the ones it has and the ones left
+    /// for Claude, read from the service as it is now. Lake fills those
+    /// (`fill::fill`) and hands all of them to `finish`.
+    fn form(&self, _cx: &Ctx, _action: &str, _input: &Value) -> Result<Option<fill::Form>, Stop> {
+        Ok(None)
+    }
+    /// The last word on a filled form before the person sees it.
+    fn finish(
+        &self,
+        _action: &str,
+        _input: &Value,
+        fields: Vec<Field>,
+    ) -> Result<Vec<Field>, Stop> {
+        Ok(fields)
+    }
     fn call(&self, cx: &Ctx, action: &str, input: &Value) -> Result<Output, Stop>;
     fn undo(&self, _cx: &Ctx, _action: &str, _receipt: &Value) -> Result<(), Stop> {
         Err(Stop::failed("this cannot be taken back from Lake"))
@@ -229,6 +251,53 @@ pub fn fields_of(input: &Value) -> Vec<Field> {
         .collect()
 }
 
+/// What a step would send, as far as can be said without asking the
+/// service: the rule's own values, a row for each field it fixes, and a
+/// line for the ones Claude fills when the rule really runs.
+pub fn on_paper(input: &Value) -> Vec<Field> {
+    let mut fields = Vec::new();
+    for field in fields_of(input) {
+        match (field.name.as_str(), &field.value) {
+            // the text the fields are filled from is shown as the content
+            ("fill_from" | "fill_with", _) => {}
+            ("fields", Value::Object(named)) => {
+                for (id, how) in named {
+                    fields.push(Field {
+                        name: how["name"].as_str().unwrap_or(id).to_string(),
+                        key: Some(format!("field:{id}")),
+                        value: how.get("always").cloned().unwrap_or(Value::Null),
+                        by: Some("rule".into()),
+                        note: (how["empty"] == true).then(|| "the rule leaves it empty".into()),
+                        ..Default::default()
+                    });
+                }
+            }
+            _ => fields.push(field),
+        }
+    }
+    if input.get("fill_from").is_some() || input.get("fields").is_some() {
+        fields.push(Field {
+            name: "Other fields".into(),
+            by: Some(fill::by(input["fill_with"].as_str().unwrap_or_default()).into()),
+            value: json!("filled when the rule really runs"),
+            ..Default::default()
+        });
+    }
+    fields
+}
+
+/// The connection that fills fields from what `action` wrote, when it has
+/// one of its own: a result is read again only by the service that wrote it.
+pub fn filler(action: &str) -> Option<String> {
+    let (id, _) = action.split_once('.')?;
+    let fills = format!("{id}.fill");
+    let c = find(id)?;
+    c.inner()
+        .iter()
+        .any(|a| a.id == fills)
+        .then(|| id.to_string())
+}
+
 type Registry = Mutex<Vec<Arc<dyn Connection>>>;
 
 fn registry() -> &'static Registry {
@@ -238,7 +307,10 @@ fn registry() -> &'static Registry {
 
 /// The connections compiled into Lake.
 fn built_in() -> Vec<Arc<dyn Connection>> {
-    vec![Arc::new(anthropic::Anthropic::default())]
+    vec![
+        Arc::new(anthropic::Anthropic::default()),
+        Arc::new(openai::OpenAi::default()),
+    ]
 }
 
 /// Every connection Lake has.
@@ -535,12 +607,14 @@ pub struct For<'a> {
 /// What a call is: the real thing, or only working out what would be sent.
 #[derive(Clone, Copy, PartialEq)]
 enum Phase {
+    Form,
     Propose,
     Call,
     Undo,
 }
 
 enum Answer {
+    Form(Option<fill::Form>),
     Fields(Vec<Field>),
     Output(Output),
     Undone,
@@ -554,8 +628,15 @@ fn run(
     input: &Value,
     phase: Phase,
 ) -> Result<Answer, Stop> {
-    let (c, info) =
-        action(action_id).ok_or_else(|| Stop::failed(format!("Lake has no action {action_id}")))?;
+    let inner = || {
+        all().into_iter().find_map(|c| {
+            let info = c.inner().into_iter().find(|a| a.id == action_id)?;
+            Some((c, info))
+        })
+    };
+    let (c, info) = action(action_id)
+        .or_else(inner)
+        .ok_or_else(|| Stop::failed(format!("Lake has no action {action_id}")))?;
     let declaration = c.declaration();
     let (id, name) = (declaration.id.clone(), declaration.name.clone());
     let cfg = lib.config().map_err(|e| Stop::failed(format!("{e:#}")))?;
@@ -596,6 +677,7 @@ fn run(
         settings: &setup.settings,
     };
     let answer = match phase {
+        Phase::Form => c.form(&cx, action_id, input).map(Answer::Form),
         Phase::Propose => c.propose(&cx, action_id, input).map(Answer::Fields),
         Phase::Call => c.call(&cx, action_id, input).map(Answer::Output),
         Phase::Undo => c.undo(&cx, action_id, input).map(|()| Answer::Undone),
@@ -661,10 +743,24 @@ pub fn propose(
     action: &str,
     input: &Value,
 ) -> Result<Vec<Field>, Stop> {
-    match run(lib, index, who, action, input, Phase::Propose)? {
-        Answer::Fields(fields) => Ok(fields),
-        _ => unreachable!("a proposal answers with fields"),
+    let form = match run(lib, index, who, action, input, Phase::Form)? {
+        Answer::Form(form) => form,
+        _ => unreachable!("a form answers with a form"),
+    };
+    let Some(mut form) = form else {
+        return match run(lib, index, who, action, input, Phase::Propose)? {
+            Answer::Fields(fields) => Ok(fields),
+            _ => unreachable!("a proposal answers with fields"),
+        };
+    };
+    // the fields left to Claude: one short call, checked here
+    for filled in fill::fill(lib, index, who, &form)? {
+        if let Some(field) = form.fields.iter_mut().find(|f| f.key == filled.key) {
+            *field = filled;
+        }
     }
+    let (c, _) = self::action(action).expect("it answered just now");
+    c.finish(action, input, form.fields)
 }
 
 /// Take back what a call did, with the receipt it left.

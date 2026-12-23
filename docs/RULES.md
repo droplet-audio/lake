@@ -16,6 +16,7 @@ then = [{ action = "tag.add", tag = "idea" }]
 lake rules                    # every rule, on or off, and what is wrong with any
 lake rules check              # read every file thoroughly; exits 1 on an error
 lake rules test <memory>      # what the rules would do with a memory, without doing it
+lake rules try <memory> <rule>   # one rule tried on a memory whether or not its condition holds: what each step would make and send
 lake rules explain <memory>   # what they did to it, and why each holds or not, line by line
 lake rules off <rule>         # switch one off (on: back on); kept in lake.toml, not in your file
 lake rules undo <memory> <rule>   # take back what a rule added to a memory
@@ -103,8 +104,18 @@ look-around and no back-references. Write `(?i)` to ignore case. A named group
 |---|---|---|
 | `tag.add` | adds a tag | `tag` |
 | `label.add` | turns a label on, unless the person turned it off | `label` |
+| `title.set` | gives the memory a title, unless the person typed one: theirs stays. The first line of what it is handed, at most 120 characters. Lake's own titling leaves a rule's title alone | `title`, such as `"{{ report.title }}"` |
+| `memory.add` | adds a text to the memory, kept in `memory.json` under `additions` and shown on the memory's Added tab. What was said is not touched | `text` (Markdown, such as `"{{ report }}"`), `title` |
 | `state.set` | stores a value about this memory, or about the library with `scope = "library"` | `key`, `value`, `scope` |
 | `emit` | says something happened, for other rules to pick up | `event`, `data` |
+
+**Keeping an answer.** `title.set` and `memory.add` are how a report from `anthropic.ask` or
+`openai.ask` stays with the memory: name the report with `into` and hand it on
+(`title = "{{ report.title }}"`, `text = "{{ report }}"`). The rule builder joins them up by
+itself: it names what Ask Claude makes `claude` and what Ask ChatGPT makes `chatgpt` (a second
+one `claude2`), shows them as "Claude response" and "ChatGPT response", and a step that keeps a
+response takes the one just above it unless you pick another. Undo takes the added text away and puts the old title back, unless the title was
+changed since.
 
 **A label or a tag?** A label says what kind of memory this is: it has a colour, its own
 list on the rail and its own group in Today, and the person can turn it on or off. A tag is
@@ -116,6 +127,7 @@ Connections offer actions that reach a service you set up ([CONNECTIONS.md](CONN
 | Action | Does | Takes | Makes |
 |---|---|---|---|
 | `anthropic.ask` | asks Claude and keeps the answer | `prompt` (what Claude should do, with `{{ … }}` for what it should read; a prompt that names nothing of the memory gets what was said added under it), `search = true` to let Claude search the web | a document: title, Markdown text, the pages it cites, what it assumed |
+| `openai.ask` | asks ChatGPT (OpenAI's models, with your own API key) and keeps the answer | the same as `anthropic.ask` | the same kind of document |
 
 Plugins offer more actions (docs/PLUGINS.md): `needs-you.add`, `note.append` and
 `script.run` ship inside Lake, and `lake plugins` lists the rest. Whatever else a rule writes beside a plugin's action is handed

@@ -16,7 +16,7 @@ use lake_core::library::{Library, MEMORY_MD, PEAKS_JSON};
 use lake_core::memory::Memory;
 use lake_core::transcript::Transcript;
 use lake_core::Index;
-use lake_ml::{E5Router, HeuristicEnricher, ModelManager};
+use lake_ml::{E5Router, ModelManager, TitlingEnricher};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -911,6 +911,17 @@ fn delete_rule(state: State<AppState>, rule: String) -> CmdResult<lake_core::rul
     lake_core::rules::list(&state.lib, &index).map_err(err)
 }
 
+/// Try a rule on a memory without sending or writing anything.
+#[tauri::command]
+fn try_rule(
+    state: State<AppState>,
+    id: String,
+    rule: String,
+) -> CmdResult<lake_core::rules::Tried> {
+    let index = state.index.lock().unwrap();
+    lake_core::rules::try_rule(&state.lib, &index, &id, &rule).map_err(err)
+}
+
 /// What rules did, newest first: to one memory, or anywhere.
 #[tauri::command]
 fn rule_activity(
@@ -987,6 +998,31 @@ fn answer_step(
     };
     let _ = app.emit("lake://memory-updated", &id);
     Ok(m)
+}
+
+/// The prompts the person keeps to start a rule's prompt from.
+#[tauri::command]
+fn list_prompts(state: State<AppState>) -> CmdResult<Vec<lake_core::prompts::Prompt>> {
+    lake_core::prompts::list(&state.lib).map_err(err)
+}
+
+#[tauri::command]
+fn save_prompt(
+    state: State<AppState>,
+    name: String,
+    text: String,
+) -> CmdResult<Vec<lake_core::prompts::Prompt>> {
+    lake_core::prompts::save(&state.lib, &name, &text).map_err(err)?;
+    lake_core::prompts::list(&state.lib).map_err(err)
+}
+
+#[tauri::command]
+fn remove_prompt(
+    state: State<AppState>,
+    name: String,
+) -> CmdResult<Vec<lake_core::prompts::Prompt>> {
+    lake_core::prompts::remove(&state.lib, &name).map_err(err)?;
+    lake_core::prompts::list(&state.lib).map_err(err)
 }
 
 /// Every connection Lake has, with how it is set up and today's use.
@@ -1453,7 +1489,9 @@ fn worker(
     // the speaker models are fetched once per run, quietly, when missing
     let mut speaker_models_fetching = false;
     let mut backfilled = false;
-    let enricher = HeuristicEnricher::new();
+    // first-sentence titles until a title model is found in the library
+    let mut enricher = TitlingEnricher::new(None);
+    let mut titled = false;
     // jobs that could not run because the speech model was missing
     let mut pending: Vec<Job> = Vec::new();
     let mut backlog: std::collections::VecDeque<Job> = std::collections::VecDeque::new();
@@ -1594,6 +1632,16 @@ fn worker(
             }
         }
         let router = router_of(&lib, &router_slot);
+        if !titled {
+            let model = lib.config().ok().and_then(|cfg| {
+                let mm = ModelManager::new(lib.models_dir()).ok()?;
+                lake_ml::title::load(&mm, &cfg.models.titler)
+            });
+            if model.is_some() {
+                enricher = TitlingEnricher::new(model);
+                titled = true;
+            }
+        }
         let none = NoTranscriber;
         let mut engines = Engines {
             transcriber: match &transcriber {
@@ -2053,6 +2101,10 @@ pub fn run() {
             set_step_value,
             answer_step,
             list_plugins,
+            try_rule,
+            list_prompts,
+            save_prompt,
+            remove_prompt,
             list_connections,
             test_connection,
             connection_choices,

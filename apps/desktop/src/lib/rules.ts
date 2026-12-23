@@ -16,14 +16,108 @@ export const SUBJECTS: { field: string; input: CondInput; ops: string[] }[] = [
 ];
 
 /** What the builder offers to do: `arg` is the one thing the action is handed. */
-export type ActInput = "none" | "label" | "text" | "script";
+export type ActInput = "none" | "label" | "text" | "script" | "prompt" | "above";
 export const ACT_KINDS: { action: string; arg: string; input: ActInput }[] = [
   { action: "needs-you.add", arg: "", input: "none" },
   { action: "label.add", arg: "label", input: "label" },
   { action: "note.append", arg: "note", input: "text" },
   { action: "tag.add", arg: "tag", input: "text" },
   { action: "script.run", arg: "script", input: "script" },
+  { action: "anthropic.ask", arg: "prompt", input: "prompt" },
+  { action: "openai.ask", arg: "prompt", input: "prompt" },
+  { action: "title.set", arg: "title", input: "above" },
+  { action: "memory.add", arg: "text", input: "above" },
 ];
+
+/** The actions as the picker lists them, by what they are for. */
+export const ACT_GROUPS: { group: "ask" | "use" | "sort" | "own"; actions: string[] }[] = [
+  { group: "ask", actions: ["anthropic.ask", "openai.ask"] },
+  { group: "use", actions: ["title.set", "memory.add"] },
+  { group: "sort", actions: ["label.add", "tag.add", "note.append", "needs-you.add"] },
+  { group: "own", actions: ["script.run"] },
+];
+
+/** What a step makes, by the name the steps below use for it when the rule gives none. */
+export const MAKES: Record<string, string> = { "anthropic.ask": "claude", "openai.ask": "chatgpt" };
+
+/** The steps that ask a model, with the name people know it by. */
+export const ASKERS: Record<string, string> = { "anthropic.ask": "Claude", "openai.ask": "ChatGPT" };
+
+/** A value's `by` when a model filled it. */
+export const byModel = (by: string | undefined): string | null => Object.values(ASKERS).find((name) => name.toLowerCase() === by) ?? null;
+
+/** What a prompt or a field can take from the memory. `field` ones are short enough for a field. */
+export const MEMORY_CHIPS: { name: "text" | "title" | "aboutMe"; chip: string; field: boolean }[] = [
+  { name: "title", chip: "{{ title }}", field: true },
+  { name: "text", chip: "{{ text }}", field: true },
+  { name: "aboutMe", chip: "{{ about_me }}", field: false },
+];
+
+/** What each step makes, as people read it: "Claude response", and "Claude response 2" for a second one. */
+export function madeNames(then: { action: string }[]): string[] {
+  const seen: Record<string, number> = {};
+  return then.map((a) => {
+    const who = ASKERS[a.action];
+    if (!who) return "";
+    seen[who] = (seen[who] ?? 0) + 1;
+    return strings.rules.steps.response(who, seen[who]);
+  });
+}
+
+/** A name for what a new step of this kind makes that no step of the rule has; "" when it makes nothing. */
+export function freshName(then: SimpleAct[], action: string): string {
+  const base = MAKES[action];
+  if (!base) return "";
+  const taken = new Set(then.map((a) => a.args.into));
+  let name = base;
+  for (let n = 2; taken.has(name); n++) name = `${base}${n}`;
+  return name;
+}
+
+/** The response a Change title or Add to memory step uses, by its name; null when it names none. */
+export function takes(a: SimpleAct): string | null {
+  return /^\{\{\s*([A-Za-z0-9_-]+)/.exec(a.args.text ?? a.args.title ?? "")?.[1] ?? null;
+}
+
+/** The step, using the response of that name. */
+export function use(a: SimpleAct, name: string): SimpleAct {
+  const args = { ...a.args };
+  delete args.text;
+  args.title = `{{ ${name}.title }}`;
+  if (a.action === "memory.add") args.text = `{{ ${name} }}`;
+  return { ...a, args };
+}
+
+/**
+ * The steps with their results joined up, so nobody has to: each step that
+ * makes something gets a name (`into`), and a step that keeps a response
+ * (Change title, Add to memory) takes the one the person chose, or else the
+ * one just above it.
+ */
+export function wire(then: SimpleAct[]): SimpleAct[] {
+  const taken = new Set<string>();
+  const responses: string[] = [];
+  return then.map((a) => {
+    if (a.action === "title.set" || a.action === "memory.add") {
+      const chosen = takes(a);
+      const from = chosen && responses.includes(chosen) ? chosen : responses[responses.length - 1];
+      if (from) return use(a, from);
+      const args = { ...a.args };
+      delete args.title;
+      delete args.text;
+      return { ...a, args };
+    }
+    const base = MAKES[a.action];
+    if (!base) return a;
+    const args = { ...a.args };
+    let name = args.into && !taken.has(args.into) ? args.into : base;
+    for (let n = 2; taken.has(name); n++) name = `${base}${n}`;
+    taken.add(name);
+    args.into = name;
+    if (a.action in ASKERS) responses.push(name);
+    return { ...a, args };
+  });
+}
 
 export interface Chip {
   text: string;
@@ -78,6 +172,13 @@ export function sayAct(a: SimpleAct, labels: Names, pluginTitle?: string | null)
       return t.acts.tag(arg("tag"));
     case "script.run":
       return t.acts.script(arg("script"));
+    case "title.set":
+      return t.acts.title;
+    case "memory.add":
+      return t.acts.add;
+    case "anthropic.ask":
+    case "openai.ask":
+      return a.flags?.search ? t.acts.askSearch(ASKERS[a.action]) : t.acts.ask(ASKERS[a.action]);
     default:
       return pluginTitle ?? t.core[a.action] ?? a.action;
   }
@@ -128,7 +229,7 @@ export function missing(rule: SimpleRule): string | null {
   for (const c of rule.groups.flat()) if (c.values.every((v) => v.trim() === "")) return t.needsValue;
   for (const a of rule.then) {
     const kind = ACT_KINDS.find((k) => k.action === a.action);
-    if (kind && kind.arg && !(a.args[kind.arg] ?? "").trim()) return t.needsValue;
+    if (kind && kind.arg && !(a.args[kind.arg] ?? "").trim()) return kind.input === "above" ? t.needsReport : t.needsValue;
   }
   return null;
 }

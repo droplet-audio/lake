@@ -341,7 +341,7 @@ p {
   height: 22px;
   margin-left: -11px;
   padding: 0;
-  border: 1px solid var(--border);
+  border: 1px solid var(--hairline);
   border-radius: 50%;
   background: var(--bg-raised);
   color: var(--text-2);
@@ -469,7 +469,7 @@ p {
   margin: 0;
   padding: 4px;
   list-style: none;
-  border: 1px solid var(--border);
+  border: 1px solid var(--hairline);
   border-radius: var(--radius);
   background: var(--bg-raised);
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
@@ -3963,4 +3963,425 @@ button.gmap__row:hover {
   display: flex;
   justify-content: space-between;
   margin-top: 20px;
+}
+
+/* ---------- builder: the steps a connection does ---------- */
+
+.builder__number {
+  align-self: center;
+  text-align: right;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.builder__makes {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+}
+
+.chip--made {
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  padding: 1px 8px;
+  color: var(--text-2);
+}
+
+.builder__step {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin: 0 0 var(--sp-2);
+  /* under the action's menu: past the column the number sits in */
+  padding-left: calc(72px + var(--sp-2));
+}
+
+.builder__prompt {
+  width: 100%;
+  height: auto;
+  min-height: 104px;
+  padding: var(--sp-2);
+  resize: vertical;
+  font: inherit;
+  line-height: 1.45;
+}
+
+.builder__step-foot,
+.builder__step-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+}
+
+.builder__tick {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+
+.builder__fills {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+
+.builder__hint--error {
+  padding-left: 0;
+  color: var(--danger, #b3261e);
+}
+
+.builder__prompt-name {
+  width: 200px;
+}
+
+/* ---------- builder: trying a rule on a memory ---------- */
+
+.try {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin-top: var(--sp-3);
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--hairline);
+}
+
+.try__head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+}
+
+.try__safe {
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+}
+
+.try__note {
+  padding-left: 0;
+}
+
+.try__steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  margin: 0;
+  padding-left: var(--sp-5, 24px);
+}
+
+.try__what {
+  display: flex;
+  gap: var(--sp-2);
+  align-items: baseline;
+  flex-wrap: wrap;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+
+.try__step--failed .try__what span {
+  color: var(--danger, #b3261e);
+}
+
+.try__made {
+  margin-top: var(--sp-1);
+  padding: var(--sp-2);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius, 8px);
+}
+
+.try__from {
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+}
+
+.try__title {
+  margin-top: var(--sp-1);
+  font-weight: 600;
+}
+
+.try__text {
+  margin: var(--sp-1) 0 0;
+  white-space: pre-wrap;
+  font-size: var(--fs-sm);
+}
+
+/* ---------- the prompt editor ---------- */
+
+.prompt-editor {
+  width: min(980px, calc(100vw - 48px));
+  padding: 24px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  background: var(--bg-raised);
+  color: var(--text);
+}
+
+.prompt-editor::backdrop {
+  background: rgb(0 0 0 / 0.35);
+}
+
+.prompt-editor__cols {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: var(--sp-4);
+  margin-top: var(--sp-3);
+}
+
+.prompt-editor__mine {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  font-size: var(--fs-sm);
+}
+
+.prompt-editor__saved {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.prompt-editor__load {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.prompt-editor__main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.prompt-editor__bar,
+.prompt-editor__keep {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  font-size: var(--fs-sm);
+}
+
+.prompt-editor__gap {
+  width: var(--sp-3);
+}
+
+.prompt-editor__box {
+  width: 100%;
+  height: min(46vh, 460px);
+  padding: var(--sp-3);
+  resize: vertical;
+  font: inherit;
+  line-height: 1.5;
+}
+
+.prompt-editor__keep .input {
+  width: 240px;
+}
+
+.prompt-editor__count {
+  margin-left: auto;
+}
+
+.prompt-editor__foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+  margin-top: var(--sp-4);
+}
+
+/* a memory's tabs: what was said, and what rules added */
+.tabs {
+  display: flex;
+  gap: var(--sp-1);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.tabs__tab {
+  padding: var(--sp-1) var(--sp-3);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  background: none;
+  font: inherit;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.tabs__tab[aria-selected="true"] {
+  border-bottom-color: var(--text);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.markdown {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  font-size: var(--fs-md);
+  line-height: 1.5;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.markdown h3,
+.markdown h4,
+.markdown h5 {
+  margin: var(--sp-2) 0 0;
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+
+.markdown h3 {
+  font-size: var(--fs-lg);
+}
+
+.markdown p,
+.markdown ul,
+.markdown ol {
+  margin: 0;
+}
+
+.markdown ul,
+.markdown ol {
+  padding-left: var(--sp-5);
+}
+
+.markdown code {
+  font-family: var(--font-mono, monospace);
+  font-size: 0.92em;
+}
+
+.markdown__table {
+  overflow-x: auto;
+}
+
+.markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-sm);
+}
+
+.markdown th,
+.markdown td {
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--hairline);
+  text-align: left;
+  vertical-align: top;
+}
+
+.markdown th {
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+/* The builder's action, as a button that opens the picker, and the picker. */
+.builder__kind {
+  text-align: left;
+  cursor: pointer;
+}
+
+.builder__uses {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.picker {
+  width: min(560px, calc(100vw - 48px));
+  max-height: calc(100vh - 96px);
+  padding: 24px 24px 16px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  background: var(--bg-raised);
+  color: var(--text);
+  overflow-y: auto;
+}
+
+.picker::backdrop {
+  background: rgb(0 0 0 / 0.35);
+}
+
+.picker__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-3);
+}
+
+.picker__head .setup__title {
+  margin: 0;
+}
+
+.picker__group {
+  display: flex;
+  flex-direction: column;
+  margin-top: var(--sp-4);
+}
+
+.picker__group .rule__word {
+  width: auto;
+  margin-bottom: var(--sp-1);
+  white-space: nowrap;
+}
+
+.picker__row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  width: 100%;
+  padding: var(--sp-3);
+  border: 0;
+  border-top: 1px solid var(--hairline);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.picker__row:hover,
+.picker__row:focus-visible {
+  background: var(--hairline);
+}
+
+.picker__row--current .picker__name::after {
+  content: " ✓";
+}
+
+.picker__what {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.picker__name {
+  font-weight: 600;
+}
+
+.picker__does,
+.picker__note {
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+
+.picker__note {
+  flex: none;
+}
+
+.added__when {
+  margin: 0;
+  font-size: var(--fs-xs);
 }

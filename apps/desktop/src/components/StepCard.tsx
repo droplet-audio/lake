@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { StepAnswer, StepValue } from "../api/types";
 import { errorMessage } from "../lib/format";
+import { byModel } from "../lib/rules";
 import { showValue, stopAskingByDefault, typedValue, type Ask } from "../lib/today";
 import { strings } from "../strings";
 
@@ -33,7 +34,7 @@ export function ValueTable({ values, editing, onChange }: { values: StepValue[];
               ) : (
                 <span className={showValue(v.value) === "" ? "faint" : undefined}>
                   {showValue(v.value) === "" ? (v.note ? t.emptyBecause(v.note) : t.empty) : showValue(v.value)}
-                  {v.by === "claude" && <span className="values__ai" title={t.filledByClaude} aria-label={t.filledByClaude}> ✦</span>}
+                  {byModel(v.by) && <span className="values__ai" title={t.filledBy(byModel(v.by)!)} aria-label={t.filledBy(byModel(v.by)!)}> ✦</span>}
                 </span>
               )}
               {v.source && !editing && <div className="values__source">{t.source(v.source)}</div>}
@@ -89,7 +90,7 @@ export function StepCard({ memoryId, text, ask, steps, onOpen, onDismiss }: { me
     <>
       <div className="need__text">{text}</div>
       {ask.kind === "approve" && values && <ValueTable values={values} editing={editing} onChange={change} />}
-      {ask.kind === "approve" && values?.some((v) => v.by === "claude") && <div className="need__from">{t.legend}</div>}
+      {ask.kind === "approve" && values?.some((v) => byModel(v.by)) && <div className="need__from">{t.legend(byModel(values.find((v) => byModel(v.by))?.by) ?? "")}</div>}
       {error && <div className="need__from ran__what--failed">{error}</div>}
       {ask.kind === "approve" && (
         <label className="need__check">

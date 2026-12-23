@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use jiff::tz::TimeZone;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
@@ -164,10 +164,31 @@ enum Deed {
     },
     Tag(String),
     Label(String),
+    Title(String),
+    Add {
+        title: String,
+        text: String,
+    },
     Plugin {
         id: String,
         args: Value,
     },
+}
+
+/// The longest title a rule may set, in characters.
+const TITLE_MAX: usize = 120;
+
+/// A title: the first line that says something, without Markdown's heading
+/// marks, cut at a word when it runs long.
+fn one_line(text: &str) -> String {
+    let line = text.lines().map(str::trim).find(|l| !l.is_empty());
+    let line = line.unwrap_or_default().trim_start_matches('#').trim();
+    if line.chars().count() <= TITLE_MAX {
+        return line.to_string();
+    }
+    let cut: String = line.chars().take(TITLE_MAX).collect();
+    let cut = cut.rsplit_once(' ').map_or(cut.as_str(), |(head, _)| head);
+    format!("{}…", cut.trim_end_matches([',', ';', ':', '.']))
 }
 
 fn plan(action: &Action, facts: &Facts, captures: &BTreeMap<String, String>) -> Deed {
@@ -192,6 +213,15 @@ fn plan(action: &Action, facts: &Facts, captures: &BTreeMap<String, String>) -> 
         },
         Act::AddTag(tag) => Deed::Tag(tag.render(facts, captures).trim().to_string()),
         Act::AddLabel(label) => Deed::Label(label.clone()),
+        Act::SetTitle(title) => Deed::Title(one_line(&title.render(facts, captures))),
+        Act::AddToMemory { title, text } => Deed::Add {
+            title: one_line(
+                &title
+                    .as_ref()
+                    .map_or(String::new(), |t| t.render(facts, captures)),
+            ),
+            text: text.render(facts, captures).trim().to_string(),
+        },
         Act::Plugin { id, args } => Deed::Plugin {
             id: id.clone(),
             args: filled(args),
@@ -298,6 +328,61 @@ fn apply(deed: Deed, world: &mut World) -> Result<Did, String> {
                 ..Default::default()
             })
         }
+        Deed::Title(title) => {
+            let m = world.memory.as_mut().ok_or(NO_MEMORY)?;
+            if title.is_empty() {
+                return Err("the title came out empty".into());
+            }
+            if m.title_by.as_deref() == Some("user") {
+                return noted("left the title as you wrote it".into());
+            }
+            if m.title == title {
+                return noted("the title is already that".into());
+            }
+            let was = crate::memory::TitleWas {
+                was: std::mem::replace(&mut m.title, title.clone()),
+                was_by: m.title_by.replace("rule".into()),
+                set: title.clone(),
+            };
+            world.memory_changed = true;
+            Ok(Did {
+                note: format!("titled it {title}"),
+                added: Added {
+                    title: Some(was),
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+        }
+        Deed::Add { title, text } => {
+            let m = world.memory.as_mut().ok_or(NO_MEMORY)?;
+            if text.is_empty() {
+                return Err("there was nothing to add: the text came out empty".into());
+            }
+            let named = match title.is_empty() {
+                true => "a text".to_string(),
+                false => title.clone(),
+            };
+            if m.additions.iter().any(|a| a.text == text) {
+                return noted(format!("{named} is already in the memory"));
+            }
+            let id = ulid::Ulid::generate().to_string();
+            m.additions.push(crate::memory::Addition {
+                id: id.clone(),
+                title,
+                text,
+                at: crate::now_rfc3339(),
+            });
+            world.memory_changed = true;
+            Ok(Did {
+                note: format!("added {named} to the memory"),
+                added: Added {
+                    additions: vec![id],
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+        }
         Deed::Plugin { id, .. } => Err(format!("{id} is a plugin's action")),
     }
 }
@@ -318,6 +403,14 @@ fn changes(added: &Added) -> Vec<(String, Value)> {
         each("labels", "label", &added.labels),
         each("needs", "text", &added.needs),
         each("properties", "name", &added.properties),
+        each("additions", "id", &added.additions),
+        match &added.title {
+            Some(t) => vec![(
+                events::MEMORY_CHANGED.to_string(),
+                json!({ "field": "title", "title": t.set }),
+            )],
+            None => Vec::new(),
+        },
     ]
     .concat()
 }
@@ -515,7 +608,7 @@ fn perform(
                 Some(values) => Value::Object(
                     values
                         .iter()
-                        .map(|f| (f.name.clone(), f.value.clone()))
+                        .map(|f| (f.key.clone().unwrap_or(f.name.clone()), f.value.clone()))
                         .collect(),
                 ),
                 None => args,
@@ -1230,7 +1323,7 @@ impl Host for Paper<'_> {
         input: &Value,
         _who: connections::For,
     ) -> Result<Vec<made::Field>, connections::Stop> {
-        Ok(connections::fields_of(input))
+        Ok(connections::on_paper(input))
     }
 
     fn program(&mut self, id: &str, _told: Value, _world: &mut World) -> Result<Did, String> {
@@ -1238,9 +1331,59 @@ impl Host for Paper<'_> {
     }
 }
 
+/// One rule tried on a memory.
+#[derive(Debug, Serialize)]
+pub struct Tried {
+    /// Whether the rule's condition holds for this memory. The steps are
+    /// tried either way, so a rule can be tried on any memory.
+    pub holds: bool,
+    pub steps: Vec<Acted>,
+}
+
+/// Try one rule on a memory, on paper: what each step would make and what
+/// a step that reaches outside would send. Nothing is sent, asked or
+/// written. A step that would call a service shows the result its last
+/// real run on this memory made, if there was one.
+pub fn try_rule(lib: &Library, index: &Index, memory_id: &str, rule_id: &str) -> Result<Tried> {
+    let (set, mut paper, first) = paper(lib, index, memory_id, events::MEMORY_READY)?;
+    let rule = set
+        .rule(rule_id)
+        .with_context(|| format!("there is no rule {rule_id}; `lake rules` lists them"))?;
+    let zone = TimeZone::system();
+    let mut world = paper.world(Some(memory_id))?;
+    let (holds, captures) = {
+        let facts = world.facts(&first, &zone);
+        let judge = Judge::new(&set, &facts);
+        (judge.holds(&rule.cond), judge.captures(rule))
+    };
+    let acted = advance(
+        &mut paper, &mut world, rule, 0, None, &first, &zone, &captures,
+    )?;
+    Ok(Tried {
+        holds,
+        steps: acted.into_iter().map(|(_, acted)| acted).collect(),
+    })
+}
+
 /// What the rules would do if `kind` happened to this memory now, as if
 /// none had acted on it yet. Nothing is written anywhere.
 pub fn test(lib: &Library, index: &Index, memory_id: &str, kind: &str) -> Result<Vec<Step>> {
+    let (set, mut paper, first) = paper(lib, index, memory_id, kind)?;
+    paper.waiting.push_back(first);
+    let (zone, mut steps) = (TimeZone::system(), Vec::new());
+    while let Some(event) = paper.waiting.pop_front() {
+        steps.push(handle(&set, &mut paper, &event, &zone)?);
+    }
+    Ok(steps)
+}
+
+/// A memory as if no rule had acted on it yet, and the event to try on it.
+fn paper<'a>(
+    lib: &'a Library,
+    index: &Index,
+    memory_id: &str,
+    kind: &str,
+) -> Result<(std::sync::Arc<RuleSet>, Paper<'a>, Event)> {
     let set = load(lib)?;
     let live = world_of(lib, index, Some(memory_id))?;
     let Some(mut memory) = live.memory else {
@@ -1263,19 +1406,15 @@ pub fn test(lib: &Library, index: &Index, memory_id: &str, kind: &str) -> Result
         depth: 0,
         data: json!({}),
     };
-    let mut paper = Paper {
+    let paper = Paper {
         lib,
         world: (live.dir, memory, live.transcript),
         library: live.library,
         log: vec![first.clone()],
-        waiting: VecDeque::from([first]),
+        waiting: VecDeque::new(),
         kept,
     };
-    let (zone, mut steps) = (TimeZone::system(), Vec::new());
-    while let Some(event) = paper.waiting.pop_front() {
-        steps.push(handle(&set, &mut paper, &event, &zone)?);
-    }
-    Ok(steps)
+    Ok((set, paper, first))
 }
 
 /// A rule held against a memory: what it did there, and whether and why its
@@ -1397,6 +1536,14 @@ fn take_back(
         m.needs.retain(|n| !added.needs.contains(&n.text));
         plugins::remove_lines(lib, &added.notes);
         m.extra.retain(|name, _| !added.properties.contains(name));
+        m.additions.retain(|a| !added.additions.contains(&a.id));
+        // the old title comes back unless the title was changed since
+        if let Some(t) = added.title.as_ref().filter(|t| m.title == t.set) {
+            if m.title_by.as_deref() == Some("rule") {
+                m.title = t.was.clone();
+                m.title_by = t.was_by.clone();
+            }
+        }
         let run = m.runs.get_mut(&k).expect("listed by the caller");
         for rel in &added.files {
             if run.values.as_ref() == Some(rel) {
@@ -1896,4 +2043,20 @@ pub fn ask_again(lib: &Library, rule: &str, step: usize) -> Result<()> {
     );
     cfg.rules.ask_off.retain(|s| *s != key);
     cfg.save(&lib.config_path())
+}
+
+#[cfg(test)]
+mod title_tests {
+    use super::one_line;
+
+    #[test]
+    fn a_title_is_the_first_line_that_says_something_and_is_cut_at_a_word() {
+        assert_eq!(one_line("\n## Powder skis \nmore"), "Powder skis");
+        assert_eq!(one_line("  \n"), "");
+        let long = one_line(&"word, ".repeat(40));
+        assert!(
+            long.chars().count() <= 121 && long.ends_with("word…"),
+            "{long}"
+        );
+    }
 }

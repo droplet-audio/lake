@@ -48,8 +48,10 @@ export interface Memory extends Omit<MemorySummary, "dir" | "when" | "status" | 
   routing: LabelScore[];
   /** The parts of the clip Lake heard as TV, radio or a podcast: not the wearer's own words. */
   media_parts?: TimeRange[];
-  /** "user" once the title was typed by hand; Lake then leaves it alone. */
+  /** "user" once the title was typed by hand; Lake then leaves it alone. "rule" when a rule set it. */
   title_by?: string;
+  /** Texts rules added to the memory, oldest first. Absent when none. */
+  additions?: { id: string; title: string; text: string; at: string }[];
   /** Labels the person set by hand; they always win. */
   label_overrides: Record<string, boolean>;
   /** Labels added by hook scripts. */
@@ -155,7 +157,7 @@ export type ExportTemplate = "obsidian" | "markdown";
 
 export interface Config {
   library: { format: number };
-  models: { transcriber: string; vad: string; router: string; language: string; threads: number; speakers: boolean };
+  models: { transcriber: string; vad: string; router: string; titler: string; language: string; threads: number; speakers: boolean };
   export: { enabled: boolean; path: string; folder: string; template: ExportTemplate; attach_audio: boolean };
   hooks: { enabled: boolean; timeout_seconds: number };
   droplet: { auto_sync: boolean; delete_after_sync: boolean };
@@ -433,6 +435,23 @@ export interface SimpleCond {
 export interface SimpleAct {
   action: string;
   args: Record<string, string>;
+  /** What it is handed that is yes or no: `ask_first`, `search`. */
+  flags?: Record<string, boolean>;
+  /** For an action that fills fields: what the rule says about each, by the service's id. One not here is left to Claude. */
+  fields?: Record<string, SimpleField>;
+}
+
+/** A prompt kept in the library's prompts folder. A rule copies it in; changing it later changes no rule. */
+export interface SavedPrompt {
+  name: string;
+  text: string;
+}
+
+/** What a rule says about one field: always this value (which may use `{{ … }}`), or always empty. */
+export interface SimpleField {
+  name: string;
+  always?: string;
+  empty?: boolean;
 }
 
 /**
@@ -505,6 +524,30 @@ export interface StepValue {
   by?: string;
   /** Why it is empty, when a check emptied it. */
   note?: string;
+}
+
+/** What a step made: a document, or named values. */
+export type Made = { kind: "document"; title: string; body: string; sources?: string[]; assumed?: string[]; incomplete?: boolean } | { kind: "fields"; fields: StepValue[] };
+
+/** One step of a rule tried on paper. */
+export interface TriedStep {
+  action: string;
+  ok: boolean;
+  /** What it would do, or why it could not. */
+  note: string;
+  /** The name its result goes by. */
+  into?: string;
+  made?: Made;
+  /** RFC 3339: the result shown is the one a real run made then. Without it, a result is only a stand-in. */
+  reused?: string;
+  /** For a step that sends something out: what it would send. */
+  values?: StepValue[];
+}
+
+/** A rule tried on a memory. `holds` says whether its condition holds there; the steps are tried either way. */
+export interface TriedRule {
+  holds: boolean;
+  steps: TriedStep[];
 }
 
 /** What the person decides about a step that asks. */
@@ -604,6 +647,8 @@ export interface LakeApi {
   /** Save a rule made in the builder: a new one (id ""), or a change to one made there. */
   saveRule(rule: SimpleRule): Promise<RuleListing>;
   deleteRule(rule: string): Promise<RuleListing>;
+  /** Try a saved rule on a memory: what each step would make and send. Nothing is sent or written. */
+  tryRule(memoryId: string, rule: string): Promise<TriedRule>;
   /** Make a label of the person's own; without a colour it takes the one used least. */
   addLabel(name: string, color?: number): Promise<{ id: string; name: string; color: number }>;
   removeLabel(id: string): Promise<void>;
@@ -619,6 +664,11 @@ export interface LakeApi {
   /** Answer a step that asks: send it (and maybe stop asking), do not send it, retry from a step, or say it was done. */
   answerStep(id: string, rule: string, answer: StepAnswer, opts?: { step?: number; stopAsking?: boolean }): Promise<Memory>;
   listPlugins(): Promise<PluginList>;
+  /** The prompts the person keeps to start a rule's prompt from, by name. */
+  listPrompts(): Promise<SavedPrompt[]>;
+  /** Keep a prompt under a name (in place of the one that had it); answers the new list. */
+  savePrompt(name: string, text: string): Promise<SavedPrompt[]>;
+  removePrompt(name: string): Promise<SavedPrompt[]>;
   listConnections(): Promise<ConnectionStatus[]>;
   /** Try a pasted key (or the kept one) without keeping it. Resolves with what was checked. */
   testConnection(id: string, key: string | null): Promise<string>;

@@ -5,6 +5,7 @@ import type { Landing } from "../lib/moments";
 import { speakerColors } from "../lib/speakers";
 import { strings } from "../strings";
 import { WarningIcon } from "./Icons";
+import { Markdown } from "./Markdown";
 import { todosOf } from "../lib/today";
 import { RanItem } from "./Today";
 import { Player, type PlayerHandle, type StripPart } from "./Player";
@@ -303,6 +304,10 @@ export function Detail({ detail, summary, labels, models, audioUrl, playbackAudi
   const [confirming, setConfirming] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
   const [busy, setBusy] = useState(false);
+  // what rules added sits on a tab of its own; a memory without any has no tabs
+  const additions = memory.additions ?? [];
+  const [tab, setTab] = useState<{ memory: string; added: boolean }>({ memory: memory.id, added: false });
+  const onAdded = additions.length > 0 && tab.added && tab.memory === memory.id;
 
   const status = statusOf(memory, summary);
   const durationMs = peaks?.duration_ms || memory.duration_ms;
@@ -415,6 +420,28 @@ export function Detail({ detail, summary, labels, models, audioUrl, playbackAudi
         <div className="state">{strings.detail.transcribing}</div>
       ) : null}
 
+      {additions.length > 0 && (
+        <div className="tabs" role="tablist" aria-label={strings.detail.tabs}>
+          <button type="button" role="tab" aria-selected={!onAdded} className="tabs__tab" onClick={() => setTab({ memory: memory.id, added: false })}>
+            {strings.detail.tabMemory}
+          </button>
+          <button type="button" role="tab" aria-selected={onAdded} className="tabs__tab" onClick={() => setTab({ memory: memory.id, added: true })}>
+            {strings.detail.tabAdded(additions.length)}
+          </button>
+        </div>
+      )}
+
+      {onAdded &&
+        additions.map((a) => (
+          <section key={a.id} className="section" role="tabpanel">
+            <h2 className="section__heading">{a.title || strings.detail.addedUntitled}</h2>
+            <Markdown text={a.text} />
+            <p className="faint added__when">{strings.detail.addedAt(formatDateTime(a.at))}</p>
+          </section>
+        ))}
+
+      {!onAdded && (
+        <>
       {(memory.summary || status === "labelling") && (
         <section className="section">
           <h2 className="section__heading">{strings.detail.summary}</h2>
@@ -474,6 +501,9 @@ export function Detail({ detail, summary, labels, models, audioUrl, playbackAudi
             ))}
           </ul>
         </section>
+      )}
+
+        </>
       )}
 
       {naming && (

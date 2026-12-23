@@ -7,7 +7,7 @@ use lake_core::engines::Engines;
 use lake_core::engines::{Embedder, Router};
 use lake_core::transcript::duration_text;
 use lake_core::{Index, Library};
-use lake_ml::{E5Router, HeuristicEnricher, ModelManager};
+use lake_ml::{E5Router, ModelManager, TitlingEnricher};
 
 #[derive(Parser)]
 #[command(
@@ -243,7 +243,8 @@ enum Cmd {
     /// Connections to outside services, each with your own key
     /// (docs/CONNECTIONS.md). Alone: list them. `lake connect <id>` sets one
     /// up: the key is read from the prompt or from standard input, never
-    /// from an argument. Also: `test <id>`, `off <id>`, `forget <id>`,
+    /// from an argument. Also: `test <id>`, `choices <id> <step>` (what a
+    /// step can pick from, such as `database`), `off <id>`, `forget <id>`,
     /// `cap <id> <name> <a day>`, and for plugins `call <action>` (JSON in on
     /// standard input, JSON out)
     Connect {
@@ -255,6 +256,10 @@ enum Cmd {
     /// The plugins Lake knows, what each offers to rules, and how its
     /// actions last went (docs/PLUGINS.md)
     Plugins,
+    /// Prompts you keep to start a rule's prompt from, one file each in the
+    /// library's prompts folder. Alone: list them. Also `show <name>`,
+    /// `save <name>` (the text on standard input) and `remove <name>`
+    Prompts { words: Vec<String> },
     /// The hook scripts installed in <library>/hooks and how each last went
     /// (docs/HOOKS.md)
     Hooks,
@@ -313,6 +318,9 @@ enum RulesCmd {
         #[arg(long, default_value = "memory.ready")]
         event: String,
     },
+    /// Try one rule on a memory: what each step would make and what it
+    /// would send. Nothing is sent or written
+    Try { id: String, rule: String },
     /// Show what rules did to a memory and why each holds for it or not.
     /// With a rule's id, that rule alone
     Explain { id: String, rule: Option<String> },
@@ -504,6 +512,16 @@ fn load_router(lib: &Library) -> Result<Option<E5Router>> {
         return Ok(None);
     }
     Ok(Some(E5Router::open(&mm.path(id), &lib.learned_dir())?))
+}
+
+/// The enricher: first-sentence titles, or the title model's when its folder
+/// is in the library.
+fn load_enricher(lib: &Library) -> TitlingEnricher {
+    let model = lib.config().ok().and_then(|cfg| {
+        let mm = ModelManager::new(lib.models_dir()).ok()?;
+        lake_ml::title::load(&mm, &cfg.models.titler)
+    });
+    TitlingEnricher::new(model)
 }
 
 /// The meaning model for search, if it is installed. Nothing is said when it
@@ -704,6 +722,11 @@ fn connect(
             }
         }
         ["test", id] => println!("{}", connections::test(lib, id, None)?),
+        ["choices", id, step] => {
+            for c in connections::choices(lib, id, step, None)? {
+                println!("{}\t{}", c.value, c.label);
+            }
+        }
         ["off", id] => {
             connections::off(lib, id)?;
             println!("{id} is off. Its key is still in the keychain; `lake connect forget {id}` removes it.");
@@ -759,8 +782,8 @@ fn connect(
                 Err(stop) => anyhow::bail!("{}", stop.message),
             }
         }
-        ["test" | "off" | "forget" | "cap" | "call", ..] => anyhow::bail!(
-            "usage: lake connect [<id> | test <id> | off <id> | forget <id> | cap <id> <name> <a day> | call <action>]"
+        ["test" | "choices" | "off" | "forget" | "cap" | "call", ..] => anyhow::bail!(
+            "usage: lake connect [<id> | test <id> | choices <id> <step> | off <id> | forget <id> | cap <id> <name> <a day> | call <action>]"
         ),
         [id] => {
             let all = connections::list(lib, Some(index))?;
@@ -801,7 +824,7 @@ fn connect(
             }
         }
         _ => anyhow::bail!(
-            "usage: lake connect [<id> | test <id> | off <id> | forget <id> | cap <id> <name> <a day> | call <action>]"
+            "usage: lake connect [<id> | test <id> | choices <id> <step> | off <id> | forget <id> | cap <id> <name> <a day> | call <action>]"
         ),
     }
     Ok(())
@@ -896,6 +919,35 @@ fn main() -> Result<()> {
                     );
                     if errors > 0 {
                         std::process::exit(1);
+                    }
+                }
+                Some(RulesCmd::Try { id, rule }) => {
+                    let tried = lake_core::rules::try_rule(&lib, &index, id, rule)?;
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&tried)?);
+                    } else {
+                        if !tried.holds {
+                            println!("(the rule's condition does not hold for this memory; tried anyway)");
+                        }
+                        for (n, step) in tried.steps.iter().enumerate() {
+                            let ok = if step.ok { "would have" } else { "FAILS:" };
+                            println!("{}. {} · {ok} {}", n + 1, step.action, step.note);
+                            if let Some(at) = &step.reused {
+                                println!(
+                                    "     shown with the result its last real run made ({at})"
+                                );
+                            }
+                            for v in &step.values {
+                                let value = match &v.value {
+                                    serde_json::Value::Null => v.note.clone().unwrap_or_default(),
+                                    serde_json::Value::String(s) => {
+                                        s.lines().next().unwrap_or_default().to_string()
+                                    }
+                                    other => other.to_string(),
+                                };
+                                println!("     would send {}: {value}", v.name);
+                            }
+                        }
                     }
                 }
                 Some(RulesCmd::Test { id, event }) => {
@@ -1082,6 +1134,31 @@ fn main() -> Result<()> {
             let (lib, index) = open(&cli)?;
             connect(&lib, &index, words, set, cli.json)?;
         }
+        Cmd::Prompts { words } => {
+            let (lib, _) = open(&cli)?;
+            let words: Vec<&str> = words.iter().map(String::as_str).collect();
+            match words[..] {
+                [] | ["list"] => {
+                    let all = lake_core::prompts::list(&lib)?;
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&all)?);
+                    } else {
+                        all.iter().for_each(|p| println!("{}", p.name));
+                    }
+                }
+                ["show", name] => print!("{}", lake_core::prompts::show(&lib, name)?.text),
+                ["save", name] => {
+                    let mut text = String::new();
+                    std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)?;
+                    let saved = lake_core::prompts::save(&lib, name, &text)?;
+                    println!("saved {}", saved.name);
+                }
+                ["remove", name] => lake_core::prompts::remove(&lib, name)?,
+                _ => anyhow::bail!(
+                    "usage: lake prompts [list | show <name> | save <name> | remove <name>]"
+                ),
+            }
+        }
         Cmd::Plugins => {
             let (lib, index) = open(&cli)?;
             let plugins = lake_core::plugins::load(&lib);
@@ -1250,7 +1327,7 @@ fn main() -> Result<()> {
             let (lib, index) = open(&cli)?;
             let transcriber = load_transcriber(&lib, model.as_deref())?;
             let router = load_router(&lib)?;
-            let enricher = HeuristicEnricher::new();
+            let enricher = load_enricher(&lib);
             let diarizer = load_diarizer(&lib);
             let files = collect_files(paths);
             if files.is_empty() {
@@ -1349,7 +1426,7 @@ fn main() -> Result<()> {
             }
             let transcriber = load_transcriber(&lib, None)?;
             let router = load_router(&lib)?;
-            let enricher = HeuristicEnricher::new();
+            let enricher = load_enricher(&lib);
             let diarizer = load_diarizer(&lib);
             let mut engines = Engines {
                 transcriber: transcriber.as_ref(),
@@ -1374,7 +1451,7 @@ fn main() -> Result<()> {
             let dir = locate(&lib, &index, id)?;
             let transcriber = load_transcriber(&lib, None)?;
             let router = load_router(&lib)?;
-            let enricher = HeuristicEnricher::new();
+            let enricher = load_enricher(&lib);
             let diarizer = load_diarizer(&lib);
             let mut engines = Engines {
                 transcriber: transcriber.as_ref(),
@@ -1404,7 +1481,7 @@ fn main() -> Result<()> {
             }
             let transcriber = load_transcriber(&lib, None)?;
             let router = load_router(&lib)?;
-            let enricher = HeuristicEnricher::new();
+            let enricher = load_enricher(&lib);
             let diarizer = load_diarizer(&lib);
             let mut engines = Engines {
                 transcriber: transcriber.as_ref(),
@@ -1782,7 +1859,7 @@ fn main() -> Result<()> {
                     .map(|id| locate(&lib, &index, id))
                     .collect::<Result<_>>()?
             };
-            let enricher = HeuristicEnricher::new();
+            let enricher = load_enricher(&lib);
             // routing needs no speech model: a stand-in that is never called,
             // since every memory routed here is already transcribed
             let none = NoTranscriber;
@@ -2112,7 +2189,7 @@ fn speakers_cmd(
         // a memory: run its speakers stage again
         let dir = locate(lib, index, target)?;
         let transcriber = load_transcriber(lib, None)?;
-        let enricher = HeuristicEnricher::new();
+        let enricher = load_enricher(lib);
         let mut engines = Engines {
             transcriber: transcriber.as_ref(),
             // only the speakers stage runs again; the labels stay

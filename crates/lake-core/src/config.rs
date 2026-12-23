@@ -90,6 +90,9 @@ pub struct ModelsConfig {
     pub vad: String,
     /// Model id of the text embedder the router sorts memories with.
     pub router: String,
+    /// Name of the folder in the models directory that holds the title
+    /// model; without that folder a title is the clip's first sentence.
+    pub titler: String,
     /// BCP-47 code or "auto".
     pub language: String,
     /// Threads for the recogniser; 0 = physical cores minus two.
@@ -175,6 +178,7 @@ impl Default for ModelsConfig {
             transcriber: "parakeet-tdt-0.6b-v3-int8".into(),
             vad: "silero-vad".into(),
             router: "multilingual-e5-base".into(),
+            titler: "flan-t5-title".into(),
             language: "auto".into(),
             threads: 0,
             speakers: true,

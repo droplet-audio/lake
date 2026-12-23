@@ -343,6 +343,12 @@ impl Arg {
         match self {
             Arg::Fixed(v) => v.clone(),
             Arg::Template(t) => Value::String(t.render(facts, captures)),
+            Arg::Table(pairs) => Value::Object(
+                pairs
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.value(facts, captures)))
+                    .collect(),
+            ),
         }
     }
 }

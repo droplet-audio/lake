@@ -27,12 +27,14 @@ fence them yet, so install only what you would run yourself ([PLUGINS.md](PLUGIN
 
 | Connection | Hosts | What is sent | Never sent | Opt-in? |
 |---|---|---|---|---|
-| Claude (`anthropic`) | `api.anthropic.com` | The words of the one memory a rule picked, the rule's prompt, your About me note if the prompt uses it, and any earlier result the prompt names | Audio, voices, other memories, file paths, or your name unless it is in those words | yes: off until the person sets it up with their own key; `lake connect off anthropic` turns it off |
+| Claude (`anthropic`) | `api.anthropic.com` | The words of the one memory a rule picked, the rule's prompt, your About me note if the prompt uses it, and any earlier result the prompt names. When a step leaves fields for Claude to fill: the result they are filled from, and the names of those fields and of their options | Audio, voices, other memories, file paths, or your name unless it is in those words | yes: off until the person sets it up with their own key; `lake connect off anthropic` turns it off |
+| ChatGPT (`openai`) | `api.openai.com` | The words of the one memory a rule picked, the rule's prompt, your About me note if the prompt uses it, and any earlier result the prompt names. When a step leaves fields for ChatGPT to fill: the result they are filled from, and the names of those fields and of their options | Audio, voices, other memories, file paths, or your name unless it is in those words | yes: off until the person sets it up with their own key; `lake connect off openai` turns it off |
 
 The table is written from each connection's declaration in `lake-core::connections`, and a
-test fails when the two differ. Setting Claude up, and `lake connect test anthropic`, send one
+test fails when the two differ. Setting Claude or ChatGPT up, and `lake connect test anthropic` or `openai`, send one
 request that lists the models the key can use and none of your text. Anthropic keeps requests
-for up to 30 days.
+for up to 30 days. OpenAI keeps them for up to 30 days to watch for abuse; Lake asks it not
+to store them as conversations.
 
 Not present: telemetry, crash reporting, any cloud model or integration that is not a
 connection listed above.

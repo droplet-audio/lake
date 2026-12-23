@@ -27,14 +27,18 @@ without Tauri) the UI runs against a mock that implements the same contract.
 | `set_title` | `{ id, title }` | `Memory` |
 | `set_done` | `{ id, todo, done: boolean }` | `Memory`; ticks one of its to-dos (`actions`, and the `needs` rules put there) off or unticks it. `todo` is the to-do's text. Saved in `memory.json` as `done`, so it holds across restarts and computers |
 | `list_rules` | none | `RuleListing`: `{ folder, rules: RuleView[], problems }`. Every rule that loaded, in the order they are tried, with its condition on one line, its actions, and how many memories it acted on in the last seven days. `simple` is the rule as the form holds it (`null` when it is not plain enough) and `editable` says it lives in `rules/app.toml` |
-| `save_rule` | `{ rule: SimpleRule }` | `RuleListing`; writes a rule made in the form to `rules/app.toml` (an empty `id` makes a new one). Refused with the reason when it would not compile or the rule lives in another file. `SimpleRule` is `{ id, title, groups: [[{ field, op, values }]], then: [{ action, args }] }`: every test of a group must hold and one group is enough |
+| `try_rule` | `{ id, rule }` | `TriedRule` (`holds`, `steps`: `action`, `ok`, `note`, `into`, `made`, `reused`, `values`): one rule tried on a memory on paper. Nothing is sent, asked or written; a step that would call a service shows the result of its last real run on that memory (`reused` is when), or a stand-in. |
+| `list_prompts` | none | `SavedPrompt[]` (`name`, `text`): the prompts kept in `<library>/prompts/`, by name. |
+| `save_prompt` | `{ name, text }` | `SavedPrompt[]`; keeps the text under the name, in place of the one that had it. |
+| `remove_prompt` | `{ name }` | `SavedPrompt[]` |
+| `save_rule` | `{ rule: SimpleRule }` | `RuleListing`; writes a rule made in the form to `rules/app.toml` (an empty `id` makes a new one). A step holds its `action`, its text `args`, its yes-or-no `flags` (`ask_first`, `search`) and, for a step that fills fields, `fields` by the service's id (`{ name, always }` or `{ name, empty: true }`; one not named is left to Claude). The form lists what a step can pick from with `connection_choices` (`database`, `fields:<database>`). Refused with the reason when it would not compile or the rule lives in another file. `SimpleRule` is `{ id, title, groups: [[{ field, op, values }]], then: [{ action, args }] }`: every test of a group must hold and one group is enough |
 | `delete_rule` | `{ rule }` | `RuleListing`; deletes a rule that is in `rules/app.toml` |
 | `add_label` | `{ name, color?: 1..6 }` | `LabelInfo`; a label of the person's own, kept in `lake.toml` |
 | `remove_label` | `{ id }` | nothing; takes one of the person's own labels off the list (memories keep it) |
 | `set_rule_on` | `{ rule, on: boolean }` | `RuleListing`; switches a rule on or off (kept in `lake.toml`, the rule file is not touched) |
 | `rule_activity` | `{ id: string \| null, limit }` | `RuleActivity[]`, newest first: each time a rule acted on that memory, or on any (`null`), with what it did and whether it can still be taken back |
 | `undo_rule` | `{ id, rule }` | `Memory`; takes back what the rule added to the memory. Emits `lake://memory-updated` |
-| `step_values` | `{ id, rule }` | `StepValue[]` (`name`, `value`, `source`, `by`, `note`): the exact values the rule's step that waits for a yes in this memory would send. A memory's `needs` entry for such a step carries `ask` (`kind`: `approve`, `failed`, `unknown`, `edited`, `setup` or `cap`; `rule`; `step`; `reach`: `own` or `others`; `connection`: for `setup` and `cap`, the connection the step needs) |
+| `step_values` | `{ id, rule }` | `StepValue[]` (`name`, `value`, `source`, `by`, `note`, and `key` when the action calls the value something else): the exact values the rule's step that waits for a yes in this memory would send. A memory's `needs` entry for such a step carries `ask` (`kind`: `approve`, `failed`, `unknown`, `edited`, `setup` or `cap`; `rule`; `step`; `reach`: `own` or `others`; `connection`: for `setup` and `cap`, the connection the step needs) |
 | `set_step_value` | `{ id, rule, name, value }` | `StepValue[]`; changes one of those values before the yes and marks it `by: "you"` |
 | `answer_step` | `{ id, rule, answer, step?, stop_asking? }` | `Memory`. `answer` is `send` (the waiting step sends the values on file and the rule goes on; `stop_asking` makes this step not ask again), `dont_send` (the rule ends there), `retry` (run again from `step`, or from where it stopped) or `done` (a step that may have run when Lake stopped did). Emits `lake://memory-updated`. CLI twins: `lake rules approve`, `reject`, `retry`, `done` |
 | `list_connections` | none | `ConnectionStatus[]`: each connection's declaration (`id`, `name`, `about`, `hosts`, `sends`, `never`, `costs`, `keeps`, `caps`), `on`, `has_key` (`null`: the keychain cannot be asked), `settings`, its `setup` screens, its `actions` and `used` (each cap with today's count). CLI twin: `lake connect` |
@@ -121,6 +125,7 @@ interface Memory extends Omit<MemorySummary, "dir" | "when" | "status" | "source
   start_estimated: boolean;
   routing: { label: string; score: number; on: boolean; evidence?: { text: string; start_ms: number | null } }[];
   label_overrides: Record<string, boolean>; hook_labels: string[];
+  title_by?: string; additions?: { id: string; title: string; text: string; at: string }[];
   actions: string[]; done?: Record<string, string>; consent: "unknown" | "announced" | "oneparty";
   stages: Record<string, { state: "pending" | "done" | "failed"; at: string; error?: string }>;
   provenance: { lake_version: string; transcriber?: string; transcriber_model?: string; router?: string; route_ms?: number; enricher?: string; transcribe_seconds?: number };
@@ -135,7 +140,7 @@ interface Peaks { buckets: number; duration_ms: number; values: [number, number]
 
 interface Config {
   library: { format: number };
-  models: { transcriber: string; vad: string; router: string; language: string; threads: number };
+  models: { transcriber: string; vad: string; router: string; titler: string; language: string; threads: number };
   export: { enabled: boolean; path: string; folder: string; template: "obsidian" | "markdown"; attach_audio: boolean };
   hooks: { enabled: boolean; timeout_seconds: number };
 }
