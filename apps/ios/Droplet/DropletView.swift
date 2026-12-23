@@ -1,7 +1,9 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct DropletView: View {
     @EnvironmentObject var model: AppModel
+    @State private var choosingClips = false
 
     private var status: String {
         if !model.paired { return Strings.notPaired }
@@ -36,10 +38,14 @@ struct DropletView: View {
                     get: { !model.speechFirst }, set: { model.speechFirst = !$0 }))
                 Button(Strings.simulate) { model.simulatePress() }
                     .disabled(model.ready != .ready)
+                Button(Strings.addClips) { choosingClips = true }
             } header: {
                 Text(Strings.stillSimulated)
             } footer: {
-                Text(model.demoClips == 0 && model.ready == .ready ? Strings.noDemoClips : Strings.simulateBody)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(model.demoClips == 0 ? Strings.noDemoClips : Strings.simulateBody(model.demoClips))
+                    if let note = model.clipsNote { Text(note) }
+                }
             }
             if let problem = model.problem {
                 Section(Strings.lastProblem) {
@@ -48,5 +54,11 @@ struct DropletView: View {
             }
         }
         .navigationTitle(Strings.droplet)
+        // a Droplet's clip files have no type iOS knows, so any file can be picked
+        .fileImporter(
+            isPresented: $choosingClips, allowedContentTypes: [.data], allowsMultipleSelection: true
+        ) { result in
+            if case .success(let files) = result { model.addClips(files) }
+        }
     }
 }

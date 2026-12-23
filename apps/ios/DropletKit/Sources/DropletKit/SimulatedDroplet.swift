@@ -13,7 +13,7 @@ public final class SimulatedDroplet: PacketLink, @unchecked Sendable {
 
     private let lock = NSLock()
     private let queue = PacketQueue()
-    private let stored: [Data]
+    private var stored: [Data]
     private var saved: [(info: ClipInfo, data: Data)] = []
     private var nextStored = 0
     private var lastId: UInt32 = 0
@@ -36,6 +36,14 @@ public final class SimulatedDroplet: PacketLink, @unchecked Sendable {
     }
 
     // ---- what a person does to it ----
+
+    /// Other clips to serve from the next press on. The ones already saved
+    /// stay as they are.
+    public func load(_ clips: [Data]) {
+        lock.lock()
+        stored = clips
+        lock.unlock()
+    }
 
     /// Button 1 of the stand-in: the next stored clip is "saved" as a new
     /// clip (new number, new stamp, recorded just now) and the event is sent.
