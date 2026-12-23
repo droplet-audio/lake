@@ -4261,6 +4261,29 @@ button.gmap__row:hover {
   font-size: 0.92em;
 }
 
+.markdown__table {
+  overflow-x: auto;
+}
+
+.markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-sm);
+}
+
+.markdown th,
+.markdown td {
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--hairline);
+  text-align: left;
+  vertical-align: top;
+}
+
+.markdown th {
+  font-weight: 600;
+  color: var(--text-2);
+}
+
 .added__when {
   margin: 0;
   font-size: var(--fs-xs);
