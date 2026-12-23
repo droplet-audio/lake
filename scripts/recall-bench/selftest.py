@@ -134,12 +134,12 @@ def units():
 
 
 def split():
-    assert [recall.recording(f) for f in ("SBC001-3.flac", "Y-4lKE4djXg-0.flac", "tuesday.wav")] == ["SBC001", "Y-4lKE4djXg", "tuesday"]
+    assert [recall.recording(f) for f in ("SBC001-3.flac", "Y-4lKE4djXg-0.flac", "MTG_30830-1.flac", "tuesday.wav")] == ["SBC001", "Y-4lKE4djXg", "MTG_30830", "tuesday"]
     assert [recall.held_out(f) for f in ("SBC001-0.flac", "SBC001-3.flac", "SBC002-1.flac", "Y-4lKE4djXg-2.flac")] == [False, False, True, True]
     assert [recall.held_out(f) for f in TALK] == [False, False, True]
     # The questions of this repository. If a count changes, the parts changed, and a search that
     # was tuned on one part has since seen the other.
-    for name, details, described in (("conversations", (27, 68), (50, 120)), ("videos", (25, 44), (42, 96))):
+    for name, details, described in (("conversations", (27, 68), (50, 120)), ("videos", (25, 44), (42, 96)), ("meetings", (158, 415), (184, 472))):
         for file, counts in (("details.json", details), ("described.json", described)):
             rows = json.load(open(os.path.join(HERE, "sets", name, file), encoding="utf-8"))
             assert (sum(recall.held_out(r["rec"] + "-0.flac") for r in rows), len(rows)) == counts, f"{name}/{file}: the held-out part changed"
