@@ -220,7 +220,10 @@ A step that reaches outside Lake can wait for your yes: `ask_first = true` on th
 Every action says where it reaches. Lake's own actions (`tag.add`, `needs-you.add`, …)
 stay inside Lake and never ask; `ask_first` on one is a mistake `lake rules check` names.
 An action that runs a program (`script.run`, a plugin's) counts as reaching other people,
-since Lake cannot know what the program does with what it is handed.
+since Lake cannot know what the program does with what it is handed. An action of a
+connection ([CONNECTIONS.md](CONNECTIONS.md)) says for itself whether it stays in your own
+space in the service or can reach other people. A step whose connection is not set up, or
+is over today's limit, stops like a failed step and Needs you says which.
 
 - When the rule gets to such a step, Lake writes the exact values it would send to
   `runs/<rule id>/<step>-values.json` in the memory's folder, marks the step `waiting`

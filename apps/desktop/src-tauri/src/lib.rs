@@ -989,6 +989,74 @@ fn answer_step(
     Ok(m)
 }
 
+/// Every connection Lake has, with how it is set up and today's use.
+#[tauri::command]
+fn list_connections(state: State<AppState>) -> CmdResult<Vec<lake_core::connections::Status>> {
+    let index = state.index.lock().unwrap();
+    lake_core::connections::list(&state.lib, Some(&index)).map_err(err)
+}
+
+/// Try a key the person pasted (or the kept one) without keeping anything.
+#[tauri::command(async)]
+fn test_connection(state: State<AppState>, id: String, key: Option<String>) -> CmdResult<String> {
+    lake_core::connections::test(&state.lib, &id, key.as_deref()).map_err(err)
+}
+
+/// What a "choose" step of setup offers, fetched with the pasted or kept key.
+#[tauri::command(async)]
+fn connection_choices(
+    state: State<AppState>,
+    id: String,
+    step: String,
+    key: Option<String>,
+) -> CmdResult<Vec<lake_core::connections::Choice>> {
+    lake_core::connections::choices(&state.lib, &id, &step, key.as_deref()).map_err(err)
+}
+
+/// Finish setup: the key goes to the keychain only if the service takes it.
+#[tauri::command(async)]
+fn connect(
+    state: State<AppState>,
+    id: String,
+    key: Option<String>,
+    settings: std::collections::BTreeMap<String, String>,
+    caps: std::collections::BTreeMap<String, u32>,
+) -> CmdResult<String> {
+    let note =
+        lake_core::connections::connect(&state.lib, &id, key.as_deref(), &settings).map_err(err)?;
+    for (name, cap) in caps {
+        lake_core::connections::set_cap(&state.lib, &id, &name, cap).map_err(err)?;
+    }
+    Ok(note)
+}
+
+/// Turn a connection off; with `forget`, delete its key and choices too.
+#[tauri::command]
+fn disconnect(state: State<AppState>, id: String, forget: bool) -> CmdResult<()> {
+    match forget {
+        true => lake_core::connections::forget(&state.lib, &id),
+        false => lake_core::connections::off(&state.lib, &id),
+    }
+    .map_err(err)
+}
+
+/// Open the service's own page where a key is made, in the browser. Only
+/// the page the connection itself names can be opened this way.
+#[tauri::command]
+fn open_key_page(app: AppHandle, id: String) -> CmdResult<()> {
+    use lake_core::connections::SetupStep;
+    use tauri_plugin_opener::OpenerExt;
+    let connection = lake_core::connections::find(&id).ok_or("no such connection")?;
+    let page = connection.setup().into_iter().find_map(|s| match s {
+        SetupStep::Key { page, .. } => Some(page),
+        SetupStep::Choose { .. } => None,
+    });
+    let page = page
+        .filter(|p| p.starts_with("https://"))
+        .ok_or("it has no key page")?;
+    app.opener().open_url(page, None::<&str>).map_err(err)
+}
+
 #[derive(Serialize)]
 pub struct PluginList {
     folder: String,
@@ -1960,6 +2028,12 @@ pub fn run() {
             set_step_value,
             answer_step,
             list_plugins,
+            list_connections,
+            test_connection,
+            connection_choices,
+            connect,
+            disconnect,
+            open_key_page,
             set_config,
             export_all,
             reindex,

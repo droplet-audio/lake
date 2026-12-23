@@ -51,6 +51,9 @@ pub const CORE_ACTIONS: [&str; 4] = ["emit", "state.set", "tag.add", "label.add"
 /// program can hand back a `result` (docs/PLUGINS.md); Lake's own actions
 /// and the two that only write inside Lake make nothing.
 pub fn makes(action: &str) -> bool {
+    if let Some((_, info)) = crate::connections::action(action) {
+        return info.makes.is_some();
+    }
     !CORE_ACTIONS.contains(&action) && !["needs-you.add", "note.append"].contains(&action)
 }
 
@@ -78,6 +81,9 @@ impl Reach {
 /// Where an action reaches. A program can do anything with what it is
 /// handed, so every action that runs one counts as reaching others.
 pub fn reach(action: &str) -> Reach {
+    if let Some((_, info)) = crate::connections::action(action) {
+        return info.reach;
+    }
     if makes(action) {
         Reach::Others
     } else {
@@ -268,10 +274,14 @@ pub fn load_for(lib: &Library, system: &str) -> Vec<Plugin> {
     plugins
 }
 
-/// The actions plugins offer to rules: `None` when one can be used, or why
-/// it cannot.
+/// The actions plugins and connections offer to rules: `None` when one can
+/// be used, or why it cannot. A connection's action is offered whether or
+/// not it is set up: a step that needs one that is not stops and says so.
 pub fn offered(plugins: &[Plugin]) -> BTreeMap<String, Option<String>> {
     let mut actions = BTreeMap::new();
+    for c in crate::connections::all() {
+        actions.extend(c.actions().into_iter().map(|a| (a.id, None)));
+    }
     for p in plugins {
         for a in &p.actions {
             let why = p

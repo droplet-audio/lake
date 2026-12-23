@@ -9,6 +9,8 @@ export interface StepActions {
   values: (memoryId: string, rule: string) => Promise<StepValue[]>;
   setValue: (memoryId: string, rule: string, name: string, value: unknown) => Promise<StepValue[]>;
   answer: (memoryId: string, rule: string, answer: StepAnswer, opts?: { step?: number; stopAsking?: boolean }) => Promise<void>;
+  /** Go to where connections are set up. */
+  openConnections?: () => void;
 }
 
 /** The exact values a step sends: one row each, the ones Claude filled marked, the sentence a value came from under it. */
@@ -108,6 +110,16 @@ export function StepCard({ memoryId, text, ask, steps, onOpen, onDismiss }: { me
               {t.dontSend}
             </button>
           </>
+        )}
+        {(ask.kind === "setup" || ask.kind === "cap") && steps.openConnections && (
+          <button type="button" className="btn btn--primary btn--small" onClick={steps.openConnections}>
+            {t.openConnections}
+          </button>
+        )}
+        {(ask.kind === "setup" || ask.kind === "cap") && (
+          <button type="button" className="btn btn--quiet btn--small" disabled={busy} onClick={() => answer("retry", { step: ask.step })}>
+            {t.retryFrom(ask.step)}
+          </button>
         )}
         {(ask.kind === "failed" || ask.kind === "unknown") && (
           <button type="button" className="btn btn--primary btn--small" disabled={busy} onClick={() => answer("retry", { step: ask.step })}>

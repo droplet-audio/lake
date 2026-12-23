@@ -13,6 +13,7 @@ use super::compile::{Act, Action, Rule, RuleSet};
 use super::eval::{Facts, Judge};
 use super::made::{self, Made};
 use super::{load, read_state, write_state, CONSUMER};
+use crate::connections;
 use crate::events::{self, Event};
 use crate::index::Index;
 use crate::library::Library;
@@ -73,6 +74,8 @@ struct World {
     made: BTreeMap<String, Made>,
     /// On paper: what the rules really did to this memory before.
     kept: BTreeMap<String, Run>,
+    /// Why the connection the last step used stopped it, and which one.
+    stopped: Option<(String, String)>,
 }
 
 impl World {
@@ -95,6 +98,7 @@ impl World {
             library_changed: false,
             made: BTreeMap::new(),
             kept: BTreeMap::new(),
+            stopped: None,
         }
     }
 
@@ -123,6 +127,20 @@ trait Host {
     /// Run the program behind a plugin's action for the world's memory.
     /// `told` goes to the program with the memory.
     fn program(&mut self, action: &str, told: Value, world: &mut World) -> Result<Did, String>;
+    /// Do an action of a connection for a rule (docs/CONNECTIONS.md).
+    fn connection(
+        &mut self,
+        action: &str,
+        input: &Value,
+        who: connections::For,
+    ) -> Result<connections::Output, connections::Stop>;
+    /// The exact values an action of a connection would send.
+    fn proposal(
+        &mut self,
+        action: &str,
+        input: &Value,
+        who: connections::For,
+    ) -> Result<Vec<made::Field>, connections::Stop>;
     fn lib(&self) -> &Library;
     /// Nothing outside the world in hand may be touched.
     fn dry(&self) -> bool;
@@ -432,25 +450,39 @@ fn announce(
 /// The values a step that reaches outside Lake would send, in the order
 /// the rule wrote them.
 fn propose(
+    host: &mut dyn Host,
+    world: &mut World,
+    rule: &Rule,
     action: &Action,
-    facts: &Facts,
+    event: &Event,
+    zone: &TimeZone,
     captures: &BTreeMap<String, String>,
-) -> Vec<made::Field> {
-    match plan(action, facts, captures) {
-        Deed::Plugin {
-            args: Value::Object(args),
-            ..
-        } => args
-            .into_iter()
-            .map(|(name, value)| made::Field {
-                name,
-                value,
-                by: Some("rule".into()),
-                ..Default::default()
-            })
-            .collect(),
-        _ => Vec::new(),
+) -> Result<Vec<made::Field>, String> {
+    match plan(action, &world.facts(event, zone), captures) {
+        Deed::Plugin { id, args } if connections::action(&id).is_some() => {
+            let memory = world.memory.as_ref().map(|m| m.id.clone());
+            let who = connections::For {
+                rule: Some(&rule.id),
+                memory: memory.as_deref(),
+                plugin: None,
+            };
+            host.proposal(&id, &args, who)
+                .map_err(|stop| stopped(world, &id, stop))
+        }
+        Deed::Plugin { args, .. } => Ok(connections::fields_of(&args)),
+        _ => Ok(Vec::new()),
     }
+}
+
+/// Keep why a connection stopped a step for the card in Needs you.
+fn stopped(world: &mut World, action: &str, stop: connections::Stop) -> String {
+    if let (Some((c, _)), true) = (
+        connections::action(action),
+        stop.kind != connections::StopKind::Failed,
+    ) {
+        world.stopped = Some((stop.ask().to_string(), c.declaration().id));
+    }
+    stop.message
 }
 
 /// Do one action of a rule for the world in hand. `values` stand in for
@@ -478,6 +510,26 @@ fn perform(
                 ),
                 None => args,
             };
+            if connections::action(&id).is_some() {
+                let memory = world.memory.as_ref().map(|m| m.id.clone());
+                let who = connections::For {
+                    rule: Some(&rule.id),
+                    memory: memory.as_deref(),
+                    plugin: None,
+                };
+                let out = host
+                    .connection(&id, &args, who)
+                    .map_err(|stop| stopped(world, &id, stop))?;
+                return Ok(Did {
+                    note: out.note,
+                    added: Added {
+                        undo: out.receipt,
+                        ..Default::default()
+                    },
+                    made: out.made,
+                    ..Default::default()
+                });
+            }
             let told = json!({ "args": args, "rule": rule.id, "trigger": event });
             let inside = match (&world.dir, &mut world.memory) {
                 (Some(dir), Some(m)) => {
@@ -514,7 +566,10 @@ fn perform(
 /// repeated without the person.
 fn repeatable(action: &Action) -> bool {
     match &action.act {
-        Act::Plugin { id, .. } => id == "needs-you.add",
+        Act::Plugin { id, .. } => match connections::action(id) {
+            Some((_, info)) => info.again,
+            None => id == "needs-you.add",
+        },
         _ => true,
     }
 }
@@ -548,6 +603,7 @@ fn ask_about(
             rule: rule.id.clone(),
             step,
             reach: reach.map(str::to_string),
+            connection: None,
         }),
     });
 }
@@ -605,9 +661,10 @@ fn advance(
                 _ => Err("the values it was to send are gone".to_string()),
             }
         } else {
-            let fields = propose(action, &world.facts(event, zone), captures);
-            match &world.dir {
-                Some(dir) if !host.dry() => {
+            let fields = propose(host, world, rule, action, event, zone, captures);
+            match (&world.dir, fields) {
+                (_, Err(why)) => Err(why),
+                (Some(dir), Ok(fields)) if !host.dry() => {
                     let rel = made::values_path(&rule.id, n + 1);
                     let fields_made = Made::Fields {
                         fields: fields.clone(),
@@ -617,7 +674,7 @@ fn advance(
                         .map(|()| Some(fields))
                         .map_err(|e| format!("{e:#}"))
                 }
-                _ => Ok(Some(fields)),
+                (_, Ok(fields)) => Ok(Some(fields)),
             }
         };
         let asks = action.ask_first
@@ -771,7 +828,11 @@ fn advance(
         if let Some(m) = &mut world.memory {
             if !ok && !host.dry() {
                 let text = format!("{} stopped at step {}: {note}", rule.title, n + 1);
-                ask(m, rule, n + 1, FAILED, text);
+                let (kind, connection) = world.stopped.take().unzip();
+                ask(m, rule, n + 1, kind.as_deref().unwrap_or(FAILED), text);
+                if let Some(ask) = m.needs.last_mut().and_then(|n| n.ask.as_mut()) {
+                    ask.connection = connection;
+                }
             }
             m.runs.insert(key(n), run.clone());
             world.memory_changed = true;
@@ -875,6 +936,24 @@ impl Host for Live<'_> {
 
     fn dry(&self) -> bool {
         false
+    }
+
+    fn connection(
+        &mut self,
+        action: &str,
+        input: &Value,
+        who: connections::For,
+    ) -> Result<connections::Output, connections::Stop> {
+        connections::call(self.lib, Some(self.index), who, action, input)
+    }
+
+    fn proposal(
+        &mut self,
+        action: &str,
+        input: &Value,
+        who: connections::For,
+    ) -> Result<Vec<made::Field>, connections::Stop> {
+        connections::propose(self.lib, Some(self.index), who, action, input)
     }
 
     fn program(&mut self, id: &str, told: Value, world: &mut World) -> Result<Did, String> {
@@ -995,6 +1074,27 @@ impl Host for Paper<'_> {
 
     fn dry(&self) -> bool {
         true
+    }
+
+    fn connection(
+        &mut self,
+        action: &str,
+        _input: &Value,
+        _who: connections::For,
+    ) -> Result<connections::Output, connections::Stop> {
+        Ok(connections::Output {
+            note: format!("use {action} (a connection: nothing is sent in a test)"),
+            ..Default::default()
+        })
+    }
+
+    fn proposal(
+        &mut self,
+        _action: &str,
+        input: &Value,
+        _who: connections::For,
+    ) -> Result<Vec<made::Field>, connections::Stop> {
+        Ok(connections::fields_of(input))
     }
 
     fn program(&mut self, id: &str, _told: Value, _world: &mut World) -> Result<Did, String> {
@@ -1118,6 +1218,7 @@ pub fn explain(
 /// not changed, and what its plugins did elsewhere, where they say how.
 fn take_back(
     lib: &Library,
+    index: &Index,
     set: &RuleSet,
     dir: &std::path::Path,
     m: &mut Memory,
@@ -1133,6 +1234,17 @@ fn take_back(
         if let Some(token) = &added.undo {
             let n: usize = k[key.len()..].parse().unwrap_or(0);
             let name = set.rule(rule).and_then(|r| r.then.get(n.wrapping_sub(1)));
+            if let Some(step) = name.filter(|a| connections::action(&a.name).is_some()) {
+                let who = connections::For {
+                    rule: Some(rule),
+                    memory: Some(&m.id),
+                    plugin: None,
+                };
+                if let Err(stop) = connections::undo(lib, Some(index), who, &step.name, token) {
+                    m.runs.get_mut(&k).expect("listed by the caller").added = added;
+                    anyhow::bail!("{} could not take it back: {}", step.name, stop.message);
+                }
+            }
             let action = name.and_then(|a| plugins::action(&all, &a.name));
             if let Some((action, program)) = action.and_then(|a| Some((a, a.undo.as_ref()?))) {
                 let told = json!({ "undo": token, "rule": rule });
@@ -1192,7 +1304,7 @@ pub fn undo(lib: &Library, index: &Index, memory_id: &str, rule: &str) -> Result
         anyhow::bail!("{rule} added nothing to this memory that is still there to take back");
     }
     let set = load(lib)?;
-    take_back(lib, &set, &dir, &mut m, rule, open)?;
+    take_back(lib, index, &set, &dir, &mut m, rule, open)?;
     crate::pipeline::refresh_outputs(lib, index, &dir, &mut m, world.transcript.as_ref())?;
     let data = json!({ "field": "undo", "rule": rule });
     index.emit(events::MEMORY_CHANGED, Some(&m.id), events::BY_USER, data)?;
@@ -1419,7 +1531,7 @@ pub fn retry(
         .into_iter()
         .filter(|k| m.runs[k].undone.is_none())
         .collect();
-    take_back(lib, &set, &dir, &mut m, &rule.id, open)?;
+    take_back(lib, index, &set, &dir, &mut m, &rule.id, open)?;
     for k in later(&m) {
         m.runs.remove(&k);
     }

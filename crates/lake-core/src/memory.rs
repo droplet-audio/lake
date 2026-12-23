@@ -272,8 +272,10 @@ pub struct Need {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Ask {
     /// `failed` (retry it), `unknown` (it may have been sent: check),
-    /// `edited` (a result was made again beside the one the person changed)
-    /// or `approve` (it waits for a yes before it sends).
+    /// `edited` (a result was made again beside the one the person changed),
+    /// `approve` (it waits for a yes before it sends), `setup` (its
+    /// connection is not set up) or `cap` (its connection reached today's
+    /// limit).
     pub kind: String,
     pub rule: String,
     /// Which of the rule's steps, from 1.
@@ -282,6 +284,9 @@ pub struct Ask {
     /// space, `others` when what it sends can reach other people.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reach: Option<String>,
+    /// For `setup` and `cap`: the connection the step needs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

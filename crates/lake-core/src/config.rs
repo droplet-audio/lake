@@ -15,6 +15,10 @@ pub struct Config {
     pub audio: AudioConfig,
     pub rules: RulesConfig,
     pub search: SearchConfig,
+    /// Connections the person set up, by id (docs/CONNECTIONS.md). Keys are
+    /// never here: they are in the system keychain.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub connections: std::collections::BTreeMap<String, crate::connections::Setup>,
     /// Labels the person made (`[[labels]]`), beside the ones Lake has.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub labels: Vec<crate::labels::OwnLabel>,
@@ -153,6 +157,7 @@ impl Default for Config {
             audio: AudioConfig::default(),
             rules: RulesConfig::default(),
             search: SearchConfig::default(),
+            connections: Default::default(),
             labels: Vec::new(),
         }
     }

@@ -31,6 +31,7 @@ import { ModelCard } from "./components/ModelCard";
 import type { PlayerHandle } from "./components/Player";
 import { Rail, type View } from "./components/Rail";
 import { SearchField } from "./components/SearchField";
+import { Connections } from "./components/Connections";
 import { Settings } from "./components/Settings";
 import { StatusPill } from "./components/StatusPill";
 import { Rules } from "./components/Rules";
@@ -927,6 +928,11 @@ function Shell({ api }: { api: LakeApi }) {
           applied(m);
           scheduleRefresh();
         }),
+      openConnections: () => {
+        setView({ kind: "settings" });
+        // the panel is on the page once Settings has drawn
+        window.setTimeout(() => document.getElementById("connections")?.scrollIntoView({ block: "start" }), 50);
+      },
     }),
     [api, applied, scheduleRefresh],
   );
@@ -1128,6 +1134,7 @@ function Shell({ api }: { api: LakeApi }) {
           labels={info.labels}
           onAddLabel={(name) => api.addLabel(name).then(() => refresh())}
           onRemoveLabel={(id) => api.removeLabel(id).then(() => refresh())}
+          connections={<Connections api={api} />}
           libraryPath={info.path}
           version={info.version}
           models={models}

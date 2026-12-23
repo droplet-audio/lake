@@ -479,10 +479,12 @@ export interface RuleListing {
 /** A step of a rule that stopped and asks for the person (docs/RULES.md). */
 export interface StepAsk {
   /** `approve`: it waits for a yes before it sends. `failed`: retry it. `unknown`: it may have run when Lake stopped. `edited`: a result was made again beside the person's. */
-  kind: "approve" | "failed" | "unknown" | "edited";
+  kind: "approve" | "failed" | "unknown" | "edited" | "setup" | "cap";
   rule: string;
   /** Which of the rule's steps, from 1. */
   step: number;
+  /** For `setup` and `cap`: the connection the step needs. */
+  connection?: string;
   /** For `approve`: `own` when the step only touches the person's own space. */
   reach?: "own" | "others";
 }
@@ -524,6 +526,37 @@ export interface PluginView {
   actions: { id: string; title: string }[];
   /** Why Lake does not load it, if it does not. */
   problem: string | null;
+}
+
+/** One screen of setting a connection up. */
+export type ConnectionSetupStep =
+  | { kind: "key"; label: string; help: string; page: string }
+  | { kind: "choose"; id: string; label: string; help: string; default: string };
+
+export interface ConnectionChoice {
+  value: string;
+  label: string;
+}
+
+/** A connection to one outside service, as its declaration and the person's setup say (docs/CONNECTIONS.md). */
+export interface ConnectionStatus {
+  id: string;
+  name: string;
+  about: string;
+  /** The only hosts it may reach. */
+  hosts: string[];
+  sends: string;
+  never: string;
+  costs: string;
+  keeps: string;
+  caps: { name: string; label: string; default: number }[];
+  on: boolean;
+  /** `null` when the keychain could not be asked. */
+  has_key: boolean | null;
+  settings: Record<string, string>;
+  setup: ConnectionSetupStep[];
+  actions: { id: string; title: string; reach: "inside" | "own" | "others"; makes: "document" | "fields" | null; slow: boolean }[];
+  used: { name: string; label: string; cap: number; today: number }[];
 }
 
 export interface PluginList {
@@ -580,6 +613,16 @@ export interface LakeApi {
   /** Answer a step that asks: send it (and maybe stop asking), do not send it, retry from a step, or say it was done. */
   answerStep(id: string, rule: string, answer: StepAnswer, opts?: { step?: number; stopAsking?: boolean }): Promise<Memory>;
   listPlugins(): Promise<PluginList>;
+  listConnections(): Promise<ConnectionStatus[]>;
+  /** Try a pasted key (or the kept one) without keeping it. Resolves with what was checked. */
+  testConnection(id: string, key: string | null): Promise<string>;
+  connectionChoices(id: string, step: string, key: string | null): Promise<ConnectionChoice[]>;
+  /** Finish setup. The key is kept in the system keychain only if the service takes it. */
+  connect(id: string, key: string | null, settings: Record<string, string>, caps: Record<string, number>): Promise<string>;
+  /** Turn a connection off; with `forget`, delete its key too. */
+  disconnect(id: string, forget: boolean): Promise<void>;
+  /** Open the service's own key page in the browser. */
+  openKeyPage(id: string): Promise<void>;
   /** A memory is open: load the sorting model in the background if it was unloaded while idle. */
   warmRouter(): Promise<void>;
   /** Says who a speaker is ("me" for the wearer, "" to unname). Lake remembers the voice. */
