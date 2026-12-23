@@ -234,15 +234,17 @@ own: `input.json` in its folder (`title::Reading`). Every field may be left out:
 | `press` | `null` | what stands where the button was pressed, such as `"^"`; a voice is named again after it |
 | `sep` | `" "` | what joins the voice turns and the press mark |
 | `window`, `before` | `170`, `60` | how many words are read, and how many of them from before the press in a clip that went on |
+| `banned` | `[]` | what the model may never write into a title, such as its own marks `"A:"` and `"^"`: a candidate title is not grown with the token that would complete one |
 
 A folder without the file is read the default way, as the first title models were taught: tidied
 words, no marks. A file with a field Lake does not know, or values it cannot follow, means Lake
 cannot hand a clip over as the model expects: the folder is not used and titles stay first
 sentences. The voices are the speaker stage's (`speaker_id`); which of them is the wearer is not
-marked. Nothing stops a model from writing one of its marks into a title; that is still to do
-once the marks are settled. No title keeps the first sentence. A check that refused a title
-holding a word nobody said, or one word twice, was measured on real speech and left out: of 140
-titles a fine-tuned flan-t5-large wrote it refused twelve, eight of them good and one bad.
+marked. A model writes none of the marks its `banned` list names; a list entry the tokenizer
+makes nothing of is refused like an unknown field. No title keeps the first sentence. A check
+that refused a title holding a word nobody said, or one word twice, was measured on real speech
+and left out: of 140 titles a fine-tuned flan-t5-large wrote it refused twelve, eight of them
+good and one bad.
 
 `provenance.enricher` says which wrote the title: `heuristic-v2`, or `heuristic-v2+<folder>`.
 Memories made before the folder was there keep their titles; a title typed by hand is never
