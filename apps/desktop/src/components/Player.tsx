@@ -31,6 +31,8 @@ interface Props {
   peaks: Peaks | null;
   durationMs: number;
   onTime: (ms: number) => void;
+  /** Audio started playing. */
+  onPlayed?: () => void;
   ref: Ref<PlayerHandle>;
 }
 
@@ -78,7 +80,7 @@ function drawWave(canvas: HTMLCanvasElement, peaks: Peaks | null, progress: numb
   }
 }
 
-export function Player({ strip, ticks = NO_TICKS, src, peaks, durationMs, onTime, ref }: Props) {
+export function Player({ strip, ticks = NO_TICKS, src, peaks, durationMs, onTime, onPlayed, ref }: Props) {
   const audioRef = useRef<HTMLAudioElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -278,7 +280,10 @@ export function Player({ strip, ticks = NO_TICKS, src, peaks, durationMs, onTime
           ref={audioRef}
           src={src}
           preload="metadata"
-          onPlay={() => setPlaying(true)}
+          onPlay={() => {
+            setPlaying(true);
+            onPlayed?.();
+          }}
           onPause={() => setPlaying(false)}
           onEnded={() => setPlaying(false)}
           onTimeUpdate={(e) => {

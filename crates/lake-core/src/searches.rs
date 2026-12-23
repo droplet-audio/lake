@@ -19,56 +19,94 @@ pub const SEARCHES_FILE: &str = "searches.jsonl";
 /// How many of the results a line names.
 pub const SHOWN: usize = 10;
 
-/// One result as it stood in the list.
+/// One result as it stood in the list, named as `lake search --json` names it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Shown {
     pub id: String,
     pub start_ms: u32,
+    #[serde(default)]
+    pub end_ms: u32,
+    /// The match is the title: there is no place in the recording.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_title: bool,
 }
 
-/// The result the person opened.
+/// A result the person opened and stayed on (two seconds), or played.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Opened {
+    /// RFC 3339, UTC: when it was opened.
+    pub at: String,
     pub id: String,
     pub start_ms: u32,
     pub end_ms: u32,
-    /// Where the memory stood in the results, from 0.
+    /// Where the memory stood on the screen, from 0, top to bottom.
     pub rank: u32,
     /// 0 for the result's best moment, 1.. for one of its other moments.
     pub moment: u32,
-    /// The play button was used, not only a click.
+    /// Audio played while this result was open.
     pub played: bool,
 }
 
-/// One line of the file: a search, and what was opened from it if anything.
+/// One line of the file: a search, and what was opened from it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
-    /// RFC 3339, UTC.
+    /// RFC 3339, UTC: when the results stood.
     pub at: String,
+    /// The Lake that gave these results: a rank only means something for its build.
+    #[serde(default)]
+    pub lake: String,
     /// The words as typed.
     pub query: String,
-    /// The first results, in order.
+    /// The first results in the order of the screen, top to bottom, under its
+    /// headings (all words, close spellings, some words, close in meaning).
+    /// That is not always the order `lake search` prints.
     pub shown: Vec<Shown>,
-    /// `None`: the search stood a while and nothing was opened.
-    pub opened: Option<Opened>,
+    /// What was opened, in the order it happened. Empty: the search stood a
+    /// while and nothing was opened.
+    #[serde(default)]
+    pub opened: Vec<Opened>,
+    /// The results were made without the meaning model (it was not in memory).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_words: bool,
 }
 
 pub fn path(lib: &Library) -> PathBuf {
     lib.root.join(SEARCHES_FILE)
 }
 
-/// Adds a line, unless the person switched remembering off. Says whether it was kept.
-pub fn note(lib: &Library, query: &str, shown: &[Shown], opened: Option<Opened>) -> Result<bool> {
+/// Keeps a search, unless the person switched remembering off. Says whether
+/// it was kept. The app notes a search again each time another result of it
+/// is opened: a line with the same `at` and `query` as the last one replaces it.
+pub fn note(
+    lib: &Library,
+    at: &str,
+    query: &str,
+    shown: &[Shown],
+    opened: &[Opened],
+    by_words: bool,
+) -> Result<bool> {
     let query = query.trim();
     if query.is_empty() || !lib.config()?.search.remember {
         return Ok(false);
     }
     let entry = Entry {
-        at: crate::now_rfc3339(),
+        at: at.to_string(),
+        lake: crate::LAKE_VERSION.to_string(),
         query: query.to_string(),
         shown: shown.iter().take(SHOWN).cloned().collect(),
-        opened,
+        opened: opened.to_vec(),
+        by_words,
     };
+    let mut all = list(lib)?;
+    if all
+        .last()
+        .is_some_and(|l| l.at == entry.at && l.query == entry.query)
+    {
+        all.pop();
+        all.push(entry);
+        write_all(lib, &all)?;
+        return Ok(true);
+    }
     let mut line = serde_json::to_string(&entry)?;
     line.push('\n');
     let mut f = std::fs::OpenOptions::new()
@@ -118,21 +156,22 @@ pub fn clear(lib: &Library) -> Result<usize> {
     Ok(n)
 }
 
-/// A deleted memory leaves the history too: searches that opened it go, and
-/// it is taken out of the results the other lines name.
+/// A deleted memory leaves the history too: it is taken out of what every
+/// line shows and opened, and a search that opened nothing else goes whole.
 pub fn forget_memory(lib: &Library, id: &str) -> Result<()> {
     let before = list(lib)?;
-    if !before.iter().any(|e| {
-        e.shown.iter().any(|s| s.id == id) || e.opened.as_ref().is_some_and(|o| o.id == id)
-    }) {
+    let names =
+        |e: &Entry| e.shown.iter().any(|s| s.id == id) || e.opened.iter().any(|o| o.id == id);
+    if !before.iter().any(names) {
         return Ok(());
     }
     let after: Vec<Entry> = before
         .into_iter()
-        .filter(|e| e.opened.as_ref().is_none_or(|o| o.id != id))
-        .map(|mut e| {
+        .filter_map(|mut e| {
+            let had = !e.opened.is_empty();
             e.shown.retain(|s| s.id != id);
-            e
+            e.opened.retain(|o| o.id != id);
+            (!had || !e.opened.is_empty()).then_some(e)
         })
         .collect();
     write_all(lib, &after)

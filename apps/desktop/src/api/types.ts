@@ -520,8 +520,8 @@ export interface LakeApi {
   recordingState(): Promise<RecordingStatus>;
   resumeMemory(id: string): Promise<void>;
   search(query: string): Promise<SearchHit[]>;
-  /** Keeps a search and the result opened from it (`null`: none was) on this computer. `false`: the person switched that off. */
-  noteSearch(query: string, shown: ShownResult[], opened: OpenedResult | null): Promise<boolean>;
+  /** Keeps a search and the results opened from it on this computer. Noted again with the same `at` as more are opened, it stays one entry. `false`: the person switched that off. */
+  noteSearch(at: string, query: string, shown: ShownResult[], opened: OpenedResult[]): Promise<boolean>;
   /** How many searches are kept. */
   searchesKept(): Promise<number>;
   /** Forgets every kept search; returns how many there were. */

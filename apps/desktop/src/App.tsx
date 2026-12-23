@@ -26,7 +26,7 @@ import { Droplet } from "./components/Droplet";
 import { DropOverlay, EmptyState } from "./components/EmptyState";
 import { MemoryList, type PickHow, type RowItem } from "./components/MemoryList";
 import { Moments } from "./components/Moments";
-import { landingOf, openedOf, shownOf, type Landing, type OpenedResult } from "./lib/moments";
+import { landingOf, openedOf, screenOrder, shownOf, stamp, type Landing, type OpenedResult } from "./lib/moments";
 import { ModelCard } from "./components/ModelCard";
 import type { PlayerHandle } from "./components/Player";
 import { Rail, type View } from "./components/Rail";
@@ -306,35 +306,62 @@ function Shell({ api }: { api: LakeApi }) {
     if (onSettings) api.searchesKept().then(setSearchesKept, () => undefined);
   }, [api, onSettings]);
   // Lake keeps what was searched and what was opened from it, where the person lets it (Settings > Search).
-  const standing = useRef<{ q: string; items: SearchHit[]; since: number; opened: boolean } | null>(null);
-  const noteSearch = useCallback(
-    (q: string, items: SearchHit[], opened: OpenedResult | null) => {
-      api.noteSearch(q, shownOf(items), opened).then(
-        (kept) => kept && setSearchesKept((n) => (n === null ? n : n + 1)),
-        () => undefined,
-      );
-    },
-    [api],
-  );
+  // A result counts as opened once it stood for a while or was played, so results passed with the arrow keys do not.
+  const standing = useRef<{ q: string; at: string; items: SearchHit[]; since: number; opened: OpenedResult[] } | null>(null);
+  const noteStanding = useCallback(() => {
+    const s = standing.current;
+    if (s) api.noteSearch(s.at, s.q, shownOf(s.items), s.opened).catch(() => undefined);
+  }, [api]);
   // A search that stood for a while and was left without opening anything is kept too: it did not find what was wanted.
   useEffect(() => {
     const now = searching && tag === null && hits && hits.q === trimmedQuery ? hits : null;
     const was = standing.current;
     if (was && was.q === now?.q) return;
-    if (was && !was.opened && Date.now() - was.since >= STOOD_MS) noteSearch(was.q, was.items, null);
-    standing.current = now ? { q: now.q, items: now.items, since: Date.now(), opened: false } : null;
-  }, [searching, tag, hits, trimmedQuery, noteSearch]);
+    if (was && was.opened.length === 0 && Date.now() - was.since >= STOOD_MS) noteStanding();
+    standing.current = now ? { q: now.q, at: stamp(), items: screenOrder(now.items), since: Date.now(), opened: [] } : null;
+  }, [searching, tag, hits, trimmedQuery, noteStanding]);
+  const countOpen = useCallback(
+    (id: string, at: { start_ms: number; end_ms: number }, played: boolean) => {
+      const s = standing.current;
+      if (!s) return;
+      const last = s.opened[s.opened.length - 1];
+      if (last && last.id === id && last.start_ms === at.start_ms) {
+        if (!played || last.played) return;
+        last.played = true;
+      } else {
+        const o = openedOf(s.items, id, at, played, stamp());
+        if (!o) return;
+        s.opened.push(o);
+      }
+      noteStanding();
+    },
+    [noteStanding],
+  );
+  const foundId = found ? activeId : null;
+  const foundStart = found?.start_ms;
+  const foundEnd = found?.end_ms;
+  const foundPlay = found?.play;
+  const foundTurn = found?.turn;
+  useEffect(() => {
+    if (!foundId || foundStart === undefined || foundEnd === undefined) return;
+    const at = { start_ms: foundStart, end_ms: foundEnd };
+    if (foundPlay) {
+      countOpen(foundId, at, true);
+      return;
+    }
+    const t = window.setTimeout(() => countOpen(foundId, at, false), STOOD_MS);
+    return () => window.clearTimeout(t);
+  }, [foundId, foundStart, foundEnd, foundPlay, foundTurn, countOpen]);
+  // audio started from the player while a result is open
+  const onPlayed = useCallback(() => {
+    if (foundId && foundStart !== undefined && foundEnd !== undefined) countOpen(foundId, { start_ms: foundStart, end_ms: foundEnd }, true);
+  }, [foundId, foundStart, foundEnd, countOpen]);
   const openMoment = useCallback(
     (hit: SearchHit, moment: Moment, play: boolean) => {
-      const s = standing.current;
-      if (s) {
-        s.opened = true;
-        noteSearch(s.q, s.items, openedOf(s.items, hit, moment, play));
-      }
       pick(hit.id, "one");
       setOpened((o) => ({ id: hit.id, moment, play, turn: (o?.turn ?? 0) + 1 }));
     },
-    [pick, noteSearch],
+    [pick],
   );
   const showTag = useCallback((t: string) => {
     setQuery(`#${t}`);
@@ -1121,6 +1148,7 @@ function Shell({ api }: { api: LakeApi }) {
           ran={ran?.id === currentDetail.memory.id ? ran.items : []}
           onUndoRule={undoRule}
           found={found}
+          onPlayed={onPlayed}
         />
       ) : (
         !activeId && <div className="detail__placeholder">{strings.detail.placeholder}</div>

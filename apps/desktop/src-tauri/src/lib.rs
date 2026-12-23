@@ -161,6 +161,9 @@ impl Transcriber for NoTranscriber {
 
 pub struct AppState {
     lib: Library,
+    /// The last search and whether it was answered without the meaning model,
+    /// for the line the history keeps of it.
+    last_search: Mutex<Option<(String, bool)>>,
     index: Mutex<Index>,
     jobs: Sender<Job>,
     queued: Arc<Mutex<usize>>,
@@ -691,6 +694,7 @@ fn search(state: State<AppState>, query: String) -> CmdResult<Vec<SearchHit>> {
         });
     }
     let embedder = router.as_deref().map(|r| r as &dyn Embedder);
+    *state.last_search.lock().unwrap() = Some((query.trim().to_string(), embedder.is_none()));
     state
         .index
         .lock()
@@ -699,16 +703,24 @@ fn search(state: State<AppState>, query: String) -> CmdResult<Vec<SearchHit>> {
         .map_err(err)
 }
 
-/// Keeps a search and the result opened from it, on this computer, unless
-/// the person switched that off. Says whether it was kept.
+/// Keeps a search and the results opened from it, on this computer, unless
+/// the person switched that off. Says whether it was kept. Noted again with
+/// the same `at` as results are opened, it stays one line.
 #[tauri::command]
 fn note_search(
     state: State<AppState>,
+    at: String,
     query: String,
     shown: Vec<lake_core::searches::Shown>,
-    opened: Option<lake_core::searches::Opened>,
+    opened: Vec<lake_core::searches::Opened>,
 ) -> CmdResult<bool> {
-    lake_core::searches::note(&state.lib, &query, &shown, opened).map_err(err)
+    let by_words = state
+        .last_search
+        .lock()
+        .unwrap()
+        .as_ref()
+        .is_some_and(|(q, by_words)| q == query.trim() && *by_words);
+    lake_core::searches::note(&state.lib, &at, &query, &shown, &opened, by_words).map_err(err)
 }
 
 /// How many searches are kept.
@@ -1735,6 +1747,7 @@ pub fn run() {
     }
     let state = AppState {
         lib: lib.clone(),
+        last_search: Mutex::new(None),
         index: Mutex::new(index),
         jobs: tx,
         queued: queued.clone(),

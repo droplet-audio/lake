@@ -70,34 +70,46 @@ export function hitWords(snippet: string): Set<string> {
 export interface ShownResult {
   id: string;
   start_ms: number;
+  end_ms: number;
+  in_title?: true;
 }
 
 export interface OpenedResult {
+  /** When it was opened, RFC 3339 UTC. */
+  at: string;
   id: string;
   start_ms: number;
   end_ms: number;
-  /** Where the memory stood in the results, from 0. */
+  /** Where the memory stood on the screen, from 0, top to bottom. */
   rank: number;
   /** 0 for the result's best moment, 1.. for one of its other moments. */
   moment: number;
+  /** Audio played while it was open. */
   played: boolean;
 }
 
-/** The first results of a search, as the history names them. */
-export function shownOf(hits: SearchHit[]): ShownResult[] {
-  return hits.slice(0, 10).map((h) => ({ id: h.id, start_ms: h.start_ms }));
+/** The results in the order the screen lists them: heading by heading, top to bottom. */
+export function screenOrder(hits: SearchHit[]): SearchHit[] {
+  return groupHits(hits).flatMap((g) => g.hits);
 }
 
-/** The result that was opened, as the history names it. */
-export function openedOf(hits: SearchHit[], hit: SearchHit, moment: Moment, played: boolean): OpenedResult {
-  return {
-    id: hit.id,
-    start_ms: moment.start_ms,
-    end_ms: moment.end_ms,
-    rank: Math.max(0, hits.findIndex((h) => h.id === hit.id)),
-    moment: hit.more.indexOf(moment) + 1,
-    played,
-  };
+/** The first results on the screen, as the history names them. */
+export function shownOf(ordered: SearchHit[]): ShownResult[] {
+  return ordered.slice(0, 10).map((h) => ({ id: h.id, start_ms: h.start_ms, end_ms: h.end_ms, ...(h.in_title && h.end_ms === 0 ? { in_title: true as const } : {}) }));
+}
+
+/** A result that was opened, as the history names it; `null` when the search does not list that memory. */
+export function openedOf(ordered: SearchHit[], id: string, at: { start_ms: number; end_ms: number }, played: boolean, when: string): OpenedResult | null {
+  const rank = ordered.findIndex((h) => h.id === id);
+  if (rank < 0) return null;
+  const hit = ordered[rank];
+  const moment = hit.start_ms === at.start_ms ? 0 : hit.more.findIndex((m) => m.start_ms === at.start_ms) + 1;
+  return { at: when, id, start_ms: at.start_ms, end_ms: at.end_ms, rank, moment, played };
+}
+
+/** Now, as the history writes a time: RFC 3339, UTC, to the second. */
+export function stamp(now: Date = new Date()): string {
+  return `${now.toISOString().slice(0, 19)}Z`;
 }
 
 /** Where an opened memory should land, and what to mark there. */

@@ -36,6 +36,8 @@ interface Props {
   onUndoRule: (id: string, rule: string) => void;
   /** The moment a search opened this memory at. */
   found?: Landing | null;
+  /** Audio started playing. */
+  onPlayed?: () => void;
 }
 
 function statusOf(memory: Memory, summary: MemorySummary | undefined): MemoryStatus {
@@ -286,7 +288,7 @@ function Details({ memory, transcript, dir }: { memory: Memory; transcript: Memo
   );
 }
 
-export function Detail({ detail, summary, labels, models, audioUrl, playbackAudio, player, onSetTitle, onSetLabel, voices, onNameSpeaker, onRenameVoice, onDelete, onTag, onResume, onReveal, onDone, ran, onUndoRule, found = null }: Props) {
+export function Detail({ detail, summary, labels, models, audioUrl, playbackAudio, player, onSetTitle, onSetLabel, voices, onNameSpeaker, onRenameVoice, onDelete, onTag, onResume, onReveal, onDone, ran, onUndoRule, found = null, onPlayed }: Props) {
   const { memory, transcript, peaks, audio_path, dir } = detail;
   const todos = todosOf(memory);
   const speakers = detail.speakers ?? [];
@@ -396,7 +398,7 @@ export function Detail({ detail, summary, labels, models, audioUrl, playbackAudi
         <SpeakerChips speakers={speakers} colors={colors} active={naming?.speaker.id ?? null} onOpen={openSpeaker} />
       </header>
 
-      <Player ref={player} strip={strip} ticks={found?.ticks} src={src} peaks={peaks} durationMs={durationMs} onTime={onTime} />
+      <Player ref={player} strip={strip} ticks={found?.ticks} src={src} peaks={peaks} durationMs={durationMs} onTime={onTime} onPlayed={onPlayed} />
 
       {status === "failed" ? (
         <div className="state state--failed">

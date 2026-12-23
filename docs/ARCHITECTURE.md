@@ -69,11 +69,14 @@ why it is there when it lacks a typed word (`lib/moments.ts` puts results under 
 detail view, which moves the player to `start_ms`, marks the sentences it covers and puts a tick on
 the waveform for each moment of that memory.
 
-`lake-core/src/searches.rs`: the app keeps what was searched and which result was opened in
-`<library>/searches.jsonl`, one JSON object per line (`at`, `query`, `shown`, `opened`), so search can
-be judged by real use. It is the person's file, not an index: `lake reindex` leaves it alone. Only the
-app writes it, `[search] remember = false` stops that, `lake searches clear` empties it, and a deleted
-memory is taken out of it. It belongs to no memory, so exports, hooks, rules and plugins never get it.
+`lake-core/src/searches.rs`: the app keeps what was searched and which results were opened in
+`<library>/searches.jsonl`, one JSON object per search (`at`, `lake`, `query`, `shown`, `opened`, and
+`by_words` when the meaning model was not in memory), so search can be judged by real use. `shown`
+and each `rank` follow the order of the screen, top to bottom under its headings, which is not always
+the order `lake search` prints. A result counts as opened when it stood for two seconds or was
+played. The format only grows. It is the person's file, not an index: `lake reindex` leaves it alone.
+Only the app writes it, `[search] remember = false` stops that, `lake searches clear` empties it, and
+a deleted memory is taken out of it. It belongs to no memory, so exports, hooks, rules and plugins never get it.
 
 ## Rules
 

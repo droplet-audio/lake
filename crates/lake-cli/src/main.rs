@@ -881,14 +881,21 @@ fn main() -> Result<()> {
                         println!("{}", serde_json::to_string_pretty(&all)?);
                     } else {
                         for e in &all {
-                            let opened = match &e.opened {
-                                Some(o) => format!(
-                                    "opened {} at {} (result {})",
-                                    o.id,
-                                    lake_core::transcript::duration_text(o.start_ms as u64),
-                                    o.rank + 1
-                                ),
-                                None => "nothing opened".to_string(),
+                            let opened = if e.opened.is_empty() {
+                                "nothing opened".to_string()
+                            } else {
+                                e.opened
+                                    .iter()
+                                    .map(|o| {
+                                        format!(
+                                            "opened {} at {} (result {})",
+                                            o.id,
+                                            lake_core::transcript::duration_text(o.start_ms as u64),
+                                            o.rank + 1
+                                        )
+                                    })
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
                             };
                             println!("{}  {}  {}", e.at, e.query, opened);
                         }

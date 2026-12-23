@@ -72,12 +72,20 @@ test("the segments a moment overlaps are the ones marked", () => {
   assert.equal(inMoment({ start_ms: 9000, end_ms: 9500 }, at), false);
 });
 
-test("the history names the first ten results and the one that was opened", async () => {
-  const { openedOf, shownOf } = await import("../src/lib/moments.ts");
+test("the history names results in the order of the screen, and what was opened", async () => {
+  const { openedOf, screenOrder, shownOf, stamp } = await import("../src/lib/moments.ts");
   const other = moment({ start_ms: 60_000, end_ms: 70_000 });
-  const hits = [hit("a"), hit("b", {}, [other]), ...Array.from({ length: 12 }, (_, i) => hit(`x${i}`))];
-  assert.equal(shownOf(hits).length, 10);
-  assert.deepEqual(shownOf(hits)[1], { id: "b", start_ms: 1000 });
-  assert.deepEqual(openedOf(hits, hits[1], other, true), { id: "b", start_ms: 60_000, end_ms: 70_000, rank: 1, moment: 1, played: true });
-  assert.deepEqual(openedOf(hits, hits[0], hits[0], false), { id: "a", start_ms: 1000, end_ms: 9000, rank: 0, moment: 0, played: false });
+  // the search lists a close-spelling result first; the screen puts it under its own heading, lower
+  const hits = [hit("near", { near: ["lease"] }), hit("a"), hit("b", {}, [other]), hit("t", { start_ms: 0, end_ms: 0, in_title: true }), ...Array.from({ length: 12 }, (_, i) => hit(`x${i}`))];
+  const ordered = screenOrder(hits);
+  assert.deepEqual(ordered.slice(0, 3).map((h) => h.id), ["a", "b", "t"]);
+  assert.equal(ordered.at(-1).id, "near");
+  assert.equal(shownOf(ordered).length, 10);
+  assert.deepEqual(shownOf(ordered)[1], { id: "b", start_ms: 1000, end_ms: 9000 });
+  assert.deepEqual(shownOf(ordered)[2], { id: "t", start_ms: 0, end_ms: 0, in_title: true });
+  const when = stamp(new Date("2026-12-22T10:00:05.678Z"));
+  assert.equal(when, "2026-12-22T10:00:05Z");
+  assert.deepEqual(openedOf(ordered, "b", other, true, when), { at: when, id: "b", start_ms: 60_000, end_ms: 70_000, rank: 1, moment: 1, played: true });
+  assert.deepEqual(openedOf(ordered, "a", hits[1], false, when), { at: when, id: "a", start_ms: 1000, end_ms: 9000, rank: 0, moment: 0, played: false });
+  assert.equal(openedOf(ordered, "gone", other, false, when), null);
 });

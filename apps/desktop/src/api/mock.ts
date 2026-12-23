@@ -680,6 +680,7 @@ export function createMockApi(): LakeApi {
   const libraryPath = "/Users/you/Lake";
   let config = defaultConfig();
   let searchesKept = 0;
+  let lastNoted = "";
   const params = new URLSearchParams(window.location.search);
   const installed = new Set(modelSpecs.map((m) => m.id));
   if (params.get("model") === "missing") {
@@ -1115,9 +1116,10 @@ export function createMockApi(): LakeApi {
       hits.sort((a, b) => Number(b.all_words) - Number(a.all_words) || b.score - a.score);
       return hits.map((h, i) => ({ ...h, rank: i }));
     },
-    noteSearch: async () => {
+    noteSearch: async (at, query) => {
       if (!config.search.remember) return false;
-      searchesKept += 1;
+      if (lastNoted !== `${at} ${query}`) searchesKept += 1;
+      lastNoted = `${at} ${query}`;
       return true;
     },
     searchesKept: async () => searchesKept,
