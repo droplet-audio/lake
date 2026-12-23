@@ -4,11 +4,12 @@ mod clip_sync;
 mod device;
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
 
 use lake_core::config::Config;
-use lake_core::engines::Router;
+use lake_core::engines::{Embedder, Router};
 use lake_core::engines::{Engines, Transcriber};
 use lake_core::index::{MemorySummary, SearchHit};
 use lake_core::library::{Library, MEMORY_MD, PEAKS_JSON};
@@ -161,6 +162,11 @@ impl Transcriber for NoTranscriber {
 
 pub struct AppState {
     lib: Library,
+    /// The last search and whether it was answered without the meaning model,
+    /// for the line the history keeps of it.
+    last_search: Mutex<Option<(String, bool)>>,
+    /// Counts searches, so one that a newer one has overtaken can stop early.
+    searches: std::sync::atomic::AtomicU64,
     index: Mutex<Index>,
     jobs: Sender<Job>,
     queued: Arc<Mutex<usize>>,
@@ -672,9 +678,124 @@ fn resume_memory(state: State<AppState>, id: String) -> CmdResult<()> {
     state.jobs.send(Job::Resume(dir)).map_err(err)
 }
 
+/// A query's vector, made before the index is locked, handed to the search as its embedder.
+struct Embedded {
+    id: String,
+    query: Vec<f32>,
+}
+
+impl Embedder for Embedded {
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn embed_passages(&self, _texts: &[&str]) -> anyhow::Result<Vec<Vec<f32>>> {
+        anyhow::bail!("a search does not embed passages")
+    }
+    fn embed_query(&self, _text: &str) -> anyhow::Result<Vec<f32>> {
+        Ok(self.query.clone())
+    }
+}
+
+// Off the main thread (`async`): a search is asked for as the person types,
+// and the window must keep taking keys while one runs.
+#[tauri::command(async)]
+fn search(
+    state: State<AppState>,
+    query: String,
+    since: Option<String>,
+) -> CmdResult<Vec<SearchHit>> {
+    // "Past week" and the like: only memories recorded from `since` on
+    let period = lake_core::search::Period {
+        since: match since.as_deref() {
+            Some(s) => Some(s.parse().map_err(|e| format!("since: {e}"))?),
+            None => None,
+        },
+        until: None,
+    };
+    let turn = state.searches.fetch_add(1, Ordering::SeqCst) + 1;
+    let newest = || state.searches.load(Ordering::SeqCst) == turn;
+    // By meaning too while the model is in memory. When it is not, or is
+    // being loaded right now (the slot is held for that second or two), this
+    // search answers by words at once and the model is there for the next one.
+    let router = match state.router.try_lock() {
+        Ok(mut cell) => {
+            if cell.router.is_some() {
+                cell.used = Some(std::time::Instant::now());
+            }
+            Some(cell.router.clone())
+        }
+        Err(_) => None,
+    };
+    if matches!(router, Some(None)) && router_installed(&state.lib) {
+        let lib = state.lib.clone();
+        let slot = state.router.clone();
+        std::thread::spawn(move || {
+            router_of(&lib, &slot);
+        });
+    }
+    // The query's vector is made before the index is locked, so the rest of
+    // the app is not kept waiting for it; a search that a newer one has
+    // overtaken skips the work, since its answer would be dropped.
+    let embedded = match router.flatten() {
+        Some(r) if newest() => r.embed_query(&query).ok().map(|v| Embedded {
+            id: Embedder::id(r.as_ref()).to_string(),
+            query: v,
+        }),
+        _ => None,
+    };
+    if !newest() {
+        return Ok(Vec::new());
+    }
+    let embedder = embedded.as_ref().map(|e| e as &dyn Embedder);
+    *state.last_search.lock().unwrap() = Some((query.trim().to_string(), embedder.is_none()));
+    state
+        .index
+        .lock()
+        .unwrap()
+        .search_in(&query, lake_core::index::LISTED, embedder, &period)
+        .map_err(err)
+}
+
+/// Keeps a search and the results opened from it, on this computer, unless
+/// the person switched that off. Says whether it was kept. Noted again with
+/// the same `at` as results are opened, it stays one line.
 #[tauri::command]
-fn search(state: State<AppState>, query: String) -> CmdResult<Vec<SearchHit>> {
-    state.index.lock().unwrap().search(&query, 50).map_err(err)
+fn note_search(
+    state: State<AppState>,
+    at: String,
+    query: String,
+    shown: Vec<lake_core::searches::Shown>,
+    opened: Vec<lake_core::searches::Opened>,
+    since: Option<String>,
+) -> CmdResult<bool> {
+    let by_words = state
+        .last_search
+        .lock()
+        .unwrap()
+        .as_ref()
+        .is_some_and(|(q, by_words)| q == query.trim() && *by_words);
+    lake_core::searches::note(
+        &state.lib,
+        &at,
+        &query,
+        &shown,
+        &opened,
+        by_words,
+        since.as_deref(),
+    )
+    .map_err(err)
+}
+
+/// How many searches are kept.
+#[tauri::command]
+fn searches_kept(state: State<AppState>) -> CmdResult<usize> {
+    Ok(lake_core::searches::list(&state.lib).map_err(err)?.len())
+}
+
+/// Forgets every kept search. Returns how many there were.
+#[tauri::command]
+fn clear_searches(state: State<AppState>) -> CmdResult<usize> {
+    lake_core::searches::clear(&state.lib).map_err(err)
 }
 
 /// A memory is open, so a label click may follow: load the sorting model now
@@ -1304,6 +1425,29 @@ fn worker(
         Ok(n) => tracing::info!("recorded the source hash of {n} older memories"),
         Err(e) => tracing::warn!("source hashes: {e:#}"),
     }
+    // Likewise the passages search looks in (reads each transcript once).
+    match lake_core::pipeline::backfill_passages(&index) {
+        Ok(0) => {}
+        Ok(n) => tracing::info!("indexed the moments of {n} older memories"),
+        Err(e) => tracing::warn!("passage index: {e:#}"),
+    }
+    // And their vectors, so search finds them by meaning: only when some are
+    // missing is the model loaded for it (about 12 s per hour of speech).
+    if router_installed(&lib) {
+        let missing = lib
+            .config()
+            .ok()
+            .and_then(|cfg| index.passages_without_vectors(&cfg.models.router).ok())
+            .unwrap_or(0);
+        if missing > 0 {
+            if let Some(router) = router_of(&lib, &router_slot) {
+                match index.embed_passages(router.as_ref(), None, &mut |_, _| {}) {
+                    Ok(n) => tracing::info!("made the search vectors of {n} passages"),
+                    Err(e) => tracing::warn!("search vectors: {e:#}"),
+                }
+            }
+        }
+    }
     let mut transcriber: Option<Box<dyn Transcriber>> = None;
     let mut diarizer: Option<Box<dyn lake_core::speakers::Diarizer>> = None;
     // the speaker models are fetched once per run, quietly, when missing
@@ -1459,6 +1603,7 @@ fn worker(
             router: router.as_deref().map(|r| r as &dyn Router),
             enricher: &enricher,
             diarizer: diarizer.as_deref(),
+            embedder: router.as_deref().map(|r| r as &dyn Embedder),
         };
         let app2 = app.clone();
         let status2 = status.clone();
@@ -1784,6 +1929,8 @@ pub fn run() {
     }
     let state = AppState {
         lib: lib.clone(),
+        last_search: Mutex::new(None),
+        searches: std::sync::atomic::AtomicU64::new(0),
         index: Mutex::new(index),
         jobs: tx,
         queued: queued.clone(),
@@ -1854,6 +2001,9 @@ pub fn run() {
             recording_state,
             resume_memory,
             search,
+            note_search,
+            searches_kept,
+            clear_searches,
             set_label,
             warm_router,
             set_title,
