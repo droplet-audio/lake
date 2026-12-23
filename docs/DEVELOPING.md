@@ -146,7 +146,7 @@ is red although nothing was tested. `.github/workflows/retry-ci.yml` starts such
 jobs again, up to four tries in all, and says so in its own run's summary.
 `scripts/ci/starved.py` decides (tests: `scripts/ci/test_starved.py`): only jobs that never had
 a machine count, a run in which a job ran and failed is left red, and so is a run whose branch
-has a newer one. After the fourth try, use **Re-run failed jobs** on the run.
+has a newer one or whose pull request is merged or closed. After the fourth try, use **Re-run failed jobs** on the run.
 
 Developer builds cannot update themselves: the updater's key and feed are compiled in only by
 the release workflow. To try the updater locally, `scripts/release/e2e-linux.sh` builds two
