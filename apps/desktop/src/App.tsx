@@ -26,7 +26,7 @@ import { Droplet } from "./components/Droplet";
 import { DropOverlay, EmptyState } from "./components/EmptyState";
 import { MemoryList, type PickHow, type RowItem } from "./components/MemoryList";
 import { Moments } from "./components/Moments";
-import { landingOf, openedOf, screenOrder, shownOf, stamp, type Landing, type OpenedResult } from "./lib/moments";
+import { landingOf, openedOf, shownOf, stamp, type Landing, type OpenedResult } from "./lib/moments";
 import { ModelCard } from "./components/ModelCard";
 import type { PlayerHandle } from "./components/Player";
 import { Rail, type View } from "./components/Rail";
@@ -56,6 +56,9 @@ import { menuFor } from "./lib/menu";
 
 /** A search left standing this long without a result opened counts as one that found nothing wanted. */
 const STOOD_MS = 2000;
+
+/** A search starts once typing has paused this long; each keystroke before that only resets the wait. */
+const SEARCH_PAUSE_MS = 200;
 
 export default function App() {
   const [api, setApi] = useState<LakeApi | null>(null);
@@ -274,12 +277,16 @@ function Shell({ api }: { api: LakeApi }) {
         .catch((e: unknown) => {
           if (req.live) fail(e);
         });
-    }, 120);
+    }, SEARCH_PAUSE_MS);
     return () => {
       req.live = false;
       window.clearTimeout(t);
     };
   }, [api, trimmedQuery, tag, fail]);
+  // Entering the search field loads the meaning model, so it is there by the first search.
+  const warmSearch = useCallback(() => {
+    api.warmRouter().catch(() => undefined);
+  }, [api]);
 
   // ---------- picking several ----------
 
@@ -318,7 +325,7 @@ function Shell({ api }: { api: LakeApi }) {
     const was = standing.current;
     if (was && was.q === now?.q) return;
     if (was && was.opened.length === 0 && Date.now() - was.since >= STOOD_MS) noteStanding();
-    standing.current = now ? { q: now.q, at: stamp(), items: screenOrder(now.items), since: Date.now(), opened: [] } : null;
+    standing.current = now ? { q: now.q, at: stamp(), items: now.items, since: Date.now(), opened: [] } : null;
   }, [searching, tag, hits, trimmedQuery, noteStanding]);
   const countOpen = useCallback(
     (id: string, at: { start_ms: number; end_ms: number }, played: boolean) => {
@@ -1008,7 +1015,7 @@ function Shell({ api }: { api: LakeApi }) {
   const listPane = (
     <section className="listpane" style={{ width: showMoments ? Math.max(layout.list, MOMENTS_MIN) : layout.list }}>
       <header className="listpane__head">
-        <SearchField query={query} onQueryChange={setQuery} searchRef={searchRef} platform={platform} tags={tagChoices} />
+        <SearchField query={query} onQueryChange={setQuery} searchRef={searchRef} platform={platform} tags={tagChoices} busy={searchPending} onEnter={warmSearch} />
         {pickedIds.length > 0 && (
           <div className="pickbar" role="toolbar" aria-label={strings.pick.bar}>
             {confirmingDelete ? (

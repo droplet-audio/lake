@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fitOf, groupHits, hitWords, inMoment, landingOf, quoteParts } from "../src/lib/moments.ts";
+import { daysAgo, hitWords, inMoment, landingOf, onlyClose, quoteParts } from "../src/lib/moments.ts";
 
 const moment = (over = {}) => ({
   start_ms: 1000,
@@ -17,23 +17,21 @@ const moment = (over = {}) => ({
 });
 const hit = (id, over = {}, more = []) => ({ id, rank: 0, more, ...moment(over) });
 
-test("results go under the reason Lake gives", () => {
-  assert.equal(fitOf(moment()), "words");
-  // one near spelling beside a missing word is a missing word: Lake decides, not the list of near words
-  assert.equal(fitOf(moment({ all_words: false, near: ["lease"], fit: "some" })), "some");
-  assert.equal(fitOf(moment({ all_words: false, near: ["lease"], fit: "near" })), "near");
+test("the list says so when nothing has every typed word", () => {
+  assert.equal(onlyClose([]), false);
+  assert.equal(onlyClose([hit("a", { all_words: false, fit: "some" }), hit("b", { by_meaning: true, all_words: false, fit: "meaning" })]), true);
+  assert.equal(onlyClose([hit("a", { all_words: false, fit: "some" }), hit("b", { all_words: false, near: ["lease"], fit: "near" })]), false);
+  assert.equal(onlyClose([hit("a")]), false);
 });
 
-test("groups keep the search's order and leave empty headings out", () => {
-  const groups = groupHits([hit("a", { by_meaning: true, all_words: false, fit: "meaning" }), hit("b"), hit("c", { all_words: false, near: ["x"], fit: "near" }), hit("d")]);
-  assert.deepEqual(
-    groups.map((g) => [g.fit, g.hits.map((h) => h.id)]),
-    [
-      ["words", ["b", "d"]],
-      ["near", ["c"]],
-      ["meaning", ["a"]],
-    ],
-  );
+test("how long ago goes by the calendar, not by 24 hours", () => {
+  const at = (h, m = 0) => new Date(2026, 11, 22, h, m).getTime();
+  // recorded yesterday evening, looked at this evening and early this morning
+  const yesterdayEvening = new Date(2026, 11, 21, 21, 30).toISOString();
+  assert.equal(daysAgo(yesterdayEvening, at(19, 24)), 1);
+  assert.equal(daysAgo(yesterdayEvening, at(0, 5)), 1);
+  assert.equal(daysAgo(new Date(2026, 11, 22, 0, 1).toISOString(), at(23, 59)), 0);
+  assert.equal(daysAgo(new Date(2026, 11, 20, 23, 59).toISOString(), at(0, 1)), 2);
 });
 
 test("a quote is cut into matched words and figures", () => {
@@ -72,20 +70,16 @@ test("the segments a moment overlaps are the ones marked", () => {
   assert.equal(inMoment({ start_ms: 9000, end_ms: 9500 }, at), false);
 });
 
-test("the history names results in the order of the screen, and what was opened", async () => {
-  const { openedOf, screenOrder, shownOf, stamp } = await import("../src/lib/moments.ts");
+test("the history names results in the order of the list, and what was opened", async () => {
+  const { openedOf, shownOf, stamp } = await import("../src/lib/moments.ts");
   const other = moment({ start_ms: 60_000, end_ms: 70_000 });
-  // the search lists a close-spelling result first; the screen puts it under its own heading, lower
-  const hits = [hit("near", { all_words: false, near: ["lease"], fit: "near" }), hit("a"), hit("b", {}, [other]), hit("t", { start_ms: 0, end_ms: 0, in_title: true }), ...Array.from({ length: 12 }, (_, i) => hit(`x${i}`))];
-  const ordered = screenOrder(hits);
-  assert.deepEqual(ordered.slice(0, 3).map((h) => h.id), ["a", "b", "t"]);
-  assert.equal(ordered.at(-1).id, "near");
-  assert.equal(shownOf(ordered).length, 10);
-  assert.deepEqual(shownOf(ordered)[1], { id: "b", start_ms: 1000, end_ms: 9000 });
-  assert.deepEqual(shownOf(ordered)[2], { id: "t", start_ms: 0, end_ms: 0, in_title: true });
+  const hits = [hit("a"), hit("b", {}, [other]), hit("t", { start_ms: 0, end_ms: 0, in_title: true }), ...Array.from({ length: 12 }, (_, i) => hit(`x${i}`))];
+  assert.equal(shownOf(hits).length, 10);
+  assert.deepEqual(shownOf(hits)[1], { id: "b", start_ms: 1000, end_ms: 9000 });
+  assert.deepEqual(shownOf(hits)[2], { id: "t", start_ms: 0, end_ms: 0, in_title: true });
   const when = stamp(new Date("2026-12-22T10:00:05.678Z"));
   assert.equal(when, "2026-12-22T10:00:05Z");
-  assert.deepEqual(openedOf(ordered, "b", other, true, when), { at: when, id: "b", start_ms: 60_000, end_ms: 70_000, rank: 1, moment: 1, played: true });
-  assert.deepEqual(openedOf(ordered, "a", hits[1], false, when), { at: when, id: "a", start_ms: 1000, end_ms: 9000, rank: 0, moment: 0, played: false });
-  assert.equal(openedOf(ordered, "gone", other, false, when), null);
+  assert.deepEqual(openedOf(hits, "b", other, true, when), { at: when, id: "b", start_ms: 60_000, end_ms: 70_000, rank: 1, moment: 1, played: true });
+  assert.deepEqual(openedOf(hits, "a", hits[0], false, when), { at: when, id: "a", start_ms: 1000, end_ms: 9000, rank: 0, moment: 0, played: false });
+  assert.equal(openedOf(hits, "gone", other, false, when), null);
 });

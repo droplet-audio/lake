@@ -226,6 +226,7 @@ export const strings = {
     shortcutMac: "⌘K",
     shortcutOther: "Ctrl K",
     clearSearch: "Clear search",
+    searching: "Searching",
   },
 
   status: {
@@ -253,12 +254,6 @@ export const strings = {
 
   search: {
     results: "Search results",
-    group: {
-      words: (several: boolean) => (several ? "All of your words" : "Said"),
-      near: () => "Close spellings",
-      some: () => "Some of your words",
-      meaning: () => "Close in meaning",
-    },
     noneWithAll: "No moment has all of these words. These are the closest.",
     heardAs: (words: string[]) => `Heard as ${words.map((w) => `“${w}”`).join(", ")}`,
     byMeaning: "None of your words, but close in meaning",

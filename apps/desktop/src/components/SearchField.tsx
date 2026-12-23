@@ -10,9 +10,13 @@ interface Props {
   platform: Platform;
   /** While a "#tag" search is typed: the tags in use that fit it, to pick from. */
   tags?: { tag: string; count: number }[];
+  /** A search is running. */
+  busy?: boolean;
+  /** The field was entered: a search is likely to follow. */
+  onEnter?: () => void;
 }
 
-export function SearchField({ query, onQueryChange, searchRef, platform, tags }: Props) {
+export function SearchField({ query, onQueryChange, searchRef, platform, tags, busy, onEnter }: Props) {
   const asked = query.trim().slice(1).toLowerCase();
   return (
     <>
@@ -27,6 +31,7 @@ export function SearchField({ query, onQueryChange, searchRef, platform, tags }:
         aria-label={strings.topbar.searchLabel}
         spellCheck={false}
         autoComplete="off"
+        onFocus={onEnter}
         onChange={(e) => onQueryChange(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Escape") {
@@ -36,6 +41,7 @@ export function SearchField({ query, onQueryChange, searchRef, platform, tags }:
           }
         }}
       />
+      {busy && <span className="search__busy" role="status" aria-label={strings.topbar.searching} />}
       {query ? (
         <button
           type="button"

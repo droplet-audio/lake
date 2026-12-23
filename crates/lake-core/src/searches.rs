@@ -57,9 +57,8 @@ pub struct Entry {
     pub lake: String,
     /// The words as typed.
     pub query: String,
-    /// The first results in the order of the screen, top to bottom, under its
-    /// headings (all words, close spellings, some words, close in meaning).
-    /// That is not always the order `lake search` prints.
+    /// The first results in the order of the screen, top to bottom, which is
+    /// the order `lake search` prints.
     pub shown: Vec<Shown>,
     /// What was opened, in the order it happened. Empty: the search stood a
     /// while and nothing was opened.

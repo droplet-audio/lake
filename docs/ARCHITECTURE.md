@@ -67,17 +67,20 @@ In the app a result is a card per memory (`components/Moments.tsx`): the quote, 
 why it is there when it lacks a typed word. `Index::search_with` orders results by that reason
 (each moment's `fit`: `words` when every typed word is there, `near` when every word is there once
 near spellings count, `some` when a word is missing, `meaning` when none is there) and by score
-within each, so `lake search` prints the order the app shows; `lib/moments.ts` only puts the headings
-in. One near spelling beside a missing word is `some`: listing it above results that hold the other
+within each, so `lake search` prints the order the app shows, as one list without headings. One near spelling beside a missing word is `some`: listing it above results that hold the other
 words as typed cost up to seven points of recall on the benchmark. Opening one hands the moment to the
 detail view, which moves the player to `start_ms`, marks the sentences it covers and puts a tick on
 the waveform for each moment of that memory.
 
+The app searches as the person types: 200 ms after the last key, answers to older queries dropped,
+the last results left standing meanwhile. The Tauri `search` command runs off the main thread, makes
+the query's vector before it locks the index, and never waits for the model: while it is loading (it
+is asked for when the search field is entered) a search answers by words.
+
 `lake-core/src/searches.rs`: the app keeps what was searched and which results were opened in
 `<library>/searches.jsonl`, one JSON object per search (`at`, `lake`, `query`, `shown`, `opened`, and
 `by_words` when the meaning model was not in memory), so search can be judged by real use. `shown`
-and each `rank` follow the order of the screen, top to bottom under its headings, which is not always
-the order `lake search` prints. A result counts as opened when it stood for two seconds or was
+and each `rank` follow the order of the screen, top to bottom, which is the order `lake search` prints. A result counts as opened when it stood for two seconds or was
 played. The format only grows. It is the person's file, not an index: `lake reindex` leaves it alone.
 Only the app writes it, `[search] remember = false` stops that, `lake searches clear` empties it, and
 a deleted memory is taken out of it. It belongs to no memory, so exports, hooks, rules and plugins never get it.

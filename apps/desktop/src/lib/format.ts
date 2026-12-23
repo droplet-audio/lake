@@ -1,4 +1,5 @@
 import { strings } from "../strings";
+import { daysAgo } from "./moments";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
@@ -101,7 +102,7 @@ export function formatDay(iso: string): string {
 
 /** How long ago in the unit a person would say: "yesterday", "5 days ago", "7 weeks ago", "2 years ago". */
 export function formatAgo(iso: string, now: number = Date.now()): string {
-  const days = Math.floor((now - new Date(iso).getTime()) / 86_400_000);
+  const days = daysAgo(iso, now);
   const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
   if (days < 1) return rtf.format(0, "day");
   if (days < 14) return rtf.format(-days, "day");
