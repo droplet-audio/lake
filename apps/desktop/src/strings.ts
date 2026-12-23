@@ -70,6 +70,7 @@ export const strings = {
     stateWaiting: "Waiting for your yes",
     stateDeclined: "Not sent: you said no",
     stateQueued: "Working on it in the background",
+    stateWorking: (who: string) => `${who} is working on it…`,
     sent: "Sent",
     wouldSend: "Would send",
     openConnections: "Open Connections",
@@ -84,7 +85,7 @@ export const strings = {
     noKeychain: "On, but this computer's keychain cannot be reached",
     usedToday: (today: number, cap: number, label: string) => `${today} of ${cap} ${label} used today`,
     setUp: "Set up…",
-    change: "Change…",
+    change: "Edit…",
     turnOff: "Turn off",
     forget: "Delete key",
     forgetHint: "Turns it off and deletes the key from the keychain",
@@ -100,12 +101,16 @@ export const strings = {
     keyBody: (name: string) => `Make a key on ${name}'s site, then paste it here. Lake keeps it in this computer's keychain and nowhere else.`,
     openKeyPage: (name: string) => `Open ${name}'s key page ↗`,
     keyLabel: "Key",
-    keyKept: "A key is already in the keychain. Paste a new one only to replace it.",
+    keySaved: "••••••••••••••••  saved",
+    keyKeptTitle: "Your key",
+    keyKept: "Your key is saved in this computer's keychain, so there is nothing to paste. Paste a new key only to replace it.",
     check: "Check the key",
+    checkSaved: "Check the saved key",
     checking: "Checking…",
     works: "The key works",
     limitsTitle: "Daily limits",
     limitsBody: "Lake stops a rule that would go past these and tells you in Needs you. Change them whenever you like.",
+    limitsNotSwitch: (name: string) => `These are limits, not switches. A web search is turned on in the rule: tick “Let ${name} search the web” on its Ask ${name} step.`,
     perDay: (label: string) => `At most, ${label}`,
     cancel: "Cancel",
     back: "Back",
@@ -450,9 +455,11 @@ export const strings = {
   detail: {
     tabs: "What to show",
     tabMemory: "Recording",
-    tabAdded: (n: number) => (n === 1 ? "Added" : `Added (${n})`),
+    tabAdded: "Added",
+    tabAddedBy: (who: string) => `Added by ${who}`,
     addedUntitled: "Added by a rule",
     addedAt: (when: string) => `Added ${when}`,
+    addedMark: (who: string) => `A rule that uses ${who} added to this memory`,
     placeholder: "Select a memory to read it.",
     titleLabel: "Title",
     titleHint: "Click to edit",
@@ -478,6 +485,17 @@ export const strings = {
     waveformLabel: "Waveform, click to seek",
     seekTo: (time: string) => `Jump to ${time}`,
     mediaWords: "Lake heard this as TV, radio or a podcast, not as you",
+    pressed: "Button pressed",
+    pressedAt: (time: string) => `The button was pressed here, at ${time}. Click to play from it.`,
+    pressedOnWave: (time: string) => `Button pressed at ${time}`,
+    kept: (before: string | null, after: string | null) =>
+      before && after
+        ? `${before} from before the button press, then ${after} more`
+        : before
+          ? `${before} from before the button press`
+          : after
+            ? `${after} from the button press on`
+            : "Made by a button press",
     speakerUnknown: "Speaker",
     provenance: (model: string) => `Transcribed with ${model}`,
     provenanceUnknown: "Not transcribed yet",

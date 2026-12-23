@@ -337,35 +337,51 @@ impl T5Attention {
             Some(key_value_states) => key_value_states,
         };
         let (b_sz, q_len) = (xs.dim(0)?, xs.dim(1)?);
-        let kv_len = kv_input.dim(1)?;
         let q = self.q.forward(xs)?;
-        let k = self.k.forward(kv_input)?;
-        let v = self.v.forward(kv_input)?;
         let q = q
             .reshape((b_sz, q_len, self.n_heads, self.d_kv))?
             .transpose(1, 2)?
             .contiguous()?;
-        let mut k = k
-            .reshape((b_sz, kv_len, self.n_heads, self.d_kv))?
-            .transpose(1, 2)?;
-        let mut v = v
-            .reshape((b_sz, kv_len, self.n_heads, self.d_kv))?
-            .transpose(1, 2)?;
-
-        if self.use_cache && key_value_states.is_none() {
-            let _enter = self.span_cache.enter();
-            if let Some((kv_cache_k, kv_cache_v)) = &self.kv_cache {
-                k = Tensor::cat(&[kv_cache_k, &k], 2)?;
-                v = Tensor::cat(&[kv_cache_v, &v], 2)?;
-            };
-            self.kv_cache = Some((k.clone(), v.clone()));
+        // Lake: with the cache on, what the encoder wrote is projected once and kept, see
+        // this crate's README.
+        let kept = match (&self.kv_cache, key_value_states) {
+            (Some(kept), Some(_)) if self.use_cache => Some(kept.clone()),
+            _ => None,
+        };
+        let (k, v) = match kept {
+            Some(kept) => kept,
+            None => {
+                let (kv_b_sz, kv_len) = (kv_input.dim(0)?, kv_input.dim(1)?);
+                let split = |xs: Tensor| {
+                    xs.reshape((kv_b_sz, kv_len, self.n_heads, self.d_kv))?
+                        .transpose(1, 2)
+                };
+                let mut k = split(self.k.forward(kv_input)?)?;
+                let mut v = split(self.v.forward(kv_input)?)?;
+                if self.use_cache {
+                    let _enter = self.span_cache.enter();
+                    match (&self.kv_cache, key_value_states) {
+                        (Some((kv_cache_k, kv_cache_v)), None) => {
+                            k = Tensor::cat(&[kv_cache_k, &k], 2)?;
+                            v = Tensor::cat(&[kv_cache_v, &v], 2)?;
+                        }
+                        _ => {
+                            k = k.contiguous()?;
+                            v = v.contiguous()?;
+                        }
+                    }
+                    self.kv_cache = Some((k.clone(), v.clone()));
+                }
+                (k, v)
+            }
         };
         let k = k.contiguous()?;
         let v = v.contiguous()?;
         // TODO: Use flash_attn.
         let scores = {
             let _enter = self.span_mm.enter();
-            q.matmul(&k.t()?)?
+            // Lake: the keys of the encoder's output are kept once for all candidates
+            q.broadcast_matmul(&k.t()?)?
         };
         let scores = match mask {
             None => scores,
@@ -424,7 +440,7 @@ impl T5Attention {
             let _enter = self.span_sm.enter();
             candle_nn::ops::softmax_last_dim(&scores)?
         };
-        let attn_output = attn_weights.matmul(&v)?;
+        let attn_output = attn_weights.broadcast_matmul(&v)?;
         let attn_output = attn_output
             .transpose(1, 2)?
             .reshape((b_sz, q_len, self.inner_dim))?;
@@ -434,6 +450,14 @@ impl T5Attention {
 
     fn clear_kv_cache(&mut self) {
         self.kv_cache = None
+    }
+
+    /// Lake: row `i` of the cache becomes what row `rows[i]` held.
+    fn reorder_kv_cache(&mut self, rows: &Tensor) -> Result<()> {
+        if let Some((k, v)) = &self.kv_cache {
+            self.kv_cache = Some((k.index_select(rows, 0)?, v.index_select(rows, 0)?));
+        }
+        Ok(())
     }
 }
 
@@ -822,5 +846,17 @@ impl T5ForConditionalGeneration {
     pub fn clear_kv_cache(&mut self) {
         self.encoder.clear_kv_cache();
         self.decoder.clear_kv_cache();
+    }
+
+    /// Lake: for a search that keeps several candidates as the rows of one batch. Before the
+    /// next `decode`, row `i` of what the decoder keeps of its own tokens becomes what row
+    /// `rows[i]` held, so a candidate goes on from the one it grew out of. What is kept of the
+    /// encoder's output is one row for all of them and stays.
+    pub fn reorder_kv_cache(&mut self, rows: &[u32]) -> Result<()> {
+        let rows = Tensor::new(rows, &self.device)?;
+        for block in self.decoder.block.iter_mut() {
+            block.self_attn.self_attention.reorder_kv_cache(&rows)?;
+        }
+        Ok(())
     }
 }

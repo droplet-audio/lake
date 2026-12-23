@@ -197,6 +197,8 @@ pub(crate) enum Act {
     AddToMemory {
         title: Option<Template>,
         text: Template,
+        /// The service that wrote the text, when it is a step's answer.
+        by: Option<String>,
     },
     /// An action a plugin offers, with what the rule hands it.
     Plugin {
@@ -926,14 +928,27 @@ fn action(
         "tag.add" => Act::AddTag(template(&text(&mut t, "tag", "tag.add")?, names)?),
         "label.add" => Act::AddLabel(label(&text(&mut t, "label", "label.add")?, labels)?),
         "title.set" => Act::SetTitle(template(&text(&mut t, "title", "title.set")?, names)?),
-        "memory.add" => Act::AddToMemory {
-            text: template(&text(&mut t, "text", "memory.add")?, names)?,
-            title: match t.remove("title") {
-                None => None,
-                Some(Value::String(s)) => Some(template(&s, names)?),
-                Some(v) => return Err(format!("title is text such as \"Report\", not {v}")),
-            },
-        },
+        "memory.add" => {
+            let text = template(&text(&mut t, "text", "memory.add")?, names)?;
+            // the service that wrote what is added, when the text is an answer
+            let by = text.0.iter().find_map(|piece| match piece {
+                Piece::Made(name, _) => {
+                    let n = names.made.iter().position(|made| made == name)?;
+                    let id = crate::connections::filler(&names.makers[n])?;
+                    Some(crate::connections::fill::by(&id).to_string())
+                }
+                _ => None,
+            });
+            Act::AddToMemory {
+                by,
+                text,
+                title: match t.remove("title") {
+                    None => None,
+                    Some(Value::String(s)) => Some(template(&s, names)?),
+                    Some(v) => return Err(format!("title is text such as \"Report\", not {v}")),
+                },
+            }
+        }
         other => match offered.get(other) {
             Some(None) if crate::connections::action(other).is_some() => {
                 // the result a connection fills fields from, by its name

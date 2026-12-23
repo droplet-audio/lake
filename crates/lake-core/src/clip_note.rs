@@ -1,7 +1,8 @@
 //! The note Lake writes beside every clip it copies from a Droplet
 //! (`<clip>.clip.json` next to `<clip>.flac`): which Droplet, which clip and
 //! when it was recorded. The import reads it, so the memory carries the time
-//! the clip was recorded (not the time it was imported) and its device.
+//! the clip was recorded (not the time it was imported), its device and
+//! where in it the button was pressed.
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -46,13 +47,14 @@ impl ClipNote {
         serde_json::from_slice(&crate::library::read(&Self::path_for(flac)).ok()?).ok()
     }
 
-    /// Marks a new memory as this clip: source, recording time.
+    /// Marks a new memory as this clip: source, recording time, button press.
     pub fn apply(&self, m: &mut Memory) {
         m.source = Source {
             kind: "droplet".into(),
             device_serial: self.serial.clone(),
             clip_id: Some(self.clip_id),
             clip_start_unix: Some(self.start_unix),
+            press_ms: self.press_ms,
             ..m.source.clone()
         };
         if self.start_unix >= 1_000_000_000 {
@@ -61,6 +63,30 @@ impl ClipNote {
                 m.start_estimated = self.start_estimated;
             }
         }
+    }
+
+    /// Fill in where the button was pressed for a memory imported before
+    /// Lake kept that: from the note still beside the clip it was imported
+    /// from, if it is the note of this clip. True if it changed anything.
+    pub fn fill_press(m: &mut Memory) -> bool {
+        if m.source.press_ms.is_some() || m.source.kind != "droplet" {
+            return false;
+        }
+        let Some(note) = m
+            .source
+            .original_path
+            .as_deref()
+            .and_then(|p| ClipNote::read(Path::new(p)))
+        else {
+            return false;
+        };
+        let same = m.source.clip_id == Some(note.clip_id)
+            && m.source.clip_start_unix == Some(note.start_unix);
+        if !same || note.press_ms.is_none() {
+            return false;
+        }
+        m.source.press_ms = note.press_ms;
+        true
     }
 }
 
@@ -107,6 +133,7 @@ mod tests {
         assert_eq!(m.source.kind, "droplet");
         assert_eq!(m.source.file.as_deref(), Some("source.flac"));
         assert_eq!(m.source.clip_id, Some(7));
+        assert_eq!(m.source.press_ms, Some(28_500));
         assert_eq!(m.started_at.as_deref(), Some("2026-12-20T11:44:34Z"));
         assert_eq!(m.when(), "2026-12-20T11:44:34Z");
         // no usable clock: the memory keeps its import time
@@ -118,5 +145,61 @@ mod tests {
         .apply(&mut m2);
         assert_eq!(m2.started_at, None);
         assert!(ClipNote::read(&dir.path().join("other.flac")).is_none());
+    }
+
+    #[test]
+    fn a_memory_from_before_gets_its_press_from_the_note_of_its_own_clip() {
+        let dir = tempfile::tempdir().unwrap();
+        let flac = dir.path().join("Droplet 2026-12-20 11.44.34.flac");
+        let note = ClipNote {
+            serial: Some("2CE413F1A9BF090D".into()),
+            clip_id: 7,
+            start_unix: 1_797_767_074,
+            start_estimated: false,
+            duration_ms: 30_000,
+            press_ms: Some(29_200),
+            boot_id: None,
+            boot_ms: None,
+            raw: "raw/x.drp".into(),
+            raw_sha256: "00".into(),
+        };
+        std::fs::write(
+            ClipNote::path_for(&flac),
+            serde_json::to_vec(&note).unwrap(),
+        )
+        .unwrap();
+        // as an older Lake left it: the clip's device and number, no press
+        let before = || {
+            let mut m = Memory::new(
+                "01".into(),
+                Source {
+                    original_path: Some(flac.to_string_lossy().into_owned()),
+                    ..Default::default()
+                },
+            );
+            note.apply(&mut m);
+            m.source.press_ms = None;
+            m.duration_ms = 30_000;
+            m
+        };
+        let mut m = before();
+        assert_eq!(m.pressed_at(), None);
+        assert!(ClipNote::fill_press(&mut m));
+        assert_eq!(m.pressed_at(), Some(29_200));
+        assert!(!ClipNote::fill_press(&mut m));
+        // the device uses a clip's number again: another clip's note is not this one's
+        let mut other = before();
+        other.source.clip_start_unix = Some(1_797_800_000);
+        assert!(!ClipNote::fill_press(&mut other));
+        assert_eq!(other.source.press_ms, None);
+        // an imported file has no press, whatever lies beside it
+        let mut file = before();
+        file.source.kind = "file".into();
+        assert!(!ClipNote::fill_press(&mut file));
+        // a stamp past the end of the recording is not believed
+        let mut short = before();
+        short.duration_ms = 20_000;
+        assert!(ClipNote::fill_press(&mut short));
+        assert_eq!(short.pressed_at(), None);
     }
 }
