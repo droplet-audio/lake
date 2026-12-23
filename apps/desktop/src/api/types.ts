@@ -32,6 +32,8 @@ export interface MemorySummary {
   source_kind: "file" | "droplet";
   source_name: string | null;
   status: MemoryStatus;
+  /** The services that wrote something a rule added to it: "claude", "chatgpt". */
+  added_by?: string[];
 }
 
 export interface StageRecord {
@@ -42,7 +44,14 @@ export interface StageRecord {
 
 export interface Memory extends Omit<MemorySummary, "dir" | "when" | "status" | "source_kind" | "source_name"> {
   schema: number;
-  source: { kind: string; original_name?: string; original_path?: string; file?: string };
+  source: {
+    kind: string;
+    original_name?: string;
+    original_path?: string;
+    file?: string;
+    /** Where the button press that made a Droplet clip falls, in ms from its start. Absent for a file and for a clip no press made. */
+    press_ms?: number;
+  };
   start_estimated: boolean;
   /** Every label's score from the router, with the passage behind each label that is on. */
   routing: LabelScore[];
@@ -51,7 +60,8 @@ export interface Memory extends Omit<MemorySummary, "dir" | "when" | "status" | 
   /** "user" once the title was typed by hand; Lake then leaves it alone. "rule" when a rule set it. */
   title_by?: string;
   /** Texts rules added to the memory, oldest first. Absent when none. */
-  additions?: { id: string; title: string; text: string; at: string }[];
+  /** `by`: the service that wrote it, "claude" or "chatgpt", when one did. */
+  additions?: { id: string; title: string; text: string; at: string; by?: string }[];
   /** Labels the person set by hand; they always win. */
   label_overrides: Record<string, boolean>;
   /** Labels added by hook scripts. */

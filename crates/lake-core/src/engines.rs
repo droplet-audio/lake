@@ -139,6 +139,10 @@ pub struct EnrichInput<'a> {
     /// The title may quote them when nothing else was said; action items and
     /// names never come from them.
     pub media: &'a [TimeRange],
+    /// Where the button press that made a Droplet clip falls, in ms from its
+    /// start (`Memory::pressed_at`): what the person kept the clip for was
+    /// said around it. None for a file.
+    pub press_ms: Option<u32>,
 }
 
 pub trait Enricher: Send + Sync {
