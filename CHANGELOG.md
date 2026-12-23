@@ -27,6 +27,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 - Two new rule steps keep what Claude or ChatGPT wrote: "Change the title" names the memory after the report (a title you typed yourself is never replaced), and "Add to the memory" puts the report on the memory, on an Added tab beside what was said. Undo takes both back.
 
+- A memory that Claude or ChatGPT added to says so: its row in the lists carries a small Claude or OpenAI logo at the foot of its coloured ribbon, and the memory has a tab for each, "Added by Claude" and "Added by ChatGPT". Additions made before this update stay under "Added".
+
 - The Notion step is gone: rules can no longer make Notion pages, and Lake no longer talks to Notion.
 
 - Ask ChatGPT: a rule step can ask OpenAI's models the way Ask Claude asks Claude, with your own OpenAI API key (Settings > Connections, or `lake connect openai`). It is off until you set it up and sends only what Ask Claude would send.

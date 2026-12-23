@@ -4,6 +4,7 @@ import { groupByLabel, undoLeavesScript, type Completed, type Need } from "../li
 import { strings } from "../strings";
 import { CheckIcon } from "./Icons";
 import { StepCard, type StepActions } from "./StepCard";
+import { AddedMarks } from "./MemoryList";
 
 interface Props {
   /** Local "YYYY-MM-DD" of the day on show. */
@@ -101,7 +102,10 @@ function Card({ memory, onOpen }: { memory: MemorySummary; onOpen: (id: string) 
       <button type="button" className="daycard" data-memory={memory.id} onClick={() => onOpen(memory.id)}>
         <span className="daycard__title">{memory.title}</span>
         {body && <span className={`daycard__body${pending ? " faint" : ""}`}>{body}</span>}
-        <span className="daycard__meta">{meta}</span>
+        <span className="daycard__meta">
+          {meta}
+          <AddedMarks by={memory.added_by} className="daycard__by" />
+        </span>
       </button>
     </li>
   );

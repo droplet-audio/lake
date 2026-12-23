@@ -34,6 +34,9 @@ pub struct MemorySummary {
     pub source_kind: String,
     pub source_name: Option<String>,
     pub status: String,
+    /// The services that wrote something a rule added to it: "claude", "chatgpt".
+    #[serde(default)]
+    pub added_by: Vec<String>,
 }
 
 /// One memory a search found, with the moment in it that fits best.
@@ -115,6 +118,15 @@ impl Index {
                 "ALTER TABLE memories ADD COLUMN labels TEXT NOT NULL DEFAULT '[]'",
             )?;
         }
+        // And who wrote what rules added: empty until a memory is written again.
+        let has_added_by: bool = conn
+            .prepare("SELECT 1 FROM pragma_table_info('memories') WHERE name = 'added_by'")?
+            .exists([])?;
+        if !has_added_by {
+            conn.execute_batch(
+                "ALTER TABLE memories ADD COLUMN added_by TEXT NOT NULL DEFAULT '[]'",
+            )?;
+        }
         // Likewise the source's hash, which `backfill_source_hashes` fills in.
         let has_hash: bool = conn
             .prepare("SELECT 1 FROM pragma_table_info('memories') WHERE name = 'source_sha256'")?
@@ -138,13 +150,14 @@ impl Index {
         let tags = serde_json::to_string(&m.tags)?;
         let labels = serde_json::to_string(&m.labels)?;
         let people = serde_json::to_string(&m.people)?;
+        let added_by = serde_json::to_string(&m.added_by())?;
         self.conn.execute(
-            "INSERT INTO memories (id, dir, created_at, started_at, whenat, duration_ms, title, labels, tags, people, summary, language, source_kind, source_name, status, source_sha256)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+            "INSERT INTO memories (id, dir, created_at, started_at, whenat, duration_ms, title, labels, tags, people, summary, language, source_kind, source_name, status, source_sha256, added_by)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
              ON CONFLICT(id) DO UPDATE SET dir=excluded.dir, created_at=excluded.created_at, started_at=excluded.started_at, whenat=excluded.whenat,
              duration_ms=excluded.duration_ms, title=excluded.title, labels=excluded.labels, tags=excluded.tags, people=excluded.people,
              summary=excluded.summary, language=excluded.language, source_kind=excluded.source_kind, source_name=excluded.source_name, status=excluded.status,
-             source_sha256=excluded.source_sha256",
+             source_sha256=excluded.source_sha256, added_by=excluded.added_by",
             params![
                 m.id,
                 dir.to_string_lossy(),
@@ -162,6 +175,7 @@ impl Index {
                 m.source.original_name,
                 m.status(),
                 m.source.sha256,
+                added_by,
             ],
         )?;
         let body = t.map(|t| t.text()).unwrap_or_default();
@@ -203,10 +217,11 @@ impl Index {
             source_kind: row.get(12)?,
             source_name: row.get(13)?,
             status: row.get(14)?,
+            added_by: serde_json::from_str(&row.get::<_, String>(15)?).unwrap_or_default(),
         })
     }
 
-    const COLS: &'static str = "id, dir, created_at, started_at, whenat, duration_ms, title, labels, tags, people, summary, language, source_kind, source_name, status";
+    const COLS: &'static str = "id, dir, created_at, started_at, whenat, duration_ms, title, labels, tags, people, summary, language, source_kind, source_name, status, added_by";
 
     /// Newest first.
     pub fn list(&self, limit: usize) -> Result<Vec<MemorySummary>> {

@@ -454,9 +454,11 @@ export const strings = {
   detail: {
     tabs: "What to show",
     tabMemory: "Recording",
-    tabAdded: (n: number) => (n === 1 ? "Added" : `Added (${n})`),
+    tabAdded: "Added",
+    tabAddedBy: (who: string) => `Added by ${who}`,
     addedUntitled: "Added by a rule",
     addedAt: (when: string) => `Added ${when}`,
+    addedMark: (who: string) => `A rule that uses ${who} added to this memory`,
     placeholder: "Select a memory to read it.",
     titleLabel: "Title",
     titleHint: "Click to edit",
