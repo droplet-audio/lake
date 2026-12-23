@@ -37,7 +37,7 @@ out who said it, labels it, and keeps it as plain files in a folder you own.
 > [!NOTE]
 > Lake is pre-alpha. It works and it updates itself, but things change quickly and some parts
 > are simple for now: summaries and action items come from rules, not a language model, and so do
-> titles until you download the small title model (`lake models pull titler-v2`, 4 MB, English).
+> titles until you download the small title model (`lake models pull lake-titler-v2`, 6.5 MB, English).
 
 ## What it does
 

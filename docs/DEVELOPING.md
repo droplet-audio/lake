@@ -46,7 +46,7 @@ lake --library ./.lake-dev import some-recording.m4a
 lake --library ./.lake-dev list
 lake --library ./.lake-dev show <id>
 lake --library ./.lake-dev models pull multilingual-e5-base   # the sorting model
-lake --library ./.lake-dev models pull titler-v2              # the title model (optional)
+lake --library ./.lake-dev models pull lake-titler-v2         # the title model (optional)
 lake --library ./.lake-dev label <id> reminder on             # Lake learns from it
 lake --library ./.lake-dev route --text "remind me to call Anna on Friday"
 lake --library ./.lake-dev export --to ~/ObsidianVault

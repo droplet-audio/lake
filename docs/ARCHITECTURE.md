@@ -87,8 +87,8 @@ server, a tray agent, firmware updates from the Droplet tab.
 ## Titles
 
 A title is the clip's first sentence that says something (`lake-ml/src/enrich.rs`). When the
-title model is downloaded (`[models] titler` in `lake.toml`, default `titler-v2`: 5.8 million
-parameters, one 4 MB file, English only, run on the CPU by the pure-Rust `titler` crate, vendored in `vendor/titler`),
+title model is downloaded (`[models] titler` in `lake.toml`, default `lake-titler-v2`: 5.8 million
+parameters, one 6.5 MB file, the published titler v2 tuned by us on human titles of real speech, English only, run on the CPU by the pure-Rust `titler` crate, vendored in `vendor/titler`),
 `lake-ml/src/title.rs` asks it instead, for clips in English with at least 40 of the wearer's
 own words. Where the recogniser names no language the words decide: under a third of them in
 `ordinary_words.txt` means the clip is not English and keeps its first sentence.
@@ -101,6 +101,6 @@ own words. Where the recogniser names no language the words decide: under a thir
 3. After a refusal the model titles up to four 110-word passages spread over the clip, and the
    first title that passes is taken. If none passes, the first sentence stays.
 
-`provenance.enricher` says which wrote the title: `heuristic-v2`, or `heuristic-v2+titler-v2`.
+`provenance.enricher` says which wrote the title: `heuristic-v2`, or `heuristic-v2+lake-titler-v2`.
 Memories made before the model was downloaded keep their titles; a title typed by hand is never
 replaced. About 0.3 s a title on one core.

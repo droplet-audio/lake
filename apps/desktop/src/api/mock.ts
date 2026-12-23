@@ -78,7 +78,7 @@ function rng(seed: number): () => number {
 
 const defaultConfig = (): Config => ({
   library: { format: 1 },
-  models: { transcriber: "parakeet-tdt-0.6b-v3-int8", vad: "silero-vad", router: "multilingual-e5-base", titler: "titler-v2", language: "auto", threads: 0, speakers: true },
+  models: { transcriber: "parakeet-tdt-0.6b-v3-int8", vad: "silero-vad", router: "multilingual-e5-base", titler: "lake-titler-v2", language: "auto", threads: 0, speakers: true },
   export: { enabled: false, path: "", folder: "Lake", template: "obsidian", attach_audio: true },
   hooks: { enabled: true, timeout_seconds: 60 },
   droplet: { auto_sync: true, delete_after_sync: true },

@@ -7,7 +7,7 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
-- Titles can come from a small model on your computer instead of a clip's first sentence: download "titler v2" (4 MB, English) under Settings > Models or with `lake models pull titler-v2`. A title with a name or a number nobody said is thrown away, and a title you typed is never replaced.
+- Titles can come from a small model on your computer instead of a clip's first sentence: download "Lake titler v2" (6.5 MB, English) under Settings > Models or with `lake models pull lake-titler-v2`. A title with a name or a number nobody said is thrown away, and a title you typed is never replaced.
 
 ## 0.2.1 (2026-12-22)
 

@@ -152,7 +152,7 @@ impl Default for ModelsConfig {
             transcriber: "parakeet-tdt-0.6b-v3-int8".into(),
             vad: "silero-vad".into(),
             router: "multilingual-e5-base".into(),
-            titler: "titler-v2".into(),
+            titler: "lake-titler-v2".into(),
             language: "auto".into(),
             threads: 0,
             speakers: true,
