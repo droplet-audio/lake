@@ -85,6 +85,34 @@ CREATE TABLE IF NOT EXISTS passage_vectors (
 ) WITHOUT ROWID;
 "#;
 
+/// Why a result is listed, strongest reason first. Results are ordered by it
+/// before their score, and the app puts each kind under its own heading.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Fit {
+    /// Every typed word is there.
+    Words,
+    /// A typed word is there only as a near spelling.
+    Near,
+    /// Some of the typed words are missing.
+    Some,
+    /// None of the typed words is there: close in meaning.
+    Meaning,
+}
+
+impl Moment {
+    pub fn fit(&self) -> Fit {
+        if self.by_meaning {
+            Fit::Meaning
+        } else if !self.near.is_empty() {
+            Fit::Near
+        } else if !self.all_words {
+            Fit::Some
+        } else {
+            Fit::Words
+        }
+    }
+}
+
 /// One place in a memory that fits a search.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Moment {

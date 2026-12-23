@@ -699,7 +699,7 @@ fn search(state: State<AppState>, query: String) -> CmdResult<Vec<SearchHit>> {
         .index
         .lock()
         .unwrap()
-        .search_with(&query, 50, embedder)
+        .search_with(&query, lake_core::index::LISTED, embedder)
         .map_err(err)
 }
 

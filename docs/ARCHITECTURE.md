@@ -64,8 +64,9 @@ passages, `lake reindex` rebuilds them, and `pipeline::backfill_passages` reads 
 older Lake indexed (at the app's start and before `lake search`).
 
 In the app a result is a card per memory (`components/Moments.tsx`): the quote, who said it, when, and
-why it is there when it lacks a typed word (`lib/moments.ts` puts results under "all of your words",
-"close spellings", "some of your words" or "close in meaning"). Opening one hands the moment to the
+why it is there when it lacks a typed word. `Index::search_with` orders results by that reason
+(`Moment::fit`: all of the words, a near spelling, some of the words, close in meaning) and by score
+within each, so `lake search` prints the order the app shows; `lib/moments.ts` only puts the headings in. Opening one hands the moment to the
 detail view, which moves the player to `start_ms`, marks the sentences it covers and puts a tick on
 the waveform for each moment of that memory.
 
