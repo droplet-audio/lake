@@ -23,6 +23,15 @@ back) → `hooks` (on-memory, see docs/HOOKS.md; the other hook events run where
 and a resume tries the failed ones again here). Stage
 states live in `memory.json`; `process(dir)` runs whatever is not done.
 
+A clip from a Droplet is made by a button press, and the Droplet stamps where in the clip the
+press falls: what lies before it was kept from before the press, what follows was recorded on
+purpose. The sync writes the stamp into the note beside the clip, the import copies it into
+`memory.json` as `source.press_ms` (`lake-core/src/clip_note.rs`; a memory imported before Lake
+kept it gets it from that note the next time it is worked on, `lake resume <id>`), and
+`Memory::pressed_at` is where everything reads it: `memory.md` (`button_pressed` and a line in
+the transcript) and the app (a flag on the waveform, a mark among the words, one line on what
+was kept). A file, and a clip no press made, have none.
+
 ## Events
 
 `lake-core/src/events.rs`: an append-only `events` table in `lake.sqlite`. The pipeline
@@ -216,9 +225,38 @@ folder name, never a path.
 With the folder there, `lake-ml/src/title.rs` asks the model for clips in English with at least
 40 of the wearer's own words. Where the recogniser names no language the words decide: under a
 third of them in `ordinary_words.txt` (11,000 words that real captions write in lower case)
-means the clip is not English and keeps its first sentence. The words are tidied (sentences that
-are only "Yeah." or "Mm-hmm." and hesitations go), the model titles the first 170 of them, and
-its title is taken as written. No title keeps the first sentence. A check that refused a title
+means the clip is not English and keeps its first sentence. The model titles 170 of the words, and
+its title is taken as written. Which 170 goes by the button press that made the clip
+(`EnrichInput::press_ms`, from `Memory::pressed_at`), because what the person kept the clip for
+was said around the press, wherever the clip begins:
+
+| The clip | The model reads |
+|---|---|
+| a look-back save: nothing was said after the press | the last 170 words |
+| a recording that went on after the press | 60 words from before the press and 110 after it |
+| no press: an imported file, the next part of a long clip | the first 170 words |
+
+A look-back save of 30 s is about 80 words, so all of it is read either way; the choice matters
+for a longer look-back, whose opening may be minutes from the press.
+
+A model reads well only what it was taught on, so how the words are handed over is the model's
+own: `input.json` in its folder (`title::Reading`). Every field may be left out:
+
+| Field | Default | Meaning |
+|---|---|---|
+| `prefix` | `"Title this transcript: "` | what stands before the passage |
+| `tidy` | `true` | sentences that are only "Yeah." or "Mm-hmm." and hesitations are taken out first |
+| `voice` | `"none"` | how a change of voice is marked: `"letter"` ("A: " before each turn, lettered as the voices come up in what is read), `"arrow"` (">> "), `"sentinel"` ("<extra_id_0> ") or `"none"` |
+| `press` | `null` | what stands where the button was pressed, such as `"^"`; a voice is named again after it |
+| `sep` | `" "` | what joins the voice turns and the press mark |
+| `window`, `before` | `170`, `60` | how many words are read, and how many of them from before the press in a clip that went on |
+
+A folder without the file is read the default way, as the first title models were taught: tidied
+words, no marks. A file with a field Lake does not know, or values it cannot follow, means Lake
+cannot hand a clip over as the model expects: the folder is not used and titles stay first
+sentences. The voices are the speaker stage's (`speaker_id`); which of them is the wearer is not
+marked. Nothing stops a model from writing one of its marks into a title; that is still to do
+once the marks are settled. No title keeps the first sentence. A check that refused a title
 holding a word nobody said, or one word twice, was measured on real speech and left out: of 140
 titles a fine-tuned flan-t5-large wrote it refused twelve, eight of them good and one bad.
 
@@ -226,15 +264,19 @@ titles a fine-tuned flan-t5-large wrote it refused twelve, eight of them good an
 Memories made before the folder was there keep their titles; a title typed by hand is never
 replaced.
 
-`lake-ml/src/title_t5.rs` runs the model on the CPU with candle. The model reads "Title this
-transcript: " and the passage, 400 tokens at most, and writes at most 20 tokens, the best of four
+`lake-ml/src/title_t5.rs` runs the model on the CPU with candle. The model reads its prefix
+and the passage, 400 tokens at most, and writes at most 20 tokens, the best of four
 candidates grown side by side (beam search as transformers' `generate` runs it). candle 0.11.1 computes T5's position buckets wrongly in its quantized model,
 so `vendor/t5-quantized` carries that one file corrected (its README says what differs). A T5 that
 scales its output (the first T5, not flan-t5) is refused: candle scales it the wrong way.
+
+The decoder keeps its work between tokens: the keys and values of the passage are computed once a
+title, those of the title so far follow each candidate as the search drops and splits them, and
+each step reads only the newest token. Nothing is kept from one title to the next.
 
 A test holds Lake to PyTorch: `crates/lake-ml/tests/fixtures/tiny-t5` is a T5 of two layers
 with random weights, and Lake must write what PyTorch wrote for six passages.
 
 The weights stay in memory once loaded (about the size of the file). On four cloud CPU cores an
-8-bit flan-t5-base (263 MB) takes about 4 s a title and an 8-bit flan-t5-large (832 MB) about
-11 s; neither is measured on a Mac.
+8-bit flan-t5-base (263 MB) takes about 1.5 s a title and an 8-bit flan-t5-large (832 MB) about
+3 s; neither is measured on a Mac.

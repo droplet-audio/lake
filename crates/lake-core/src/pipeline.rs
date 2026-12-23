@@ -275,6 +275,11 @@ pub fn process(
     if m.infer_start(&jiff::tz::TimeZone::system()) {
         Library::write_memory(dir, &m)?;
     }
+    // and from before it kept where the button was pressed: the note says it too
+    if crate::clip_note::ClipNote::fill_press(&mut m) {
+        m.stages.remove("write");
+        Library::write_memory(dir, &m)?;
+    }
     let mut audio: Option<Audio> = None;
     // the prepared 16 kHz track, kept so the speaker stage hears exactly
     // what the recogniser heard
@@ -504,6 +509,7 @@ pub fn process(
             transcript: &t,
             duration_ms: m.duration_ms,
             media: &quiet,
+            press_ms: m.pressed_at(),
         }) {
             Ok(_) if words == 0 => {}
             Ok(e) => {
