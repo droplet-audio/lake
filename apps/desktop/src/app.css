@@ -4284,6 +4284,103 @@ button.gmap__row:hover {
   color: var(--text-2);
 }
 
+/* The builder's action, as a button that opens the picker, and the picker. */
+.builder__kind {
+  text-align: left;
+  cursor: pointer;
+}
+
+.builder__uses {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.picker {
+  width: min(560px, calc(100vw - 48px));
+  max-height: calc(100vh - 96px);
+  padding: 24px 24px 16px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  background: var(--bg-raised);
+  color: var(--text);
+  overflow-y: auto;
+}
+
+.picker::backdrop {
+  background: rgb(0 0 0 / 0.35);
+}
+
+.picker__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-3);
+}
+
+.picker__head .setup__title {
+  margin: 0;
+}
+
+.picker__group {
+  display: flex;
+  flex-direction: column;
+  margin-top: var(--sp-4);
+}
+
+.picker__group .rule__word {
+  width: auto;
+  margin-bottom: var(--sp-1);
+  white-space: nowrap;
+}
+
+.picker__row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  width: 100%;
+  padding: var(--sp-3);
+  border: 0;
+  border-top: 1px solid var(--hairline);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.picker__row:hover,
+.picker__row:focus-visible {
+  background: var(--hairline);
+}
+
+.picker__row--current .picker__name::after {
+  content: " ✓";
+}
+
+.picker__what {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.picker__name {
+  font-weight: 600;
+}
+
+.picker__does,
+.picker__note {
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+
+.picker__note {
+  flex: none;
+}
+
 .added__when {
   margin: 0;
   font-size: var(--fs-xs);

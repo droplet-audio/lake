@@ -112,7 +112,9 @@ look-around and no back-references. Write `(?i)` to ignore case. A named group
 **Keeping an answer.** `title.set` and `memory.add` are how a report from `anthropic.ask` or
 `openai.ask` stays with the memory: name the report with `into` and hand it on
 (`title = "{{ report.title }}"`, `text = "{{ report }}"`). The rule builder joins them up by
-itself. Undo takes the added text away and puts the old title back, unless the title was
+itself: it names what Ask Claude makes `claude` and what Ask ChatGPT makes `chatgpt` (a second
+one `claude2`), shows them as "Claude response" and "ChatGPT response", and a step that keeps a
+response takes the one just above it unless you pick another. Undo takes the added text away and puts the old title back, unless the title was
 changed since.
 
 **A label or a tag?** A label says what kind of memory this is: it has a colour, its own
