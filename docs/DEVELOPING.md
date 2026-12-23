@@ -61,7 +61,8 @@ from a terminal (or by an agent) and the UI alone can be checked in a browser:
 | Record / Stop | `lake record [--seconds N] [--device NAME] [--list-devices] [--no-import]` |
 | Import…, drag and drop | `lake import FILE…` |
 | Today, Timeline, labels | `lake list` (Today is the newest day) |
-| Search | `lake search QUERY` |
+| Search | `lake search QUERY [--limit N] [--words-only] [--since DAY] [--until DAY]` (with `--json`: the moments, as the app gets them; `--words-only` skips the meaning model, which takes a second or two to load; `--since` and `--until` keep the search to memories recorded in that period: a day like `2026-12-01` on this computer's clock, the `--until` day included, or an RFC 3339 moment) |
+| Settings > Search: see and forget kept searches, stop keeping them | `lake searches [--json]`, `lake searches clear`, `lake config set search.remember false` (only the app adds to them) |
 | `#tag` in Search, a tag on a memory's page | `lake list --tag TAG` |
 | Detail pane | `lake show ID`, `lake where ID` |
 | Label toggles, Let Lake decide | `lake label ID LABEL on\|off\|auto` |
@@ -97,6 +98,11 @@ cd apps/desktop && pnpm dev --port 1420 &
 The recorder needs a microphone: on macOS the app bundle declares
 `NSMicrophoneUsageDescription` (`apps/desktop/src-tauri/Info.plist`) and the system asks once;
 a bare dev binary inherits the permission of the terminal that launched it.
+
+Whether a search finds a moment again, and the detail said in it, is measured on real
+recordings through `lake import` and `lake search`: `scripts/recall-bench/bench.sh`
+([RECALL.md](RECALL.md)). It runs any build, so a change to search or to transcription can be
+compared before and after.
 
 ## Layout and rules
 

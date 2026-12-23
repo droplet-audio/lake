@@ -96,6 +96,23 @@ pub fn backfill_source_hashes(index: &Index) -> Result<usize> {
     Ok(n)
 }
 
+/// Cut the transcripts of memories an older Lake indexed into passages, so
+/// search finds the moments in them too. Reads each such memory once;
+/// returns how many it read.
+pub fn backfill_passages(index: &Index) -> Result<usize> {
+    let mut n = 0;
+    for (_, dir) in index.without_passages()? {
+        let dir = PathBuf::from(dir);
+        let Ok(m) = Library::read_memory(&dir) else {
+            continue;
+        };
+        let t = Library::read_transcript(&dir).ok().flatten();
+        index.upsert(&dir, &m, t.as_ref())?;
+        n += 1;
+    }
+    Ok(n)
+}
+
 /// The stages that need no models: create the memory, copy the source in and
 /// read it (length, waveform). The memory is in the library and the timeline
 /// from here on; `process` runs the rest when the engines are ready.
@@ -571,6 +588,13 @@ pub fn process(
         }
     }
     index.upsert(dir, &m, Some(&t))?;
+    // so the memory is found by what it means too; without the model it is
+    // found by its words, and gets its vectors when the model is there
+    if let Some(embedder) = engines.embedder {
+        if let Err(e) = index.embed_passages(embedder, Some(&id), &mut |_, _| {}) {
+            tracing::warn!("vectors for search: {e:#}");
+        }
+    }
     if ready_before.is_some_and(|before| before != m.labels) {
         index.emit(
             MEMORY_CHANGED,

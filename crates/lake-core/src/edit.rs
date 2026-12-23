@@ -190,6 +190,9 @@ pub fn delete(lib: &Library, index: &Index, id: &str) -> Result<()> {
         .unwrap_or_default();
     std::fs::rename(&dir, trash.join(name))?;
     index.remove(id)?;
+    if let Err(e) = crate::searches::forget_memory(lib, id) {
+        tracing::warn!("search history still names {id}: {e}");
+    }
     index.emit(MEMORY_DELETED, Some(id), BY_USER, json!({}))?;
     crate::rules::settle(lib, index);
     Ok(())
