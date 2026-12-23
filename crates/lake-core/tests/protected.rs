@@ -899,6 +899,42 @@ fn a_locked_file_that_is_damaged_keeps_the_library_protected() -> Result<()> {
     Ok(())
 }
 
+/// The app's player keeps a plain copy of a recording it played, outside
+/// the library. Protecting the library removes its copies and no others.
+#[test]
+fn the_players_plain_copies_go_when_a_library_is_protected() -> Result<()> {
+    use lake_core::vault::switch;
+    let tmp = tempfile::tempdir()?;
+    let lib = plain_library(tmp.path())?;
+    let (kept, deleted) = {
+        let index = Index::open(&lib)?;
+        (
+            index.list(10)?[0].id.clone(),
+            lake_core::trash::list(&lib)?[0].id.clone(),
+        )
+    };
+    let cache = tmp.path().join("cache").join("playback");
+    std::fs::create_dir_all(&cache)?;
+    let copy = |id: &str| cache.join(format!("{id}.wav"));
+    for id in [kept.as_str(), deleted.as_str(), "01ANOTHERLIBRARYSMEMORY"] {
+        std::fs::write(copy(id), wav_bytes())?;
+    }
+
+    let key = Key::generate();
+    let report = switch::turn_on_from(&lib, &key, test_vault(&key)?, Some(&cache), &mut |_| true)?;
+    assert_eq!(report.copies, 2);
+    assert!(!copy(&kept).exists() && !copy(&deleted).exists());
+    assert!(copy("01ANOTHERLIBRARYSMEMORY").exists());
+    assert_eq!(lib.vault()?.expect("vault.json").state, None);
+    // asked again there are none left, and no cache folder is no trouble
+    let again = switch::turn_on_from(&lib, &key, Vault::new(&key), Some(&cache), &mut |_| true)?;
+    assert_eq!(again.copies, 0);
+    let nowhere = tmp.path().join("no-such-folder");
+    switch::turn_on_from(&lib, &key, Vault::new(&key), Some(&nowhere), &mut |_| true)?;
+    switch::turn_on_from(&lib, &key, Vault::new(&key), None, &mut |_| true)?;
+    Ok(())
+}
+
 #[test]
 fn a_file_locked_with_somebody_elses_key_is_left_alone() -> Result<()> {
     use lake_core::vault::switch;
