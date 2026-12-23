@@ -9,7 +9,7 @@ version = "0.3.0"
 edition = "2021"
 license = "Apache-2.0"
 repository = "https://github.com/droplet-audio/lake"
-rust-version = "1.85"
+rust-version = "1.87"
 
 [profile.release]
 lto = "thin"
@@ -23,4 +23,13 @@ strip = true
 opt-level = 3
 
 [profile.dev.package.libbz2-rs-sys]
+opt-level = 3
+
+# Checking a library's passphrase is made slow on purpose (scrypt, about a
+# second optimised). Unoptimised it took 20 s, so these two are built
+# optimised in debug builds too.
+[profile.dev.package.scrypt]
+opt-level = 3
+
+[profile.dev.package.salsa20]
 opt-level = 3

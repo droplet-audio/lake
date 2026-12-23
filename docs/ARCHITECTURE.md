@@ -157,6 +157,11 @@ rights of what is inside are left as they are, since nobody else can get that fa
 stays runnable. The app keeps its playback copies in a folder closed the same way. On Windows
 the folder keeps the rights of the place it is in; a home folder there is its account's alone.
 
+`lake-core/src/vault/`: the key a library can be locked with, its 24 recovery words, a
+passphrase that opens it (`vault.json`), and locking and opening a file as an age file.
+Nothing calls it yet: no library is protected, and every file is read and written as before.
+Format: docs/VAULT.md.
+
 ## Labels and learning
 
 Four fixed labels (`lake-core/src/labels.rs`), at least one per memory: conversation, reminder
