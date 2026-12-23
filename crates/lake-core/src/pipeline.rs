@@ -509,6 +509,7 @@ pub fn process(
             transcript: &t,
             duration_ms: m.duration_ms,
             media: &quiet,
+            press_ms: m.pressed_at(),
         }) {
             Ok(_) if words == 0 => {}
             Ok(e) => {

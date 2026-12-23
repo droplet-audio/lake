@@ -7,6 +7,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+- With a title model installed, a clip from your Droplet is now titled from what was said around the button press: what led up to it for a look-back save, mostly what followed for a recording that went on. It was the clip's opening before, which in a long look-back save can be minutes from the press.
+
 - A clip from your Droplet now shows where you pressed the button: a flag on the waveform, a mark in the transcript you can click to play from, and a line that says how much was kept from before the press and how long it went on recording. The note of the memory says it too.
 
 - Your library folder is now yours alone: on a Mac or on Linux, other accounts on the same computer can no longer open it. Lake sets this each time it opens the library.
