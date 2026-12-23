@@ -19,6 +19,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 - Checking a key in Settings > Connections no longer waits for ever: the check, and every step that asks Claude or ChatGPT from the app, now reaches the service.
 
+- Editing a connection no longer asks for its key again: the key in the keychain shows as saved, and you can go straight on to the limits. The button on the Connections page is called "Edit…". The daily limits step says where a web search is turned on: in the rule, on its Ask step.
+
 - Forgetting a person in Settings > Speakers now also removes their voice print from every memory they speak in, deleted ones included. A name you typed into a memory stays.
 
 - Deleting a memory now removes every copy: the copies a Droplet sync left in your library and the player's copy go at once, and the memory itself leaves the trash for good 30 days later. Settings > Maintenance shows what is in the trash and has "Empty now" (`lake trash`, `lake trash empty`). Memories already in the trash get 30 days from the first time this version runs.
