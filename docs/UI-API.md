@@ -125,6 +125,7 @@ interface Memory extends Omit<MemorySummary, "dir" | "when" | "status" | "source
   start_estimated: boolean;
   routing: { label: string; score: number; on: boolean; evidence?: { text: string; start_ms: number | null } }[];
   label_overrides: Record<string, boolean>; hook_labels: string[];
+  title_by?: string; additions?: { id: string; title: string; text: string; at: string }[];
   actions: string[]; done?: Record<string, string>; consent: "unknown" | "announced" | "oneparty";
   stages: Record<string, { state: "pending" | "done" | "failed"; at: string; error?: string }>;
   provenance: { lake_version: string; transcriber?: string; transcriber_model?: string; router?: string; route_ms?: number; enricher?: string; transcribe_seconds?: number };

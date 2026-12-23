@@ -615,6 +615,17 @@ function build(seed: SeedMemory, libraryPath: string): Stored {
     label_overrides: { ...seed.overrides } as Record<string, boolean>,
     // the mock has no words to search: a title that says "Idea" stands in for "note to self"
     hook_labels: seed.title.startsWith("Idea") && seed.status === "done" ? ["notes-to-self"] : [],
+    // one memory shows what a rule with Add to memory leaves behind
+    ...(seed.id === "m08" && {
+      additions: [
+        {
+          id: "01JADDED0000000000000000",
+          title: "Silicone gasket: who can mould it",
+          text: "Three moulders quote **0.8 mm silicone gaskets** at this volume.\n\n## Pick\n\nProtoLabs is quickest: 12 working days for a first tool.\n\n## Options\n\n- ProtoLabs, tool from $1,900, 12 days ([quote page](https://www.protolabs.com/services/injection-molding/liquid-silicone-rubber/))\n- Xometry, tool from $1,400, 20 days\n- A local shop, by phone\n\n## Assumptions\n\n- A thousand units in the first run.",
+          at: new Date(Date.now() - 3600_000).toISOString(),
+        },
+      ],
+    }),
     actions: seed.actions,
     // as the rule Lake starts with does: a reminder without to-dos shows itself
     needs: base.labels.includes("reminder") && seed.actions.length === 0 && seed.status === "done"
@@ -1321,7 +1332,11 @@ export function createMockApi(): LakeApi {
         steps: (found.simple?.then ?? []).map((a) =>
           a.action === "anthropic.ask" || a.action === "openai.ask"
             ? { action: a.action, ok: true, note: a.action === "openai.ask" ? "asked ChatGPT" : "asked Claude", into: "report", reused: new Date(Date.now() - 86400000).toISOString(), made: { kind: "document" as const, title: "Powder skis", body: "Pick the Maverick: it is $449.99 at Evo, the lowest price this week.\n\n- Maverick 105, $449.99, Evo\n- Sender 104, $499.00, REI" } }
-            : { action: a.action, ok: true, note: "would show it in Needs you" },
+            : a.action === "title.set"
+              ? { action: a.action, ok: true, note: "titled it Powder skis" }
+              : a.action === "memory.add"
+                ? { action: a.action, ok: true, note: "added Powder skis to the memory" }
+                : { action: a.action, ok: true, note: "would show it in Needs you" },
         ),
       };
     },

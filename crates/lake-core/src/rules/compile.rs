@@ -192,6 +192,12 @@ pub(crate) enum Act {
     },
     AddTag(Template),
     AddLabel(String),
+    SetTitle(Template),
+    /// A text added to the memory, under a name of its own.
+    AddToMemory {
+        title: Option<Template>,
+        text: Template,
+    },
     /// An action a plugin offers, with what the rule hands it.
     Plugin {
         id: String,
@@ -919,6 +925,15 @@ fn action(
         },
         "tag.add" => Act::AddTag(template(&text(&mut t, "tag", "tag.add")?, names)?),
         "label.add" => Act::AddLabel(label(&text(&mut t, "label", "label.add")?, labels)?),
+        "title.set" => Act::SetTitle(template(&text(&mut t, "title", "title.set")?, names)?),
+        "memory.add" => Act::AddToMemory {
+            text: template(&text(&mut t, "text", "memory.add")?, names)?,
+            title: match t.remove("title") {
+                None => None,
+                Some(Value::String(s)) => Some(template(&s, names)?),
+                Some(v) => return Err(format!("title is text such as \"Report\", not {v}")),
+            },
+        },
         other => match offered.get(other) {
             Some(None) if crate::connections::action(other).is_some() => {
                 // the result a connection fills fields from, by its name

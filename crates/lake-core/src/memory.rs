@@ -24,7 +24,8 @@ pub struct Memory {
     #[serde(default)]
     pub title: String,
     /// "user" once the title was typed by hand: Lake never replaces it, also
-    /// when it transcribes or sorts the memory again.
+    /// when it transcribes or sorts the memory again. "rule" when a rule set
+    /// it (`title.set`): only the person replaces that.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title_by: Option<String>,
     /// What the memory is: label ids from `labels::LABELS`, in that order.
@@ -70,6 +71,10 @@ pub struct Memory {
     /// `rule:<id>/<n>`: a rule's nth action; a rule acts on a memory once.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub runs: BTreeMap<String, Run>,
+    /// Texts rules added to this memory (`memory.add`), oldest first. The
+    /// app shows them beside what was said; the recording is not touched.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub additions: Vec<Addition>,
     /// What rules put in front of the person for this memory (Needs you).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub needs: Vec<Need>,
@@ -242,6 +247,34 @@ pub struct Added {
     /// Result files written into the memory's folder, as paths inside it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<String>,
+    /// Ids of the texts it added to the memory (`Memory::additions`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub additions: Vec<String>,
+    /// The title it replaced, when it set one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<TitleWas>,
+}
+
+/// A text a rule added to a memory: a report, a summary, a list.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Addition {
+    pub id: String,
+    /// What it is called. May be empty.
+    #[serde(default)]
+    pub title: String,
+    /// Markdown.
+    pub text: String,
+    pub at: String,
+}
+
+/// A title as it stood before a rule set another, so undo can put it back.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct TitleWas {
+    pub was: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub was_by: Option<String>,
+    /// The title the rule set. Undo leaves a title changed since alone.
+    pub set: String,
 }
 
 /// A line Lake appended to one of the notes it keeps.
@@ -346,6 +379,7 @@ impl Memory {
             media_parts: Vec::new(),
             label_overrides: BTreeMap::new(),
             hook_labels: Vec::new(),
+            additions: Vec::new(),
             category: None,
             category_confidence: None,
             category_source: None,

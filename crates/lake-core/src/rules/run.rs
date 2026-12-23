@@ -164,10 +164,31 @@ enum Deed {
     },
     Tag(String),
     Label(String),
+    Title(String),
+    Add {
+        title: String,
+        text: String,
+    },
     Plugin {
         id: String,
         args: Value,
     },
+}
+
+/// The longest title a rule may set, in characters.
+const TITLE_MAX: usize = 120;
+
+/// A title: the first line that says something, without Markdown's heading
+/// marks, cut at a word when it runs long.
+fn one_line(text: &str) -> String {
+    let line = text.lines().map(str::trim).find(|l| !l.is_empty());
+    let line = line.unwrap_or_default().trim_start_matches('#').trim();
+    if line.chars().count() <= TITLE_MAX {
+        return line.to_string();
+    }
+    let cut: String = line.chars().take(TITLE_MAX).collect();
+    let cut = cut.rsplit_once(' ').map_or(cut.as_str(), |(head, _)| head);
+    format!("{}…", cut.trim_end_matches([',', ';', ':', '.']))
 }
 
 fn plan(action: &Action, facts: &Facts, captures: &BTreeMap<String, String>) -> Deed {
@@ -192,6 +213,15 @@ fn plan(action: &Action, facts: &Facts, captures: &BTreeMap<String, String>) -> 
         },
         Act::AddTag(tag) => Deed::Tag(tag.render(facts, captures).trim().to_string()),
         Act::AddLabel(label) => Deed::Label(label.clone()),
+        Act::SetTitle(title) => Deed::Title(one_line(&title.render(facts, captures))),
+        Act::AddToMemory { title, text } => Deed::Add {
+            title: one_line(
+                &title
+                    .as_ref()
+                    .map_or(String::new(), |t| t.render(facts, captures)),
+            ),
+            text: text.render(facts, captures).trim().to_string(),
+        },
         Act::Plugin { id, args } => Deed::Plugin {
             id: id.clone(),
             args: filled(args),
@@ -298,6 +328,61 @@ fn apply(deed: Deed, world: &mut World) -> Result<Did, String> {
                 ..Default::default()
             })
         }
+        Deed::Title(title) => {
+            let m = world.memory.as_mut().ok_or(NO_MEMORY)?;
+            if title.is_empty() {
+                return Err("the title came out empty".into());
+            }
+            if m.title_by.as_deref() == Some("user") {
+                return noted("left the title as you wrote it".into());
+            }
+            if m.title == title {
+                return noted("the title is already that".into());
+            }
+            let was = crate::memory::TitleWas {
+                was: std::mem::replace(&mut m.title, title.clone()),
+                was_by: m.title_by.replace("rule".into()),
+                set: title.clone(),
+            };
+            world.memory_changed = true;
+            Ok(Did {
+                note: format!("titled it {title}"),
+                added: Added {
+                    title: Some(was),
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+        }
+        Deed::Add { title, text } => {
+            let m = world.memory.as_mut().ok_or(NO_MEMORY)?;
+            if text.is_empty() {
+                return Err("there was nothing to add: the text came out empty".into());
+            }
+            let named = match title.is_empty() {
+                true => "a text".to_string(),
+                false => title.clone(),
+            };
+            if m.additions.iter().any(|a| a.text == text) {
+                return noted(format!("{named} is already in the memory"));
+            }
+            let id = ulid::Ulid::generate().to_string();
+            m.additions.push(crate::memory::Addition {
+                id: id.clone(),
+                title,
+                text,
+                at: crate::now_rfc3339(),
+            });
+            world.memory_changed = true;
+            Ok(Did {
+                note: format!("added {named} to the memory"),
+                added: Added {
+                    additions: vec![id],
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+        }
         Deed::Plugin { id, .. } => Err(format!("{id} is a plugin's action")),
     }
 }
@@ -318,6 +403,14 @@ fn changes(added: &Added) -> Vec<(String, Value)> {
         each("labels", "label", &added.labels),
         each("needs", "text", &added.needs),
         each("properties", "name", &added.properties),
+        each("additions", "id", &added.additions),
+        match &added.title {
+            Some(t) => vec![(
+                events::MEMORY_CHANGED.to_string(),
+                json!({ "field": "title", "title": t.set }),
+            )],
+            None => Vec::new(),
+        },
     ]
     .concat()
 }
@@ -1443,6 +1536,14 @@ fn take_back(
         m.needs.retain(|n| !added.needs.contains(&n.text));
         plugins::remove_lines(lib, &added.notes);
         m.extra.retain(|name, _| !added.properties.contains(name));
+        m.additions.retain(|a| !added.additions.contains(&a.id));
+        // the old title comes back unless the title was changed since
+        if let Some(t) = added.title.as_ref().filter(|t| m.title == t.set) {
+            if m.title_by.as_deref() == Some("rule") {
+                m.title = t.was.clone();
+                m.title_by = t.was_by.clone();
+            }
+        }
         let run = m.runs.get_mut(&k).expect("listed by the caller");
         for rel in &added.files {
             if run.values.as_ref() == Some(rel) {
@@ -1942,4 +2043,20 @@ pub fn ask_again(lib: &Library, rule: &str, step: usize) -> Result<()> {
     );
     cfg.rules.ask_off.retain(|s| *s != key);
     cfg.save(&lib.config_path())
+}
+
+#[cfg(test)]
+mod title_tests {
+    use super::one_line;
+
+    #[test]
+    fn a_title_is_the_first_line_that_says_something_and_is_cut_at_a_word() {
+        assert_eq!(one_line("\n## Powder skis \nmore"), "Powder skis");
+        assert_eq!(one_line("  \n"), "");
+        let long = one_line(&"word, ".repeat(40));
+        assert!(
+            long.chars().count() <= 121 && long.ends_with("word…"),
+            "{long}"
+        );
+    }
 }

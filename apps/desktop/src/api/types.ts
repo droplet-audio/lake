@@ -48,8 +48,10 @@ export interface Memory extends Omit<MemorySummary, "dir" | "when" | "status" | 
   routing: LabelScore[];
   /** The parts of the clip Lake heard as TV, radio or a podcast: not the wearer's own words. */
   media_parts?: TimeRange[];
-  /** "user" once the title was typed by hand; Lake then leaves it alone. */
+  /** "user" once the title was typed by hand; Lake then leaves it alone. "rule" when a rule set it. */
   title_by?: string;
+  /** Texts rules added to the memory, oldest first. Absent when none. */
+  additions?: { id: string; title: string; text: string; at: string }[];
   /** Labels the person set by hand; they always win. */
   label_overrides: Record<string, boolean>;
   /** Labels added by hook scripts. */
