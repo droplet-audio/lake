@@ -21,7 +21,20 @@ impl Transport {
 }
 
 impl Http for Transport {
+    /// Sent from a thread of its own. The blocking client must not be used
+    /// on a thread that belongs to an async runtime, and the app's commands
+    /// run on one: there it panicked, and the screen waited for ever.
     fn send(&self, request: Request) -> Result<Response, HttpError> {
+        std::thread::scope(|threads| {
+            let sending = threads.spawn(|| self.send_here(request));
+            let stopped = |_| HttpError::Network("the request stopped unexpectedly".into());
+            sending.join().map_err(stopped)?
+        })
+    }
+}
+
+impl Transport {
+    fn send_here(&self, request: Request) -> Result<Response, HttpError> {
         let method = reqwest::Method::from_bytes(request.method.as_bytes())
             .map_err(|e| HttpError::Network(e.to_string()))?;
         let mut call = self
@@ -110,6 +123,25 @@ mod tests {
             .send(Request::new("GET", format!("{address}/")))
             .unwrap();
         assert_eq!(answer.status, 302);
+        got.join().unwrap();
+    }
+
+    /// The app sends from a command that runs on its async runtime (the
+    /// key check in setup did, and never came back).
+    #[test]
+    fn a_request_can_be_sent_from_inside_an_async_runtime() {
+        let (address, got) =
+            serve("HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}");
+        let transport = std::sync::Arc::new(Transport::new().unwrap());
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .build()
+            .unwrap();
+        let sender = transport.clone();
+        let task =
+            runtime.spawn(async move { sender.send(Request::new("GET", format!("{address}/"))) });
+        let answer = runtime.block_on(task).expect("the send did not panic");
+        assert_eq!(answer.unwrap().status, 200);
         got.join().unwrap();
     }
 }
