@@ -195,7 +195,7 @@ if [[ -z "$app" ]]; then
   note "  Name              Droplet Demo, or any name Apple accepts (it must be unused in the"
   note "                    whole App Store; only you see it, the phone shows \"Droplet\")"
   note "  Primary Language  English (U.S.)"
-  note "  Bundle ID         Droplet demo - $BUNDLE_ID"
+  note "  Bundle ID         Droplet demo - $BUNDLE_ID (not in the list yet? reload the page)"
   note "  SKU               droplet-demo"
   note "  User Access       Full Access"
   note "Click Create, then come back here and press Return."
