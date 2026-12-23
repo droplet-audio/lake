@@ -9,10 +9,12 @@
 #   build  compiles the app and every dependency   no secrets, read-only token
 #   sign   signs what build made, sends it         environment "testflight"
 #
-# The App Store Connect key can sign as the Apple account and upload to it. It
-# exists only in the "testflight" environment, which only main can use, and
-# only the sign job names that environment. That job checks nothing out and
-# compiles nothing: it hands the finished app to Apple's own xcodebuild.
+# The signing certificate and the upload key exist only in the "testflight"
+# environment, which only main can use, and only the sign job names that
+# environment. That job checks nothing out and compiles nothing: it hands the
+# finished app to Apple's own xcodebuild. The key has the role Developer, the
+# lowest that may upload; what each stored item could do if it leaked is in
+# docs/RELEASING.md.
 #
 # No recording goes through here. This repository is public, and so are this
 # workflow's logs and the app it builds: the build stops if a clip is in the
@@ -22,8 +24,9 @@
 # Standard runners only (macos-26): free for a public repository.
 #
 # Needs (scripts/release/setup-testflight.sh sets all of them):
-#   environment "testflight"  secrets TESTFLIGHT_API_KEY_ID, TESTFLIGHT_API_ISSUER,
-#               TESTFLIGHT_API_KEY_P8, TESTFLIGHT_TEAM_ID
+#   environment "testflight"  secrets TESTFLIGHT_CERTIFICATE (+ _PASSWORD),
+#               TESTFLIGHT_PROFILE, TESTFLIGHT_TEAM_ID, TESTFLIGHT_API_KEY_ID,
+#               TESTFLIGHT_API_ISSUER, TESTFLIGHT_API_KEY_P8
 # and, on Apple's side, an app in App Store Connect with the app's bundle id.
 
 name: iOS demo to TestFlight
@@ -131,7 +134,7 @@ jobs:
     needs: build
     runs-on: macos-26
     timeout-minutes: 60
-    # the App Store Connect key, and nothing else
+    # the signing certificate and the upload key, and nothing else
     environment: testflight
     steps:
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -139,24 +142,70 @@ jobs:
           name: ios-app-unsigned
           path: ${{ runner.temp }}
 
-      - name: Sign with Apple's tools and send
+      - name: Sign with the team's certificate and send
         env:
+          TESTFLIGHT_CERTIFICATE: ${{ secrets.TESTFLIGHT_CERTIFICATE }}
+          TESTFLIGHT_CERTIFICATE_PASSWORD: ${{ secrets.TESTFLIGHT_CERTIFICATE_PASSWORD }}
+          TESTFLIGHT_PROFILE: ${{ secrets.TESTFLIGHT_PROFILE }}
+          TESTFLIGHT_TEAM_ID: ${{ secrets.TESTFLIGHT_TEAM_ID }}
           TESTFLIGHT_API_KEY_ID: ${{ secrets.TESTFLIGHT_API_KEY_ID }}
           TESTFLIGHT_API_ISSUER: ${{ secrets.TESTFLIGHT_API_ISSUER }}
           TESTFLIGHT_API_KEY_P8: ${{ secrets.TESTFLIGHT_API_KEY_P8 }}
-          TESTFLIGHT_TEAM_ID: ${{ secrets.TESTFLIGHT_TEAM_ID }}
         run: |
-          if [[ -z "$TESTFLIGHT_API_KEY_P8" || -z "$TESTFLIGHT_API_KEY_ID" || -z "$TESTFLIGHT_API_ISSUER" || -z "$TESTFLIGHT_TEAM_ID" ]]; then
-            echo "::error::the \"testflight\" environment has no key yet: run scripts/release/setup-testflight.sh once (docs/RELEASING.md)"
-            exit 1
-          fi
+          for name in TESTFLIGHT_CERTIFICATE TESTFLIGHT_CERTIFICATE_PASSWORD TESTFLIGHT_PROFILE TESTFLIGHT_TEAM_ID \
+                      TESTFLIGHT_API_KEY_ID TESTFLIGHT_API_ISSUER TESTFLIGHT_API_KEY_P8; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::the \"testflight\" environment has no $name: run scripts/release/setup-testflight.sh once (docs/RELEASING.md)"
+              exit 1
+            fi
+          done
           cd "$RUNNER_TEMP"
           tar -xf Droplet.xcarchive.tar
+          stop() { echo "::error::$1"; exit 1; }
+
+          # Everything secret lives in files that go away with this step, and in a
+          # keychain of its own that only Apple's signing tools may use.
+          keychain="$RUNNER_TEMP/testflight.keychain-db"
           key="$RUNNER_TEMP/AuthKey_${TESTFLIGHT_API_KEY_ID}.p8"
-          trap 'rm -f "$key"' EXIT
-          ( umask 077; printf '%s\n' "$TESTFLIGHT_API_KEY_P8" > "$key" )
-          # Apple keeps the signing certificate (cloud signing), so none is stored
-          # here. A build marked internal can only ever go to the team's own testers.
+          installed=()
+          tidy() {
+            security delete-keychain "$keychain" 2>/dev/null || true
+            rm -f "$key" certificate.p12 "${installed[@]}"
+          }
+          trap tidy EXIT
+          umask 077
+          printf '%s' "$TESTFLIGHT_CERTIFICATE" | base64 --decode > certificate.p12
+          printf '%s' "$TESTFLIGHT_PROFILE" | base64 --decode > profile.mobileprovision
+          printf '%s\n' "$TESTFLIGHT_API_KEY_P8" > "$key"
+
+          keychain_password="$(openssl rand -base64 24)"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import certificate.p12 -k "$keychain" -f pkcs12 -P "$TESTFLIGHT_CERTIFICATE_PASSWORD" \
+            -T /usr/bin/codesign -T /usr/bin/security > /dev/null
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" > /dev/null
+          # shellcheck disable=SC2046
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          identity="$(security find-identity -v -p codesigning "$keychain" | awk 'NR == 1 { print $2 }')"
+          [[ "$identity" =~ ^[0-9A-F]{40}$ ]] \
+            || stop "the stored certificate cannot sign (expired or revoked?): run scripts/release/setup-testflight.sh again"
+
+          # The profile is Apple's word that this certificate may sign this app.
+          security cms -D -i profile.mobileprovision -o profile.plist
+          profile="$(/usr/libexec/PlistBuddy -c 'Print :UUID' profile.plist)"
+          bundle="$(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:CFBundleIdentifier' Droplet.xcarchive/Info.plist)"
+          for_app="$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' profile.plist)"
+          [[ "$for_app" == "$TESTFLIGHT_TEAM_ID.$bundle" ]] \
+            || stop "the stored profile is for $for_app, and the app is $TESTFLIGHT_TEAM_ID.$bundle: run scripts/release/setup-testflight.sh again"
+          for folder in "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles" "$HOME/Library/MobileDevice/Provisioning Profiles"; do
+            mkdir -p "$folder"
+            cp profile.mobileprovision "$folder/$profile.mobileprovision"
+            installed+=("$folder/$profile.mobileprovision")
+          done
+
+          # Signing is by hand (the certificate and profile above), so the key is
+          # asked for one thing only: the upload.
           cat > options.plist <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -165,8 +214,12 @@ jobs:
             <key>method</key><string>app-store-connect</string>
             <key>destination</key><string>upload</string>
             <key>teamID</key><string>${TESTFLIGHT_TEAM_ID}</string>
-            <key>signingStyle</key><string>automatic</string>
-            <key>testFlightInternalTestingOnly</key><true/>
+            <key>signingStyle</key><string>manual</string>
+            <key>signingCertificate</key><string>${identity}</string>
+            <key>provisioningProfiles</key>
+            <dict>
+              <key>${bundle}</key><string>${profile}</string>
+            </dict>
             <key>manageAppVersionAndBuildNumber</key><false/>
           </dict>
           </plist>
@@ -174,7 +227,7 @@ jobs:
           plutil -lint options.plist
           xcodebuild -version
           xcodebuild -exportArchive -archivePath Droplet.xcarchive -exportOptionsPlist options.plist \
-            -exportPath "$RUNNER_TEMP/export" -allowProvisioningUpdates \
+            -exportPath "$RUNNER_TEMP/export" \
             -authenticationKeyPath "$key" -authenticationKeyID "$TESTFLIGHT_API_KEY_ID" \
             -authenticationKeyIssuerID "$TESTFLIGHT_API_ISSUER"
           plist="Droplet.xcarchive/Products/Applications/Droplet.app/Info.plist"

@@ -8,6 +8,7 @@ it is skipped otherwise.
 
 from __future__ import annotations
 
+import base64
 import datetime as dt
 import json
 import os
@@ -1049,20 +1050,24 @@ class MacInstaller(unittest.TestCase):
 
 
 class SetupTestflight(unittest.TestCase):
-    """setup-testflight.sh against the stand-in GitHub and a stand-in for Apple's API that checks every token."""
+    """setup-testflight.sh against the stand-in GitHub, a stand-in for Apple's API that checks every token,
+    and a stand-in for Apple's website: a certificate authority that signs the script's request."""
 
     # curl, as the script calls it: Apple's state is files in $APPLE_STATE
     CURL = r"""#!/usr/bin/env python3
-import base64, json, os, subprocess, sys, time
+import base64, json, os, shutil, subprocess, sys, time
 from pathlib import Path
 S = Path(os.environ["APPLE_STATE"]); a = sys.argv[1:]
 def opt(flag): return a[a.index(flag) + 1] if flag in a else None
-def load(n): return json.loads((S / n).read_text()) if (S / n).exists() else []
 def answer(status, body):
     Path(opt("-o")).write_text(json.dumps(body)); sys.stdout.write(str(status)); sys.exit(0)
 def refuse(status, detail): answer(status, {"errors": [{"status": str(status), "detail": detail}]})
 def unb64(t): return base64.urlsafe_b64decode(t + "=" * (-len(t) % 4))
 url = a[-1]; method = opt("-X")
+if url.startswith("https://www.apple.com/certificateauthority/"):
+    # Apple's intermediate certificates: one is there, the others are not
+    if not url.endswith("/AppleWWDRCAG3.cer"): sys.exit(22)
+    shutil.copy(S / "ca.cer", opt("-o")); sys.exit(0)
 assert url.startswith("https://api.appstoreconnect.apple.com/v1/"), url
 path, _, query = url[len("https://api.appstoreconnect.apple.com/v1/"):].partition("?")
 with (S / "calls").open("a") as f: f.write(f"{method} {path}\n")
@@ -1081,50 +1086,89 @@ now = time.time()
 if not (good and h == {"alg": "ES256", "kid": "ABCDE12345", "typ": "JWT"} and c["iss"] == (S / "issuer").read_text()
         and c["aud"] == "appstoreconnect-v1" and now - 60 < c["iat"] <= now + 1 and c["exp"] - c["iat"] <= 1200):
     refuse(401, "Authentication credentials are missing or invalid.")
-if path == "bundleIds" and method == "GET":
-    assert "filter%5Bidentifier%5D=" in query, query
-    answer(200, {"data": load("bundles.json")})
-if path == "bundleIds" and method == "POST":
-    if (S / "role").read_text() != "ADMIN": refuse(403, "This request is forbidden for security reasons")
-    want = json.loads(opt("-d"))["data"]
-    assert want["type"] == "bundleIds" and set(want["attributes"]) == {"identifier", "name", "platform"} and want["attributes"]["platform"] == "IOS", want
-    made = {"type": "bundleIds", "id": "B1", "attributes": dict(want["attributes"], seedId="TEAM123456")}
-    (S / "bundles.json").write_text(json.dumps(load("bundles.json") + [made]))
-    answer(201, {"data": made})
 if path == "apps" and method == "GET":
+    if (S / "role").read_text() == "NONE": refuse(403, "This request is forbidden for security reasons")
     assert "filter%5BbundleId%5D=" in query, query
     asked = len([l for l in (S / "calls").read_text().splitlines() if l == "GET apps"])
     # the person makes the app on Apple's page between two questions
     there = (S / "app-after").exists() and asked > int((S / "app-after").read_text())
     answer(200, {"data": [{"type": "apps", "id": "6700000001", "attributes": {"bundleId": "audio.droplet.demo"}}] if there else
                          [{"type": "apps", "id": "1", "attributes": {"bundleId": "audio.droplet.demo.other"}}]})
+if path == "users" and method == "GET":
+    if (S / "role").read_text() != "ADMIN": refuse(403, "This request is forbidden for security reasons")
+    answer(200, {"data": [{"type": "users", "id": "1"}]})
+# the key is a Developer's: the script only ever reads
 sys.exit(f"apple stub: unexpected {method} {path}")
 """
 
     ISSUER = "69a6de7e-6b7b-47e3-e053-5b8c7c11a4d1"
+    TEAM = "TEAM123456"
 
     def setUp(self):
         self.d = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.d)
         self.state, self.apple, self.home = self.d / "github", self.d / "apple", self.d / "home"
         bin_ = self.d / "bin"
-        for p in (self.state, self.apple, self.home, bin_, self.d / "tmp", self.d / "downloads"):
+        self.downloads = self.d / "My Downloads"  # a space, as Terminal escapes it when a file is dragged in
+        for p in (self.state, self.apple, self.home, bin_, self.d / "tmp", self.downloads):
             p.mkdir()
         for name, text in (("gh", GH_STUB), ("curl", self.CURL)):
             (bin_ / name).write_text(text)
             (bin_ / name).chmod(0o755)
-        self.p8 = self.d / "downloads/AuthKey_ABCDE12345.p8"
-        subprocess.run(["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", str(self.p8)],
-                       check=True, capture_output=True)
-        subprocess.run(["openssl", "pkey", "-in", str(self.p8), "-pubout", "-out", str(self.apple / "public.pem")], check=True, capture_output=True)
+        self.p8 = self.downloads / "AuthKey_ABCDE12345.p8"
+        self.ssl("genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", self.p8)
+        self.ssl("pkey", "-in", self.p8, "-pubout", "-out", self.apple / "public.pem")
+        self.ssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=Stand-in for Apple's intermediate",
+                 "-keyout", self.apple / "ca.key", "-out", self.apple / "ca.pem")
+        self.ssl("x509", "-in", self.apple / "ca.pem", "-outform", "DER", "-out", self.apple / "ca.cer")
         (self.apple / "issuer").write_text(self.ISSUER)
-        (self.apple / "role").write_text("ADMIN")
+        (self.apple / "role").write_text("DEVELOPER")
         (self.apple / "app-after").write_text("1")  # made after the script first asks
+        self.kept = self.home / "Lake-release-keys/testflight"
         self.env = {"PATH": f"{bin_}:{os.environ['PATH']}", "HOME": str(self.home), "TMPDIR": str(self.d / "tmp"),
                     "GH_STATE": str(self.state), "APPLE_STATE": str(self.apple), "LAKE_REPO": "someone/lake"}
 
-    def run_setup(self, *args, typed="\n\n\n"):
-        return subprocess.run(["bash", str(HERE / "setup-testflight.sh"), *args], env=self.env, input=typed, capture_output=True, text=True)
+    @staticmethod
+    def ssl(*args, **more):
+        return subprocess.run(["openssl", *map(str, args)], check=True, capture_output=True, **more).stdout
+
+    def run_setup(self, *typed):
+        """Runs the script; each thing typed is one line (a dragged file's path, a pasted id, or a bare Return)."""
+        lines = "".join(str(t).replace(" ", "\\ ") + "\n" if isinstance(t, Path) else f"{t}\n" for t in typed)
+        return subprocess.run(["bash", str(HERE / "setup-testflight.sh")], env=self.env, input=lines, capture_output=True, text=True)
+
+    def certificate(self, kind="Apple Distribution", request=None) -> Path:
+        """What developer.apple.com hands back for a request file: a certificate, as a .cer."""
+        public = self.d / "tmp/requested.pem"
+        public.write_bytes(self.ssl("req", "-in", request or self.kept / "Lake-TestFlight.certSigningRequest", "-noout", "-pubkey"))
+        cer = self.downloads / f"{kind.split()[-1].lower()}.cer"
+        self.ssl("x509", "-new", "-subj", f"/UID={self.TEAM}/CN={kind}: Someone Else ({self.TEAM})/OU={self.TEAM}/O=Someone Else/C=US",
+                 "-force_pubkey", public, "-CA", self.apple / "ca.pem", "-CAkey", self.apple / "ca.key", "-days", "1",
+                 "-outform", "DER", "-out", cer)
+        return cer
+
+    def profile(self, cer: Path, name="store", **changes) -> Path:
+        """What developer.apple.com hands back as a profile: a property list, signed by Apple."""
+        import datetime, plistlib
+        says = {"UUID": "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0", "Name": "Droplet demo TestFlight", "TeamIdentifier": [self.TEAM],
+                "ExpirationDate": datetime.datetime(2099, 1, 1), "DeveloperCertificates": [cer.read_bytes()],
+                "Entitlements": {"application-identifier": f"{self.TEAM}.audio.droplet.demo", "get-task-allow": False,
+                                 "com.apple.developer.team-identifier": self.TEAM}}
+        says.update(changes)
+        plain = self.d / "tmp/profile.plist"
+        plain.write_bytes(plistlib.dumps(says))
+        out = self.downloads / f"{name}.mobileprovision"
+        self.ssl("smime", "-sign", "-binary", "-nodetach", "-in", plain, "-signer", self.apple / "ca.pem", "-inkey", self.apple / "ca.key",
+                 "-outform", "DER", "-out", out)
+        return out
+
+    def from_apples_site(self) -> tuple[Path, Path]:
+        """The first run makes the request and stops for the certificate; this is the person at Apple's pages."""
+        r = self.run_setup()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("https://developer.apple.com/account/resources/certificates/add", r.stdout)
+        cer = self.certificate()
+        return cer, self.profile(cer)
 
     def secrets(self) -> dict:
         return {f.name.split(".", 1)[1]: f.read_text() for f in self.state.glob("secrets-env.*")}
@@ -1139,12 +1183,48 @@ sys.exit(f"apple stub: unexpected {method} {path}")
         self.assertNotIn("-X P", calls)
         self.assertEqual(self.secrets(), {})
 
-    def test_first_run_registers_the_app_and_stores_the_key_for_main_only(self):
-        r = self.run_setup(str(self.p8), self.ISSUER)
+    def test_a_run_makes_the_request_and_the_next_stores_what_signing_needs_for_main_only(self):
+        r = self.run_setup()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("\"Apple Distribution\"", r.stdout)
+        self.assertIn("no answer. Run this again", r.stderr)
+        key, request = self.kept / "distribution.key", self.kept / "Lake-TestFlight.certSigningRequest"
+        self.assertEqual(key.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.kept.stat().st_mode & 0o777, 0o700)
+        made = key.read_text()
+        self.github_untouched()
+        self.assertEqual(self.asked(), [])
+
+        cer = self.certificate()
+        profile = self.profile(cer)
+        r = self.run_setup(cer, "", profile, self.p8, f" {self.ISSUER.upper()} ", "")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(self.asked(), ["GET bundleIds", "POST bundleIds", "GET apps", "GET apps"])
-        self.assertEqual(self.secrets(), {"TESTFLIGHT_API_KEY_ID": "ABCDE12345", "TESTFLIGHT_API_ISSUER": self.ISSUER,
-                                          "TESTFLIGHT_TEAM_ID": "TEAM123456", "TESTFLIGHT_API_KEY_P8": self.p8.read_text()})
+        self.assertEqual(key.read_text(), made, "the request Apple signed was made from this key")
+        for page in ("identifiers/add/bundleId", "profiles/add"):
+            self.assertIn(f"https://developer.apple.com/account/resources/{page}\n", r.stdout)
+        self.assertIn("type  audio.droplet.demo", r.stdout)
+        # the lowest role that may upload, never Admin
+        self.assertIn("choose \"Developer\"", r.stdout)
+        # Apple is only asked whether the app exists (before and after the person makes it), and whether the key is an Admin's
+        self.assertEqual(self.asked(), ["GET apps", "GET users", "GET apps"])
+        self.assertNotIn("Admin", r.stdout)
+        got = self.secrets()
+        self.assertEqual(sorted(got), ["TESTFLIGHT_API_ISSUER", "TESTFLIGHT_API_KEY_ID", "TESTFLIGHT_API_KEY_P8", "TESTFLIGHT_CERTIFICATE",
+                                       "TESTFLIGHT_CERTIFICATE_PASSWORD", "TESTFLIGHT_PROFILE", "TESTFLIGHT_TEAM_ID"])
+        self.assertEqual((got["TESTFLIGHT_API_KEY_ID"], got["TESTFLIGHT_API_ISSUER"], got["TESTFLIGHT_TEAM_ID"]), ("ABCDE12345", self.ISSUER, self.TEAM))
+        self.assertEqual(got["TESTFLIGHT_API_KEY_P8"], self.p8.read_text())
+        self.assertEqual(base64.b64decode(got["TESTFLIGHT_PROFILE"]), profile.read_bytes())
+        # the certificate travels with its key and Apple's intermediate, locked with the stored password
+        packed = self.d / "tmp/packed.p12"
+        packed.write_bytes(base64.b64decode(got["TESTFLIGHT_CERTIFICATE"]))
+        inside = self.ssl("pkcs12", "-in", packed, "-nodes", "-passin", "pass:" + got["TESTFLIGHT_CERTIFICATE_PASSWORD"]).decode()
+        self.assertEqual(inside.count("BEGIN CERTIFICATE"), 2)
+        self.assertIn("Apple Distribution: Someone Else", inside)
+        self.assertIn("Stand-in for Apple's intermediate", inside)
+        packed_key = self.d / "tmp/packed.key"
+        packed_key.write_text(inside)
+        self.assertEqual(self.ssl("rsa", "-in", packed_key, "-noout", "-modulus"), self.ssl("rsa", "-in", key, "-noout", "-modulus"))
+        self.assertGreaterEqual(len(got["TESTFLIGHT_CERTIFICATE_PASSWORD"]), 24)
         self.assertEqual((self.state / "policies").read_text(), "branch:main\n")
         calls = (self.state / "calls").read_text()
         self.assertIn("-X PUT repos/someone/lake/environments/testflight", calls)
@@ -1154,77 +1234,143 @@ sys.exit(f"apple stub: unexpected {method} {path}")
         self.assertIn("Droplet demo - audio.droplet.demo", r.stdout)
         self.assertIn("https://appstoreconnect.apple.com/apps/6700000001/testflight/ios", r.stdout)
         # Apple offers the key once: a copy only its owner can read
-        kept = self.home / "Lake-release-keys/testflight/AuthKey_ABCDE12345.p8"
-        self.assertEqual(kept.read_text(), self.p8.read_text())
-        self.assertEqual(kept.stat().st_mode & 0o777, 0o600)
-        self.assertEqual(kept.parent.stat().st_mode & 0o777, 0o700)
+        self.assertEqual((self.kept / self.p8.name).read_text(), self.p8.read_text())
+        self.assertEqual((self.kept / self.p8.name).stat().st_mode & 0o777, 0o600)
 
-        # again, with nothing given: the saved key and issuer, nothing registered twice
+        # again, with nothing typed: everything is on this Mac, nothing is asked for and GitHub is repaired
         (self.apple / "calls").unlink()
         (self.apple / "app-after").write_text("0")
-        r = self.run_setup()
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(self.asked(), ["GET bundleIds", "GET apps"])
-        self.assertIn("registered already", r.stdout)
-        self.assertIn("is there already", r.stdout)
-        self.assertEqual((self.state / "policies").read_text(), "branch:main\n")
-        self.assertEqual(self.secrets()["TESTFLIGHT_TEAM_ID"], "TEAM123456")
-
-    def test_the_key_is_dragged_in_and_the_issuer_comes_from_lakes_signing_setup(self):
-        (self.home / "Lake-release-keys/apple").mkdir(parents=True)
-        (self.home / "Lake-release-keys/apple/issuer-id").write_text(self.ISSUER)
-        spaced = self.d / "downloads/My Files"
-        spaced.mkdir()
-        shutil.copy(self.p8, spaced / self.p8.name)
-        r = self.run_setup(typed=str(spaced / self.p8.name).replace(" ", "\\ ") + " \n\n")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("choose \"Admin\"", r.stdout)
-        self.assertNotIn("Issuer ID", r.stdout)
-        self.assertEqual(self.secrets()["TESTFLIGHT_API_ISSUER"], self.ISSUER)
-
-        # without that setup the issuer is asked for; a pasted one may carry capitals and spaces
-        shutil.rmtree(self.home / "Lake-release-keys")
         for f in self.state.glob("secrets-env*"):
             f.unlink()
-        r = self.run_setup(typed=f"{self.p8}\n {self.ISSUER.upper()} \n\n")
+        r = self.run_setup()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("Issuer ID", r.stdout)
-        self.assertEqual(self.secrets()["TESTFLIGHT_API_ISSUER"], self.ISSUER)
+        self.assertEqual(self.asked(), ["GET apps", "GET users"])
+        self.assertNotIn("developer.apple.com", r.stdout)
+        self.assertIn("is there already", r.stdout)
+        self.assertEqual((self.state / "policies").read_text(), "branch:main\n")
+        self.assertEqual(sorted(self.secrets()), sorted(got))
+        self.assertEqual(self.secrets()["TESTFLIGHT_PROFILE"], got["TESTFLIGHT_PROFILE"])
 
-    def test_a_key_apple_refuses_or_limits_changes_nothing_on_github(self):
-        # a key that is not Admin cannot sign for TestFlight: Apple shows it when the name is registered
+    def test_lakes_notarization_key_uploads_when_it_is_on_this_mac(self):
+        lake = self.home / "Lake-release-keys/apple"
+        lake.mkdir(parents=True)
+        shutil.copy(self.p8, lake / self.p8.name)
+        (lake / "issuer-id").write_text(self.ISSUER)
+        cer, profile = self.from_apples_site()
+        r = self.run_setup(cer, "", profile, "")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("Lake's notarization key (AuthKey_ABCDE12345.p8", r.stdout)
+        for unasked in ("Issuer ID", "choose \"Developer\"", "appstoreconnect.apple.com/access"):
+            self.assertNotIn(unasked, r.stdout)
+        self.assertEqual(self.secrets()["TESTFLIGHT_API_KEY_P8"], self.p8.read_text())
+        self.assertEqual(self.secrets()["TESTFLIGHT_API_ISSUER"], self.ISSUER)
+        self.assertEqual(list(self.kept.glob("AuthKey_*")), [], "no second copy of a key that is already kept")
+
+    def test_what_comes_back_from_apples_site_is_checked_before_it_is_kept(self):
+        import datetime
+        self.from_apples_site()
+        # the wrong kind of certificate, one made from another request, and a file that is none
+        other = self.d / "tmp/other.csr"
+        self.ssl("req", "-new", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=someone", "-keyout", self.d / "tmp/other.key", "-out", other)
+        for dragged, why in ((self.certificate("Apple Development"), "TestFlight needs \"Apple Distribution\""),
+                             (self.certificate("Apple Distribution", other), "was not made from this Mac's request file"),
+                             (self.p8, "not a certificate"), (self.downloads / "nothing.cer", "there is no file")):
+            r = self.run_setup(dragged)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn(why, r.stderr)
+            self.assertFalse((self.kept / "distribution.pem").exists())
+        cer = self.certificate()
+        profile = self.profile(cer)
+        r = self.run_setup(cer)
+        self.assertIn("certificate: Apple Distribution: Someone Else", r.stdout)
+        # a profile for another app, for named devices, for another certificate, one that ran out, and a file that is none
+        stranger = self.downloads / "stranger.cer"
+        self.ssl("x509", "-in", self.apple / "ca.pem", "-outform", "DER", "-out", stranger)
+        for name, changes, why in (
+                ("other-app", {"Entitlements": {"application-identifier": f"{self.TEAM}.audio.droplet.lake"}}, f"not {self.TEAM}.audio.droplet.demo"),
+                ("devices", {"ProvisionedDevices": ["00008030-000000000000002E"]}, "not an \"App Store Connect\" one"),
+                ("debug", {"Entitlements": {"application-identifier": f"{self.TEAM}.audio.droplet.demo", "get-task-allow": True}}, "not an \"App Store Connect\" one"),
+                ("other-certificate", {"DeveloperCertificates": [stranger.read_bytes()]}, "made for another certificate"),
+                ("old", {"ExpirationDate": datetime.datetime(2020, 1, 1)}, "has run out")):
+            r = self.run_setup("", self.profile(cer, name, **changes))
+            self.assertNotEqual(r.returncode, 0, name)
+            self.assertIn(why, r.stderr)
+            self.assertFalse((self.kept / "testflight.mobileprovision").exists())
+        r = self.run_setup("", cer)
+        self.assertIn("not a provisioning profile", r.stderr)
+        self.github_untouched()
+        self.assertEqual(self.asked(), [])
+        # and the right one carries on from there
+        r = self.run_setup("", profile, self.p8, self.ISSUER, "")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.secrets()["TESTFLIGHT_TEAM_ID"], self.TEAM)
+
+        # a certificate made anew later: the profile kept for the old one is set aside, not uploaded
+        for f in self.state.glob("secrets-env*"):
+            f.unlink()
+        (self.kept / "distribution.pem").unlink()
+        (self.kept / "distribution.key").unlink()
+        (self.kept / "Lake-TestFlight.certSigningRequest").unlink()
+        self.run_setup()
+        r = self.run_setup(self.certificate())
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("made for another certificate", r.stderr)
+        self.assertTrue((self.kept / "testflight.mobileprovision.old").exists())
+        self.assertEqual(self.secrets(), {})
+
+    def test_a_key_apple_refuses_changes_nothing_on_github(self):
+        cer, profile = self.from_apples_site()
+        r = self.run_setup(cer, "", profile, self.p8, "11111111-2222-3333-4444-555555555555")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("Apple refused the key", r.stderr)
+        (self.kept / "issuer-id").unlink()
+        r = self.run_setup("not-an-issuer")
+        self.assertIn("not an Issuer ID", r.stderr)
+        # a key that may not even see the apps
+        (self.apple / "role").write_text("NONE")
+        r = self.run_setup(self.ISSUER)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("needs the role Developer", r.stderr)
+        # an Admin's key is more than an upload needs: it is stored only if the person says so
+        (self.apple / "role").write_text("ADMIN")
+        r = self.run_setup()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("it is an Admin key", r.stdout)
+        self.assertIn("Nothing was changed on GitHub", r.stderr)
+        self.github_untouched()
+        # a file that is no key of this account, and files that are no key at all
         (self.apple / "role").write_text("DEVELOPER")
-        r = self.run_setup(str(self.p8), self.ISSUER)
-        self.assertNotEqual(r.returncode, 0)
-        self.assertIn("needs the role Admin", r.stderr)
-        self.github_untouched()
-        # the wrong issuer, and a file that is no key of this account
-        r = self.run_setup(str(self.p8), "11111111-2222-3333-4444-555555555555")
-        self.assertNotEqual(r.returncode, 0)
+        (self.kept / self.p8.name).unlink()
+        other = self.d / "tmp/AuthKey_ABCDE12345.p8"
+        self.ssl("genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", other)
+        r = self.run_setup(other)
         self.assertIn("Apple refused the key", r.stderr)
-        other = self.d / "AuthKey_ABCDE12345.p8"
-        subprocess.run(["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", str(other)], check=True, capture_output=True)
-        shutil.rmtree(self.home / "Lake-release-keys")
-        r = self.run_setup(str(other), self.ISSUER)
-        self.assertIn("Apple refused the key", r.stderr)
-        self.github_untouched()
-        for bad, why in ((("/nowhere/AuthKey_ABCDE12345.p8", self.ISSUER), "no file"), ((str(self.d / "bin/gh"), self.ISSUER), "not Apple's file name"),
-                         ((str(self.p8), "not-an-issuer"), "not an Issuer ID")):
-            r = self.run_setup(*bad)
+        (self.kept / self.p8.name).unlink()
+        for bad, why in ((self.downloads / "AuthKey_NOWHERE123.p8", "no file"), (cer, "not Apple's file name")):
+            r = self.run_setup(bad)
             self.assertNotEqual(r.returncode, 0)
             self.assertIn(why, r.stderr)
         self.github_untouched()
 
     def test_refuses_an_environment_other_branches_can_use_and_a_stranger(self):
+        cer, profile = self.from_apples_site()
         (self.state / "policies").write_text("branch:main\nbranch:feat/*\n")
-        r = self.run_setup(str(self.p8), self.ISSUER)
+        r = self.run_setup(cer, "", profile, self.p8, self.ISSUER, "")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("lets more than main use it", r.stderr)
         self.assertEqual(self.secrets(), {})
+        # an Admin key the person chooses to keep is stored like any other
+        (self.state / "policies").write_text("branch:main\n")
+        (self.apple / "role").write_text("ADMIN")
+        r = self.run_setup("", "")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.secrets()["TESTFLIGHT_API_KEY_ID"], "ABCDE12345")
+        for f in self.state.glob("secrets-env*"):
+            f.unlink()
         (self.state / "policies").unlink()
         (self.state / "not-admin").touch()
         before = self.asked()
-        r = self.run_setup(str(self.p8), self.ISSUER)
+        r = self.run_setup()
         self.assertIn("not signed in as an admin", r.stderr)
         self.assertEqual(self.asked(), before, "Apple is not asked by someone who cannot finish")
         self.assertEqual(self.secrets(), {})
@@ -1791,14 +1937,28 @@ class Workflows(unittest.TestCase):
                 body = "\n".join(l for l in body.splitlines() if not l.lstrip().startswith("#"))
                 has_key = "secrets.TESTFLIGHT_" in body
                 self.assertEqual(has_key, "\n    environment: testflight\n" in body,
-                                 f"{wf.name} {job}: the App Store Connect key and the testflight environment go together")
+                                 f"{wf.name} {job}: the signing certificate, the upload key and the testflight environment go together")
                 if has_key:
                     holders.append(f"{wf.name}:{job}")
-                    # it can sign as the Apple account: it runs Apple's export of a finished app, and nothing from the repository
+                    # it can sign as the team and upload: it runs Apple's export of a finished app, and nothing from the repository
                     for runs in ("actions/checkout", "cargo ", "rustup", "xcodegen", "brew ", "pnpm", "python", "swift ",
                                  "xcodebuild archive", "xcodebuild build", "run: scripts/", "run: apps/"):
-                        self.assertNotIn(runs, body, f"{wf.name} {job} holds the App Store Connect key and must not build")
+                        self.assertNotIn(runs, body, f"{wf.name} {job} holds the certificate and the upload key and must not build")
         self.assertEqual(holders, ["ios-testflight.yml:sign"])
+
+    def test_the_upload_key_is_never_asked_for_more_than_a_developer_may(self):
+        sign = "\n".join(l for l in self.jobs("ios-testflight.yml")["sign"].splitlines() if not l.lstrip().startswith("#"))
+        # letting Apple make certificates and profiles ("cloud signing") needs an Admin key: signing is by hand instead
+        self.assertNotIn("-allowProvisioningUpdates", sign)
+        self.assertIn("<key>signingStyle</key><string>manual</string>", sign)
+        self.assertNotIn("automatic", sign)
+        # the certificate's keychain and the key's file do not outlive the step
+        self.assertIn("security delete-keychain", sign)
+        self.assertIn("trap tidy EXIT", sign)
+        # what the job reads is what the setup script stores, no more and no less
+        stored = re.findall(r"gh secret set (TESTFLIGHT_\w+)", (HERE / "setup-testflight.sh").read_text())
+        self.assertEqual(sorted(set(re.findall(r"secrets\.(TESTFLIGHT_\w+)", sign))), sorted(stored))
+        self.assertEqual(len(stored), 7)
 
     def test_the_iphone_build_is_started_by_hand_holds_nothing_and_costs_nothing(self):
         import re

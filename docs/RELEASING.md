@@ -196,7 +196,9 @@ a key made for that run, so a release is never the first time those steps run.
 | Cut release deploy key (SSH) | the `cut-release` environment on GitHub, and nowhere else | run `setup-cut-release.sh --new-key` | it can push to `main` unreviewed and make release tags, but cannot sign an update: delete it under Settings > Deploy keys, then `--new-key` |
 | Apple Developer ID certificate (`.p12`) + password | the `release-apple` environment, password manager | make a new one; same Team ID, updates keep working | revoke it at developer.apple.com |
 | App Store Connect API key (`.p8`) | the `release-apple` environment, password manager | make a new one | revoke it in App Store Connect |
-| App Store Connect API key for TestFlight (`.p8`, role Admin) | the `testflight` environment, `~/Lake-release-keys/testflight/` | make a new one with `setup-testflight.sh` | it can do what an Admin of the Apple developer account can: revoke it in App Store Connect at once |
+| Apple Distribution certificate for the iPhone demo (`.p12`, with a password made anew each time it is stored) | the `testflight` environment; its key and certificate in `~/Lake-release-keys/testflight/` | make a new one: delete that folder's `distribution.*` files and run `setup-testflight.sh` | it can sign an iPhone app as the team, but such an app installs nowhere until Apple takes it as an upload, which needs the key in the next row too: revoke it at developer.apple.com > Certificates (builds already in TestFlight keep working) |
+| Upload key for the iPhone demo (App Store Connect API key, `.p8`, role Developer; Lake's notarization key if it is on the Mac) | the `testflight` environment, `~/Lake-release-keys/` | make a new one with `setup-testflight.sh` | it can do what a Developer of the Apple account can: upload builds of any of the account's apps, see the apps and their TestFlight builds, have Apple notarize Mac software. It cannot manage users, sign agreements, change prices, make an app, submit one to the App Store or make distribution certificates. With the certificate above it could upload a build of the demo that the internal testers are offered in TestFlight; nothing reaches the App Store or outside testers that way. Revoke it in App Store Connect > Users and Access > Integrations |
+| Provisioning profile for the iPhone demo, and the Team ID | the `testflight` environment | download the profile again from developer.apple.com | nothing: neither is a secret |
 
 The public half of the updater key is the `LAKE_UPDATER_PUBKEY` variable and is compiled into
 every build; release.yml refuses to finish if any installer does not verify against it.
@@ -254,26 +256,39 @@ branch that holds the app. Some minutes after the run ends, the build shows in t
 app of the team's internal testers. Builds for internal testers need no review by Apple and
 stay installable for 90 days.
 
-Once, on your Mac: `scripts/release/setup-testflight.sh`. It has you make an App Store
-Connect API key with the role Admin, registers the app's bundle id with it, stores it in the
-`testflight` environment (only `main` can use it), and walks you through the two things only
-Apple's website can do: making the app in App Store Connect, and adding yourself to an
-internal tester group.
+Once, on your Mac: `scripts/release/setup-testflight.sh`. It makes a private key and a
+certificate request, then opens Apple's pages one at a time and checks what comes back from
+each: an Apple Distribution certificate for that request, the app's bundle id, an App Store
+provisioning profile that ties the two together, and an App Store Connect API key with the
+role Developer (Lake's notarization key is one and is used if it is on the Mac). It stores
+them in the `testflight` environment (only `main` can use it) and walks you through the two
+things only Apple's website can do: making the app in App Store Connect, and adding yourself
+to an internal tester group. It can be run again at any point.
 
+- **The lowest key Apple offers.** Uploading a build needs the role Developer or higher, and
+  Apple has no key that is limited to one app. Letting Apple keep the certificate ("cloud
+  signing") would take an Admin key, so the certificate is the team's own and the key is
+  asked for one thing, the upload. The setup stops and asks before it stores a key that turns
+  out to be an Admin's. What each stored item could do if it leaked is in the table under
+  "Keys and where they live".
 - **Two jobs.** `build` compiles the app and all it depends on with no secret, without
-  signing. `sign` gets that app, has Apple's `xcodebuild` sign it with the certificate Apple
-  keeps (cloud signing, which only an Admin key may use) and upload it. It checks nothing out
-  and compiles nothing; `test_release.py` fails if a job that builds ever names the key.
+  signing. `sign` gets that app, puts the certificate in a keychain that lasts as long as the
+  step, and has Apple's `xcodebuild` sign the app with it and upload it. It checks nothing
+  out and compiles nothing; `test_release.py` fails if a job that builds ever names a
+  TestFlight secret, or if the sign job asks Apple to manage signing.
 - **No recordings.** The repository, the workflow's logs and the app it builds are public.
   The build stops if a clip is in `apps/ios` or in the finished app. Your own clips reach the
   app on the phone, by AirDrop or from Files.
 - **No cost.** Both jobs run on `macos-26`, a standard runner, free for a public repository.
   On days GitHub is short of Macs a job waits, and is cancelled after 15 minutes without one;
   `retry-release.yml` starts it again, up to three times.
-- Each run's build number is the run's number, so Apple never sees one twice. The build is
-  marked for internal testing only: it cannot be given to outside testers or the App Store.
+- Each run's build number is the run's number, so Apple never sees one twice.
+- The certificate lasts a year, and so does the profile. When they run out, the sign job
+  says so: delete `distribution.*` and `testflight.mobileprovision` in
+  `~/Lake-release-keys/testflight/` and run the setup again.
 
-Not yet run against Apple: the signing and the upload. The first run with the key is the test.
+Not yet run against Apple: the setup's pages, the signing and the upload. The first run is
+the test.
 
 ## Settings the builds read
 
