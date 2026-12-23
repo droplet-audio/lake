@@ -1,6 +1,8 @@
 [workspace]
 resolver = "2"
 members = ["crates/*", "apps/desktop/src-tauri"]
+# someone else's code, kept as written: built as a dependency, not linted or formatted here
+exclude = ["vendor"]
 
 [workspace.package]
 version = "0.2.1"

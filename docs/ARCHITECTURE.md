@@ -88,7 +88,7 @@ server, a tray agent, firmware updates from the Droplet tab.
 
 A title is the clip's first sentence that says something (`lake-ml/src/enrich.rs`). When the
 title model is downloaded (`[models] titler` in `lake.toml`, default `titler-v2`: 5.8 million
-parameters, one 4 MB file, English only, run on the CPU by the pure-Rust `titler` crate),
+parameters, one 4 MB file, English only, run on the CPU by the pure-Rust `titler` crate, vendored in `vendor/titler`),
 `lake-ml/src/title.rs` asks it instead, for clips in English with at least 40 of the wearer's
 own words:
 
