@@ -18,6 +18,9 @@
 //! measured on real speech and gained nothing over this order at six times
 //! the work, so it is not here.
 //!
+//! A fine-tuned flan-t5 in a folder (`title_t5.rs`) is a title model too
+//! and goes through the same steps.
+//!
 //! A title typed by hand is never replaced; the pipeline sees to that.
 use std::collections::HashSet;
 use std::path::Path;
@@ -28,6 +31,7 @@ use lake_core::engines::{EnrichInput, Enricher, Enrichment};
 use regex::Regex;
 
 use crate::enrich::{own_text, HeuristicEnricher};
+use crate::title_t5::T5Titler;
 
 /// Clips with fewer of the wearer's words than this keep their first sentence:
 /// it is the whole clip, and nothing reads better.
@@ -67,9 +71,27 @@ impl Titler {
     }
 }
 
-/// The title model of this library, when it is downloaded (`lake models pull
-/// <id>`); None otherwise, and titles stay first sentences.
+/// The title model of this library: one of the manifest when it is
+/// downloaded (`lake models pull <id>`), or a flan-t5 folder of that name
+/// somebody put in the models directory (`title_t5.rs`). None otherwise, and
+/// titles stay first sentences.
 pub fn load(models: &crate::ModelManager, id: &str) -> Option<Arc<dyn TitleModel>> {
+    if models.spec(id).is_none() {
+        // a folder in the models directory, not a path to anywhere
+        let mut parts = Path::new(id).components();
+        let plain = matches!(parts.next(), Some(std::path::Component::Normal(_)));
+        let dir = models.path(id);
+        if !plain || parts.next().is_some() || !T5Titler::is_folder(&dir) {
+            return None;
+        }
+        return match T5Titler::open(id, &dir) {
+            Ok(t) => Some(Arc::new(t)),
+            Err(e) => {
+                tracing::warn!("title model: {e:#}");
+                None
+            }
+        };
+    }
     if !models.installed(id) {
         return None;
     }
@@ -482,6 +504,28 @@ mod tests {
             title_of(&e, &clip(&text, Some("en")), &[]),
             "Tomatoes and Beans in the Garden"
         );
+    }
+
+    #[test]
+    fn a_flan_t5_folder_in_the_models_directory_is_the_title_model() {
+        let dir = tempfile::tempdir().unwrap();
+        let models = crate::ModelManager::new(dir.path()).unwrap();
+        assert!(load(&models, "my-flan-t5").is_none());
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tiny-t5");
+        std::fs::create_dir(dir.path().join("my-flan-t5")).unwrap();
+        for f in ["model.gguf", "config.json", "tokenizer.json"] {
+            std::fs::copy(fixture.join(f), dir.path().join("my-flan-t5").join(f)).unwrap();
+        }
+        assert_eq!(load(&models, "my-flan-t5").unwrap().id(), "my-flan-t5");
+        // a name, never a path out of the models directory
+        let outside = format!(
+            "../{}/my-flan-t5",
+            dir.path().file_name().unwrap().to_string_lossy()
+        );
+        assert!(dir.path().join(&outside).join("model.gguf").exists());
+        assert!(load(&models, &outside).is_none());
+        let absolute = dir.path().join("my-flan-t5");
+        assert!(load(&models, &absolute.to_string_lossy()).is_none());
     }
 
     /// The real model through Lake's wrapper:

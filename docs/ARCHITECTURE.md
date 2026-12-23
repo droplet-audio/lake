@@ -104,3 +104,25 @@ own words. Where the recogniser names no language the words decide: under a thir
 `provenance.enricher` says which wrote the title: `heuristic-v2`, or `heuristic-v2+lake-titler-v2`.
 Memories made before the model was downloaded keep their titles; a title typed by hand is never
 replaced. About 0.3 s a title on one core.
+
+### A flan-t5 in a folder
+
+`[models] titler` can also name a folder in the library's `models` directory that the manifest
+does not know, holding a fine-tuned flan-t5: `model.gguf` (the weights, quantized or not),
+`config.json` and `tokenizer.json` (as transformers saved them). Lake has no download for such a
+model and none is published; the folder is put there by hand. `lake-ml/src/title_t5.rs` runs it
+on the CPU with candle and the title goes through the same three steps. The name is a folder
+name, never a path, and `provenance.enricher` carries it (`heuristic-v2+<folder>`).
+
+The model reads "Title this transcript: " and the passage, 400 tokens at most, and writes at
+most 20 tokens, the best of four candidates grown side by side (beam search as transformers'
+`generate` runs it). candle 0.11.1 computes T5's position buckets wrongly in its quantized model,
+so `vendor/t5-quantized` carries that one file corrected (its README says what differs). A T5 that
+scales its output (the first T5, not flan-t5) is refused: candle scales it the wrong way.
+
+A test holds Lake to PyTorch: `crates/lake-ml/tests/fixtures/tiny-t5` is a T5 of two layers
+with random weights, and Lake must write what PyTorch wrote for six passages.
+
+The weights stay in memory once loaded (about the size of the file). On four cloud CPU cores an
+8-bit flan-t5-base (263 MB) takes about 4 s a title and an 8-bit flan-t5-large (832 MB) about
+11 s; neither is measured on a Mac.

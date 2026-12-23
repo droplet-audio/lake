@@ -3129,6 +3129,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "sherpa-onnx",
+ "t5-quantized",
  "tar",
  "tempfile",
  "titler",
@@ -5754,6 +5755,17 @@ dependencies = [
  "pkg-config",
  "toml 0.8.2",
  "version-compare",
+]
+
+[[package]]
+name = "t5-quantized"
+version = "0.11.1"
+dependencies = [
+ "candle-core",
+ "candle-nn",
+ "candle-transformers",
+ "serde",
+ "tracing",
 ]
 
 [[package]]

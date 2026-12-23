@@ -1,0 +1,320 @@
+//! Titles from a fine-tuned flan-t5: an encoder-decoder of a few hundred
+//! million parameters, run on the CPU by candle from a GGUF file.
+//!
+//! Lake has no download for such a model. It is a folder somebody put in the
+//! library's `models` directory and named in `[models] titler`:
+//!
+//! - `model.gguf`: the weights, quantized or not;
+//! - `config.json` and `tokenizer.json`: as transformers saved them.
+//!
+//! The model reads "Title this transcript: " and the passage, 400 tokens at
+//! most, and writes at most 20 tokens: the best of four candidates grown side
+//! by side (beam search). These are the settings it was trained and graded
+//! with; `title.rs` decides what it reads and whether its title is taken.
+use std::path::Path;
+use std::sync::Mutex;
+
+use anyhow::{anyhow, bail, Context, Result};
+use candle_core::{Device, Tensor, D};
+use t5_quantized as t5;
+use tokenizers::{Tokenizer, TruncationParams};
+
+use crate::title::TitleModel;
+
+const MODEL_FILE: &str = "model.gguf";
+const CONFIG_FILE: &str = "config.json";
+const TOKENIZER_FILE: &str = "tokenizer.json";
+
+const PREFIX: &str = "Title this transcript: ";
+const MAX_INPUT_TOKENS: usize = 400;
+const MAX_NEW_TOKENS: usize = 20;
+const BEAMS: usize = 4;
+
+/// A flan-t5 title model in a folder.
+pub struct T5Titler {
+    id: String,
+    tokenizer: Tokenizer,
+    /// candle's T5 wants `&mut self`; one title is written at a time.
+    model: Mutex<t5::T5ForConditionalGeneration>,
+    start: u32,
+    eos: u32,
+}
+
+impl T5Titler {
+    /// Whether `dir` holds the three files of a flan-t5 title model.
+    pub fn is_folder(dir: &Path) -> bool {
+        [MODEL_FILE, CONFIG_FILE, TOKENIZER_FILE]
+            .iter()
+            .all(|f| dir.join(f).is_file())
+    }
+
+    pub fn open(id: &str, dir: &Path) -> Result<T5Titler> {
+        let at = |f: &str| dir.join(f);
+        let vb = t5::VarBuilder::from_gguf(at(MODEL_FILE), &Device::Cpu)
+            .with_context(|| at(MODEL_FILE).display().to_string())?;
+        let config = std::fs::read_to_string(at(CONFIG_FILE))
+            .with_context(|| at(CONFIG_FILE).display().to_string())?;
+        let mut config: serde_json::Value =
+            serde_json::from_str(&config).with_context(|| at(CONFIG_FILE).display().to_string())?;
+        // flan-t5 has an output layer of its own and does not scale what goes
+        // into it. candle reads both from `tie_word_embeddings`, which
+        // transformers 5 saves as true for every T5, so the weights and the
+        // newer flag decide. A T5 of the first kind is not run: candle
+        // scales its output the wrong way.
+        let scales = match config.get("scale_decoder_outputs") {
+            Some(scales) => scales.as_bool(),
+            None => config
+                .get("tie_word_embeddings")
+                .map_or(Some(true), |t| t.as_bool()),
+        };
+        if scales != Some(false) || !vb.contains_key("lm_head.weight") {
+            bail!("{}: not a flan-t5", dir.display());
+        }
+        config["tie_word_embeddings"] = false.into();
+        let mut config: t5::Config = serde_json::from_value(config)
+            .with_context(|| at(CONFIG_FILE).display().to_string())?;
+        // the candidates are scored together, each step on all they hold so
+        // far, so the decoder keeps nothing between steps
+        config.use_cache = false;
+        let model = t5::T5ForConditionalGeneration::load(vb, &config)
+            .with_context(|| at(MODEL_FILE).display().to_string())?;
+
+        let mut tokenizer = Tokenizer::from_file(at(TOKENIZER_FILE))
+            .map_err(|e| anyhow!("{}: {e}", at(TOKENIZER_FILE).display()))?;
+        // a fine-tune leaves the length of its titles in the saved file
+        tokenizer
+            .with_truncation(Some(TruncationParams {
+                max_length: MAX_INPUT_TOKENS,
+                ..Default::default()
+            }))
+            .map_err(|e| anyhow!("{}: {e}", at(TOKENIZER_FILE).display()))?;
+        tokenizer.with_padding(None);
+        Ok(T5Titler {
+            id: id.to_string(),
+            tokenizer,
+            model: Mutex::new(model),
+            start: config.decoder_start_token_id.unwrap_or(config.pad_token_id) as u32,
+            eos: config.eos_token_id as u32,
+        })
+    }
+}
+
+impl TitleModel for T5Titler {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn title(&self, passage: &str) -> Result<String> {
+        let input = self
+            .tokenizer
+            .encode(format!("{PREFIX}{passage}"), true)
+            .map_err(|e| anyhow!("{}: {e}", self.id))?;
+        let mut model = self
+            .model
+            .lock()
+            .map_err(|_| anyhow!("{}: a title failed earlier", self.id))?;
+        let device = Device::Cpu;
+        let read = model.encode(&Tensor::new(input.get_ids(), &device)?.unsqueeze(0)?)?;
+        let tokens = beam_search(self.start, self.eos, BEAMS, MAX_NEW_TOKENS, |beams| {
+            let (n, len) = (beams.len(), beams[0].len());
+            let so_far = Tensor::from_vec(beams.concat(), (n, len), &device)?;
+            let logits = model.decode(&so_far, &read.repeat((n, 1, 1))?)?;
+            Ok(candle_nn::ops::log_softmax(&logits, D::Minus1)?.to_vec2()?)
+        })?;
+        let title = self
+            .tokenizer
+            .decode(&tokens, true)
+            .map_err(|e| anyhow!("{}: {e}", self.id))?;
+        Ok(title.trim().trim_matches('"').trim().to_string())
+    }
+}
+
+/// The best of `beams` candidates grown side by side, without `start` and
+/// the end token.
+///
+/// `step` gets the live candidates, all of one length and each beginning
+/// with `start`, and gives for each the log-probability of every next token.
+/// A candidate's score is the sum of its tokens' log-probabilities over
+/// their number. This is the beam search of transformers' `generate`
+/// (`num_beams`, `length_penalty` 1, `early_stopping` false), which wrote
+/// the titles the model was graded on.
+fn beam_search(
+    start: u32,
+    eos: u32,
+    beams: usize,
+    max_new: usize,
+    mut step: impl FnMut(&[Vec<u32>]) -> Result<Vec<Vec<f32>>>,
+) -> Result<Vec<u32>> {
+    let by_score = |a: &(Vec<u32>, f32), b: &(Vec<u32>, f32)| b.1.total_cmp(&a.1);
+    let mut live: Vec<(Vec<u32>, f32)> = vec![(vec![start], 0.0)];
+    let mut done: Vec<(Vec<u32>, f32)> = vec![];
+    for _ in 0..max_new {
+        let len = live[0].0.len();
+        let so_far: Vec<Vec<u32>> = live.iter().map(|(tokens, _)| tokens.clone()).collect();
+        let mut next: Vec<(usize, u32, f32)> = vec![];
+        for (i, log_probs) in step(&so_far)?.into_iter().enumerate() {
+            let mut order: Vec<usize> = (0..log_probs.len()).collect();
+            order.sort_by(|a, b| log_probs[*b].total_cmp(&log_probs[*a]));
+            for &token in order.iter().take(2 * beams) {
+                next.push((i, token as u32, live[i].1 + log_probs[token]));
+            }
+        }
+        next.sort_by(|a, b| b.2.total_cmp(&a.2));
+        // of the best 2 x beams continuations, one that ends is a finished
+        // candidate only among the first `beams`; the others live on
+        let mut grown = vec![];
+        for (rank, (i, token, score)) in next.into_iter().take(2 * beams).enumerate() {
+            if token == eos {
+                if rank < beams {
+                    done.push((live[i].0.clone(), score / len as f32));
+                }
+            } else if grown.len() < beams {
+                let mut tokens = live[i].0.clone();
+                tokens.push(token);
+                grown.push((tokens, score));
+            }
+        }
+        live = grown;
+        // enough finished, and no live candidate can still beat the worst
+        if done.len() >= beams {
+            done.sort_by(by_score);
+            done.truncate(beams);
+            let best_live = live
+                .iter()
+                .map(|(_, score)| score / (len + 1) as f32)
+                .fold(f32::MIN, f32::max);
+            if best_live <= done[beams - 1].1 {
+                live.clear();
+            }
+        }
+        if live.is_empty() {
+            break;
+        }
+    }
+    // out of tokens: what is still live counts as finished
+    for (tokens, score) in live {
+        let len = tokens.len() as f32;
+        done.push((tokens, score / len));
+    }
+    done.sort_by(by_score);
+    let best = done.into_iter().next().map(|(tokens, _)| tokens);
+    Ok(best.map(|tokens| tokens[1..].to_vec()).unwrap_or_default())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use t5_quantized::relative_position_bucket;
+
+    use super::*;
+
+    /// T5's position buckets (32 of them, distances to 128) as the Python
+    /// reference computes them. candle 0.11.1's quantized T5 gave the decoder
+    /// the encoder's two-way buckets and let far distances run past the last
+    /// bucket; `vendor/t5-quantized` is that file corrected.
+    #[test]
+    fn position_buckets_follow_the_reference() {
+        let encoder = |query, key| relative_position_bucket(query, key, true, 32, 128);
+        let decoder = |query, key| relative_position_bucket(query, key, false, 32, 128);
+        // the encoder sees both ways: 16 buckets back, 16 ahead
+        assert_eq!(encoder(5, 5), 0);
+        assert_eq!(encoder(7, 0), 7);
+        assert_eq!(encoder(0, 7), 23);
+        assert_eq!(encoder(20, 0), 10);
+        assert_eq!(encoder(0, 20), 26);
+        assert_eq!(encoder(127, 0), 15);
+        // further than 128 tokens back stays in the last bucket of its side
+        assert_eq!(encoder(300, 0), 15);
+        assert_eq!(encoder(0, 300), 31);
+        // the decoder only looks back, with all 32 buckets for it
+        assert_eq!(decoder(8, 0), 8);
+        assert_eq!(decoder(15, 0), 15);
+        assert_eq!(decoder(19, 0), 17);
+        assert_eq!(decoder(40, 0), 23);
+        assert_eq!(decoder(0, 19), 0);
+        assert_eq!(decoder(300, 0), 31);
+    }
+
+    /// A model of three tokens whose likeliest first token leads nowhere:
+    /// after 1 every next token is unlikely, after 2 the end is certain.
+    #[test]
+    fn beam_search_keeps_the_candidate_that_ends_better() {
+        const END: u32 = 0;
+        let step = |beams: &[Vec<u32>]| {
+            Ok(beams
+                .iter()
+                .map(|tokens| match tokens.last() {
+                    Some(9) => vec![f32::MIN, 0.6_f32.ln(), 0.4_f32.ln()],
+                    Some(1) => vec![0.34_f32.ln(), 0.33_f32.ln(), 0.33_f32.ln()],
+                    _ => vec![1.0_f32.ln(), f32::MIN, f32::MIN],
+                })
+                .collect())
+        };
+        // one candidate follows the likeliest token each time
+        assert_eq!(beam_search(9, END, 1, 5, step).unwrap(), vec![1]);
+        // two keep "2" alive, and "2, end" is likelier than "1, end"
+        assert_eq!(beam_search(9, END, 2, 5, step).unwrap(), vec![2]);
+    }
+
+    #[test]
+    fn beam_search_stops_at_the_token_limit() {
+        let never_ends = |beams: &[Vec<u32>]| Ok(vec![vec![f32::MIN, 0.0]; beams.len()]);
+        assert_eq!(beam_search(9, 0, 4, 3, never_ends).unwrap(), vec![1, 1, 1]);
+    }
+
+    fn fixture() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tiny-t5")
+    }
+
+    /// The fixture is a T5 of two layers with random weights and a
+    /// vocabulary of 60 words, saved the way a fine-tuned flan-t5 is (see its
+    /// README). `expected.json` holds what PyTorch writes for six passages of
+    /// 12 to 500 words with the same settings; Lake must write the same.
+    /// It does not when a position bucket is off, when the tokenizer keeps
+    /// the 32 tokens it was saved with, or when the search differs.
+    #[test]
+    fn writes_what_pytorch_writes() {
+        let dir = fixture();
+        assert!(T5Titler::is_folder(&dir));
+        let model = T5Titler::open("tiny-t5", &dir).unwrap();
+        let expected = std::fs::read_to_string(dir.join("expected.json")).unwrap();
+        let expected: Vec<serde_json::Value> = serde_json::from_str(&expected).unwrap();
+        assert_eq!(expected.len(), 6);
+        for case in expected {
+            let passage = case["passage"].as_str().unwrap();
+            assert_eq!(
+                model.title(passage).unwrap(),
+                case["title"].as_str().unwrap(),
+                "{} input tokens",
+                case["input_tokens"]
+            );
+        }
+    }
+
+    #[test]
+    fn a_t5_that_scales_its_output_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        for f in [MODEL_FILE, TOKENIZER_FILE] {
+            std::fs::copy(fixture().join(f), dir.path().join(f)).unwrap();
+        }
+        let config = std::fs::read_to_string(fixture().join(CONFIG_FILE)).unwrap();
+        let scaled = config.replace(
+            "\"scale_decoder_outputs\": false",
+            "\"scale_decoder_outputs\": true",
+        );
+        assert_ne!(scaled, config);
+        std::fs::write(dir.path().join(CONFIG_FILE), scaled).unwrap();
+        let error = T5Titler::open("x", dir.path()).err().unwrap();
+        assert!(error.to_string().ends_with("not a flan-t5"), "{error}");
+    }
+
+    #[test]
+    fn a_folder_without_the_files_is_not_a_model() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!T5Titler::is_folder(dir.path()));
+        std::fs::copy(fixture().join(CONFIG_FILE), dir.path().join(CONFIG_FILE)).unwrap();
+        assert!(!T5Titler::is_folder(dir.path()));
+        assert!(T5Titler::open("x", dir.path()).is_err());
+    }
+}
