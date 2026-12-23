@@ -93,7 +93,7 @@ fn sentences(text: &str) -> Vec<String> {
 
 /// The transcript's text with the media parts left out: the words said
 /// outside every range of `media`.
-fn own_text(t: &Transcript, media: &[TimeRange]) -> String {
+pub(crate) fn own_text(t: &Transcript, media: &[TimeRange]) -> String {
     let quiet = |ms: u32| media.iter().any(|r| r.holds(ms));
     let mut out: Vec<String> = Vec::new();
     for seg in &t.segments {
