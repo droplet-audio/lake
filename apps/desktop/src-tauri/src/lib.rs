@@ -786,6 +786,20 @@ fn note_search(
     .map_err(err)
 }
 
+/// How many deleted memories are in the trash, after what is past its
+/// thirty days has gone.
+#[tauri::command]
+fn trash_count(state: State<AppState>) -> CmdResult<usize> {
+    lake_core::trash::sweep(&state.lib).map_err(err)?;
+    Ok(lake_core::trash::list(&state.lib).map_err(err)?.len())
+}
+
+/// Removes everything in the trash for good. Returns how many memories went.
+#[tauri::command]
+fn empty_trash(state: State<AppState>) -> CmdResult<usize> {
+    lake_core::trash::empty(&state.lib).map_err(err)
+}
+
 /// How many searches are kept.
 #[tauri::command]
 fn searches_kept(state: State<AppState>) -> CmdResult<usize> {
@@ -2019,6 +2033,13 @@ pub fn run() {
             std::thread::spawn(login_item::refresh);
             let lib2 = app.state::<AppState>().lib.clone();
             std::thread::spawn(move || seek_tables(&lib2));
+            // memories deleted thirty days ago or more go for good
+            let lib3 = app.state::<AppState>().lib.clone();
+            std::thread::spawn(move || {
+                if let Err(e) = lake_core::trash::sweep(&lib3) {
+                    tracing::warn!("emptying the trash: {e:#}");
+                }
+            });
             // connections reach the network through one client, and steps
             // that take minutes (asking Claude) run on a thread of their
             // own with their own index, so nothing in the app waits on them
@@ -2075,6 +2096,8 @@ pub fn run() {
             resume_memory,
             search,
             note_search,
+            trash_count,
+            empty_trash,
             searches_kept,
             clear_searches,
             set_label,

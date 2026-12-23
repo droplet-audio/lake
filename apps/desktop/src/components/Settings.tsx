@@ -23,6 +23,9 @@ interface Props {
   /** How many past searches Lake keeps; `null` until it has answered. */
   searchesKept: number | null;
   onClearSearches: () => Promise<void>;
+  /** How many deleted memories are in the trash; `null` until Lake has answered. */
+  trashCount: number | null;
+  onEmptyTrash: () => Promise<void>;
   update: UpdateInfo | null;
   updateBusyReason: string | null;
   onUpdateCheck: () => Promise<void>;
@@ -56,6 +59,8 @@ export function Settings({
   onReindex,
   searchesKept,
   onClearSearches,
+  trashCount,
+  onEmptyTrash,
   update,
   updateBusyReason,
   onUpdateCheck,
@@ -73,6 +78,7 @@ export function Settings({
   const [newLabel, setNewLabel] = useState("");
   const [labelError, setLabelError] = useState<string | null>(null);
   const [forgetting, setForgetting] = useState<string | null>(null);
+  const [emptying, setEmptying] = useState(false);
   const [draft, setDraft] = useState<Config>(config);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -518,6 +524,35 @@ export function Settings({
             </button>
           </div>
         </div>
+        {trashCount !== null && (
+          <div className="field">
+            <div className="field__label">
+              <span>{s.maintenance.trash(trashCount)}</span>
+              <span className="field__hint">{s.maintenance.trashHint}</span>
+            </div>
+            <div className="field__control">
+              {emptying ? (
+                <span className="confirm" role="alertdialog" aria-label={s.maintenance.emptyTrashConfirm}>
+                  <button
+                    type="button"
+                    className="btn btn--small btn--danger"
+                    disabled={busy === "trash"}
+                    onClick={() => void run("trash", async () => { await onEmptyTrash(); setEmptying(false); })}
+                  >
+                    {s.maintenance.emptyTrashYes}
+                  </button>
+                  <button type="button" className="btn btn--quiet btn--small" autoFocus onClick={() => setEmptying(false)}>
+                    {s.maintenance.emptyTrashNo}
+                  </button>
+                </span>
+              ) : (
+                <button type="button" className="btn btn--small" disabled={trashCount === 0} onClick={() => setEmptying(true)}>
+                  {s.maintenance.emptyTrash}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
       </section>
     </div>
   );

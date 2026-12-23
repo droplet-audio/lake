@@ -758,6 +758,8 @@ export function createMockApi(): LakeApi {
   const libraryPath = "/Users/you/Lake";
   let config = defaultConfig();
   let searchesKept = 0;
+  // two deleted memories, so the mock shows the row in use
+  let trashed = 2;
   let lastNoted = "";
   const params = new URLSearchParams(window.location.search);
   const installed = new Set(modelSpecs.map((m) => m.id));
@@ -1214,6 +1216,12 @@ export function createMockApi(): LakeApi {
       lastNoted = `${at} ${query}`;
       return true;
     },
+    trashCount: async () => trashed,
+    emptyTrash: async () => {
+      const n = trashed;
+      trashed = 0;
+      return n;
+    },
     searchesKept: async () => searchesKept,
     clearSearches: async () => {
       const n = searchesKept;
@@ -1456,6 +1464,7 @@ export function createMockApi(): LakeApi {
     deleteMemory: async (id) => {
       get(id);
       store.delete(id);
+      trashed += 1;
       touched(id);
     },
     modelsStatus: async () =>
