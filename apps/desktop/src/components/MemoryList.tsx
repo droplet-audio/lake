@@ -1,5 +1,6 @@
 import { memo, useEffect, useRef } from "react";
 import type { MemorySummary, ProgressEvent } from "../api/types";
+import { writers } from "../lib/addedBy";
 import { dayKey, dayLabel, formatDuration, formatTime, listJoin } from "../lib/format";
 import { strings } from "../strings";
 import { DotIcon, WarningIcon } from "./Icons";
@@ -47,6 +48,21 @@ interface RowProps {
   onPick: (id: string, how: PickHow) => void;
 }
 
+/** A small mark for each service that added to a memory. Lake's own marks, not the services' logos. */
+export function AddedMarks({ by, className }: { by: string[] | undefined; className: string }) {
+  const marks = writers(by);
+  if (marks.length === 0) return null;
+  return (
+    <span className={className}>
+      {marks.map((w) => (
+        <span key={w.id} className={`by-mark by-mark--${w.id}`} role="img" aria-label={strings.detail.addedMark(w.name)} title={strings.detail.addedMark(w.name)}>
+          {w.letter}
+        </span>
+      ))}
+    </span>
+  );
+}
+
 const MemoryRow = memo(function MemoryRow({ memory, snippet, selected, picked, tabbable, progress, names, onPick }: RowProps) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -81,6 +97,7 @@ const MemoryRow = memo(function MemoryRow({ memory, snippet, selected, picked, t
       <span className="row__bar" title={labelNames || undefined}>
         {done && memory.labels.map((id) => <span key={id} className={`label-dot--${id}`} />)}
       </span>
+      {done && <AddedMarks by={memory.added_by} className="row__by" />}
       <span className="row__title ellipsis" title={memory.title}>
         {memory.title}
       </span>

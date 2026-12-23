@@ -168,6 +168,7 @@ enum Deed {
     Add {
         title: String,
         text: String,
+        by: Option<String>,
     },
     Plugin {
         id: String,
@@ -214,7 +215,8 @@ fn plan(action: &Action, facts: &Facts, captures: &BTreeMap<String, String>) -> 
         Act::AddTag(tag) => Deed::Tag(tag.render(facts, captures).trim().to_string()),
         Act::AddLabel(label) => Deed::Label(label.clone()),
         Act::SetTitle(title) => Deed::Title(one_line(&title.render(facts, captures))),
-        Act::AddToMemory { title, text } => Deed::Add {
+        Act::AddToMemory { title, text, by } => Deed::Add {
+            by: by.clone(),
             title: one_line(
                 &title
                     .as_ref()
@@ -354,7 +356,7 @@ fn apply(deed: Deed, world: &mut World) -> Result<Did, String> {
                 ..Default::default()
             })
         }
-        Deed::Add { title, text } => {
+        Deed::Add { title, text, by } => {
             let m = world.memory.as_mut().ok_or(NO_MEMORY)?;
             if text.is_empty() {
                 return Err("there was nothing to add: the text came out empty".into());
@@ -372,10 +374,20 @@ fn apply(deed: Deed, world: &mut World) -> Result<Did, String> {
                 title,
                 text,
                 at: crate::now_rfc3339(),
+                by: by.clone(),
             });
             world.memory_changed = true;
+            // "added by Claude: Powder skis", so two services' answers can be told apart
+            let who = match by.as_deref() {
+                Some("claude") => " by Claude",
+                Some("chatgpt") => " by ChatGPT",
+                _ => "",
+            };
             Ok(Did {
-                note: format!("added {named} to the memory"),
+                note: match who {
+                    "" => format!("added {named} to the memory"),
+                    who => format!("added{who}: {named}"),
+                },
                 added: Added {
                     additions: vec![id],
                     ..Default::default()

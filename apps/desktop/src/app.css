@@ -1402,6 +1402,40 @@ p {
   background: var(--label);
 }
 
+/* Who added to the memory: a mark at the foot of the ribbon, wider than it. */
+.row__by {
+  grid-area: bar;
+  align-self: end;
+  justify-self: center;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: -3px;
+  z-index: 1;
+}
+
+.by-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1px solid var(--hairline);
+  background: var(--bg-raised);
+  color: var(--text-2);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.daycard__by {
+  display: inline-flex;
+  gap: 3px;
+  margin-left: var(--sp-2);
+  vertical-align: middle;
+}
+
 .row__title {
   grid-area: title;
   font-weight: 500;

@@ -43,3 +43,24 @@ test("a table reads as a table, and a line with bars that is no table stays a pa
 test("a link inside bold text shows its words and address, not its brackets", () => {
   assert.deepEqual(spans("**[Utah Avalanche Center](https://utahavalanchecenter.org):** essential"), [{ text: "Utah Avalanche Center (https://utahavalanchecenter.org):", style: "bold" }, { text: " essential" }]);
 });
+
+test("a real answer's table is read: bold cells, inch marks, straight after a bold line", () => {
+  const text = [
+    "**Latest reports (Wednesday, Dec. 23)**",
+    "| Resort | New, 24 hr | New, 48 hr | Base (about Dec. 22) | Lifts open |",
+    "|---|---|---|---|---|",
+    '| **Park City Mountain** | 8" | 14" | 38" (Dec. 23) | 24/41 |',
+    '| **Deer Valley** | 4" | 6" | 26" | 22/31 |',
+    "",
+    "New snow and lift counts are from [TownLift's roundup](https://townlift.com/weather-snow-report/).",
+  ].join("\n");
+  const b = blocks(text);
+  assert.deepEqual(
+    b.map((x) => x.kind),
+    ["paragraph", "table", "paragraph"],
+  );
+  assert.equal(b[1].head.length, 5);
+  assert.deepEqual(b[1].rows[0], [[{ text: "Park City Mountain", style: "bold" }], [{ text: '8"' }], [{ text: '14"' }], [{ text: '38" (Dec. 23)' }], [{ text: "24/41" }]]);
+  // the same table when the service sends Windows line ends
+  assert.equal(blocks(text.replace(/\n/g, "\r\n"))[1].kind, "table");
+});
