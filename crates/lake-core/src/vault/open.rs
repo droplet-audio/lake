@@ -58,6 +58,38 @@ fn sealed_place(inside: &Path) -> bool {
     }
 }
 
+/// Every file under `root` in the places where a protected library keeps
+/// locked files, in a fixed order, and beside them what is there but is not
+/// a file (a link, say), which nobody locks or unlocks.
+pub(crate) fn sealed_files(root: &Path) -> std::io::Result<(Vec<PathBuf>, Vec<PathBuf>)> {
+    let (mut files, mut other) = (Vec::new(), Vec::new());
+    for name in SEALED_FILES {
+        let path = root.join(name);
+        match std::fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_file() => files.push(path),
+            Ok(_) => other.push(path),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+    }
+    for folder in SEALED_FOLDERS {
+        let folder = root.join(folder);
+        if !folder.exists() {
+            continue;
+        }
+        for entry in walkdir::WalkDir::new(&folder).sort_by_file_name() {
+            let entry = entry.map_err(std::io::Error::other)?;
+            let kind = entry.file_type();
+            if kind.is_file() {
+                files.push(entry.into_path());
+            } else if !kind.is_dir() {
+                other.push(entry.into_path());
+            }
+        }
+    }
+    Ok((files, other))
+}
+
 /// Lists the library at `root` as a protected one, locked until [`unlock`].
 /// Listing it again changes nothing, unless its lock is another one now.
 pub fn protect(root: &Path, lock: Lock) {

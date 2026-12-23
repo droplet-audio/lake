@@ -2073,7 +2073,10 @@ pub fn run() {
     let root = Library::default_root();
     let lib = match Library::open_or_create(&root) {
         Ok(lib) => lib,
-        Err(e) if e.is::<lake_core::library::NewerLibrary>() => {
+        Err(e)
+            if e.is::<lake_core::library::NewerLibrary>()
+                || e.is::<lake_core::library::MissingVault>() =>
+        {
             return say_and_quit(context, e.to_string())
         }
         Err(e) => panic!("create the library folder: {e:#}"),
