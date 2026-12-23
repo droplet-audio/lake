@@ -8,6 +8,7 @@ mod builder;
 mod compile;
 mod eval;
 mod fold;
+pub mod made;
 mod run;
 #[cfg(test)]
 mod tests;
@@ -24,7 +25,9 @@ use serde_json::{Map, Value};
 pub use builder::{delete, save, Simple, SimpleAct, SimpleCond, APP_FILE};
 pub use compile::{compile, Offered, Problem, Rule, RuleSet};
 pub use fold::fold;
-pub use run::{drain, explain, test, undo, Acted, Explained, Fired, Step};
+pub use run::{
+    drain, explain, mark_done, resume, retry, test, undo, Acted, Explained, Fired, Step,
+};
 pub use view::{activity, list, Activity, Did, Listing, RuleView, Then};
 
 use crate::library::Library;

@@ -308,10 +308,23 @@ enum RulesCmd {
     On { rule: String },
     /// Switch a rule off
     Off { rule: String },
-    /// Hand the rules every event they have not seen yet
+    /// Hand the rules every event they have not seen yet, and go on with
+    /// any run of a rule with steps that was cut short
     Run,
     /// Take back what a rule added to a memory
     Undo { id: String, rule: String },
+    /// Run a rule's steps again for a memory, from the step it stopped at
+    /// or from --step. The results of the steps above are reused
+    Retry {
+        id: String,
+        rule: String,
+        /// The step to start again from, counted from 1
+        #[arg(long)]
+        step: Option<usize>,
+    },
+    /// Say that a step which may have been done when Lake stopped was
+    /// done, and go on with the step after it
+    Done { id: String, rule: String },
     /// Save a rule the way the Rules page does, from JSON in a file or on
     /// standard input (-): {"title", "groups": [[{"field", "op", "values"}]],
     /// "then": [{"action", "args"}]}. The tests of a group must all hold and
@@ -752,8 +765,21 @@ fn main() -> Result<()> {
                         }
                     }
                 }
+                Some(RulesCmd::Retry { id, rule, step }) => {
+                    lake_core::rules::retry(&lib, &index, id, rule, *step)?;
+                    eprintln!("ran {rule} again for {id}; `lake rules explain {id} {rule}` shows how it went");
+                }
+                Some(RulesCmd::Done { id, rule }) => {
+                    lake_core::rules::mark_done(&lib, &index, id, rule)?;
+                    eprintln!("marked as done; {rule} went on for {id}");
+                }
                 Some(RulesCmd::Run) => {
-                    println!("{} rules fired", lake_core::rules::drain(&lib, &index)?)
+                    let fired = lake_core::rules::drain(&lib, &index)?;
+                    let steps = lake_core::rules::resume(&lib, &index)?;
+                    println!("{fired} rules fired");
+                    if steps > 0 {
+                        println!("{steps} steps of runs that were cut short were done");
+                    }
                 }
             }
         }

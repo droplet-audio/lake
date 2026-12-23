@@ -13,6 +13,9 @@ pub struct Open {
     pub text: String,
     /// Who put it there: `lake` for a to-do heard in the memory, `rule:<id>`.
     pub by: String,
+    /// Set when a step of a rule stopped and asks for the person.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ask: Option<crate::memory::Ask>,
 }
 
 /// Everything not ticked off, oldest memory first.
@@ -26,16 +29,14 @@ pub fn open(lib: &Library) -> Result<Vec<Open>> {
             if m.is_done(text) {
                 continue;
             }
-            let by = m
-                .needs
-                .iter()
-                .find(|n| n.text == text)
-                .map(|n| n.by.as_str());
+            let need = m.needs.iter().find(|n| n.text == text);
+            let by = need.map(|n| n.by.as_str());
             out.push(Open {
                 memory_id: m.id.clone(),
                 title: m.title.clone(),
                 text: text.to_string(),
                 by: by.unwrap_or(crate::events::BY_LAKE).to_string(),
+                ask: need.and_then(|n| n.ask.clone()),
             });
         }
     }

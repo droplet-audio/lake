@@ -51,6 +51,11 @@ pub struct HookOutput {
     /// it back, and never looks inside.
     #[serde(default)]
     pub undo: Option<serde_json::Value>,
+    /// From a plugin's action: what it made, for the rule's later steps
+    /// when the rule names it with `into`. Text is a document; an object is
+    /// fields, or a document when it has a `body`.
+    #[serde(default)]
+    pub result: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -255,7 +260,7 @@ pub fn record(m: &mut Memory, event: &str, results: &[HookResult]) {
                 ok: result_ok(r).is_ok(),
                 error: result_ok(r).err().map(|e| e.to_string()),
                 added: Default::default(),
-                undone: None,
+                ..Default::default()
             },
         );
     }
