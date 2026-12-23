@@ -1,21 +1,20 @@
-// What a search found, arranged for the list: which results go under which
-// heading, how a quote is cut into plain and marked parts, and which words of
-// an opened memory to mark.
+// What a search found, arranged for the list: how a quote is cut into plain
+// and marked parts, and which words of an opened memory to mark. The order of
+// the results is Lake's (`fit`, then `score`); nothing here changes it.
 import type { Moment, SearchHit } from "../api/types";
 
-/** Why a result is in the list, strongest reason first. */
-export type Fit = Moment["fit"];
-
-/** Lake says why each result is listed (`fit`), and orders the results by it. */
-export function fitOf(m: Moment): Fit {
-  return m.fit;
+/** True when no result has every typed word, as typed or nearly: what is listed is only the closest. */
+export function onlyClose(hits: SearchHit[]): boolean {
+  return hits.length > 0 && !hits.some((h) => h.fit === "words" || h.fit === "near");
 }
 
-const ORDER: Fit[] = ["words", "near", "some", "meaning"];
-
-/** The results under their headings, in the order the search gave within each. */
-export function groupHits(hits: SearchHit[]): { fit: Fit; hits: SearchHit[] }[] {
-  return ORDER.map((fit) => ({ fit, hits: hits.filter((h) => fitOf(h) === fit) })).filter((g) => g.hits.length > 0);
+/** Whole calendar days between a time and now, on this computer's clock: yesterday evening is 1 this morning. */
+export function daysAgo(iso: string, now: number = Date.now()): number {
+  const day = (t: number) => {
+    const d = new Date(t);
+    return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+  };
+  return Math.max(0, Math.round((day(now) - day(new Date(iso).getTime())) / 86_400_000));
 }
 
 export interface QuotePart {

@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef } from "react";
 import type { MemorySummary, Moment, SearchHit } from "../api/types";
 import { formatAgo, formatDay, formatDuration } from "../lib/format";
-import { groupHits, quoteParts } from "../lib/moments";
+import { onlyClose, quoteParts } from "../lib/moments";
 import { strings } from "../strings";
 import { PlayIcon } from "./Icons";
 import type { PickHow } from "./MemoryList";
@@ -142,32 +142,22 @@ const MomentCard = memo(function MomentCard({ hit, memory, selected, picked, tab
 /** What a search found: one card per memory, opening on the moment that fits. */
 export function Moments({ hits, memories, severalWords, selectedId, openAt, picked, onPick, onOpen }: Props) {
   const known = hits.filter((h) => memories.has(h.id));
-  const groups = groupHits(known);
-  const noneWithAll = severalWords && known.length > 0 && !known.some((h) => h.fit === "words" || h.fit === "near");
-  const firstId = groups[0]?.hits[0]?.id;
+  const firstId = known[0]?.id;
   return (
     <div role="listbox" aria-multiselectable="true" aria-label={strings.search.results}>
-      {noneWithAll && <div className="moments__note">{strings.search.noneWithAll}</div>}
-      {groups.map((g) => (
-        <section key={g.fit}>
-          <div className="list__day">{strings.search.group[g.fit](severalWords)}</div>
-          {g.hits.map((hit) => {
-            const tabbable = hit.id === (selectedId ?? firstId);
-            return (
-              <MomentCard
-                key={hit.id}
-                hit={hit}
-                memory={memories.get(hit.id)!}
-                selected={hit.id === selectedId}
-                picked={picked.has(hit.id)}
-                tabbable={tabbable}
-                openAt={hit.id === selectedId ? openAt : null}
-                onPick={onPick}
-                onOpen={onOpen}
-              />
-            );
-          })}
-        </section>
+      {severalWords && onlyClose(known) && <div className="moments__note">{strings.search.noneWithAll}</div>}
+      {known.map((hit) => (
+        <MomentCard
+          key={hit.id}
+          hit={hit}
+          memory={memories.get(hit.id)!}
+          selected={hit.id === selectedId}
+          picked={picked.has(hit.id)}
+          tabbable={hit.id === (selectedId ?? firstId)}
+          openAt={hit.id === selectedId ? openAt : null}
+          onPick={onPick}
+          onOpen={onOpen}
+        />
       ))}
     </div>
   );

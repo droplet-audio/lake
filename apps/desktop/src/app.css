@@ -1086,7 +1086,7 @@ p {
   min-width: 0;
 }
 
-.search .icon {
+.search > .icon {
   position: absolute;
   left: 8px;
   color: var(--text-3);
@@ -1128,6 +1128,25 @@ p {
   border-radius: 50%;
   background: transparent;
   color: var(--text-3);
+}
+
+/* a search is running: the last results stay until the new ones are there */
+.search__busy {
+  position: absolute;
+  right: 30px;
+  width: 12px;
+  height: 12px;
+  border: 1.5px solid var(--hairline);
+  border-top-color: var(--text-2);
+  border-radius: 50%;
+  animation: search-spin 0.7s linear infinite;
+  pointer-events: none;
+}
+
+@keyframes search-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .search__clear:hover {
@@ -3538,7 +3557,7 @@ button.gmap__row:hover {
 /* ---------- search results: moments ---------- */
 
 .moments__note {
-  margin: var(--sp-2) 12px 0;
+  margin: var(--sp-2) 12px var(--sp-2);
   padding: var(--sp-2) var(--sp-3);
   border-radius: var(--radius);
   background: var(--bg-raised);

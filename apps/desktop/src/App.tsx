@@ -54,6 +54,9 @@ import { ContextMenu, type MenuEntry } from "./components/ContextMenu";
 import { ChevronIcon, CloseIcon, TrashIcon } from "./components/Icons";
 import { menuFor } from "./lib/menu";
 
+/** A search starts once typing has paused this long; each keystroke before that only resets the wait. */
+const SEARCH_PAUSE_MS = 200;
+
 export default function App() {
   const [api, setApi] = useState<LakeApi | null>(null);
   useEffect(() => {
@@ -270,12 +273,16 @@ function Shell({ api }: { api: LakeApi }) {
         .catch((e: unknown) => {
           if (req.live) fail(e);
         });
-    }, 120);
+    }, SEARCH_PAUSE_MS);
     return () => {
       req.live = false;
       window.clearTimeout(t);
     };
   }, [api, trimmedQuery, tag, fail]);
+  // Entering the search field loads the meaning model, so it is there by the first search.
+  const warmSearch = useCallback(() => {
+    api.warmRouter().catch(() => undefined);
+  }, [api]);
 
   // ---------- picking several ----------
 
@@ -949,7 +956,7 @@ function Shell({ api }: { api: LakeApi }) {
   const listPane = (
     <section className="listpane" style={{ width: showMoments ? Math.max(layout.list, MOMENTS_MIN) : layout.list }}>
       <header className="listpane__head">
-        <SearchField query={query} onQueryChange={setQuery} searchRef={searchRef} platform={platform} tags={tagChoices} />
+        <SearchField query={query} onQueryChange={setQuery} searchRef={searchRef} platform={platform} tags={tagChoices} busy={searchPending} onEnter={warmSearch} />
         {pickedIds.length > 0 && (
           <div className="pickbar" role="toolbar" aria-label={strings.pick.bar}>
             {confirmingDelete ? (

@@ -4,6 +4,7 @@ mod clip_sync;
 mod device;
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
 
@@ -161,6 +162,8 @@ impl Transcriber for NoTranscriber {
 
 pub struct AppState {
     lib: Library,
+    /// Counts searches, so one that a newer one has overtaken can stop early.
+    searches: std::sync::atomic::AtomicU64,
     index: Mutex<Index>,
     jobs: Sender<Job>,
     queued: Arc<Mutex<usize>>,
@@ -672,25 +675,63 @@ fn resume_memory(state: State<AppState>, id: String) -> CmdResult<()> {
     state.jobs.send(Job::Resume(dir)).map_err(err)
 }
 
-#[tauri::command]
+/// A query's vector, made before the index is locked, handed to the search as its embedder.
+struct Embedded {
+    id: String,
+    query: Vec<f32>,
+}
+
+impl Embedder for Embedded {
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn embed_passages(&self, _texts: &[&str]) -> anyhow::Result<Vec<Vec<f32>>> {
+        anyhow::bail!("a search does not embed passages")
+    }
+    fn embed_query(&self, _text: &str) -> anyhow::Result<Vec<f32>> {
+        Ok(self.query.clone())
+    }
+}
+
+// Off the main thread (`async`): a search is asked for as the person types,
+// and the window must keep taking keys while one runs.
+#[tauri::command(async)]
 fn search(state: State<AppState>, query: String) -> CmdResult<Vec<SearchHit>> {
-    // By meaning too while the model is in memory. When it is not, this
-    // search answers by words at once and the model loads for the next one.
-    let router = {
-        let mut cell = state.router.lock().unwrap();
-        if cell.router.is_some() {
-            cell.used = Some(std::time::Instant::now());
+    let turn = state.searches.fetch_add(1, Ordering::SeqCst) + 1;
+    let newest = || state.searches.load(Ordering::SeqCst) == turn;
+    // By meaning too while the model is in memory. When it is not, or is
+    // being loaded right now (the slot is held for that second or two), this
+    // search answers by words at once and the model is there for the next one.
+    let router = match state.router.try_lock() {
+        Ok(mut cell) => {
+            if cell.router.is_some() {
+                cell.used = Some(std::time::Instant::now());
+            }
+            Some(cell.router.clone())
         }
-        cell.router.clone()
+        Err(_) => None,
     };
-    if router.is_none() && router_installed(&state.lib) {
+    if matches!(router, Some(None)) && router_installed(&state.lib) {
         let lib = state.lib.clone();
         let slot = state.router.clone();
         std::thread::spawn(move || {
             router_of(&lib, &slot);
         });
     }
-    let embedder = router.as_deref().map(|r| r as &dyn Embedder);
+    // The query's vector is made before the index is locked, so the rest of
+    // the app is not kept waiting for it; a search that a newer one has
+    // overtaken skips the work, since its answer would be dropped.
+    let embedded = match router.flatten() {
+        Some(r) if newest() => r.embed_query(&query).ok().map(|v| Embedded {
+            id: Embedder::id(r.as_ref()).to_string(),
+            query: v,
+        }),
+        _ => None,
+    };
+    if !newest() {
+        return Ok(Vec::new());
+    }
+    let embedder = embedded.as_ref().map(|e| e as &dyn Embedder);
     state
         .index
         .lock()
@@ -1711,6 +1752,7 @@ pub fn run() {
     }
     let state = AppState {
         lib: lib.clone(),
+        searches: std::sync::atomic::AtomicU64::new(0),
         index: Mutex::new(index),
         jobs: tx,
         queued: queued.clone(),
