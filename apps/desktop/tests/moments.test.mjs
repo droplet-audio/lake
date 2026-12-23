@@ -12,20 +12,20 @@ const moment = (over = {}) => ({
   in_title: false,
   by_meaning: false,
   near: [],
+  fit: "words",
   ...over,
 });
 const hit = (id, over = {}, more = []) => ({ id, rank: 0, more, ...moment(over) });
 
-test("results go under the strongest reason they fit", () => {
+test("results go under the reason Lake gives", () => {
   assert.equal(fitOf(moment()), "words");
-  // a near spelling is never "all words": Lake always reports it with all_words false
-  assert.equal(fitOf(moment({ all_words: false, near: ["lease"] })), "near");
-  assert.equal(fitOf(moment({ all_words: false })), "some");
-  assert.equal(fitOf(moment({ by_meaning: true, all_words: false })), "meaning");
+  // one near spelling beside a missing word is a missing word: Lake decides, not the list of near words
+  assert.equal(fitOf(moment({ all_words: false, near: ["lease"], fit: "some" })), "some");
+  assert.equal(fitOf(moment({ all_words: false, near: ["lease"], fit: "near" })), "near");
 });
 
 test("groups keep the search's order and leave empty headings out", () => {
-  const groups = groupHits([hit("a", { by_meaning: true, all_words: false }), hit("b"), hit("c", { all_words: false, near: ["x"] }), hit("d")]);
+  const groups = groupHits([hit("a", { by_meaning: true, all_words: false, fit: "meaning" }), hit("b"), hit("c", { all_words: false, near: ["x"], fit: "near" }), hit("d")]);
   assert.deepEqual(
     groups.map((g) => [g.fit, g.hits.map((h) => h.id)]),
     [

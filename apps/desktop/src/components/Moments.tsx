@@ -143,7 +143,7 @@ const MomentCard = memo(function MomentCard({ hit, memory, selected, picked, tab
 export function Moments({ hits, memories, severalWords, selectedId, openAt, picked, onPick, onOpen }: Props) {
   const known = hits.filter((h) => memories.has(h.id));
   const groups = groupHits(known);
-  const noneWithAll = severalWords && known.length > 0 && !known.some((h) => h.all_words || h.near.length > 0);
+  const noneWithAll = severalWords && known.length > 0 && !known.some((h) => h.fit === "words" || h.fit === "near");
   const firstId = groups[0]?.hits[0]?.id;
   return (
     <div role="listbox" aria-multiselectable="true" aria-label={strings.search.results}>
