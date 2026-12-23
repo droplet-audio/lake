@@ -18,8 +18,10 @@
 //! measured on real speech and gained nothing over this order at six times
 //! the work, so it is not here.
 //!
-//! A fine-tuned flan-t5 in a folder (`title_t5.rs`) is a title model too
-//! and goes through the same steps.
+//! A fine-tuned flan-t5 in a folder (`title_t5.rs`) is a title model too.
+//! It is large enough that step 2 does harm: of 140 titles it wrote for
+//! real speech the check refused twelve, eight of them good and one bad. So
+//! its title of the opening is taken as written, and step 3 still holds.
 //!
 //! A title typed by hand is never replaced; the pipeline sees to that.
 use std::collections::HashSet;
@@ -52,6 +54,12 @@ const ORDINARY: &str = include_str!("ordinary_words.txt");
 pub trait TitleModel: Send + Sync {
     fn id(&self) -> &str;
     fn title(&self, passage: &str) -> Result<String>;
+    /// Whether its titles are checked against what was said (see the top of
+    /// this file). The tiny model's are. A fine-tuned flan-t5's are not: on
+    /// real speech the check refused more of its good titles than bad ones.
+    fn checked(&self) -> bool {
+        true
+    }
 }
 
 /// The titler model file (GGUF), run on the CPU in pure Rust.
@@ -155,6 +163,16 @@ impl TitlingEnricher {
         // the recogniser does not always name the language, so the words decide
         if !self.rules.reads_as_english(&words) {
             return None;
+        }
+        if !model.checked() {
+            // the opening's title as the model wrote it
+            return match model.title(&passages[0]) {
+                Ok(t) => Some(t.trim().to_string()).filter(|t| !t.is_empty()),
+                Err(e) => {
+                    tracing::warn!("{e:#}");
+                    None
+                }
+            };
         }
         let said = said_words(text);
         for p in &passages {
@@ -506,6 +524,42 @@ mod tests {
         );
     }
 
+    /// A model whose titles are not checked.
+    struct Trusted(&'static str, std::sync::Mutex<usize>);
+    impl TitleModel for Trusted {
+        fn id(&self) -> &str {
+            "trusted"
+        }
+        fn title(&self, _passage: &str) -> Result<String> {
+            *self.1.lock().unwrap() += 1;
+            Ok(self.0.to_string())
+        }
+        fn checked(&self) -> bool {
+            false
+        }
+    }
+
+    #[test]
+    fn a_model_that_is_not_checked_titles_the_opening_and_is_taken_at_its_word() {
+        // a word twice and a word nobody said: the tiny model's title would go
+        let model = Arc::new(Trusted("Draft Horses and Carriage Horses", 0.into()));
+        let e = TitlingEnricher::new(Some(model.clone()));
+        let long = HORSES.repeat(6);
+        assert_eq!(
+            title_of(&e, &clip(&long, Some("en")), &[]),
+            "Draft Horses and Carriage Horses"
+        );
+        assert_eq!(*model.1.lock().unwrap(), 1);
+        // no title, a short clip or another language: the first sentence
+        let silent = TitlingEnricher::new(Some(Arc::new(Trusted(" ", 0.into()))));
+        let first = title_of(&TitlingEnricher::new(None), &clip(&long, Some("en")), &[]);
+        assert_eq!(title_of(&silent, &clip(&long, Some("en")), &[]), first);
+        let short = "We drove down to the Kentucky Horse Park on Saturday.";
+        title_of(&e, &clip(short, Some("en")), &[]);
+        title_of(&e, &clip(&long, Some("de")), &[]);
+        assert_eq!(*model.1.lock().unwrap(), 1);
+    }
+
     #[test]
     fn a_flan_t5_folder_in_the_models_directory_is_the_title_model() {
         let dir = tempfile::tempdir().unwrap();
@@ -516,7 +570,9 @@ mod tests {
         for f in ["model.gguf", "config.json", "tokenizer.json"] {
             std::fs::copy(fixture.join(f), dir.path().join("my-flan-t5").join(f)).unwrap();
         }
-        assert_eq!(load(&models, "my-flan-t5").unwrap().id(), "my-flan-t5");
+        let model = load(&models, "my-flan-t5").unwrap();
+        assert_eq!(model.id(), "my-flan-t5");
+        assert!(!model.checked());
         // a name, never a path out of the models directory
         let outside = format!(
             "../{}/my-flan-t5",

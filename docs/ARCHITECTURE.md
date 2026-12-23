@@ -111,8 +111,14 @@ replaced. About 0.3 s a title on one core.
 does not know, holding a fine-tuned flan-t5: `model.gguf` (the weights, quantized or not),
 `config.json` and `tokenizer.json` (as transformers saved them). Lake has no download for such a
 model and none is published; the folder is put there by hand. `lake-ml/src/title_t5.rs` runs it
-on the CPU with candle and the title goes through the same three steps. The name is a folder
-name, never a path, and `provenance.enricher` carries it (`heuristic-v2+<folder>`).
+on the CPU with candle. The name is a folder name, never a path, and `provenance.enricher`
+carries it (`heuristic-v2+<folder>`).
+
+The same clips get a model title (English, at least 40 of the wearer's words) and the words are
+tidied the same way, but the model titles only the first 170 words and its title is taken as
+written: step 2 was made for the tiny model, and of 140 titles a fine-tuned flan-t5-large wrote
+for real speech it refused twelve, eight of them good and one bad. No title at all keeps the
+first sentence.
 
 The model reads "Title this transcript: " and the passage, 400 tokens at most, and writes at
 most 20 tokens, the best of four candidates grown side by side (beam search as transformers'

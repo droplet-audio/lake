@@ -10,7 +10,7 @@
 //! The model reads "Title this transcript: " and the passage, 400 tokens at
 //! most, and writes at most 20 tokens: the best of four candidates grown side
 //! by side (beam search). These are the settings it was trained and graded
-//! with; `title.rs` decides what it reads and whether its title is taken.
+//! with; `title.rs` decides what it reads, and takes its title as written.
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -126,6 +126,10 @@ impl TitleModel for T5Titler {
             .decode(&tokens, true)
             .map_err(|e| anyhow!("{}: {e}", self.id))?;
         Ok(title.trim().trim_matches('"').trim().to_string())
+    }
+
+    fn checked(&self) -> bool {
+        false
     }
 }
 
