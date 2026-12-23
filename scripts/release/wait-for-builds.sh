@@ -8,9 +8,14 @@
 #
 #   wait-for-builds.sh <number of builds>
 #
+# A build that got no machine (cancelled by GitHub with no runner and no steps)
+# is built once more by release.yml, as "Build again (...)"; this waits for
+# that too, so the approval already given still counts.
+#
 # Needs gh (GH_TOKEN, with actions: read), GH_REPO and RUN_ID. Exits 0 when
-# that many jobs named "Build (...)" have succeeded, 1 as soon as one of them
-# has ended any other way, or after WAIT_MINUTES (default 90).
+# that many builds have succeeded, first or second try. Exits 1 as soon as a
+# build ran and did not succeed, a second try did not succeed, or a starved
+# build cannot get its second try, and after WAIT_MINUTES (default 90).
 set -euo pipefail
 
 want="${1:-}"
@@ -21,13 +26,27 @@ deadline=$((SECONDS + ${WAIT_MINUTES:-90} * 60))
 
 while :; do
   # filter=latest: after "Re-run failed jobs", each job's newest result
+  # shellcheck disable=SC2016  # the $names below are jq's
   if state="$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?per_page=100&filter=latest" --jq '
-      [.jobs[] | select(.name | test("(^|/ )Build \\("))]
-      | [length,
-         (map(select(.status == "completed" and .conclusion == "success")) | length),
-         (map(select(.status == "completed" and .conclusion != "success") | "\(.name): \(.conclusion)") | join("; "))]
-      | @tsv')"; then
-    IFS=$'\t' read -r total good bad <<<"$state"
+      def done: .status == "completed";
+      def starved: done and .conclusion == "cancelled" and (.runner_id // 0) == 0 and ((.steps // []) | length) == 0;
+      def said: "\(.name): \(.conclusion)";
+      [.jobs[] | select(.name | test("(^|/ )Build \\("))] as $first
+      | [.jobs[] | select(.name | test("(^|/ )Build again \\("))] as $again
+      | ([.jobs[] | select(.name | test("(^|/ )Which builds got no machine$"))] | first) as $lister
+      | [$first[] | select(starved)] as $starved
+      # a skipped second try is the unused half of the matrix, not a build
+      | ([$first[] | select(done and .conclusion != "success" and (starved | not)) | said]
+         + [$again[] | select(done and .conclusion != "success" and .conclusion != "skipped") | said]
+         + (if ($starved | length) > 0 and $lister != null and ($lister | done and .conclusion != "success")
+            then [$starved[] | "\(.name): got no machine and was not started again"] else [] end)) as $bad
+      | [($first | length),
+         ([$first[], $again[] | select(done and .conclusion == "success")] | length),
+         ($bad | join("; ")),
+         ([$starved[] | .name] | join(", "))]
+      | .[]')"; then
+    mapfile -t f <<<"$state"
+    total="${f[0]:-0}" good="${f[1]:-0}" bad="${f[2]:-}" starved="${f[3]:-}"
     if [[ -n "$bad" ]]; then
       echo "::error::a build did not succeed, so nothing is signed ($bad)"
       exit 1
@@ -36,7 +55,7 @@ while :; do
       echo "All $good builds succeeded."
       exit 0
     fi
-    echo "$good of $want builds are done (${total:-0} started)"
+    echo "$good of $want builds are done (${total:-0} started)${starved:+; no machine yet for $starved, which gets one more try}"
   else
     echo "could not ask GitHub about the builds; trying again"
   fi

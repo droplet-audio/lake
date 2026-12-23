@@ -615,15 +615,21 @@ impl Encoder {
         })
     }
 
-    /// One unit vector per text.
+    /// One unit vector per text, each read with the router's prefix.
     pub fn embed(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
+        self.embed_as(&self.prefix, texts)
+    }
+
+    /// One unit vector per text, each read with `prefix` before it (the model
+    /// was trained with "query: " and "passage: ").
+    pub fn embed_as(&self, prefix: &str, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
         let mut order: Vec<usize> = (0..texts.len()).collect();
         order.sort_by_key(|&i| texts[i].len());
         let mut out: Vec<Vec<f32>> = vec![Vec::new(); texts.len()];
         for group in order.chunks(BATCH) {
             let inputs: Vec<String> = group
                 .iter()
-                .map(|&i| format!("{}{}", self.prefix, texts[i]))
+                .map(|&i| format!("{prefix}{}", texts[i]))
                 .collect();
             let enc = self
                 .tokenizer
@@ -1110,6 +1116,21 @@ pub fn time_of(t: &Transcript, offset: usize) -> Option<u32> {
         pos = end;
     }
     None
+}
+
+impl lake_core::engines::Embedder for E5Router {
+    fn id(&self) -> &str {
+        &self.heads.embedder
+    }
+
+    fn embed_passages(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
+        self.encoder.embed_as("passage: ", texts)
+    }
+
+    fn embed_query(&self, text: &str) -> Result<Vec<f32>> {
+        let mut v = self.encoder.embed_as("query: ", &[text])?;
+        v.pop().ok_or_else(|| anyhow!("no vector for the query"))
+    }
 }
 
 impl Router for E5Router {
