@@ -1350,14 +1350,86 @@ fn reindex(state: State<AppState>) -> CmdResult<usize> {
     state.index.lock().unwrap().rebuild(&state.lib).map_err(err)
 }
 
+/// `path` as the disk has it, links followed. Of a path that is not there
+/// yet, the part that exists is resolved and the rest kept as written; one
+/// that climbs with `..` is refused.
+fn resolved(path: &Path) -> Option<PathBuf> {
+    if let Ok(p) = std::fs::canonicalize(path) {
+        return Some(p);
+    }
+    let climbs = path
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir));
+    if !path.is_absolute() || climbs {
+        return None;
+    }
+    // the part that exists is spelled the way the disk spells it, so that
+    // a path that is not there yet compares with one that is
+    let mut rest = Vec::new();
+    let mut at = path;
+    while let (Some(parent), Some(name)) = (at.parent(), at.file_name()) {
+        rest.push(name);
+        if let Ok(p) = std::fs::canonicalize(parent) {
+            return Some(rest.iter().rev().fold(p, |p, n| p.join(n)));
+        }
+        at = parent;
+    }
+    Some(path.to_path_buf())
+}
+
+/// Whether `path` is one of `roots` or lies inside one.
+fn inside(path: &Path, roots: &[PathBuf]) -> bool {
+    let Some(path) = resolved(path) else {
+        return false;
+    };
+    roots
+        .iter()
+        .filter_map(|r| resolved(r))
+        .any(|r| path.starts_with(r))
+}
+
+/// The folders the window may be shown in the file manager: the library
+/// and the folder notes are exported to.
+fn revealable(lib: &Library) -> Vec<PathBuf> {
+    let mut roots = vec![lib.root.clone()];
+    if let Ok(cfg) = lib.config() {
+        let notes = cfg.export.path.trim();
+        if !notes.is_empty() {
+            roots.push(PathBuf::from(notes));
+        }
+    }
+    roots
+}
+
+/// Lets the window load files (the player's audio) from `dirs` and from
+/// nowhere else: `tauri.conf.json` allows the asset protocol nothing. Each
+/// folder is allowed as written and as the disk has it, since a request is
+/// judged with its links followed.
+fn allow_assets<R: tauri::Runtime>(app: &AppHandle<R>, dirs: &[PathBuf]) -> tauri::Result<()> {
+    let scope = app.asset_protocol_scope();
+    for dir in dirs {
+        scope.allow_directory(dir, true)?;
+        if let Ok(real) = std::fs::canonicalize(dir) {
+            scope.allow_directory(real, true)?;
+        }
+    }
+    Ok(())
+}
+
 #[tauri::command]
-fn reveal(path: String) -> CmdResult<()> {
+fn reveal(state: State<AppState>, path: String) -> CmdResult<()> {
     let p = Path::new(&path);
     let dir = if p.is_dir() {
         p.to_path_buf()
     } else {
         p.parent().map(|d| d.to_path_buf()).unwrap_or_default()
     };
+    if !inside(&dir, &revealable(&state.lib)) {
+        return Err(format!(
+            "{} is outside your library and your notes folder",
+            dir.display()
+        ));
+    }
     open::that_detached(&dir).map_err(err)
 }
 
@@ -1962,6 +2034,33 @@ fn seek_tables(lib: &Library) {
     }
 }
 
+/// Lake cannot start and there is no window to say so in: the reason goes
+/// into a message box of its own, and Lake quits when it is closed.
+fn say_and_quit(mut context: tauri::Context, message: String) {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+    tracing::error!("{message}");
+    context.config_mut().app.windows.clear();
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            // off the main thread: the box blocks until it is closed
+            std::thread::spawn(move || {
+                handle
+                    .dialog()
+                    .message(message)
+                    .title("Lake")
+                    .kind(MessageDialogKind::Error)
+                    .blocking_show();
+                handle.exit(1);
+            });
+            Ok(())
+        })
+        .build(context)
+        .expect("error while building Lake")
+        .run(|_, _| {});
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let _ = tracing_subscriber::fmt()
@@ -1970,8 +2069,15 @@ pub fn run() {
                 .add_directive("lake=info".parse().unwrap()),
         )
         .try_init();
+    let context = tauri::generate_context!();
     let root = Library::default_root();
-    let lib = Library::open_or_create(&root).expect("create the library folder");
+    let lib = match Library::open_or_create(&root) {
+        Ok(lib) => lib,
+        Err(e) if e.is::<lake_core::library::NewerLibrary>() => {
+            return say_and_quit(context, e.to_string())
+        }
+        Err(e) => panic!("create the library folder: {e:#}"),
+    };
     let index = Index::open(&lib).expect("open the library index");
     let (tx, rx) = channel::<Job>();
     // left over from the last run: memories not finished, Droplet clips copied
@@ -2034,6 +2140,15 @@ pub fn run() {
             device::watch(app.handle().clone());
             std::thread::spawn(login_item::refresh);
             let lib2 = app.state::<AppState>().lib.clone();
+            // the window plays audio from the library and from the player's
+            // copies, and can load no other file
+            allow_assets(
+                app.handle(),
+                &[
+                    lib2.root.clone(),
+                    app.path().app_cache_dir()?.join("playback"),
+                ],
+            )?;
             std::thread::spawn(move || seek_tables(&lib2));
             // memories deleted thirty days ago or more go for good
             let lib3 = app.state::<AppState>().lib.clone();
@@ -2154,7 +2269,7 @@ pub fn run() {
             device::device_release,
             device::device_present
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building Lake")
         .run(|app, event| {
             // a downloaded update goes in as Lake quits, so the next launch is the new version
@@ -2164,4 +2279,107 @@ pub fn run() {
                 }
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_window_is_given_no_file_access_by_its_configuration() {
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let allow = conf
+            .pointer("/app/security/assetProtocol/scope/allow")
+            .and_then(|a| a.as_array())
+            .expect("an allow list");
+        assert!(allow.is_empty(), "folders are allowed at start: {allow:?}");
+        let caps: serde_json::Value =
+            serde_json::from_str(include_str!("../capabilities/default.json")).unwrap();
+        let granted: Vec<&str> = caps["permissions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|p| p.as_str())
+            .collect();
+        // opening a path or an address is the backend's to do, never the window's
+        assert!(
+            !granted.iter().any(|p| p.starts_with("opener:")),
+            "{granted:?}"
+        );
+    }
+
+    // Tauri's stand-in app is not built into the tests on Windows (Cargo.toml)
+    #[cfg(not(windows))]
+    #[test]
+    fn the_window_loads_files_from_the_folders_it_is_given_and_no_others() {
+        let tmp = tempfile::tempdir().unwrap();
+        let lib = tmp.path().join("Lake");
+        let cache = tmp.path().join("cache").join("playback");
+        let other = tmp.path().join("Documents");
+        let memory = lib.join("memories").join("2026").join(".kept").join("m");
+        for d in [&memory, &cache, &other] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let files = [
+            memory.join("source.wav"),
+            cache.join("01ABC.wav"),
+            other.join("taxes.pdf"),
+        ];
+        for f in &files {
+            std::fs::write(f, b"x").unwrap();
+        }
+        // as tauri.conf.json has it: nothing allowed, folders whose name
+        // starts with a dot matched like any other
+        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+        context.config_mut().app.security.asset_protocol.scope =
+            tauri::utils::config::FsScope::Scope {
+                allow: Vec::new(),
+                deny: Vec::new(),
+                require_literal_leading_dot: Some(false),
+            };
+        let app = tauri::test::mock_builder().build(context).unwrap();
+        let scope = app.asset_protocol_scope();
+        assert!(files.iter().all(|f| !scope.is_allowed(f)));
+        allow_assets(app.handle(), &[lib.clone(), cache.clone()]).unwrap();
+        assert!(scope.is_allowed(&files[0]));
+        assert!(scope.is_allowed(&files[1]));
+        assert!(!scope.is_allowed(&files[2]));
+        assert!(!scope.is_allowed(lib.join("..").join("Documents").join("taxes.pdf")));
+        // a link out of the library leads nowhere
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&other, lib.join("out")).unwrap();
+            assert!(!scope.is_allowed(lib.join("out").join("taxes.pdf")));
+        }
+    }
+
+    #[test]
+    fn only_the_library_and_the_notes_folder_are_shown_in_the_file_manager() {
+        let tmp = tempfile::tempdir().unwrap();
+        let lib = Library::open_or_create(tmp.path().join("Lake")).unwrap();
+        let notes = tmp.path().join("Vault");
+        let other = tmp.path().join("Documents");
+        std::fs::create_dir_all(&notes).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        assert_eq!(revealable(&lib), std::slice::from_ref(&lib.root));
+        let mut cfg = lib.config().unwrap();
+        cfg.export.path = notes.to_string_lossy().into_owned();
+        cfg.save(&lib.config_path()).unwrap();
+        let roots = revealable(&lib);
+        assert!(inside(&lib.root, &roots));
+        assert!(inside(&lib.root.join("memories"), &roots));
+        // a folder Lake has not made yet
+        assert!(inside(&lib.root.join("rules"), &roots));
+        assert!(inside(&notes.join("Lake"), &roots));
+        assert!(!inside(&other, &roots));
+        assert!(!inside(tmp.path(), &roots));
+        assert!(!inside(&lib.root.join("..").join("Documents"), &roots));
+        assert!(!inside(Path::new("relative"), &roots));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&other, lib.root.join("out")).unwrap();
+            assert!(!inside(&lib.root.join("out"), &roots));
+        }
+    }
 }
