@@ -7,7 +7,7 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
-- While Claude or ChatGPT is still writing, "What rules did" says "Claude is working on it…" instead of a yellow "Could not: runs in the background". A step waiting for your yes, or one you said no to, no longer looks failed there either.
+- A clip from your Droplet now shows where you pressed the button: a flag on the waveform, a mark in the transcript you can click to play from, and a line that says how much was kept from before the press and how long it went on recording. The note of the memory says it too.
 
 - Your library folder is now yours alone: on a Mac or on Linux, other accounts on the same computer can no longer open it. Lake sets this each time it opens the library.
 
@@ -28,6 +28,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 - The Notion step is gone: rules can no longer make Notion pages, and Lake no longer talks to Notion.
 
 - Ask ChatGPT: a rule step can ask OpenAI's models the way Ask Claude asks Claude, with your own OpenAI API key (Settings > Connections, or `lake connect openai`). It is off until you set it up and sends only what Ask Claude would send.
+
+- While Claude or ChatGPT is still writing, "What rules did" says "Claude is working on it…" instead of a yellow "Could not: runs in the background". A step waiting for your yes, or one you said no to, no longer looks failed there either.
 
 - Writing a prompt for Ask Claude has room now: "Open the editor" gives a large box with bold, italic, heading and list buttons, buttons that drop in what was said, the title or an earlier step's result, and your saved prompts beside it to load, rename, save over or remove.
 

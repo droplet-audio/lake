@@ -36,6 +36,11 @@ fn yaml_list(items: &[String]) -> String {
     )
 }
 
+/// The line in the transcript where the Droplet's button was pressed.
+fn press_line(press_ms: u32) -> String {
+    format!("`{}` _Button pressed_\n\n", hms(press_ms as u64))
+}
+
 /// Render the note. `audio` is the file name to reference (already placed
 /// where the note expects it), or None for no audio line.
 pub fn render(m: &Memory, t: Option<&Transcript>, audio: Option<&str>, flavor: Flavor) -> String {
@@ -48,6 +53,12 @@ pub fn render(m: &Memory, t: Option<&Transcript>, audio: Option<&str>, flavor: F
         out.push_str("date_estimated: true\n");
     }
     out.push_str(&format!("duration: {}\n", duration_text(m.duration_ms)));
+    if let Some(press) = m.pressed_at() {
+        out.push_str(&format!(
+            "button_pressed: {}\n",
+            duration_text(press as u64)
+        ));
+    }
     out.push_str(&format!("labels: {}\n", yaml_list(&m.labels)));
     let mut tags = vec!["lake".to_string()];
     for t in &m.tags {
@@ -122,10 +133,15 @@ pub fn render(m: &Memory, t: Option<&Transcript>, audio: Option<&str>, flavor: F
     match t {
         Some(t) if !t.segments.is_empty() => {
             let mut last_speaker: Option<&str> = None;
+            // the press goes before the first thing said after it
+            let mut press = m.pressed_at();
             for seg in &t.segments {
                 let text = seg.text.trim();
                 if text.is_empty() {
                     continue;
+                }
+                if press.is_some_and(|p| seg.start_ms >= p) {
+                    out.push_str(&press_line(press.take().unwrap()));
                 }
                 let stamp = hms(seg.start_ms as u64);
                 match seg.speaker.as_deref() {
@@ -136,8 +152,61 @@ pub fn render(m: &Memory, t: Option<&Transcript>, audio: Option<&str>, flavor: F
                     _ => out.push_str(&format!("`{stamp}` {text}\n\n")),
                 }
             }
+            if let Some(p) = press {
+                out.push_str(&press_line(p));
+            }
         }
         _ => out.push_str("_No speech was recognised._\n"),
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::memory::Source;
+    use crate::transcript::Segment;
+
+    fn said(start_ms: u32, text: &str) -> Segment {
+        Segment {
+            start_ms,
+            end_ms: start_ms + 4_000,
+            text: text.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_note_says_where_the_button_was_pressed() {
+        let mut m = Memory::new("01".into(), Source::default());
+        m.duration_ms = 45_000;
+        let mut t = Transcript::new("fake", "fake-model");
+        t.segments = vec![
+            said(2_000, "So that is how we got the dog."),
+            said(31_000, "Tell it again from the start."),
+        ];
+        // a file: nothing about a button
+        let plain = render(&m, Some(&t), None, Flavor::Markdown);
+        assert!(!plain.contains("button_pressed") && !plain.contains("Button pressed"));
+        // a recording: the press sits between what was kept and what came after
+        m.source.press_ms = Some(29_200);
+        let note = render(&m, Some(&t), None, Flavor::Markdown);
+        assert!(note.contains("\nbutton_pressed: 0:29\n"));
+        let body = &note[note.find("## Transcript").unwrap()..];
+        assert_eq!(
+            body,
+            "## Transcript\n\n`00:00:02` So that is how we got the dog.\n\n\
+             `00:00:29` _Button pressed_\n\n`00:00:31` Tell it again from the start.\n\n"
+        );
+        // a look-back save: everything was said before the press
+        m.source.press_ms = Some(44_200);
+        let note = render(&m, Some(&t), None, Flavor::Markdown);
+        assert!(note.ends_with(
+            "`00:00:31` Tell it again from the start.\n\n`00:00:44` _Button pressed_\n\n"
+        ));
+        // a stamp past the end of the recording is not shown
+        m.source.press_ms = Some(60_000);
+        let note = render(&m, Some(&t), None, Flavor::Markdown);
+        assert!(!note.contains("button_pressed") && !note.contains("Button pressed"));
+    }
 }
