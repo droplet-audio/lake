@@ -46,6 +46,8 @@ jobs:
           fetch-depth: 0
       - name: The rules hold (scripts/ci/test_changes.py)
         run: python3 scripts/ci/test_changes.py
+      - name: The retry rules hold (scripts/ci/test_starved.py)
+        run: python3 scripts/ci/test_starved.py
       - name: Decide
         id: decide
         env:
