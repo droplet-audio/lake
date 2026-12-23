@@ -1,5 +1,6 @@
 import type { RefObject } from "react";
 import type { Platform } from "../lib/platform";
+import { PERIODS, type Period } from "../lib/moments";
 import { strings } from "../strings";
 import { CloseIcon, SearchIcon } from "./Icons";
 
@@ -14,9 +15,12 @@ interface Props {
   busy?: boolean;
   /** The field was entered: a search is likely to follow. */
   onEnter?: () => void;
+  /** While results show: how far back the search looks. */
+  period?: Period;
+  onPeriodChange?: (p: Period) => void;
 }
 
-export function SearchField({ query, onQueryChange, searchRef, platform, tags, busy, onEnter }: Props) {
+export function SearchField({ query, onQueryChange, searchRef, platform, tags, busy, onEnter, period, onPeriodChange }: Props) {
   const asked = query.trim().slice(1).toLowerCase();
   return (
     <>
@@ -60,6 +64,20 @@ export function SearchField({ query, onQueryChange, searchRef, platform, tags, b
         </span>
       )}
     </div>
+    {period && onPeriodChange && (
+      <select
+        className="select search__period"
+        value={period}
+        aria-label={strings.search.period}
+        onChange={(e) => onPeriodChange(e.target.value as Period)}
+      >
+        {PERIODS.map((p) => (
+          <option key={p} value={p}>
+            {strings.search.periods[p]}
+          </option>
+        ))}
+      </select>
+    )}
     {tags && tags.length > 0 && (
       <div className="tags tags--search" role="group" aria-label={strings.tags.inUse}>
         {tags.map(({ tag, count }) => (

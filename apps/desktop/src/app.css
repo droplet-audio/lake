@@ -1154,6 +1154,14 @@ p {
   color: var(--text);
 }
 
+.search__period {
+  align-self: flex-start;
+  height: 24px;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+  background-position: calc(100% - 13px) 10px, calc(100% - 9px) 10px;
+}
+
 /* ---------- status pill (the only animated element) ---------- */
 
 .pill {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { daysAgo, hitWords, inMoment, landingOf, onlyClose, quoteParts } from "../src/lib/moments.ts";
+import { daysAgo, hitWords, inMoment, landingOf, onlyClose, quoteParts, sinceOf } from "../src/lib/moments.ts";
 
 const moment = (over = {}) => ({
   start_ms: 1000,
@@ -82,4 +82,14 @@ test("the history names results in the order of the list, and what was opened", 
   assert.deepEqual(openedOf(hits, "b", other, true, when), { at: when, id: "b", start_ms: 60_000, end_ms: 70_000, rank: 1, moment: 1, played: true });
   assert.deepEqual(openedOf(hits, "a", hits[0], false, when), { at: when, id: "a", start_ms: 1000, end_ms: 9000, rank: 0, moment: 0, played: false });
   assert.equal(openedOf(hits, "gone", other, false, when), null);
+});
+
+test("a period starts at the start of a day, counted on this computer's clock", () => {
+  const now = new Date(2026, 11, 22, 16, 30);
+  assert.equal(sinceOf("any", now), null);
+  assert.equal(Date.parse(sinceOf("week", now)), new Date(2026, 11, 15).getTime());
+  assert.equal(Date.parse(sinceOf("month", now)), new Date(2026, 10, 22).getTime());
+  assert.equal(Date.parse(sinceOf("year", now)), new Date(2025, 11, 22).getTime());
+  // a moment Lake's search can read
+  assert.match(sinceOf("week", now), /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
 });
