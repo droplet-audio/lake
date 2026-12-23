@@ -43,3 +43,8 @@ auto-launch = "0.6.1"
 [dev-dependencies]
 opus = "0.4"
 tempfile = "3"
+
+# The same tauri, with its stand-in app for tests. Not on Windows: a test
+# program built with it does not start there (STATUS_ENTRYPOINT_NOT_FOUND).
+[target.'cfg(not(windows))'.dev-dependencies]
+tauri = { version = "2", features = ["test"] }

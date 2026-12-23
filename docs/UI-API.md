@@ -56,7 +56,7 @@ without Tauri) the UI runs against a mock that implements the same contract.
 | `get_config` / `set_config` | – / `{ config }` | `Config` |
 | `export_all` | – | notes written |
 | `reindex` | – | memories indexed |
-| `reveal` | `{ path }` | opens the folder in the file manager |
+| `reveal` | `{ path }` | opens the folder in the file manager (for a file, the folder it is in). Only a folder inside the library or inside the notes export folder (`export.path`); any other path is an error |
 | `update_info` | – | `UpdateInfo` |
 | `update_check` | – | Check now: asks the feed and stops there. `UpdateInfo` with phase `available` when a version is offered (nothing is downloaded), `up-to-date` when not; a check already running is joined |
 | `update_download` | – | Install update: downloads and verifies the version on offer, then phase `ready`. Background checks (at launch, daily) download without being asked |
@@ -149,6 +149,12 @@ interface Config {
 
 interface ModelSpec { id: string; kind: string; name: string; url: string; sha256: string; size: number; license: string; languages: string[]; notes: string }
 ```
+
+What the window may reach on its own: the commands on this page, the file and folder pickers
+(`dialog`), and through the asset protocol the files inside the library and inside
+`<app cache>/playback`, which the backend allows when it starts (`allow_assets`;
+`tauri.conf.json` allows none). It has no permission to open a path or an address: the
+backend does that (`reveal`, `open_key_page`).
 
 Audio playback: `convertFileSrc(path)` from `@tauri-apps/api/core` gives a URL the webview's
 `<audio>` can play (asset protocol), where `path` is what `playback_audio` returns
