@@ -23,6 +23,15 @@ back) → `hooks` (on-memory, see docs/HOOKS.md; the other hook events run where
 and a resume tries the failed ones again here). Stage
 states live in `memory.json`; `process(dir)` runs whatever is not done.
 
+A clip from a Droplet is made by a button press, and the Droplet stamps where in the clip the
+press falls: what lies before it was kept from before the press, what follows was recorded on
+purpose. The sync writes the stamp into the note beside the clip, the import copies it into
+`memory.json` as `source.press_ms` (`lake-core/src/clip_note.rs`; a memory imported before Lake
+kept it gets it from that note the next time it is worked on, `lake resume <id>`), and
+`Memory::pressed_at` is where everything reads it: `memory.md` (`button_pressed` and a line in
+the transcript) and the app (a flag on the waveform, a mark among the words, one line on what
+was kept). A file, and a clip no press made, have none.
+
 ## Events
 
 `lake-core/src/events.rs`: an append-only `events` table in `lake.sqlite`. The pipeline

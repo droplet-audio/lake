@@ -7,7 +7,7 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
-- A memory that Claude or ChatGPT added to says so: its row in the lists carries a small Claude or OpenAI logo at the foot of its coloured ribbon, and the memory has a tab for each, "Added by Claude" and "Added by ChatGPT". Additions made before this update stay under "Added".
+- A clip from your Droplet now shows where you pressed the button: a flag on the waveform, a mark in the transcript you can click to play from, and a line that says how much was kept from before the press and how long it went on recording. The note of the memory says it too.
 
 - Your library folder is now yours alone: on a Mac or on Linux, other accounts on the same computer can no longer open it. Lake sets this each time it opens the library.
 
@@ -24,6 +24,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 - Deleting a memory now removes every copy: the copies a Droplet sync left in your library and the player's copy go at once, and the memory itself leaves the trash for good 30 days later. Settings > Maintenance shows what is in the trash and has "Empty now" (`lake trash`, `lake trash empty`). Memories already in the trash get 30 days from the first time this version runs.
 
 - Two new rule steps keep what Claude or ChatGPT wrote: "Change the title" names the memory after the report (a title you typed yourself is never replaced), and "Add to the memory" puts the report on the memory, on an Added tab beside what was said. Undo takes both back.
+
+- A memory that Claude or ChatGPT added to says so: its row in the lists carries a small Claude or OpenAI logo at the foot of its coloured ribbon, and the memory has a tab for each, "Added by Claude" and "Added by ChatGPT". Additions made before this update stay under "Added".
 
 - The Notion step is gone: rules can no longer make Notion pages, and Lake no longer talks to Notion.
 

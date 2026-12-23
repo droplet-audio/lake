@@ -609,7 +609,13 @@ function build(seed: SeedMemory, libraryPath: string): Stored {
     schema: 1,
     source: seed.sourceKind === "file"
       ? { kind: "file", original_name: seed.sourceName, original_path: `/Users/you/Downloads/${seed.sourceName}`, file: seed.sourceName }
-      : { kind: "droplet", original_name: seed.sourceName, file: seed.sourceName },
+      : {
+          kind: "droplet",
+          original_name: seed.sourceName,
+          file: seed.sourceName,
+          // a clip under a minute is a look-back save; a longer one went on recording after the press
+          press_ms: seed.durationMs < 60_000 ? seed.durationMs - 800 : 29_200,
+        },
     start_estimated: seed.sourceKind === "file",
     routing,
     label_overrides: { ...seed.overrides } as Record<string, boolean>,

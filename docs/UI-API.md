@@ -124,7 +124,8 @@ interface MemorySummary {
 }
 
 interface Memory extends Omit<MemorySummary, "dir" | "when" | "status" | "source_kind" | "source_name"> {
-  schema: number; source: { kind: string; original_name?: string; original_path?: string; file?: string };
+  schema: number; source: { kind: string; original_name?: string; original_path?: string; file?: string;
+    press_ms?: number };   // a Droplet clip: where its button was pressed, ms from the start; absent for a file or a clip no press made
   start_estimated: boolean;
   routing: { label: string; score: number; on: boolean; evidence?: { text: string; start_ms: number | null } }[];
   label_overrides: Record<string, boolean>; hook_labels: string[];
