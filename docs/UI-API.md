@@ -140,7 +140,7 @@ interface Peaks { buckets: number; duration_ms: number; values: [number, number]
 
 interface Config {
   library: { format: number };
-  models: { transcriber: string; vad: string; router: string; language: string; threads: number };
+  models: { transcriber: string; vad: string; router: string; titler: string; language: string; threads: number };
   export: { enabled: boolean; path: string; folder: string; template: "obsidian" | "markdown"; attach_audio: boolean };
   hooks: { enabled: boolean; timeout_seconds: number };
 }
