@@ -272,6 +272,12 @@ export interface ProgressEvent {
 
 export interface ModelProgressEvent {
   id: string;
+  /**
+   * What Lake is doing: fetching the model, checking the download against its
+   * checksum, or unpacking it. `done` and `total` are bytes of that step.
+   * Absent means "download".
+   */
+  step?: "download" | "check" | "unpack";
   done: number;
   total: number;
   finished?: boolean;
@@ -628,6 +634,10 @@ export interface LakeApi {
   search(query: string, since?: string | null): Promise<SearchHit[]>;
   /** Keeps a search and the results opened from it on this computer. Noted again with the same `at` as more are opened, it stays one entry. `false`: the person switched that off. */
   noteSearch(at: string, query: string, shown: ShownResult[], opened: OpenedResult[], since?: string | null): Promise<boolean>;
+  /** How many deleted memories are in the trash. Each goes for good 30 days after it was deleted. */
+  trashCount(): Promise<number>;
+  /** Removes everything in the trash for good; returns how many memories went. */
+  emptyTrash(): Promise<number>;
   /** How many searches are kept. */
   searchesKept(): Promise<number>;
   /** Forgets every kept search; returns how many there were. */

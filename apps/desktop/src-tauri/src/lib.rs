@@ -315,6 +315,8 @@ async fn playback_audio(
         return Ok(None);
     };
     let cache = app.path().app_cache_dir().map_err(err)?.join("playback");
+    // the copies are recordings: as closed to other accounts as the library
+    lake_core::library::create_private(&cache).map_err(err)?;
     tauri::async_runtime::spawn_blocking(move || {
         lake_audio::playback::playable(&source, &memory.id, &cache, PLAYBACK_CACHE_BYTES)
             .map(|p| Some(p.to_string_lossy().into_owned()))
@@ -786,6 +788,20 @@ fn note_search(
     .map_err(err)
 }
 
+/// How many deleted memories are in the trash, after what is past its
+/// thirty days has gone.
+#[tauri::command]
+fn trash_count(state: State<AppState>) -> CmdResult<usize> {
+    lake_core::trash::sweep(&state.lib).map_err(err)?;
+    Ok(lake_core::trash::list(&state.lib).map_err(err)?.len())
+}
+
+/// Removes everything in the trash for good. Returns how many memories went.
+#[tauri::command]
+fn empty_trash(state: State<AppState>) -> CmdResult<usize> {
+    lake_core::trash::empty(&state.lib).map_err(err)
+}
+
 /// How many searches are kept.
 #[tauri::command]
 fn searches_kept(state: State<AppState>) -> CmdResult<usize> {
@@ -1254,10 +1270,10 @@ fn pull_model(app: AppHandle, state: State<AppState>, id: String) -> CmdResult<(
         };
         let app2 = app.clone();
         let id2 = id.clone();
-        let mut on = move |done: u64, total: u64| {
+        let mut on = move |step: lake_ml::models::PullStep, done: u64, total: u64| {
             let _ = app2.emit(
                 "lake://model-progress",
-                serde_json::json!({ "id": id2, "done": done, "total": total }),
+                serde_json::json!({ "id": id2, "step": step, "done": done, "total": total }),
             );
         };
         match mm.pull(&id, &mut on) {
@@ -1901,7 +1917,7 @@ fn fetch_speaker_models(app: &AppHandle, lib: &Library) {
                 if mm.installed(id) {
                     continue;
                 }
-                if let Err(e) = mm.pull(id, &mut |_, _| {}) {
+                if let Err(e) = mm.pull(id, &mut |_, _, _| {}) {
                     tracing::warn!("speaker model {id}: {e:#}");
                     return;
                 }
@@ -2085,6 +2101,13 @@ pub fn run() {
                 ],
             )?;
             std::thread::spawn(move || seek_tables(&lib2));
+            // memories deleted thirty days ago or more go for good
+            let lib3 = app.state::<AppState>().lib.clone();
+            std::thread::spawn(move || {
+                if let Err(e) = lake_core::trash::sweep(&lib3) {
+                    tracing::warn!("emptying the trash: {e:#}");
+                }
+            });
             // connections reach the network through one client, and steps
             // that take minutes (asking Claude) run on a thread of their
             // own with their own index, so nothing in the app waits on them
@@ -2141,6 +2164,8 @@ pub fn run() {
             resume_memory,
             search,
             note_search,
+            trash_count,
+            empty_trash,
             searches_kept,
             clear_searches,
             set_label,

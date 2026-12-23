@@ -7,11 +7,15 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+- Your library folder is now yours alone: on a Mac or on Linux, other accounts on the same computer can no longer open it. Lake sets this each time it opens the library.
+
 - Building a rule: what a step does is picked from a list that says what each action is for, not from a menu. What Claude or ChatGPT writes is called "Claude response" or "ChatGPT response" (it was "Report"), and when a rule asks more than once, Change the title and Add to the memory let you pick which response they use.
 
 - An answer on a memory's Added tab shows a table as a table, and a link inside bold text as its words and address.
 
 - Checking a key in Settings > Connections no longer waits for ever: the check, and every step that asks Claude or ChatGPT from the app, now reaches the service.
+
+- Deleting a memory now removes every copy: the copies a Droplet sync left in your library and the player's copy go at once, and the memory itself leaves the trash for good 30 days later. Settings > Maintenance shows what is in the trash and has "Empty now" (`lake trash`, `lake trash empty`). Memories already in the trash get 30 days from the first time this version runs.
 
 - Two new rule steps keep what Claude or ChatGPT wrote: "Change the title" names the memory after the report (a title you typed yourself is never replaced), and "Add to the memory" puts the report on the memory, on an Added tab beside what was said. Undo takes both back.
 
@@ -34,6 +38,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 - A rule's step that sends something out can ask first (`ask_first = true`): it waits in Needs you showing the exact values, with Send, Edit, Don't send and "Don't ask again for this step" (`lake rules approve`, `lake rules reject`). Rule runs lists the values each step sent.
 
 - A rule's steps can hand results to each other: a step names what it makes with `into` and the steps below use it as `{{ name }}`. Each result is a file in the memory's folder that you can read and change, a failed step shows in Needs you and can be retried from where it stopped (`lake rules retry`), and a run that Lake's quitting cut short goes on at the right step.
+
+- After a model has downloaded, Lake says what it is doing instead of standing at "488 MB of 488 MB": "Checking the download", then "Unpacking the model", each with its own progress. `lake models pull` prints the same steps.
 
 ## 0.3.0 (2026-12-23)
 

@@ -51,6 +51,23 @@ struct Manifest {
     models: Vec<ModelSpec>,
 }
 
+/// What a pull is doing. The app and the CLI name the step, so the wait
+/// after the last byte arrived does not look like a download that hung.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PullStep {
+    /// Fetching the model's bytes.
+    Download,
+    /// Reading the download back to compare its SHA-256 with the manifest's.
+    Check,
+    /// Unpacking the archive (bzip2 is slow: tens of seconds for 500 MB).
+    Unpack,
+}
+
+/// `progress(step, done, total)`: bytes of that step. A download counts the
+/// whole model, a check the file it reads, an unpack the archive it reads.
+pub type PullProgress<'a> = &'a mut dyn FnMut(PullStep, u64, u64);
+
 pub struct ModelManager {
     pub dir: PathBuf,
     pub specs: Vec<ModelSpec>,
@@ -114,8 +131,8 @@ impl ModelManager {
             .collect()
     }
 
-    /// Download, verify and unpack. `progress(done, total)`.
-    pub fn pull(&self, id: &str, progress: &mut dyn FnMut(u64, u64)) -> Result<PathBuf> {
+    /// Download, verify and unpack, saying which step it is at (`PullProgress`).
+    pub fn pull(&self, id: &str, progress: PullProgress) -> Result<PathBuf> {
         let spec = self
             .spec(id)
             .ok_or_else(|| anyhow!("unknown model {id}"))?
@@ -150,7 +167,7 @@ impl ModelManager {
         spec: &ModelSpec,
         tmp_dir: &Path,
         target: &Path,
-        progress: &mut dyn FnMut(u64, u64),
+        progress: PullProgress,
     ) -> Result<PathBuf> {
         if !spec.parts.is_empty() {
             let staged = tmp_dir.join("unpacked");
@@ -161,9 +178,9 @@ impl ModelManager {
             for part in &spec.parts {
                 let dst = staged.join(&part.file);
                 download(&part.url, &dst, part.size, &mut |done, _| {
-                    progress(before + done, total)
+                    progress(PullStep::Download, before + done, total)
                 })?;
-                let sha = sha256_of(&dst)?;
+                let sha = sha256_with(&dst, &mut |done, of| progress(PullStep::Check, done, of))?;
                 if sha != part.sha256 {
                     bail!(
                         "{id}: checksum mismatch on {} (got {sha}, expected {}); the download is discarded",
@@ -185,8 +202,12 @@ impl ModelManager {
             .unwrap_or("model.bin")
             .to_string();
         let archive = tmp_dir.join(&file_name);
-        download(&spec.url, &archive, spec.size, progress)?;
-        let sha = sha256_of(&archive)?;
+        download(&spec.url, &archive, spec.size, &mut |done, total| {
+            progress(PullStep::Download, done, total)
+        })?;
+        let sha = sha256_with(&archive, &mut |done, of| {
+            progress(PullStep::Check, done, of)
+        })?;
         if sha != spec.sha256 {
             bail!(
                 "{id}: checksum mismatch (got {sha}, expected {}); the download is discarded",
@@ -197,9 +218,14 @@ impl ModelManager {
         std::fs::create_dir_all(&staged)?;
         if file_name.ends_with(".tar.bz2") {
             let f = std::fs::File::open(&archive)?;
-            let dec = bzip2::read::BzDecoder::new(f);
+            let size = f.metadata()?.len();
+            let mut on = |done: u64| progress(PullStep::Unpack, done, size);
+            let dec = bzip2::read::BzDecoder::new(Counted::new(f, &mut on));
             let mut ar = tar::Archive::new(dec);
             ar.unpack(&staged).context("unpack archive")?;
+            drop(ar);
+            // tar stops at its end mark, which may come before the last byte
+            on(size);
             std::fs::remove_file(&archive)?;
         } else if file_name.ends_with(".tar.gz") || file_name.ends_with(".tgz") {
             bail!("gzip archives are not supported yet");
@@ -552,17 +578,66 @@ fn fetch(
 }
 
 pub fn sha256_of(path: &Path) -> Result<String> {
+    sha256_with(path, &mut |_, _| {})
+}
+
+/// `sha256_of` that says how far it is: `progress(done, total)` in bytes,
+/// about once a megabyte and once at the end.
+fn sha256_with(path: &Path, progress: &mut dyn FnMut(u64, u64)) -> Result<String> {
     let mut f = std::fs::File::open(path)?;
+    let total = f.metadata()?.len();
     let mut h = Sha256::new();
     let mut buf = vec![0u8; 1 << 16];
+    let (mut done, mut last) = (0u64, 0u64);
     loop {
         let n = f.read(&mut buf)?;
         if n == 0 {
             break;
         }
         h.update(&buf[..n]);
+        done += n as u64;
+        if done - last > STEP_BYTES {
+            progress(done, total);
+            last = done;
+        }
     }
+    progress(done, total);
     Ok(hex::encode(h.finalize()))
+}
+
+/// A check or an unpack reports about this often, like a download does.
+const STEP_BYTES: u64 = 1 << 20;
+
+/// Counts what is read through it, so an unpack can say how much of the
+/// archive it has taken in: `progress(done)` about once a megabyte.
+struct Counted<'a, R> {
+    inner: R,
+    done: u64,
+    last: u64,
+    progress: &'a mut dyn FnMut(u64),
+}
+
+impl<'a, R> Counted<'a, R> {
+    fn new(inner: R, progress: &'a mut dyn FnMut(u64)) -> Self {
+        Self {
+            inner,
+            done: 0,
+            last: 0,
+            progress,
+        }
+    }
+}
+
+impl<R: Read> Read for Counted<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.done += n as u64;
+        if self.done - self.last > STEP_BYTES {
+            (self.progress)(self.done);
+            self.last = self.done;
+        }
+        Ok(n)
+    }
 }
 
 #[cfg(test)]
@@ -887,10 +962,10 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let mm = manager_with(tmp.path(), single_file_spec(&server.url, &body));
         assert!(!mm.installed("m"));
-        let first = mm.pull("m", &mut |_, _| {}).unwrap();
+        let first = mm.pull("m", &mut |_, _, _| {}).unwrap();
         assert!(mm.installed("m"));
         let stamp = std::fs::read_to_string(first.join(".ok")).unwrap();
-        let second = mm.pull("m", &mut |_, _| {}).unwrap();
+        let second = mm.pull("m", &mut |_, _, _| {}).unwrap();
         assert_eq!(first, second);
         assert_eq!(std::fs::read(second.join("model.bin")).unwrap(), body);
         assert_eq!(std::fs::read_to_string(second.join(".ok")).unwrap(), stamp);
@@ -901,19 +976,117 @@ mod tests {
         assert_eq!(names, ["m"], "no partial download or old copy is left");
     }
 
+    /// The steps a pull reported, in order, without repeats.
+    fn steps_in(reports: &[(PullStep, u64, u64)]) -> Vec<PullStep> {
+        let mut steps: Vec<PullStep> = reports.iter().map(|r| r.0).collect();
+        steps.dedup();
+        steps
+    }
+
+    #[test]
+    fn an_archive_pull_names_the_check_and_the_unpack_after_the_download() {
+        // 3 MB that bzip2 cannot shrink, so every step reports more than once
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let weights: Vec<u8> = (0..3 << 20)
+            .map(|_| {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                (seed >> 32) as u8
+            })
+            .collect();
+        let mut tar = tar::Builder::new(bzip2::write::BzEncoder::new(
+            Vec::new(),
+            bzip2::Compression::fast(),
+        ));
+        let mut header = tar::Header::new_gnu();
+        header.set_size(weights.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        tar.append_data(&mut header, "m/model.bin", &weights[..])
+            .unwrap();
+        let archive = tar.into_inner().unwrap().finish().unwrap();
+        let size = archive.len() as u64;
+
+        let server = serve(archive.clone(), None, vec![Reply::Whole]);
+        let tmp = tempfile::tempdir().unwrap();
+        let mut spec = single_file_spec(&server.url.replace("model.bin", "m.tar.bz2"), &archive);
+        spec.archive_root = Some("m".into());
+        let mm = manager_with(tmp.path(), spec);
+        let mut reports = Vec::new();
+        let dir = mm
+            .pull("m", &mut |step, done, total| {
+                reports.push((step, done, total))
+            })
+            .unwrap();
+        assert_eq!(std::fs::read(dir.join("model.bin")).unwrap(), weights);
+
+        let steps = steps_in(&reports);
+        assert_eq!(
+            steps,
+            [PullStep::Download, PullStep::Check, PullStep::Unpack]
+        );
+        for step in steps {
+            let of: Vec<_> = reports.iter().filter(|r| r.0 == step).collect();
+            assert!(of.len() > 1, "{step:?} moves while it runs");
+            assert!(
+                of.windows(2).all(|w| w[0].1 <= w[1].1),
+                "{step:?} never goes back"
+            );
+            let last = of[of.len() - 1];
+            assert_eq!((last.1, last.2), (size, size), "{step:?} runs to its end");
+        }
+    }
+
+    #[test]
+    fn a_model_made_of_parts_names_the_check_of_each_part() {
+        let body = payload();
+        let size = body.len() as u64;
+        let server = serve(body.clone(), None, vec![Reply::Whole]);
+        let tmp = tempfile::tempdir().unwrap();
+        let mut spec = single_file_spec(&server.url, &body);
+        spec.sha256 = String::new();
+        spec.files = [("weights".to_string(), "b.bin".to_string())].into();
+        spec.parts = ["a.bin", "b.bin"]
+            .iter()
+            .map(|file| ModelPart {
+                file: file.to_string(),
+                url: server.url.clone(),
+                sha256: hex::encode(Sha256::digest(&body)),
+                size,
+            })
+            .collect();
+        let mm = manager_with(tmp.path(), spec);
+        let mut reports = Vec::new();
+        let dir = mm
+            .pull("m", &mut |step, done, total| {
+                reports.push((step, done, total))
+            })
+            .unwrap();
+        assert_eq!(std::fs::read(dir.join("a.bin")).unwrap(), body);
+        assert_eq!(std::fs::read(dir.join("b.bin")).unwrap(), body);
+
+        use PullStep::{Check, Download};
+        assert_eq!(steps_in(&reports), [Download, Check, Download, Check]);
+        // the download counts the whole model, a check the part it reads
+        let last_of = |step| *reports.iter().rfind(|r| r.0 == step).unwrap();
+        assert_eq!(last_of(Download), (Download, 2 * size, 2 * size));
+        assert_eq!(last_of(Check), (Check, size, size));
+    }
+
     #[test]
     fn a_wrong_checksum_installs_nothing_and_keeps_the_model_already_there() {
         let body = payload();
         let server = serve(body.clone(), None, vec![Reply::Whole]);
         let tmp = tempfile::tempdir().unwrap();
         let good = manager_with(tmp.path(), single_file_spec(&server.url, &body));
-        good.pull("m", &mut |_, _| {}).unwrap();
+        good.pull("m", &mut |_, _, _| {}).unwrap();
 
         let mut tampered = body.clone();
         tampered[7] ^= 1;
         let evil = serve(tampered, None, vec![Reply::Whole]);
         let mm = manager_with(tmp.path(), single_file_spec(&evil.url, &body));
-        let err = mm.pull("m", &mut |_, _| {}).unwrap_err();
+        let err = mm.pull("m", &mut |_, _, _| {}).unwrap_err();
         assert!(format!("{err:#}").contains("checksum mismatch"), "{err:#}");
         assert_eq!(
             std::fs::read(tmp.path().join("m").join("model.bin")).unwrap(),
@@ -931,7 +1104,7 @@ mod tests {
         let mut spec = single_file_spec(&server.url, &body);
         spec.sha256 = String::new();
         let mm = manager_with(tmp.path(), spec);
-        let err = mm.pull("m", &mut |_, _| {}).unwrap_err();
+        let err = mm.pull("m", &mut |_, _, _| {}).unwrap_err();
         assert!(format!("{err:#}").contains("no pinned checksum"), "{err:#}");
         assert!(
             server.seen.lock().unwrap().is_empty(),

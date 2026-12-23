@@ -71,6 +71,7 @@ from a terminal (or by an agent) and the UI alone can be checked in a browser:
 | Title edit | `lake title ID TEXT` |
 | Tick a to-do | `lake done ID NUMBER\|TEXT [--undo]` |
 | Delete (on a memory's page, by right click, or for several picked in the list) | `lake delete ID`, once per memory |
+| Settings > Maintenance: deleted memories in the trash, Empty now | `lake trash [--json]`, `lake trash empty` |
 | Label for several picked in the list | `lake label ID LABEL on\|off`, once per memory |
 | Try again | `lake resume ID` |
 | Settings | `lake config`, `lake config set KEY VALUE` (e.g. `export.enabled true`) |
