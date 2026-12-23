@@ -7,10 +7,14 @@
 //! - `model.gguf`: the weights, quantized or not;
 //! - `config.json` and `tokenizer.json`: as transformers saved them.
 //!
-//! The model reads "Title this transcript: " and the passage, 400 tokens at
-//! most, and writes at most 20 tokens: the best of four candidates grown side
-//! by side (beam search). These are the settings it was trained and graded
-//! with; `title.rs` decides what it reads, and takes its title as written.
+//! - `input.json`, if the model was not taught on plain tidied words: how it
+//!   reads a clip (`title::Reading`).
+//!
+//! The model reads its prefix ("Title this transcript: " unless `input.json`
+//! names another) and the passage, 400 tokens at most, and writes at most 20
+//! tokens: the best of four candidates grown side by side (beam search).
+//! These are the settings it was trained and graded with; `title.rs` makes
+//! the passage as the model's `Reading` says, and takes its title as written.
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -19,13 +23,12 @@ use candle_core::{Device, Tensor, D};
 use t5_quantized as t5;
 use tokenizers::{Tokenizer, TruncationParams};
 
-use crate::title::TitleModel;
+use crate::title::{Reading, TitleModel};
 
 const MODEL_FILE: &str = "model.gguf";
 const CONFIG_FILE: &str = "config.json";
 const TOKENIZER_FILE: &str = "tokenizer.json";
 
-const PREFIX: &str = "Title this transcript: ";
 const MAX_INPUT_TOKENS: usize = 400;
 const MAX_NEW_TOKENS: usize = 20;
 const BEAMS: usize = 4;
@@ -33,6 +36,7 @@ const BEAMS: usize = 4;
 /// A flan-t5 title model in a folder.
 pub struct T5Titler {
     id: String,
+    reading: Reading,
     tokenizer: Tokenizer,
     /// candle's T5 wants `&mut self`; one title is written at a time.
     model: Mutex<t5::T5ForConditionalGeneration>,
@@ -50,6 +54,7 @@ impl T5Titler {
 
     pub fn open(id: &str, dir: &Path) -> Result<T5Titler> {
         let at = |f: &str| dir.join(f);
+        let reading = Reading::of_folder(dir)?;
         let vb = t5::VarBuilder::from_gguf(at(MODEL_FILE), &Device::Cpu)
             .with_context(|| at(MODEL_FILE).display().to_string())?;
         let config = std::fs::read_to_string(at(CONFIG_FILE))
@@ -91,6 +96,7 @@ impl T5Titler {
         tokenizer.with_padding(None);
         Ok(T5Titler {
             id: id.to_string(),
+            reading,
             tokenizer,
             model: Mutex::new(model),
             start: config.decoder_start_token_id.unwrap_or(config.pad_token_id) as u32,
@@ -104,10 +110,14 @@ impl TitleModel for T5Titler {
         &self.id
     }
 
+    fn reading(&self) -> Reading {
+        self.reading.clone()
+    }
+
     fn title(&self, passage: &str) -> Result<String> {
         let input = self
             .tokenizer
-            .encode(format!("{PREFIX}{passage}"), true)
+            .encode(format!("{}{passage}", self.reading.prefix), true)
             .map_err(|e| anyhow!("{}: {e}", self.id))?;
         let mut model = self
             .model
