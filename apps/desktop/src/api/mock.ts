@@ -83,6 +83,7 @@ const defaultConfig = (): Config => ({
   export: { enabled: false, path: "", folder: "Lake", template: "obsidian", attach_audio: true },
   hooks: { enabled: true, timeout_seconds: 60 },
   droplet: { auto_sync: true, delete_after_sync: true },
+  search: { remember: true },
   audio: { clean: true, remove_hum: true, highpass_hz: 70, merge_mics: true, denoise: true, denoise_max_db: 12 },
 });
 
@@ -678,6 +679,7 @@ export function createMockApi(): LakeApi {
   const bus = new Emitter();
   const libraryPath = "/Users/you/Lake";
   let config = defaultConfig();
+  let searchesKept = 0;
   const params = new URLSearchParams(window.location.search);
   const installed = new Set(modelSpecs.map((m) => m.id));
   if (params.get("model") === "missing") {
@@ -1112,6 +1114,17 @@ export function createMockApi(): LakeApi {
       }
       hits.sort((a, b) => Number(b.all_words) - Number(a.all_words) || b.score - a.score);
       return hits.map((h, i) => ({ ...h, rank: i }));
+    },
+    noteSearch: async () => {
+      if (!config.search.remember) return false;
+      searchesKept += 1;
+      return true;
+    },
+    searchesKept: async () => searchesKept,
+    clearSearches: async () => {
+      const n = searchesKept;
+      searchesKept = 0;
+      return n;
     },
     setLabel: async (id, label, on) => {
       const s = get(id);

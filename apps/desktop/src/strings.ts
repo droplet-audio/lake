@@ -637,6 +637,13 @@ export const strings = {
       lastChecked: (when: string) => `Last checked ${when}.`,
       notes: "What's new",
     },
+    search: {
+      title: "Search",
+      remember: "Remember my searches",
+      rememberHint: "Lake keeps what you searched for and which result you opened, in your library on this computer, so search can be tuned to how you use it. Nothing is sent anywhere.",
+      kept: (n: number) => (n === 0 ? "No searches kept." : n === 1 ? "1 search kept." : `${n} searches kept.`),
+      clear: "Forget them",
+    },
     maintenance: {
       title: "Maintenance",
       reindex: "Rebuild index",

@@ -71,3 +71,13 @@ test("the segments a moment overlaps are the ones marked", () => {
   assert.equal(inMoment({ start_ms: 800, end_ms: 1200 }, at), true);
   assert.equal(inMoment({ start_ms: 9000, end_ms: 9500 }, at), false);
 });
+
+test("the history names the first ten results and the one that was opened", async () => {
+  const { openedOf, shownOf } = await import("../src/lib/moments.ts");
+  const other = moment({ start_ms: 60_000, end_ms: 70_000 });
+  const hits = [hit("a"), hit("b", {}, [other]), ...Array.from({ length: 12 }, (_, i) => hit(`x${i}`))];
+  assert.equal(shownOf(hits).length, 10);
+  assert.deepEqual(shownOf(hits)[1], { id: "b", start_ms: 1000 });
+  assert.deepEqual(openedOf(hits, hits[1], other, true), { id: "b", start_ms: 60_000, end_ms: 70_000, rank: 1, moment: 1, played: true });
+  assert.deepEqual(openedOf(hits, hits[0], hits[0], false), { id: "a", start_ms: 1000, end_ms: 9000, rank: 0, moment: 0, played: false });
+});

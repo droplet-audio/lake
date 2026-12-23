@@ -66,6 +66,40 @@ export function hitWords(snippet: string): Set<string> {
   return out;
 }
 
+/** What Lake keeps of a search, when the person lets it (docs/UI-API.md, `note_search`). */
+export interface ShownResult {
+  id: string;
+  start_ms: number;
+}
+
+export interface OpenedResult {
+  id: string;
+  start_ms: number;
+  end_ms: number;
+  /** Where the memory stood in the results, from 0. */
+  rank: number;
+  /** 0 for the result's best moment, 1.. for one of its other moments. */
+  moment: number;
+  played: boolean;
+}
+
+/** The first results of a search, as the history names them. */
+export function shownOf(hits: SearchHit[]): ShownResult[] {
+  return hits.slice(0, 10).map((h) => ({ id: h.id, start_ms: h.start_ms }));
+}
+
+/** The result that was opened, as the history names it. */
+export function openedOf(hits: SearchHit[], hit: SearchHit, moment: Moment, played: boolean): OpenedResult {
+  return {
+    id: hit.id,
+    start_ms: moment.start_ms,
+    end_ms: moment.end_ms,
+    rank: Math.max(0, hits.findIndex((h) => h.id === hit.id)),
+    moment: hit.more.indexOf(moment) + 1,
+    played,
+  };
+}
+
 /** Where an opened memory should land, and what to mark there. */
 export interface Landing {
   start_ms: number;

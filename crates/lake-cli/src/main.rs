@@ -208,6 +208,12 @@ enum Cmd {
         #[arg(long, default_value = "obsidian")]
         template: String,
     },
+    /// Past searches the app kept on this computer: list them, or `searches clear`.
+    /// Stop keeping them with `config set search.remember false`.
+    Searches {
+        #[command(subcommand)]
+        cmd: Option<SearchesCmd>,
+    },
     /// Rebuild the index from the files in the library
     Reindex,
     /// Check the library, the models and the machine
@@ -247,6 +253,14 @@ enum Cmd {
         #[arg(long)]
         follow: bool,
     },
+}
+
+#[derive(Subcommand)]
+enum SearchesCmd {
+    /// Print them, oldest first (or --json)
+    List,
+    /// Forget them all
+    Clear,
 }
 
 #[derive(Subcommand)]
@@ -857,6 +871,39 @@ fn main() -> Result<()> {
             let (lib, index) = open(&cli)?;
             lake_core::edit::delete(&lib, &index, id)?;
             eprintln!("{id} moved to {}", lib.root.join("trash").display());
+        }
+        Cmd::Searches { cmd } => {
+            let (lib, _index) = open(&cli)?;
+            match cmd {
+                None | Some(SearchesCmd::List) => {
+                    let all = lake_core::searches::list(&lib)?;
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&all)?);
+                    } else {
+                        for e in &all {
+                            let opened = match &e.opened {
+                                Some(o) => format!(
+                                    "opened {} at {} (result {})",
+                                    o.id,
+                                    lake_core::transcript::duration_text(o.start_ms as u64),
+                                    o.rank + 1
+                                ),
+                                None => "nothing opened".to_string(),
+                            };
+                            println!("{}  {}  {}", e.at, e.query, opened);
+                        }
+                        if !lib.config()?.search.remember {
+                            eprintln!(
+                                "Lake is not keeping new searches (search.remember is false)."
+                            );
+                        }
+                    }
+                }
+                Some(SearchesCmd::Clear) => {
+                    let n = lake_core::searches::clear(&lib)?;
+                    eprintln!("{n} searches forgotten");
+                }
+            }
         }
         Cmd::Config { cmd } => {
             let (lib, _index) = open(&cli)?;

@@ -699,6 +699,30 @@ fn search(state: State<AppState>, query: String) -> CmdResult<Vec<SearchHit>> {
         .map_err(err)
 }
 
+/// Keeps a search and the result opened from it, on this computer, unless
+/// the person switched that off. Says whether it was kept.
+#[tauri::command]
+fn note_search(
+    state: State<AppState>,
+    query: String,
+    shown: Vec<lake_core::searches::Shown>,
+    opened: Option<lake_core::searches::Opened>,
+) -> CmdResult<bool> {
+    lake_core::searches::note(&state.lib, &query, &shown, opened).map_err(err)
+}
+
+/// How many searches are kept.
+#[tauri::command]
+fn searches_kept(state: State<AppState>) -> CmdResult<usize> {
+    Ok(lake_core::searches::list(&state.lib).map_err(err)?.len())
+}
+
+/// Forgets every kept search. Returns how many there were.
+#[tauri::command]
+fn clear_searches(state: State<AppState>) -> CmdResult<usize> {
+    lake_core::searches::clear(&state.lib).map_err(err)
+}
+
 /// A memory is open, so a label click may follow: load the sorting model now
 /// in the background (1 to 2 s) if it was unloaded while idle. Returns at once.
 #[tauri::command]
@@ -1777,6 +1801,9 @@ pub fn run() {
             recording_state,
             resume_memory,
             search,
+            note_search,
+            searches_kept,
+            clear_searches,
             set_label,
             warm_router,
             set_title,

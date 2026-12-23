@@ -69,6 +69,12 @@ why it is there when it lacks a typed word (`lib/moments.ts` puts results under 
 detail view, which moves the player to `start_ms`, marks the sentences it covers and puts a tick on
 the waveform for each moment of that memory.
 
+`lake-core/src/searches.rs`: the app keeps what was searched and which result was opened in
+`<library>/searches.jsonl`, one JSON object per line (`at`, `query`, `shown`, `opened`), so search can
+be judged by real use. It is the person's file, not an index: `lake reindex` leaves it alone. Only the
+app writes it, `[search] remember = false` stops that, `lake searches clear` empties it, and a deleted
+memory is taken out of it. It belongs to no memory, so exports, hooks, rules and plugins never get it.
+
 ## Rules
 
 `lake-core/src/rules/`: `compile.rs` turns `<library>/rules/*.toml` into a `RuleSet` (every
@@ -92,7 +98,7 @@ what it added (`memory::Added`, kept in `runs`), and `rules::undo` removes exact
 ## Library
 
 ```
-<library>/lake.toml, lake.sqlite, state.json, memories/YYYY/MM/DD/<stamp>-<ulid>/, learned/, models/, hooks/<event>/, rules/*.toml, rules/lists/*.txt, plugins/<folder>/plugin.toml, notes/<note>.md, scripts/, trash/, inbox/
+<library>/lake.toml, lake.sqlite, state.json, searches.jsonl, memories/YYYY/MM/DD/<stamp>-<ulid>/, learned/, models/, hooks/<event>/, rules/*.toml, rules/lists/*.txt, plugins/<folder>/plugin.toml, notes/<note>.md, scripts/, trash/, inbox/
 ```
 
 `inbox/` holds a recording from the moment Record is pressed until its import succeeds

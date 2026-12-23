@@ -26,7 +26,7 @@ import { Droplet } from "./components/Droplet";
 import { DropOverlay, EmptyState } from "./components/EmptyState";
 import { MemoryList, type PickHow, type RowItem } from "./components/MemoryList";
 import { Moments } from "./components/Moments";
-import { landingOf, type Landing } from "./lib/moments";
+import { landingOf, openedOf, shownOf, type Landing, type OpenedResult } from "./lib/moments";
 import { ModelCard } from "./components/ModelCard";
 import type { PlayerHandle } from "./components/Player";
 import { Rail, type View } from "./components/Rail";
@@ -53,6 +53,9 @@ import { strings } from "./strings";
 import { ContextMenu, type MenuEntry } from "./components/ContextMenu";
 import { ChevronIcon, CloseIcon, TrashIcon } from "./components/Icons";
 import { menuFor } from "./lib/menu";
+
+/** A search left standing this long without a result opened counts as one that found nothing wanted. */
+const STOOD_MS = 2000;
 
 export default function App() {
   const [api, setApi] = useState<LakeApi | null>(null);
@@ -103,6 +106,7 @@ function Shell({ api }: { api: LakeApi }) {
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<{ q: string; items: SearchHit[] } | null>(null);
   // the moment of a search result that was clicked, until another memory or moment is opened
+  const [searchesKept, setSearchesKept] = useState<number | null>(null);
   const [opened, setOpened] = useState<{ id: string; moment: Moment; play: boolean; turn: number } | null>(null);
   // A notice is either sticky (an error) or transient: gone when the worker goes idle.
   const [notice, setNoticeState] = useState<{ text: string; transient: boolean } | null>(null);
@@ -297,12 +301,40 @@ function Shell({ api }: { api: LakeApi }) {
     },
     [select],
   );
+  const onSettings = view.kind === "settings";
+  useEffect(() => {
+    if (onSettings) api.searchesKept().then(setSearchesKept, () => undefined);
+  }, [api, onSettings]);
+  // Lake keeps what was searched and what was opened from it, where the person lets it (Settings > Search).
+  const standing = useRef<{ q: string; items: SearchHit[]; since: number; opened: boolean } | null>(null);
+  const noteSearch = useCallback(
+    (q: string, items: SearchHit[], opened: OpenedResult | null) => {
+      api.noteSearch(q, shownOf(items), opened).then(
+        (kept) => kept && setSearchesKept((n) => (n === null ? n : n + 1)),
+        () => undefined,
+      );
+    },
+    [api],
+  );
+  // A search that stood for a while and was left without opening anything is kept too: it did not find what was wanted.
+  useEffect(() => {
+    const now = searching && tag === null && hits && hits.q === trimmedQuery ? hits : null;
+    const was = standing.current;
+    if (was && was.q === now?.q) return;
+    if (was && !was.opened && Date.now() - was.since >= STOOD_MS) noteSearch(was.q, was.items, null);
+    standing.current = now ? { q: now.q, items: now.items, since: Date.now(), opened: false } : null;
+  }, [searching, tag, hits, trimmedQuery, noteSearch]);
   const openMoment = useCallback(
     (hit: SearchHit, moment: Moment, play: boolean) => {
+      const s = standing.current;
+      if (s) {
+        s.opened = true;
+        noteSearch(s.q, s.items, openedOf(s.items, hit, moment, play));
+      }
       pick(hit.id, "one");
       setOpened((o) => ({ id: hit.id, moment, play, turn: (o?.turn ?? 0) + 1 }));
     },
-    [pick],
+    [pick, noteSearch],
   );
   const showTag = useCallback((t: string) => {
     setQuery(`#${t}`);
@@ -1048,6 +1080,8 @@ function Shell({ api }: { api: LakeApi }) {
           onExportAll={exportAll}
           onPullModel={pullModel}
           onReindex={reindex}
+          searchesKept={searchesKept}
+          onClearSearches={() => api.clearSearches().then(() => setSearchesKept(0), fail)}
           update={update}
           updateBusyReason={updateBusyReason}
           onUpdateCheck={updateCheck}

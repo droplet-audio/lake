@@ -1,4 +1,5 @@
 // Types of the desktop UI <-> core contract (docs/UI-API.md).
+import type { OpenedResult, ShownResult } from "../lib/moments";
 
 export type Status =
   | { state: "ready" }
@@ -158,6 +159,8 @@ export interface Config {
   export: { enabled: boolean; path: string; folder: string; template: ExportTemplate; attach_audio: boolean };
   hooks: { enabled: boolean; timeout_seconds: number };
   droplet: { auto_sync: boolean; delete_after_sync: boolean };
+  /** `remember`: keep past searches and the result opened from each, on this computer. */
+  search: { remember: boolean };
   audio: {
     clean: boolean;
     remove_hum: boolean;
@@ -517,6 +520,12 @@ export interface LakeApi {
   recordingState(): Promise<RecordingStatus>;
   resumeMemory(id: string): Promise<void>;
   search(query: string): Promise<SearchHit[]>;
+  /** Keeps a search and the result opened from it (`null`: none was) on this computer. `false`: the person switched that off. */
+  noteSearch(query: string, shown: ShownResult[], opened: OpenedResult | null): Promise<boolean>;
+  /** How many searches are kept. */
+  searchesKept(): Promise<number>;
+  /** Forgets every kept search; returns how many there were. */
+  clearSearches(): Promise<number>;
   /** Turn a label on or off by hand, or hand it back to Lake with `null`. */
   setLabel(id: string, label: string, on: boolean | null): Promise<Memory>;
   setTitle(id: string, title: string): Promise<Memory>;
