@@ -13,6 +13,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 - Checking a key in Settings > Connections no longer waits for ever: the check, and every step that asks Claude or ChatGPT from the app, now reaches the service.
 
+- Deleting a memory now removes every copy: the copies a Droplet sync left in your library and the player's copy go at once, and the memory itself leaves the trash for good 30 days later. Settings > Maintenance shows what is in the trash and has "Empty now" (`lake trash`, `lake trash empty`). Memories already in the trash get 30 days from the first time this version runs.
+
 - Two new rule steps keep what Claude or ChatGPT wrote: "Change the title" names the memory after the report (a title you typed yourself is never replaced), and "Add to the memory" puts the report on the memory, on an Added tab beside what was said. Undo takes both back.
 
 - The Notion step is gone: rules can no longer make Notion pages, and Lake no longer talks to Notion.

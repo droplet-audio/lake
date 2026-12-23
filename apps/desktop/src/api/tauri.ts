@@ -54,6 +54,8 @@ export const tauriApi: LakeApi = {
   search: (query, since) => invoke<SearchHit[]>("search", { query, since: since ?? null }),
   noteSearch: (at, query, shown, opened, since) =>
     invoke<boolean>("note_search", { at, query, shown, opened, since: since ?? null }),
+  trashCount: () => invoke<number>("trash_count"),
+  emptyTrash: () => invoke<number>("empty_trash"),
   searchesKept: () => invoke<number>("searches_kept"),
   clearSearches: () => invoke<number>("clear_searches"),
   setLabel: (id, label, on) => invoke<Memory>("set_label", { id, label, on }),
