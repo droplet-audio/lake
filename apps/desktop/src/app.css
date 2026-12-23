@@ -3651,137 +3651,6 @@ button.gmap__row:hover {
   padding: var(--sp-2) var(--sp-3) var(--sp-3);
 }
 
-/* Connections: the list in Settings and the setup dialog. */
-.connections {
-  list-style: none;
-  margin: 0;
-  padding: 0 16px 6px;
-}
-
-.connections__row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 0;
-  border-top: 1px solid var(--hairline);
-}
-
-.connections__what {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  flex: 1;
-  min-width: 0;
-}
-
-.connections__name {
-  font-weight: 600;
-}
-
-.setup {
-  width: min(520px, calc(100vw - 48px));
-  padding: 28px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius);
-  background: var(--bg-raised);
-  color: var(--text);
-}
-
-.setup::backdrop {
-  background: rgb(0 0 0 / 0.35);
-}
-
-.setup__eyebrow {
-  font-size: 11px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--text-3);
-}
-
-.setup__title {
-  margin: 6px 0 4px;
-  font-size: 20px;
-}
-
-.setup__body {
-  margin: 0 0 12px;
-  color: var(--text-2);
-}
-
-.setup__bar {
-  display: flex;
-  gap: 6px;
-  margin: 4px 0 16px;
-}
-
-.setup__seg {
-  flex: 1;
-  height: 3px;
-  border-radius: 2px;
-  background: var(--hairline);
-}
-
-.setup__seg--done {
-  background: var(--text);
-}
-
-.declared {
-  width: 100%;
-  margin-bottom: 12px;
-  padding: 8px 12px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius);
-  border-spacing: 0 6px;
-}
-
-.declared th {
-  width: 120px;
-  padding-right: 12px;
-  text-align: left;
-  vertical-align: top;
-  font-weight: 600;
-}
-
-.declared td {
-  color: var(--text-2);
-}
-
-.setup__field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin: 12px 0;
-}
-
-.setup__label {
-  font-weight: 600;
-}
-
-.setup__hint {
-  font-size: 12px;
-  color: var(--text-3);
-}
-
-.setup__number {
-  width: 120px;
-}
-
-.setup__works {
-  margin-top: 10px;
-  font-weight: 600;
-  color: var(--success);
-}
-
-.setup__error {
-  margin: 8px 0 0;
-  color: var(--danger);
-}
-
-.setup__actions {
-  display: flex;
-  justify-content: space-between;
-  margin-top: 20px;
-
 /* ---------- search results: moments ---------- */
 
 .moments__note {
@@ -3962,4 +3831,136 @@ button.gmap__row:hover {
 .seg--found {
   background: var(--bg-raised);
   box-shadow: -8px 0 0 var(--bg-raised), 8px 0 0 var(--bg-raised), -10px 0 0 var(--label-reminder);
+}
+
+/* Connections: the list in Settings and the setup dialog. */
+.connections {
+  list-style: none;
+  margin: 0;
+  padding: 0 16px 6px;
+}
+
+.connections__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 0;
+  border-top: 1px solid var(--hairline);
+}
+
+.connections__what {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.connections__name {
+  font-weight: 600;
+}
+
+.setup {
+  width: min(520px, calc(100vw - 48px));
+  padding: 28px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  background: var(--bg-raised);
+  color: var(--text);
+}
+
+.setup::backdrop {
+  background: rgb(0 0 0 / 0.35);
+}
+
+.setup__eyebrow {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+.setup__title {
+  margin: 6px 0 4px;
+  font-size: 20px;
+}
+
+.setup__body {
+  margin: 0 0 12px;
+  color: var(--text-2);
+}
+
+.setup__bar {
+  display: flex;
+  gap: 6px;
+  margin: 4px 0 16px;
+}
+
+.setup__seg {
+  flex: 1;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--hairline);
+}
+
+.setup__seg--done {
+  background: var(--text);
+}
+
+.declared {
+  width: 100%;
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  border-spacing: 0 6px;
+}
+
+.declared th {
+  width: 120px;
+  padding-right: 12px;
+  text-align: left;
+  vertical-align: top;
+  font-weight: 600;
+}
+
+.declared td {
+  color: var(--text-2);
+}
+
+.setup__field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 12px 0;
+}
+
+.setup__label {
+  font-weight: 600;
+}
+
+.setup__hint {
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.setup__number {
+  width: 120px;
+}
+
+.setup__works {
+  margin-top: 10px;
+  font-weight: 600;
+  color: var(--success);
+}
+
+.setup__error {
+  margin: 8px 0 0;
+  color: var(--danger);
+}
+
+.setup__actions {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 20px;
 }
