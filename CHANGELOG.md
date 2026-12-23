@@ -13,6 +13,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 - Building a rule: what a step does is picked from a list that says what each action is for, not from a menu. What Claude or ChatGPT writes is called "Claude response" or "ChatGPT response" (it was "Report"), and when a rule asks more than once, Change the title and Add to the memory let you pick which response they use.
 
+- In the "What should this step do?" pop-up, the title and Close stay in place while the list of actions scrolls.
+
 - An answer on a memory's Added tab shows a table as a table, and a link inside bold text as its words and address.
 
 - Lake tells you when a library was made by a newer Lake than the one you are running, and leaves it untouched until you update, instead of opening it.
