@@ -10,10 +10,17 @@
 #   prepare    writes the draft release                 no secrets
 #   build      runs every dependency's build script     no secrets, read-only token
 #   build-mac  the same, plus Apple signing             environment "release-apple"
+#   starved    asks GitHub which builds got no machine  no secrets, reads this run's jobs
+#   build-again, build-mac-again                        as build and build-mac
 #   sign       signs what the builds made, uploads it   environment "release" (the updater key)
 #
 # GitHub asks for the sign job's approval as soon as the builds start. Approve
 # then or later: the job waits for the builds before it signs anything.
+#
+# macOS runners run short some days, and GitHub cancels a job that waits 15
+# minutes for one. Such a build is started once more inside this run
+# ("Build again"), while the approved sign job keeps waiting, so the release
+# does not ask for a second approval.
 #
 # The updater key is the one every installed Lake trusts. It exists only in the
 # "release" environment, and only the sign job (and feed.yml's rollback) names
@@ -40,6 +47,10 @@ on:
         description: "The release tag, e.g. v0.3.0"
         required: true
         type: string
+    outputs:
+      signed:
+        description: "'true' once the signed files are on the draft release"
+        value: ${{ jobs.sign.outputs.signed }}
   workflow_dispatch:
     inputs:
       tag:
@@ -65,9 +76,21 @@ jobs:
       contents: write
     outputs:
       version: ${{ steps.v.outputs.version }}
+      builds: ${{ steps.builds.outputs.builds }}
+      mac-builds: ${{ steps.builds.outputs.mac }}
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
+      - name: What gets built
+        id: builds
+        # Here, not in the build jobs, because two jobs read each list: the
+        # first try builds all of it, the second only what got no machine.
+        run: |
+          # Linux: the oldest supported Ubuntu, so the AppImage runs on 22.04 and later
+          {
+            echo 'builds=[{"name":"Windows x64","os":"windows-latest","target":"x86_64-pc-windows-msvc","bundles":"nsis"},{"name":"Linux x64","os":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","bundles":"appimage,deb,rpm"}]'
+            echo 'mac=[{"name":"macOS Apple silicon","target":"aarch64-apple-darwin"},{"name":"macOS Intel","target":"x86_64-apple-darwin"}]'
+          } >> "$GITHUB_OUTPUT"
       - name: The tag is a version
         run: |
           # checked before the tag is used for anything, a checkout included
@@ -75,7 +98,7 @@ jobs:
             echo "::error::'$TAG' is not a release tag (v0.3.0 or v0.3.0-beta.1)"
             exit 1
           fi
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: refs/tags/${{ env.TAG }}
           fetch-depth: 0
@@ -128,35 +151,26 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: Windows x64
-            os: windows-latest
-            target: x86_64-pc-windows-msvc
-            bundles: nsis
-          - name: Linux x64
-            # the oldest supported Ubuntu, so the AppImage runs on 22.04 and later
-            os: ubuntu-22.04
-            target: x86_64-unknown-linux-gnu
-            bundles: appimage,deb,rpm
+        include: ${{ fromJSON(needs.prepare.outputs.builds) }}
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
       TARGET: ${{ matrix.target }}
       BUNDLES: ${{ matrix.bundles }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+    steps: &build_steps
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: refs/tags/${{ env.TAG }}
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: ${{ matrix.target }}
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
         with:
           version: 10
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.12"
       - name: Linux prerequisites (Tauri)
@@ -176,7 +190,7 @@ jobs:
       - name: Collect
         shell: bash
         run: python scripts/release/collect.py --version "$VERSION" --target "$TARGET" --out dist
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: installers-${{ matrix.target }}
           path: dist/
@@ -192,26 +206,22 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: macOS Apple silicon
-            target: aarch64-apple-darwin
-          - name: macOS Intel
-            target: x86_64-apple-darwin
+        include: ${{ fromJSON(needs.prepare.outputs.mac-builds) }}
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
       TARGET: ${{ matrix.target }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+    steps: &mac_steps
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: refs/tags/${{ env.TAG }}
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: ${{ matrix.target }}
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
         with:
           version: 10
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
       - run: pnpm install --frozen-lockfile
@@ -274,18 +284,84 @@ jobs:
 
       - name: Collect
         run: python3 scripts/release/collect.py --version "$VERSION" --target "$TARGET" --out dist
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: installers-${{ matrix.target }}
           path: dist/
           if-no-files-found: error
           retention-days: 7
 
+  starved:
+    name: Which builds got no machine
+    # Only when a build did not succeed, and never after someone cancelled the
+    # run (a build cancelled by a person looks the same as a starved one).
+    needs: [prepare, build, build-mac]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.build.result != 'success' || needs.build-mac.result != 'success') }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      builds: ${{ steps.starved.outputs.builds }}
+      mac-builds: ${{ steps.starved.outputs.mac }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.run_id }}
+      BUILDS: ${{ needs.prepare.outputs.builds }}
+      MAC_BUILDS: ${{ needs.prepare.outputs.mac-builds }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+      - name: Builds that were cancelled without a machine
+        id: starved
+        run: |
+          {
+            echo "builds=$(scripts/release/starved-builds.sh "$BUILDS")"
+            echo "mac=$(scripts/release/starved-builds.sh "$MAC_BUILDS")"
+          } >> "$GITHUB_OUTPUT"
+
+  # The second and last try of a build that got no machine. A build that ran
+  # and failed is not built again.
+  build-again:
+    name: Build again (${{ matrix.name }})
+    needs: [prepare, starved]
+    if: ${{ !cancelled() && needs.starved.result == 'success' && needs.starved.outputs.builds != '[]' }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.starved.outputs.builds) }}
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      TARGET: ${{ matrix.target }}
+      BUNDLES: ${{ matrix.bundles }}
+    steps: *build_steps
+
+  build-mac-again:
+    name: Build again (${{ matrix.name }})
+    needs: [prepare, starved]
+    if: ${{ !cancelled() && needs.starved.result == 'success' && needs.starved.outputs.mac-builds != '[]' }}
+    runs-on: macos-latest
+    environment: release-apple
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.starved.outputs.mac-builds) }}
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      TARGET: ${{ matrix.target }}
+    steps: *mac_steps
+
   sign:
     name: Sign, manifest and checksums
     # Not `needs: build`: GitHub asks for this job's approval when the builds
     # start, not when they end, and the job waits for them itself (the first
     # step). Approve at any time; nothing is signed before every build is done.
+    # A build that got no machine is built again while this job waits, so the
+    # approval is asked once.
     needs: prepare
     runs-on: ubuntu-24.04
     # the updater key lives here and nowhere else; this job compiles nothing
@@ -293,11 +369,13 @@ jobs:
     permissions:
       contents: write
       actions: read
+    outputs:
+      signed: ${{ steps.upload.outputs.signed }}
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: refs/tags/${{ env.TAG }}
           persist-credentials: false
@@ -307,10 +385,10 @@ jobs:
           RUN_ID: ${{ github.run_id }}
         # Windows, Linux, macOS Apple silicon and macOS Intel
         run: scripts/release/wait-for-builds.sh 4
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
         with:
           version: 10
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
       - name: The signer (the locked Tauri CLI; no package's install script runs)
@@ -318,7 +396,7 @@ jobs:
           pnpm install --frozen-lockfile --ignore-scripts --dir apps/desktop
           sudo apt-get update -qq
           sudo apt-get install -y -qq minisign
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: installers-*
           path: dist
@@ -352,11 +430,13 @@ jobs:
             --out dist/release.json
           (cd dist && sha256sum Lake_* release.json > SHA256SUMS.txt)
       - name: Upload to the draft
+        id: upload
         run: |
           # still a draft? (a publish may have happened while this ran)
           [[ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" == "true" ]] \
             || { echo "::error::$TAG was published while this build ran; its files are left as they are."; exit 1; }
           gh release upload "$TAG" dist/* --clobber
+          echo "signed=true" >> "$GITHUB_OUTPUT"
       - name: Summary
         env:
           REPO: ${{ github.repository }}
