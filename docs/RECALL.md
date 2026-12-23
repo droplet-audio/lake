@@ -113,10 +113,11 @@ better.
 
 This is the baseline. A change to search adds its numbers below, measured the same way.
 
-## The search on main
+## Lake 0.3.0
 
 Measured on 22 December 2026 on the same machine and the same libraries, as 0.2.1 imported
-them, with main at f7b84c1: the search that finds moments inside memories (#65), also by near
+them, with main at f7b84c1, the commit 0.3.0 was cut from (the release commit after it changes
+only the version). It is the search that finds moments inside memories (#65), also by near
 spelling and by meaning (#73), and can be kept to a period of time (#74). Every result comes
 with a moment, so every column is filled. The columns are with the meaning model, which is
 what `lake search` and the app use, and the last one is `lake search --words-only`.
@@ -174,7 +175,7 @@ before a part of them was held out (see the next section), so neither part of th
 is unseen by it. The meetings are unseen: they were added after its ranking last changed, and
 nothing in it was tuned on them. For the record, the held-out part:
 
-| Held-out part: what is typed | Set | Searches | 0.2.1 | Main, words only | Main, with the meaning model |
+| Held-out part: what is typed | Set | Searches | 0.2.1 | 0.3.0, words only | 0.3.0, with the meaning model |
 |---|---|---|---|---|---|
 | A question about the detail: detail in first 3 | conversations | 27 | no moments (clip in first 3: 7.4%) | 92.6% | 88.9% |
 | A question about the detail: detail in first 3 | videos | 25 | no moments (clip in first 3: 16.0%) | 84.0% | 92.0% |
