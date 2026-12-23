@@ -157,7 +157,7 @@ export type ExportTemplate = "obsidian" | "markdown";
 
 export interface Config {
   library: { format: number };
-  models: { transcriber: string; vad: string; router: string; language: string; threads: number; speakers: boolean };
+  models: { transcriber: string; vad: string; router: string; titler: string; language: string; threads: number; speakers: boolean };
   export: { enabled: boolean; path: string; folder: string; template: ExportTemplate; attach_audio: boolean };
   hooks: { enabled: boolean; timeout_seconds: number };
   droplet: { auto_sync: boolean; delete_after_sync: boolean };
