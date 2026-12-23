@@ -25,6 +25,19 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 - A rule's steps can hand results to each other: a step names what it makes with `into` and the steps below use it as `{{ name }}`. Each result is a file in the memory's folder that you can read and change, a failed step shows in Needs you and can be retried from where it stopped (`lake rules retry`), and a run that Lake's quitting cut short goes on at the right step.
 
+## 0.3.0 (2026-12-23)
+
+- Search finds more and says where: a word no longer has to be spelled the way it was said ("promise" finds "promised"), not every word you type has to be there, and each result quotes the sentence that fits best. `lake search` prints the time of each moment in its recording.
+- Search forgives a typo and a name Lake heard differently: a word nobody said the way you typed it finds the nearest spellings instead.
+- Search understands a description: "restaurant Maya recommended" finds the moment she named one, even if nobody said "restaurant" or "recommended". It uses the model Lake already has for sorting memories, on your computer; memories you already have are prepared the first time Lake starts after the update, which takes about half a minute per hour of recordings.
+- Search results are moments, not titles: each shows the quote with your words marked and numbers set bold, who said it, the day and how long ago. Click one and the memory opens on that sentence, with a mark on the waveform for every place that fits; the play button on a result plays from there. Results come in one list, the ones with all of your words first; one that only comes close says why ("Heard as …", or close in meaning), and `lake search` prints the same order. Searching waits for a short pause in your typing and never holds up the window.
+- Search can be kept to recent memories: the clock in the search field keeps it to the past week, month or year (`lake search --since` and `--until` take any days).
+- Lake remembers what you searched for and which result you opened, in your library on this computer, so search can be tuned to how you use it. Nothing is sent anywhere. Settings > Search turns it off and forgets what was kept; deleting a memory takes it out too.
+
+## 0.2.1 (2026-12-22)
+
+- When a new version is out, Lake says so in a pop-up: "An update is available", with Close and Update. Update shows the download's progress and restarts Lake into the new version when it is ready. It never opens over Settings, and never restarts Lake while it records or imports.
+
 ## 0.2.0 (2026-12-22)
 
 - Rules has its own page (the bolt in the rail): every rule with a switch and how often it ran this week, what is wrong in a rule file, and the plugins rules can use. Rule runs at the bottom of the page lists every time a rule acted, the latest first, and a memory's page lists them under "What rules did", each with Undo.

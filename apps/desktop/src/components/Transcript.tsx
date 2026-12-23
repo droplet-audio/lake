@@ -1,6 +1,7 @@
-import { memo } from "react";
+import { memo, useEffect, useRef } from "react";
 import type { Segment, SpeakerInfo, TimeRange, Transcript as TranscriptData } from "../api/types";
 import { formatDuration } from "../lib/format";
+import { inMoment, plainWord, type Landing } from "../lib/moments";
 import { strings } from "../strings";
 
 interface Props {
@@ -13,6 +14,8 @@ interface Props {
   onSpeaker?: (speaker: SpeakerInfo, anchor: HTMLElement) => void;
   /** Parts Lake heard as TV, radio or a podcast; their words are shown dimmed. */
   media?: TimeRange[];
+  /** The moment a search opened this memory at: its sentences are marked and scrolled to. */
+  found?: Landing | null;
 }
 
 const NO_MEDIA: TimeRange[] = [];
@@ -25,6 +28,10 @@ interface SegmentProps {
   segment: Segment;
   media: TimeRange[];
   current: boolean;
+  /** Part of the moment a search found; its matched words are marked. */
+  found: ReadonlySet<string> | null;
+  /** The first sentence of that moment, which the view scrolls to. */
+  foundRef: React.Ref<HTMLDivElement> | undefined;
   activeWord: number;
   onSeek: (ms: number) => void;
   /** Set on the first segment of a speaker's turn. */
@@ -39,6 +46,8 @@ const SegmentView = memo(function SegmentView({
   segment,
   media,
   current,
+  found,
+  foundRef,
   activeWord,
   onSeek,
   speaker,
@@ -48,13 +57,15 @@ const SegmentView = memo(function SegmentView({
 }: SegmentProps) {
   const time = formatDuration(segment.start_ms);
   const turn = speaker !== null || plainSpeaker !== null;
-  const wordClass = (i: number, startMs: number) =>
-    `word${i === activeWord ? " word--active" : ""}${inMedia(media, startMs) ? " word--media" : ""}`;
+  const wordClass = (i: number, startMs: number, text: string) =>
+    `word${i === activeWord ? " word--active" : ""}${inMedia(media, startMs) ? " word--media" : ""}${found?.has(plainWord(text)) ? " word--found" : ""}`;
   // Without word times the segment is judged by where it starts.
   const allMedia = segment.words.length === 0 && inMedia(media, segment.start_ms);
   return (
     <div
-      className={`seg${current ? " seg--current" : ""}${turn ? " seg--turn" : ""}`}
+      ref={foundRef}
+      className={`seg${current ? " seg--current" : ""}${turn ? " seg--turn" : ""}${found ? " seg--found" : ""}`}
+      title={found ? strings.search.found : undefined}
       style={color ? ({ "--speaker": color } as React.CSSProperties) : undefined}
     >
       <button
@@ -84,7 +95,7 @@ const SegmentView = memo(function SegmentView({
             ? segment.words.map((w, i) => (
                 <span key={i}>
                   <span
-                    className={wordClass(i, w.start_ms)}
+                    className={wordClass(i, w.start_ms, w.text)}
                     title={inMedia(media, w.start_ms) ? strings.detail.mediaWords : undefined}
                     onClick={() => {
                       // dragging over words selects them; only a plain click plays from the word
@@ -143,7 +154,18 @@ export function Transcript({
   colors,
   onSpeaker,
   media = NO_MEDIA,
+  found = null,
 }: Props) {
+  const firstFound = useRef<HTMLDivElement>(null);
+  const turn = found?.turn;
+  useEffect(() => {
+    const el = firstFound.current;
+    if (turn === undefined || !el) return;
+    // moved only when the sentence is out of sight, so the player stays in view where it can
+    const r = el.getBoundingClientRect();
+    if (r.top < 0 || r.bottom > window.innerHeight) el.scrollIntoView({ block: "center" });
+  }, [turn]);
+  const foundFrom = found ? transcript.segments.findIndex((seg) => inMoment(seg, found)) : -1;
   const active = locate(transcript, currentMs);
   const byId = new Map(speakers.map((s) => [s.id, s]));
   const opensTurn = turnStarts(transcript.segments);
@@ -158,6 +180,8 @@ export function Transcript({
             segment={seg}
             media={media}
             current={i === active.segment}
+            found={found && inMoment(seg, found) ? found.words : null}
+            foundRef={i === foundFrom ? firstFound : undefined}
             activeWord={i === active.segment ? active.word : -1}
             onSeek={onSeek}
             speaker={opens && info ? info : null}

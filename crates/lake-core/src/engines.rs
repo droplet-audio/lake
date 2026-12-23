@@ -107,6 +107,19 @@ pub trait Router: Send + Sync {
     fn save(&self) -> Result<()>;
 }
 
+/// Turns text into a vector whose direction is its meaning, so a search can
+/// find a passage that says the same thing in other words. A passage and a
+/// query are embedded differently, as the model was trained.
+pub trait Embedder: Send + Sync {
+    /// Model id, e.g. "multilingual-e5-base". Vectors of different models
+    /// cannot be compared.
+    fn id(&self) -> &str;
+    /// One unit vector per passage.
+    fn embed_passages(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>>;
+    /// The unit vector of what a person typed.
+    fn embed_query(&self, text: &str) -> Result<Vec<f32>>;
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Enrichment {
     pub title: String,
@@ -142,4 +155,7 @@ pub struct Engines<'a> {
     /// Speaker labels; without one the "speakers" stage waits (pending) and
     /// runs once the models are there.
     pub diarizer: Option<&'a dyn crate::speakers::Diarizer>,
+    /// None while its model is not installed: memories are still found by
+    /// their words, and get their vectors once it is.
+    pub embedder: Option<&'a dyn Embedder>,
 }

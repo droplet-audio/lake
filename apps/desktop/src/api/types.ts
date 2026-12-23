@@ -1,4 +1,5 @@
 // Types of the desktop UI <-> core contract (docs/UI-API.md).
+import type { OpenedResult, ShownResult } from "../lib/moments";
 
 export type Status =
   | { state: "ready" }
@@ -158,6 +159,8 @@ export interface Config {
   export: { enabled: boolean; path: string; folder: string; template: ExportTemplate; attach_audio: boolean };
   hooks: { enabled: boolean; timeout_seconds: number };
   droplet: { auto_sync: boolean; delete_after_sync: boolean };
+  /** `remember`: keep past searches and the result opened from each, on this computer. */
+  search: { remember: boolean };
   audio: {
     clean: boolean;
     remove_hum: boolean;
@@ -218,11 +221,32 @@ export interface MemoryDetail {
   dir: string;
 }
 
-export interface SearchHit {
-  id: string;
+/** One place in a memory that fits a search. */
+export interface Moment {
+  /** Where the quote is in the recording; both 0 when the match is the title. */
+  start_ms: number;
+  end_ms: number;
   /** Matches are wrapped in `[` and `]`, ellipses are `…`. */
   snippet: string;
+  speaker: string | null;
+  /** 0 to 1, higher fits better. */
+  score: number;
+  /** Every word of the search is in this passage or in the memory's title. */
+  all_words: boolean;
+  in_title: boolean;
+  /** No word of the search is in the quote: the passage is close to it in meaning. */
+  by_meaning: boolean;
+  /** Words of the quote that stand for a typed word nobody said as typed (the nearest spelling). */
+  near: string[];
+  /** Why it is listed: every word is there, every word once near spellings count, some words are missing, or none is there and it is close in meaning. Results come ordered by this, then by `score`. */
+  fit: "words" | "near" | "some" | "meaning";
+}
+
+/** A memory a search found: its best moment, then other moments of it that fit. */
+export interface SearchHit extends Moment {
+  id: string;
   rank: number;
+  more: Moment[];
 }
 
 export type RecordingStatus =
@@ -598,7 +622,14 @@ export interface LakeApi {
   stopRecording(): Promise<RecordingResult>;
   recordingState(): Promise<RecordingStatus>;
   resumeMemory(id: string): Promise<void>;
-  search(query: string): Promise<SearchHit[]>;
+  /** `since` (RFC 3339): only memories recorded from then on. */
+  search(query: string, since?: string | null): Promise<SearchHit[]>;
+  /** Keeps a search and the results opened from it on this computer. Noted again with the same `at` as more are opened, it stays one entry. `false`: the person switched that off. */
+  noteSearch(at: string, query: string, shown: ShownResult[], opened: OpenedResult[], since?: string | null): Promise<boolean>;
+  /** How many searches are kept. */
+  searchesKept(): Promise<number>;
+  /** Forgets every kept search; returns how many there were. */
+  clearSearches(): Promise<number>;
   /** Turn a label on or off by hand, or hand it back to Lake with `null`. */
   setLabel(id: string, label: string, on: boolean | null): Promise<Memory>;
   setTitle(id: string, title: string): Promise<Memory>;
