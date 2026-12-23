@@ -27,7 +27,7 @@ in the transcript.
 
 **A detail.** A question whose answer was said in the clip and is not in the question: a
 number, a price, a date, a name, a place. Each one is written by hand in two ways, as a person
-would ask it ("how much a day would they pay her to run her boat") and as the words remembered
+would ask it ("how much a day would they pay for running the boat") and as the words remembered
 from around it ("run boat pay per day"). 112 details, 224 searches.
 
 **A clip**, in five ways:
@@ -73,8 +73,8 @@ it: 0.2.1 can bring back the clip, not the detail.
 
 | A detail: what is typed | Set | Searches | Clip in first 3 |
 |---|---|---|---|
-| A question about the detail | conversations | 68 | 10.3% |
-| A question about the detail | videos | 44 | 11.4% |
+| A question about the detail | conversations | 68 | 11.8% |
+| A question about the detail | videos | 44 | 9.1% |
 | Words from around the detail | conversations | 68 | 57.4% |
 | Words from around the detail | videos | 44 | 72.7% |
 
