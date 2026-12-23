@@ -14,6 +14,7 @@ pub struct Config {
     pub droplet: DropletConfig,
     pub audio: AudioConfig,
     pub rules: RulesConfig,
+    pub search: SearchConfig,
     /// Labels the person made (`[[labels]]`), beside the ones Lake has.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub labels: Vec<crate::labels::OwnLabel>,
@@ -122,6 +123,21 @@ pub struct RulesConfig {
     pub off: Vec<String>,
 }
 
+/// Search itself has no settings; this is about what Lake keeps of its use.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SearchConfig {
+    /// Keep past searches and the result opened from each in
+    /// `<library>/searches.jsonl`, on this computer.
+    pub remember: bool,
+}
+
+impl Default for SearchConfig {
+    fn default() -> Self {
+        SearchConfig { remember: true }
+    }
+}
+
 impl Default for Config {
     fn default() -> Self {
         Config {
@@ -132,6 +148,7 @@ impl Default for Config {
             droplet: DropletConfig::default(),
             audio: AudioConfig::default(),
             rules: RulesConfig::default(),
+            search: SearchConfig::default(),
             labels: Vec::new(),
         }
     }
