@@ -23,6 +23,10 @@ run and everything else in the folder is left alone.
 `[hooks]` in `lake.toml` holds `enabled` (default true) and `timeout_seconds` (default 60);
 `lake config set hooks.enabled false` turns every hook off.
 
+Hooks do not run in a protected library (docs/VAULT.md): the files of a memory are locked
+files there, which a script cannot read and would damage by writing into. Nothing is noted in
+the memory or the event log for a hook that did not run.
+
 `lake hooks` lists the installed hooks and how each last went. A hook that failed for a memory
 is tried again by `lake resume <id>` (Try again in the app); hooks that worked are not run
 again by it.

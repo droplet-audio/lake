@@ -11,8 +11,12 @@ without `vault.json` is read and written exactly as before.
 
 Not locked yet, and so not safe to rely on: the copies a Droplet sync keeps under `droplet/`
 as it writes them, a recording in progress under `inbox/`, and the player's copy in the app's
-cache. A hook or a plugin's program is still handed the paths of a memory's files, which in a
-protected library are locked files it cannot read.
+cache.
+
+What a protected library does not do yet: run hooks, plugins' programs or your own scripts
+(they are handed the paths of a memory's files, which are locked files there, so Lake does
+not start them: docs/HOOKS.md, docs/PLUGINS.md), and open in the app, which has no screen to
+ask for the key and says so in a message box.
 
 ## The key
 

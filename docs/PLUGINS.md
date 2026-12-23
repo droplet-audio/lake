@@ -154,3 +154,6 @@ added on undo. On Windows it must be an `.exe`, `.cmd` or `.bat`.
 - On Windows a plugin cannot be a PowerShell or Python script by itself: wrap it in a `.cmd`.
 - A program is only started, and a note only added to, for an event about a memory.
 - No plugin for a reminders app (Apple Reminders and the like) yet.
+- In a protected library (docs/VAULT.md) no program is started, a plugin's or one of your
+  own under `scripts/`: the action fails and says why. The files a program is told about are
+  locked files there.

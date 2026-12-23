@@ -2034,6 +2034,19 @@ fn seek_tables(lib: &Library) {
     }
 }
 
+/// A protected library (docs/VAULT.md) is locked until it is given its key,
+/// and the app has no screen to ask for one yet. What it says instead of
+/// opening one; `None` for a plain library.
+fn cannot_open_yet(lib: &Library) -> Option<String> {
+    lib.is_protected().then(|| {
+        format!(
+            "The library at {} is a protected one, and this version of the Lake app cannot \
+             open a protected library yet. Nothing in the library was changed.",
+            lib.root.display()
+        )
+    })
+}
+
 /// Lake cannot start and there is no window to say so in: the reason goes
 /// into a message box of its own, and Lake quits when it is closed.
 fn say_and_quit(mut context: tauri::Context, message: String) {
@@ -2081,6 +2094,9 @@ pub fn run() {
         }
         Err(e) => panic!("create the library folder: {e:#}"),
     };
+    if let Some(why) = cannot_open_yet(&lib) {
+        return say_and_quit(context, why);
+    }
     let index = Index::open(&lib).expect("open the library index");
     let (tx, rx) = channel::<Job>();
     // left over from the last run: memories not finished, Droplet clips copied
@@ -2355,6 +2371,23 @@ mod tests {
             std::os::unix::fs::symlink(&other, lib.join("out")).unwrap();
             assert!(!scope.is_allowed(lib.join("out").join("taxes.pdf")));
         }
+    }
+
+    #[test]
+    fn a_protected_library_is_not_opened_by_the_app_yet() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("Lake");
+        let lib = Library::open_or_create(&root).unwrap();
+        assert_eq!(cannot_open_yet(&lib), None);
+        let key = lake_core::vault::Key::generate();
+        lake_core::vault::Vault::new(&key).save(&root).unwrap();
+        let lib = Library::open_or_create(&root).unwrap();
+        let why = cannot_open_yet(&lib).expect("a reason");
+        assert!(why.contains("cannot open a protected library yet"), "{why}");
+        assert!(why.contains(&root.display().to_string()), "{why}");
+        // unlocked by somebody else in this program, it is still not for the app
+        lib.unlock(key).unwrap();
+        assert!(cannot_open_yet(&lib).is_some());
     }
 
     #[test]
