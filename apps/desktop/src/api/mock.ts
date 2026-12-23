@@ -30,6 +30,7 @@ import type {
   ProgressEvent,
   RecordingResult,
   RecordingStatus,
+  Moment,
   SearchHit,
   LabelScore,
   Segment,
@@ -84,6 +85,7 @@ const defaultConfig = (): Config => ({
   export: { enabled: false, path: "", folder: "Lake", template: "obsidian", attach_audio: true },
   hooks: { enabled: true, timeout_seconds: 60 },
   droplet: { auto_sync: true, delete_after_sync: true },
+  search: { remember: true },
   audio: { clean: true, remove_hum: true, highpass_hz: 70, merge_mics: true, denoise: true, denoise_max_db: 12 },
 });
 
@@ -755,6 +757,8 @@ export function createMockApi(): LakeApi {
   const bus = new Emitter();
   const libraryPath = "/Users/you/Lake";
   let config = defaultConfig();
+  let searchesKept = 0;
+  let lastNoted = "";
   const params = new URLSearchParams(window.location.search);
   const installed = new Set(modelSpecs.map((m) => m.id));
   if (params.get("model") === "missing") {
@@ -824,7 +828,9 @@ export function createMockApi(): LakeApi {
 
   // Updates. `?update=ask` asks on first launch, `ready` has 0.1.1 downloaded,
   // `rollback` has a rollback downloaded, `offline` fails every check,
-  // `dev` is a build that cannot update itself.
+  // `dev` is a build that cannot update itself, `found` is a background check
+  // that finds 0.1.1 two seconds in and downloads it slowly (the update
+  // pop-up), `found-fails` is the same with a download that breaks half way.
   // ?login=on starts with the switch on, ?login=dev hides it (a developer build), ?login=fail refuses a change
   const loginMode = params.get("login") ?? "";
   let loginItem: LoginItem = { supported: loginMode !== "dev", enabled: loginMode === "on" };
@@ -882,6 +888,22 @@ export function createMockApi(): LakeApi {
     setPhase({ state: "ready", version: next, notes: releaseNotes, rollback: false });
     return update;
   };
+
+  if (updateMode === "found" || updateMode === "found-fails") {
+    void (async () => {
+      await sleep(2000);
+      const total = 24_800_000;
+      for (let done = 0; done < total; done += 400_000) {
+        if (updateMode === "found-fails" && done > total / 2) {
+          setPhase({ state: "error", message: "The download stopped before it finished. Lake will try again later." });
+          return;
+        }
+        setPhase({ state: "downloading", version: "0.1.1", done, total });
+        await sleep(120);
+      }
+      setPhase({ state: "ready", version: "0.1.1", notes: releaseNotes, rollback: false });
+    })();
+  }
 
   const check = (look: boolean) => {
     checking ??= runCheck(look).finally(() => {
@@ -994,18 +1016,6 @@ export function createMockApi(): LakeApi {
       });
   };
 
-  const snippetFor = (text: string, terms: string[]): string | null => {
-    const words = text.split(/\s+/);
-    const idx = words.findIndex((w) => terms.some((t) => w.toLowerCase().includes(t)));
-    if (idx < 0) return null;
-    const from = Math.max(0, idx - 6);
-    const to = Math.min(words.length, idx + 9);
-    const body = words
-      .slice(from, to)
-      .map((w) => (terms.some((t) => w.toLowerCase().includes(t)) ? `[${w}]` : w))
-      .join(" ");
-    return `${from > 0 ? "…" : ""}${body}${to < words.length ? "…" : ""}`;
-  };
 
   // HTML5 drag events stand in for Tauri's; dropped files are "imported" by name.
   const dragHandlers = (cb: (e: DragDropEvent) => void): Unlisten => {
@@ -1157,19 +1167,58 @@ export function createMockApi(): LakeApi {
       s.failure = undefined;
       enqueue(s);
     },
-    search: async (query) => {
+    search: async (query, since) => {
+      // A stand-in for Lake's search: moments are sentences of the transcript, best first.
       const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
       if (terms.length === 0) return [];
+      const has = (text: string) => terms.filter((t) => text.toLowerCase().includes(t)).length;
+      const mark = (text: string) =>
+        text
+          .split(/\s+/)
+          .map((w) => (terms.some((t) => w.toLowerCase().includes(t)) ? `[${w}]` : w))
+          .join(" ");
       const hits: SearchHit[] = [];
       for (const s of store.values()) {
-        const text = [s.memory.title, s.memory.summary ?? "", ...(s.transcript?.segments.map((x) => x.text) ?? [])].join(" ");
-        const lower = text.toLowerCase();
-        const count = terms.reduce((n, t) => n + (lower.includes(t) ? 1 : 0), 0);
-        if (count < terms.length) continue;
-        const snippet = snippetFor(text, terms) ?? s.memory.title;
-        hits.push({ id: s.memory.id, snippet, rank: -count });
+        if (since && Date.parse(s.memory.started_at ?? s.memory.created_at) < Date.parse(since)) continue;
+        const inTitle = has(s.memory.title);
+        const segs = s.transcript?.segments ?? [];
+        const moments: Moment[] = segs
+          .map((seg, i) => ({ seg, next: segs[i + 1], n: has(seg.text) }))
+          .filter((x) => x.n > 0)
+          .map(({ seg, next, n }) => ({
+            start_ms: seg.start_ms,
+            end_ms: next ? next.end_ms : seg.end_ms,
+            snippet: `${mark(seg.text)}${next ? ` ${mark(next.text)}` : ""}`,
+            speaker: seg.speaker,
+            score: n / terms.length,
+            all_words: has(`${seg.text} ${next?.text ?? ""} ${s.memory.title}`) === terms.length,
+            in_title: inTitle > 0,
+            by_meaning: false,
+            near: [],
+            fit: (has(`${seg.text} ${next?.text ?? ""} ${s.memory.title}`) === terms.length ? "words" : "some") as Moment["fit"],
+          }))
+          .sort((a, b) => b.score - a.score || a.start_ms - b.start_ms);
+        if (moments.length === 0 && inTitle > 0) {
+          moments.push({ start_ms: 0, end_ms: 0, snippet: mark(s.memory.title), speaker: null, score: inTitle / terms.length, all_words: inTitle === terms.length, in_title: true, by_meaning: false, near: [], fit: inTitle === terms.length ? "words" : "some" });
+        }
+        if (moments.length === 0) continue;
+        const [best, ...rest] = moments;
+        hits.push({ id: s.memory.id, rank: 0, ...best, more: rest.filter((m) => m.start_ms >= best.end_ms || m.end_ms <= best.start_ms).slice(0, 3) });
       }
-      return hits.sort((a, b) => a.rank - b.rank);
+      hits.sort((a, b) => Number(b.all_words) - Number(a.all_words) || b.score - a.score);
+      return hits.map((h, i) => ({ ...h, rank: i }));
+    },
+    noteSearch: async (at, query) => {
+      if (!config.search.remember) return false;
+      if (lastNoted !== `${at} ${query}`) searchesKept += 1;
+      lastNoted = `${at} ${query}`;
+      return true;
+    },
+    searchesKept: async () => searchesKept,
+    clearSearches: async () => {
+      const n = searchesKept;
+      searchesKept = 0;
+      return n;
     },
     setLabel: async (id, label, on) => {
       const s = get(id);

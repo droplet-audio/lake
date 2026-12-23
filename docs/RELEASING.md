@@ -31,7 +31,7 @@ gh workflow run feed.yml -f action=rollback -f version=0.3.0  # and its users go
 | `CHANGELOG.md` | Notes under **Unreleased** become the release notes and Lake's "What's new". |
 | `.github/workflows/cut-release.yml` | The whole release, from one button (below). Sets the version in the workspace `Cargo.toml` (the only place it lives; `tauri.conf.json` has none), moves the notes, commits, tags `vX`, pushes commit and tag to `main` together, then calls `release.yml` and `feed.yml`. |
 | `just release patch` (`scripts/release/release.sh`) | Presses that button from a terminal: `patch`, `minor`, `major` or an exact version, then `stable` (the default) or `beta`. Nothing in your clone changes. |
-| `.github/workflows/retry-release.yml` | Starts a release's failed jobs again when a build was cancelled because GitHub had no machine for it (macOS runners run short some days). At most three times, and never for a build that really failed. |
+| `.github/workflows/retry-release.yml` | The last resort when GitHub had no machine for a build (macOS runners run short some days; a job that waits 15 minutes for one is cancelled). `release.yml` builds such a build again inside the run. Only if that second try gets no machine either has the run failed, and this starts its failed jobs again: at most three times, never for a build that really failed, and the sign job then asks for its approval again. |
 | `.github/workflows/release.yml` | Called by `cut-release.yml` with the tag (which must be a version, on `main`); a pushed tag alone starts nothing. **Builds** macOS (Apple silicon and Intel), Windows x64 (NSIS, per-user) and Linux x64 (AppImage, .deb, .rpm, on Ubuntu 22.04 so it runs there) with `build.sh`, without the updater key; signs and notarizes macOS when Apple secrets exist. Then a separate **sign** job, which builds nothing, signs every installer with the updater key (`sign.py`), verifies each signature with `minisign` against the public key, and uploads to a **draft** release with `release.json` (this version's update manifest) and `SHA256SUMS.txt`. A published release is never rebuilt. |
 | `.github/workflows/feed.yml` | The only way the channels move: `publish`, `promote`, `pull`, `rollback`, `status`. Runs one at a time. `publish` downloads the draft and checks its checksums, signatures and manifest again before anyone can download it. Running an action twice changes nothing the second time. |
 | `scripts/release/feed.py`, `sign.py`, `build.sh`, `feed-sync.sh` | The rules behind the workflows, tested in `test_release.py` (which also runs `setup.sh` against a stand-in GitHub and checks the workflows' own rules: every action pinned to a commit, the key only in jobs that build nothing). |
@@ -48,7 +48,7 @@ version), and `stable` or `beta`.
 |---|---|---|
 | Version and notes | Works out the version, moves the **Unreleased** notes under it and shows them in the run's summary. Stops here, with nothing pushed, when Unreleased is empty or the version exists. | |
 | Commit and tag on main | Pushes the release commit (`chore: release X`) and the tag `vX`, both or neither. Stops if `main` moved meanwhile: run it again. | |
-| Build and sign | `release.yml`: four builds, and the sign job, which GitHub asks you to approve as the builds start. Approve then or later: it signs only once all four builds have succeeded (`wait-for-builds.sh`). | **Approve the sign job**, any time from the first minute. |
+| Build and sign | `release.yml`: four builds, and the sign job, which GitHub asks you to approve as the builds start. Approve then or later: it signs only once all four builds have succeeded (`wait-for-builds.sh`). A build that got no machine is built once more (**Build again**) while the approved sign job waits, so you are asked once; its first try stays in the run as a cancelled job, and the run can end red although the release is out (the last job, **The channel serves it**, is the one that says). | **Approve the sign job**, any time from the first minute. |
 | Publish | `feed.yml publish`: the draft is checked again and becomes public; Beta gets it. | |
 | Promote | `feed.yml promote`: Stable gets it. Skipped for `beta`. | |
 | The channel serves it | Asks the feed the way Lake does and fails unless it answers with the new version. | |
@@ -91,9 +91,17 @@ each job of `release.yml` names.
   how long a download may take, so it finishes on a slow connection; it is given up when
   nothing arrives for 30 seconds, or when the file passes 512 MB. A file that fails its
   signature is tried again a day later, not every hour.
-- **Installing.** Never on its own while Lake is open. When the download is verified a quiet
-  "Restart to update" button appears beside the status pill; the update also installs
-  whenever Lake quits, where that needs no password. Where it would (a `.deb` or `.rpm`
+- **Telling.** When a check finds a version, a pop-up says "An update is available" with
+  Close and Update, on every page but Settings (which shows updates itself) and never while
+  Lake records, imports or downloads a model; it opens when that ends. Update turns Close
+  off, shows the download's progress, and restarts Lake into the new version when the file is
+  verified. If Lake has started recording or importing by then, the pop-up says so, Close
+  comes back, and Lake restarts when the work ends if the pop-up is still open. A failed
+  download says why and offers Try again. Close keeps the quiet path below, and the same
+  version is not offered again until Lake reopens.
+- **Installing.** Never on its own while Lake is open: only after Update in the pop-up, or
+  from the quiet "Restart to update" button that appears beside the status pill when the
+  download is verified. The update also installs whenever Lake quits, where that needs no password. Where it would (a `.deb` or `.rpm`
   install, or a `Lake.app` in a folder you cannot write to), quitting just quits and the
   button stays for next time: a password prompt from an app that is closing is nobody's idea
   of quiet. The button is disabled while Lake records, imports, transcribes, downloads a
@@ -165,8 +173,9 @@ Linux VM, from the release's files:
 1. **Fresh install.** Install, open, record 5 seconds (macOS: the microphone prompt appears and
    the waveform moves; a silent take means the entitlement is missing), import a file.
 2. **Update.** On a machine with the previous version, on the Beta channel with checks on:
-   Check now, see "Restart to update", click it, confirm Settings shows the new version and
-   your memories are still there.
+   open Lake and wait for the "An update is available" pop-up, press Update, watch the bar,
+   and after the restart confirm Settings shows the new version and your memories are still
+   there.
 3. **Quit path.** Same, but quit Lake instead of clicking Restart; the next launch is new.
 4. macOS, once Apple signing is set up: `spctl -a -vv /Applications/Lake.app` says
    `accepted, source=Notarized Developer ID`. Before that: `codesign --verify --deep --strict
@@ -198,7 +207,9 @@ third-party packages, and anything a job can read, they can read. So:
   `main` may use that environment, and each run that asks for it waits for an approval, by
   any one of the environment's reviewers. The sign job asks when the builds start and waits
   for them itself, so the approval does not have to come at the end; if a build fails after
-  that, nothing is signed, and running the failed jobs again asks again.
+  that, nothing is signed, and running the failed jobs again asks again. A build that only
+  got no machine is built again inside the same run, under the approval already given: the
+  approval is for signing what that run's builds of that tag make, and that has not changed.
 - Only two jobs name that environment: release.yml's `sign` and feed.yml's `rollback`. Neither
   compiles anything; they install the locked Tauri CLI without running any package's install
   script, and sign. `test_release.py` fails if a job that builds ever names the key.
