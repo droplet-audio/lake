@@ -15,11 +15,15 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 - Building a rule: what a step does is picked from a list that says what each action is for, not from a menu. What Claude or ChatGPT writes is called "Claude response" or "ChatGPT response" (it was "Report"), and when a rule asks more than once, Change the title and Add to the memory let you pick which response they use.
 
+- In the "What should this step do?" pop-up, the title and Close stay in place while the list of actions scrolls.
+
 - An answer on a memory's Added tab shows a table as a table, and a link inside bold text as its words and address.
 
 - Lake tells you when a library was made by a newer Lake than the one you are running, and leaves it untouched until you update, instead of opening it.
 
 - Checking a key in Settings > Connections no longer waits for ever: the check, and every step that asks Claude or ChatGPT from the app, now reaches the service.
+
+- Editing a connection no longer asks for its key again: the key in the keychain shows as saved, and you can go straight on to the limits. The button on the Connections page is called "Edit…". The daily limits step says where a web search is turned on: in the rule, on its Ask step.
 
 - Forgetting a person in Settings > Speakers now also removes their voice print from every memory they speak in, deleted ones included. A name you typed into a memory stays.
 
@@ -27,9 +31,13 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 - Two new rule steps keep what Claude or ChatGPT wrote: "Change the title" names the memory after the report (a title you typed yourself is never replaced), and "Add to the memory" puts the report on the memory, on an Added tab beside what was said. Undo takes both back.
 
+- A memory that Claude or ChatGPT added to says so: its row in the lists carries a small Claude or OpenAI logo at the foot of its coloured ribbon, and the memory has a tab for each, "Added by Claude" and "Added by ChatGPT". Additions made before this update stay under "Added".
+
 - The Notion step is gone: rules can no longer make Notion pages, and Lake no longer talks to Notion.
 
 - Ask ChatGPT: a rule step can ask OpenAI's models the way Ask Claude asks Claude, with your own OpenAI API key (Settings > Connections, or `lake connect openai`). It is off until you set it up and sends only what Ask Claude would send.
+
+- While Claude or ChatGPT is still writing, "What rules did" says "Claude is working on it…" instead of a yellow "Could not: runs in the background". A step waiting for your yes, or one you said no to, no longer looks failed there either.
 
 - Writing a prompt for Ask Claude has room now: "Open the editor" gives a large box with bold, italic, heading and list buttons, buttons that drop in what was said, the title or an earlier step's result, and your saved prompts beside it to load, rename, save over or remove.
 

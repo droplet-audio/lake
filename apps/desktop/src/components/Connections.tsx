@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ConnectionChoice, ConnectionStatus, LakeApi } from "../api/types";
+import { keyStepDone } from "../lib/connections";
 import { errorMessage } from "../lib/format";
 import { strings } from "../strings";
 
@@ -87,9 +88,9 @@ function Setup({ c, api, onClose }: { c: ConnectionStatus; api: Api; onClose: (c
     <dialog ref={dialog} className="setup" aria-labelledby="setup-title" onClose={() => onClose(false)}>
       <div className="setup__eyebrow">{t.eyebrow(step + 1, screens)}</div>
       <h2 id="setup-title" className="setup__title">
-        {step === 0 ? t.connectTitle(c.name) : step === 1 ? (keyStep?.label ?? t.keyTitle) : t.limitsTitle}
+        {step === 0 ? t.connectTitle(c.name) : step === 1 ? (kept ? t.keyKeptTitle : (keyStep?.label ?? t.keyTitle)) : t.limitsTitle}
       </h2>
-      <p className="setup__body">{step === 0 ? c.about : step === 1 ? keyStep?.help || t.keyBody(c.name) : t.limitsBody}</p>
+      <p className="setup__body">{step === 0 ? c.about : step === 1 ? (kept ? t.keyKept : keyStep?.help || t.keyBody(c.name)) : t.limitsBody}</p>
       <div className="setup__bar" aria-hidden="true">
         {Array.from({ length: screens }, (_, n) => (
           <span key={n} className={n <= step ? "setup__seg setup__seg--done" : "setup__seg"} />
@@ -116,15 +117,15 @@ function Setup({ c, api, onClose }: { c: ConnectionStatus; api: Api; onClose: (c
               autoComplete="off"
               spellCheck={false}
               value={key}
+              placeholder={kept ? t.keySaved : undefined}
               onChange={(e) => {
                 setKey(e.target.value);
                 setChecked(null);
               }}
             />
           </label>
-          {kept && !key && <p className="setup__body">{t.keyKept}</p>}
           <button type="button" className="btn btn--small" disabled={busy || (!key.trim() && !kept)} onClick={check}>
-            {busy ? t.checking : t.check}
+            {busy ? t.checking : kept && !key.trim() ? t.checkSaved : t.check}
           </button>
           {checked !== null && (
             <div role="status">
@@ -149,6 +150,7 @@ function Setup({ c, api, onClose }: { c: ConnectionStatus; api: Api; onClose: (c
         </>
       )}
 
+      {step === 2 && c.caps.some((cap) => cap.name === "search") && <p className="setup__body">{t.limitsNotSwitch(c.name)}</p>}
       {step === 2 &&
         c.caps.map((cap) => (
           <label key={cap.name} className="setup__field">
@@ -173,7 +175,7 @@ function Setup({ c, api, onClose }: { c: ConnectionStatus; api: Api; onClose: (c
           {step === 0 ? t.cancel : t.back}
         </button>
         {step < screens - 1 ? (
-          <button type="button" className="btn btn--primary" disabled={step === 1 && checked === null} onClick={() => setStep(step + 1)}>
+          <button type="button" className="btn btn--primary" disabled={step === 1 && !keyStepDone({ kept, pasted: key, checked: checked !== null })} onClick={() => setStep(step + 1)}>
             {t.next}
           </button>
         ) : (

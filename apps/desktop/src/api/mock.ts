@@ -629,6 +629,14 @@ function build(seed: SeedMemory, libraryPath: string): Stored {
           title: "Silicone gasket: who can mould it",
           text: "Three moulders quote **0.8 mm silicone gaskets** at this volume.\n\n## Pick\n\nProtoLabs is quickest: 12 working days for a first tool.\n\n## Options\n\n| Moulder | Tool from | First parts |\n|---|---|---|\n| **ProtoLabs** | $1,900 | 12 days |\n| Xometry | $1,400 | 20 days |\n| A local shop | by phone | not known |\n\n- **[ProtoLabs quote page](https://www.protolabs.com/services/injection-molding/liquid-silicone-rubber/):** prices by part size\n\n## Assumptions\n\n- A thousand units in the first run.",
           at: new Date(Date.now() - 3600_000).toISOString(),
+          by: "claude",
+        },
+        {
+          id: "01JADDED0000000000000001",
+          title: "Second opinion on the gasket",
+          text: "The plan holds. Two things to check before ordering a tool:\n\n1. Shore hardness: 40A seals better, 60A keeps its shape.\n2. Whether the mesh can be moulded in, or has to be glued after.",
+          at: new Date(Date.now() - 3000_000).toISOString(),
+          by: "chatgpt",
         },
       ],
     }),
@@ -660,6 +668,7 @@ function build(seed: SeedMemory, libraryPath: string): Stored {
     source_kind: seed.sourceKind,
     source_name: seed.sourceName,
     status: seed.status,
+    added_by: seed.id === "m08" ? ["claude", "chatgpt"] : [],
   };
   const truth = new Map<string, string>();
   const speakers = labelSpeakers(transcript, truth);
