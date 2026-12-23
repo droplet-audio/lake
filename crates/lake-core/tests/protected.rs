@@ -704,15 +704,14 @@ fn a_library_is_protected_and_made_plain_again_with_every_file_as_it_was() -> Re
     use lake_core::vault::switch;
     let tmp = tempfile::tempdir()?;
     let lib = plain_library(tmp.path())?;
+    // a link is nobody's file to lock (links as Unix has them; the file
+    // outside the library is looked at on every system)
+    std::fs::write(tmp.path().join("elsewhere.md"), "kept elsewhere")?;
     #[cfg(unix)]
-    {
-        // a link is nobody's file to lock
-        std::fs::write(tmp.path().join("elsewhere.md"), "kept elsewhere")?;
-        std::os::unix::fs::symlink(
-            tmp.path().join("elsewhere.md"),
-            lib.root.join("notes").join("link.md"),
-        )?;
-    }
+    std::os::unix::fs::symlink(
+        tmp.path().join("elsewhere.md"),
+        lib.root.join("notes").join("link.md"),
+    )?;
     let before = on_disk(&lib);
     let times = changed_at(&lib);
     assert!(before.len() >= 15, "{:?}", before.keys());
