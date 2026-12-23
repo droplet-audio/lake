@@ -111,7 +111,84 @@ voices are far from the microphone), when a letter is mistyped, and nearly alway
 person asks or describes instead of quoting. A third remembered word makes it worse, not
 better.
 
-This is the baseline. A change to search adds its numbers here, measured the same way.
+This is the baseline. A change to search adds its numbers below, measured the same way.
+
+## Lake 0.3.0
+
+Measured on 22 December 2026 on the same machine and the same libraries, as 0.2.1 imported
+them, with main at f7b84c1, the commit 0.3.0 was cut from (the release commit after it changes
+only the version). It is the search that finds moments inside memories (#65), also by near
+spelling and by meaning (#73), and can be kept to a period of time (#74). Every result comes
+with a moment, so every column is filled. The columns are with the meaning model, which is
+what `lake search` and the app use, and the last one is `lake search --words-only`.
+
+| A detail: what is typed | Set | Searches | Clip in first 3 | Detail in first 3 | In the quote | With other moments | Detail in first 3, words only |
+|---|---|---|---|---|---|---|---|
+| A question about the detail | conversations | 68 | 95.6% | 86.8% | 82.4% | 95.6% | 86.8% |
+| A question about the detail | videos | 44 | 100.0% | 93.2% | 86.4% | 100.0% | 86.4% |
+| A question about the detail | meetings | 415 | 94.5% | 88.7% | 76.4% | 93.7% | 82.2% |
+| Words from around the detail | conversations | 68 | 97.1% | 94.1% | 83.8% | 97.1% | 91.2% |
+| Words from around the detail | videos | 44 | 100.0% | 90.9% | 88.6% | 97.7% | 88.6% |
+| Words from around the detail | meetings | 415 | 97.3% | 94.7% | 83.6% | 96.9% | 89.9% |
+
+| A clip: what is typed | Set | Searches | First | In first 5 | Moment | In first 5, words only |
+|---|---|---|---|---|---|---|
+| Two words you remember | conversations | 480 | 84.2% | 94.4% | 81.0% | 92.7% |
+| Two words you remember | videos | 265 | 91.7% | 99.2% | 82.6% | 98.5% |
+| Two words you remember | meetings | 944 | 74.8% | 89.8% | 70.0% | 85.7% |
+| Three words you remember | conversations | 480 | 94.8% | 98.1% | 91.7% | 97.3% |
+| Three words you remember | videos | 265 | 97.4% | 99.2% | 90.2% | 99.6% |
+| Three words you remember | meetings | 944 | 86.1% | 94.4% | 81.9% | 93.0% |
+| Three ordinary words | conversations | 480 | 91.5% | 96.7% | 88.1% | 95.8% |
+| Three ordinary words | videos | 265 | 92.5% | 99.6% | 85.3% | 99.2% |
+| Three ordinary words | meetings | 944 | 83.6% | 93.6% | 79.7% | 91.9% |
+| Two words, one mistyped | conversations | 480 | 81.0% | 91.2% | 77.3% | 90.6% |
+| Two words, one mistyped | videos | 265 | 90.6% | 98.5% | 81.5% | 97.7% |
+| Two words, one mistyped | meetings | 944 | 70.3% | 86.8% | 66.1% | 83.1% |
+| A description of the moment | conversations | 120 | 67.5% | 89.2% | 54.2% | 64.2% |
+| A description of the moment | videos | 96 | 94.8% | 99.0% | 87.5% | 99.0% |
+| A description of the moment | meetings | 472 | 89.6% | 97.7% | 74.2% | 88.3% |
+
+No search came back empty: this search lists what is nearest even when little fits. So the
+benchmark, which only asks for things that were recorded, cannot say how Lake answers a search
+for something that never was.
+
+Where 0.2.1 lists the clip for one detail question in eight and has no moment to open, this
+search opens within 30 seconds of the answer for 87% to 93% of them. A mistyped word, which
+0.2.1 never survives, still finds the clip among the first five for 87% to 98%, and a
+description for 89% to 99%. The meaning model carries the descriptions (the conversations go
+from 64% to 89% with it) and adds up to 7 points to the detail questions. On the two-word
+searches it adds 1 to 4 points: those are won by words.
+
+It is weakest where a description has to land on the moment and not only on the clip (the
+first result is the right moment for 54% of the conversations' descriptions and 74% of the
+meetings'), and on the meetings' short searches, where the recogniser heard a quarter of the
+distinctive words differently: the clip is first for 75% of the two-word searches there, and
+for 70% when one word is mistyped.
+
+A run with the meaning model takes about half a second a search here, because every
+`lake search` loads the model: 80 minutes for the three sets on four cores. With
+`--words-only` it takes under two.
+
+This search was shaped with all the searches of the conversations and the videos in view,
+before a part of them was held out (see the next section), so neither part of those two sets
+is unseen by it. The meetings are unseen: they were added after its ranking last changed, and
+nothing in it was tuned on them. For the record, the held-out part:
+
+| Held-out part: what is typed | Set | Searches | 0.2.1 | 0.3.0, words only | 0.3.0, with the meaning model |
+|---|---|---|---|---|---|
+| A question about the detail: detail in first 3 | conversations | 27 | no moments (clip in first 3: 7.4%) | 92.6% | 88.9% |
+| A question about the detail: detail in first 3 | videos | 25 | no moments (clip in first 3: 16.0%) | 84.0% | 92.0% |
+| A question about the detail: detail in first 3 | meetings | 158 | no moments (clip in first 3: 13.9%) | 77.8% | 88.0% |
+| Two words you remember: in first 5 | conversations | 200 | 70.0% | 92.5% | 93.0% |
+| Two words you remember: in first 5 | videos | 122 | 79.5% | 97.5% | 99.2% |
+| Two words you remember: in first 5 | meetings | 368 | 62.0% | 87.8% | 92.1% |
+| Two words, one mistyped: in first 5 | conversations | 200 | 0.5% | 90.0% | 91.5% |
+| Two words, one mistyped: in first 5 | videos | 122 | 0.8% | 95.9% | 96.7% |
+| Two words, one mistyped: in first 5 | meetings | 368 | 0.5% | 83.7% | 88.0% |
+| A description of the moment: in first 5 | conversations | 50 | 0.0% | 64.0% | 88.0% |
+| A description of the moment: in first 5 | videos | 42 | 0.0% | 100.0% | 100.0% |
+| A description of the moment: in first 5 | meetings | 184 | 0.0% | 87.0% | 98.4% |
 
 ## Tuning a search on it
 
