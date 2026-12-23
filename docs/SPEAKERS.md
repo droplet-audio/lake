@@ -251,6 +251,19 @@ name makes a new person; **Rename everywhere** renames the person in every
 memory; **This isn't X** forgets that match only; forgetting a person removes
 the name from every memory where it was only recognised.
 
+Forgetting a person (`lake voices --forget <id>`, Settings → Speakers) also
+removes their voice print from the library: from `voices.json` and from the
+`speakers.json` of every memory that carried the print under their name,
+the deleted memories still in `trash/` included. A name typed into a memory
+stays there, on a speaker without a print. Such a speaker can be named
+again, which makes the person known by name only: Lake has no print to
+recognise them by until a memory they are named in goes through the speaker
+stage again (`lake speakers <id>`). The stage keeps a typed name whose
+print is gone by when that speaker talks, and makes a print from the
+recording only if Lake knows the voice at that moment; a forgotten voice
+stays without one. Where the forgotten voice was merely recognised, a run of
+the stage makes a print for it as for any unnamed speaker.
+
 ## Licences
 
 | Model | Licence | Source |

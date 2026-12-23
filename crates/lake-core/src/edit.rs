@@ -301,7 +301,9 @@ pub fn name_speaker(
 }
 
 /// Forgets a remembered voice: memories that named it by voice alone go back
-/// to "Speaker n"; names you typed into a memory stay in that memory.
+/// to "Speaker n"; names you typed into a memory stay in that memory. The
+/// person's voice print goes from every memory that carried it, the deleted
+/// ones still in `trash/` included, so no file of the library holds it.
 pub fn forget_voice(lib: &Library, index: &Index, voice_id: &str) -> Result<()> {
     use crate::speakers::VoiceBook;
     let _book = crate::speakers::book_lock();
@@ -313,9 +315,42 @@ pub fn forget_voice(lib: &Library, index: &Index, voice_id: &str) -> Result<()> 
     }
     book.save(&lib.root)?;
     for dir in lib.memory_dirs() {
+        // first, while the speakers still say whose voice each is
+        drop_prints(&dir, voice_id)?;
         relabel_with_book(lib, index, &dir, &book)?;
     }
+    let trashed = std::fs::read_dir(lib.root.join("trash"))
+        .into_iter()
+        .flatten()
+        .flatten();
+    for entry in trashed {
+        if let Err(e) = drop_prints(&entry.path(), voice_id) {
+            tracing::warn!("{}: {e:#}", entry.path().display());
+        }
+    }
     Ok(())
+}
+
+/// Takes the voice print away from every speaker of the memory in `dir`
+/// that is the voice `voice_id`, however it came by the name. The speaker
+/// and its turns stay. True if a print was removed.
+fn drop_prints(dir: &Path, voice_id: &str) -> Result<bool> {
+    let Some(mut sp) = crate::speakers::Speakers::read(dir)? else {
+        return Ok(false);
+    };
+    let mut dropped = false;
+    for s in sp.speakers.iter_mut() {
+        if s.voice_id.as_deref() == Some(voice_id) && !s.print.is_empty() {
+            // the seconds of speech it was made from stand in the talk time
+            s.print = Vec::new();
+            s.print_s = 0.0;
+            dropped = true;
+        }
+    }
+    if dropped {
+        sp.write(dir)?;
+    }
+    Ok(dropped)
 }
 
 /// Renames a remembered person everywhere ("Anna" becomes "Anna Kovacs").

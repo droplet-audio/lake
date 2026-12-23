@@ -288,14 +288,16 @@ pub struct KnownVoice {
 
 impl KnownVoice {
     fn settle(&mut self) {
-        let dim = self.taught.first().map(|t| t.print.len()).unwrap_or(0);
+        // A speaker whose print was removed (its person was forgotten) can
+        // still be named: it gives the voice its name and no print.
+        let heard = || self.taught.iter().filter(|t| !t.print.is_empty());
+        let dim = heard().next().map(|t| t.print.len()).unwrap_or(0);
         let mut mean = vec![0f32; dim];
         // (all as long as each other: a plain mean, exactly as before)
-        let even = self
-            .taught
-            .iter()
-            .all(|t| t.seconds() == self.taught[0].seconds());
-        for t in &self.taught {
+        let even = heard()
+            .next()
+            .is_none_or(|first| heard().all(|t| t.seconds() == first.seconds()));
+        for t in heard() {
             if t.print.len() == dim {
                 let w = if even { 1.0 } else { reliability(t.seconds()) };
                 for (m, v) in mean.iter_mut().zip(&t.print) {
@@ -304,13 +306,18 @@ impl KnownVoice {
             }
         }
         normalize(&mut mean);
+        let samples = heard().count() as u32;
         self.print = mean;
-        self.samples = self.taught.len() as u32;
+        self.samples = samples;
     }
 
     /// Seconds of speech this voice is known from.
     pub fn seconds(&self) -> f32 {
-        self.taught.iter().map(|t| t.seconds()).sum()
+        self.taught
+            .iter()
+            .filter(|t| !t.print.is_empty())
+            .map(|t| t.seconds())
+            .sum()
     }
 }
 
@@ -1114,6 +1121,28 @@ mod tests {
         assert!((p[0] - p[1]).abs() < 1e-6);
         assert!(((p[0] * p[0] + p[1] * p[1]) - 1.0).abs() < 1e-5);
         assert_eq!(book.get(ME).unwrap().samples, 2);
+    }
+
+    #[test]
+    fn a_speaker_without_a_print_names_a_voice_and_teaches_it_nothing() {
+        let mut book = VoiceBook::default();
+        // a speaker whose print was removed is named: the person is known by name
+        let anna = book.learn(None, "Anna", "m1/S1", &[]);
+        let v = book.get(&anna).unwrap();
+        assert!(v.print.is_empty());
+        assert_eq!((v.samples, v.seconds()), (0, 0.0));
+        assert!(recognise(&book, &[1.0, 0.0], 10.0).is_none());
+        // a speaker with a print then teaches the voice as if it were the first
+        book.learn(Some(&anna), "Anna", "m2/S1", &[1.0, 0.0]);
+        let v = book.get(&anna).unwrap();
+        assert_eq!(v.print, [1.0, 0.0]);
+        assert_eq!((v.samples, v.seconds()), (1, UNKNOWN_PRINT_S));
+        assert!(recognise(&book, &[1.0, 0.0], 10.0).is_some());
+        // and each is taken back on its own
+        assert!(book.unlearn(&anna, "m2/S1"));
+        assert!(book.get(&anna).unwrap().print.is_empty());
+        assert!(book.unlearn(&anna, "m1/S1"));
+        assert!(book.get(&anna).is_none());
     }
 
     #[test]

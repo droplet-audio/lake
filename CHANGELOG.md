@@ -13,6 +13,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 - Checking a key in Settings > Connections no longer waits for ever: the check, and every step that asks Claude or ChatGPT from the app, now reaches the service.
 
+- Forgetting a person in Settings > Speakers now also removes their voice print from every memory they speak in, deleted ones included. A name you typed into a memory stays.
+
 - Two new rule steps keep what Claude or ChatGPT wrote: "Change the title" names the memory after the report (a title you typed yourself is never replaced), and "Add to the memory" puts the report on the memory, on an Added tab beside what was said. Undo takes both back.
 
 - The Notion step is gone: rules can no longer make Notion pages, and Lake no longer talks to Notion.
