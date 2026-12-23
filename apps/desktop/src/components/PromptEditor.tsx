@@ -9,6 +9,8 @@ interface Props {
   api: Pick<LakeApi, "listPrompts" | "savePrompt" | "removePrompt">;
   /** The prompt as the step has it. */
   value: string;
+  /** The model the prompt is for. */
+  who: string;
   /** What the steps above make, by the names a prompt uses. */
   above: string[];
   /** Done: the text the step takes, or null to leave it as it was. */
@@ -20,7 +22,7 @@ interface Props {
  * can read from the memory, and the person's saved prompts to load, name
  * and keep. A saved prompt is copied in; changing it later changes no rule.
  */
-export function PromptEditor({ api, value, above, onClose }: Props) {
+export function PromptEditor({ api, value, above, who, onClose }: Props) {
   const t = strings.rules.editor;
   const dialog = useRef<HTMLDialogElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
@@ -131,7 +133,7 @@ export function PromptEditor({ api, value, above, onClose }: Props) {
               </button>
             ))}
           </div>
-          <textarea ref={box} className="input prompt-editor__box" aria-label={strings.rules.steps.prompt} value={text} placeholder={strings.rules.steps.promptPlaceholder} onChange={(e) => setText(e.target.value)} />
+          <textarea ref={box} className="input prompt-editor__box" aria-label={strings.rules.steps.prompt(who)} value={text} placeholder={strings.rules.steps.promptPlaceholder} onChange={(e) => setText(e.target.value)} />
           <div className="prompt-editor__keep">
             <input className="input" aria-label={t.name} placeholder={t.name} value={name} onChange={(e) => setName(e.target.value)} />
             <button type="button" className="btn btn--small" disabled={!name.trim() || !text.trim()} onClick={keep}>

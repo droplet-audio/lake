@@ -244,6 +244,8 @@ struct Scope<'a> {
     captures: &'a [String],
     /// Results of the steps above this one.
     made: &'a [String],
+    /// The action of each of those steps, in the same order.
+    makers: &'a [String],
     /// Results of this step and the ones below: not there yet.
     later: &'a [String],
 }
@@ -926,6 +928,13 @@ fn action(
                             "fill_from = \"{from}\" names a result no earlier step makes"
                         ));
                     }
+                    // the service that wrote it fills from it, so the text
+                    // goes to no second one
+                    let maker = names.made.iter().position(|n| *n == from);
+                    let with = maker.and_then(|n| crate::connections::filler(&names.makers[n]));
+                    if let (Some(with), false) = (with, t.contains_key("fill_with")) {
+                        t.insert("fill_with".into(), Value::String(with));
+                    }
                     t.insert(
                         "fill_from".into(),
                         Value::String(format!("{{{{ {from} }}}}")),
@@ -1032,11 +1041,20 @@ fn rule(
             _ => String::new(),
         })
         .collect();
+    let makers: Vec<String> = def
+        .then
+        .iter()
+        .map(|t| match t.get("action") {
+            Some(Value::String(s)) => s.clone(),
+            _ => String::new(),
+        })
+        .collect();
     let mut then = Vec::new();
     for (n, t) in def.then.iter().enumerate() {
         let scope = Scope {
             captures: &names,
             made: &into[..n],
+            makers: &makers[..n],
             later: &into[n..],
         };
         let step =

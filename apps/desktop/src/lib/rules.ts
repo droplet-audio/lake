@@ -24,11 +24,24 @@ export const ACT_KINDS: { action: string; arg: string; input: ActInput }[] = [
   { action: "tag.add", arg: "tag", input: "text" },
   { action: "script.run", arg: "script", input: "script" },
   { action: "anthropic.ask", arg: "prompt", input: "prompt" },
+  { action: "openai.ask", arg: "prompt", input: "prompt" },
   { action: "notion.create-page", arg: "database", input: "notion" },
 ];
 
 /** What a step makes, by the name the steps below use for it. */
-export const MAKES: Record<string, string> = { "anthropic.ask": "report", "notion.create-page": "page" };
+export const MAKES: Record<string, string> = { "anthropic.ask": "report", "openai.ask": "report", "notion.create-page": "page" };
+
+/** The steps that ask a model, with the name people know it by. */
+export const ASKERS: Record<string, string> = { "anthropic.ask": "Claude", "openai.ask": "ChatGPT" };
+
+/** Who fills the fields a step leaves open: the model that wrote the report above it, else Claude. */
+export function filler(then: { action: string }[], step: number): string {
+  const asked = then.slice(0, step).filter((a) => a.action in ASKERS);
+  return ASKERS[asked[asked.length - 1]?.action] ?? ASKERS["anthropic.ask"];
+}
+
+/** A value's `by` when a model filled it. */
+export const byModel = (by: string | undefined): string | null => Object.values(ASKERS).find((name) => name.toLowerCase() === by) ?? null;
 
 /** What a prompt or a field can take from the memory. `field` ones are short enough for a field. */
 export const MEMORY_CHIPS: { name: "text" | "title" | "aboutMe"; chip: string; field: boolean }[] = [
@@ -70,7 +83,7 @@ export function wire(then: SimpleAct[]): SimpleAct[] {
       if (!(args.fill_hint ?? "").trim()) delete args.fill_hint;
       return { ...a, args, flags: { ...a.flags, ask_first: a.flags?.ask_first !== false } };
     }
-    if (a.action === "anthropic.ask") report = name;
+    if (a.action in ASKERS) report = name;
     return { ...a, args };
   });
 }
@@ -129,7 +142,8 @@ export function sayAct(a: SimpleAct, labels: Names, pluginTitle?: string | null)
     case "script.run":
       return t.acts.script(arg("script"));
     case "anthropic.ask":
-      return a.flags?.search ? t.acts.askSearch : t.acts.ask;
+    case "openai.ask":
+      return a.flags?.search ? t.acts.askSearch(ASKERS[a.action]) : t.acts.ask(ASKERS[a.action]);
     case "notion.create-page":
       return t.acts.notion;
     default:

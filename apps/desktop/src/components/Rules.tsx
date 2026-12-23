@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import type { LabelInfo, LakeApi, PluginList, RuleActivity, RuleListing, RuleView, SimpleField, SimpleRule } from "../api/types";
 import { dayKey, dayLabel, errorMessage, formatTime } from "../lib/format";
 import { runsByDay } from "../lib/runs";
-import { ACT_KINDS, MAKES, SUBJECTS, fromGroups, missing, needsBrackets, phrasesOf, sayCond, sayThen, suggestTitle, toGroups, wire, type Join } from "../lib/rules";
+import { ACT_KINDS, ASKERS, MAKES, SUBJECTS, filler, fromGroups, missing, needsBrackets, phrasesOf, sayCond, sayThen, suggestTitle, toGroups, wire, type Join } from "../lib/rules";
 import { MakesChip, NotionStep, PromptStep } from "./RuleSteps";
 import { TryRule } from "./TryRule";
 import { undoLeavesScript } from "../lib/today";
@@ -291,8 +291,8 @@ function Editor({ api, rule, labels, scripts, onSave, onCancel, onDelete }: Edit
               )}
             </div>
             {hint && <p className="builder__hint">{hint}</p>}
-            {input === "prompt" && <PromptStep api={api} value={a.value} args={a.args} flags={a.flags} fields={a.fields} above={made.slice(0, i).filter(Boolean)} onChange={(patch) => setAct(i, patch)} />}
-            {input === "notion" && <NotionStep api={api} value={a.value} args={a.args} flags={a.flags} fields={a.fields} above={made.slice(0, i).filter((name, n) => name && draft.then[n].action === "anthropic.ask")} onChange={(patch) => setAct(i, patch)} />}
+            {input === "prompt" && <PromptStep api={api} value={a.value} args={a.args} flags={a.flags} fields={a.fields} above={made.slice(0, i).filter(Boolean)} who={ASKERS[a.action]} onChange={(patch) => setAct(i, patch)} />}
+            {input === "notion" && <NotionStep api={api} value={a.value} args={a.args} flags={a.flags} fields={a.fields} above={made.slice(0, i).filter((name, n) => name && draft.then[n].action in ASKERS)} who={filler(draft.then, i)} onChange={(patch) => setAct(i, patch)} />}
             </Fragment>
           );
         })}
