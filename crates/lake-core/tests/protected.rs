@@ -429,6 +429,56 @@ fn a_locked_library_gives_nothing_and_loses_nothing() -> Result<()> {
     Ok(())
 }
 
+/// What must not be lost (the copy of a clip that is then removed from a
+/// Droplet) is written locked, flushed, and read back through the key.
+#[test]
+fn what_must_not_be_lost_is_written_locked_and_read_back() -> Result<()> {
+    use lake_core::library::{append_durable, read, write_durable};
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path().join("Lake");
+    let (lib, key) = protected_library(&root)?;
+    let dir = root.join("droplet").join("AB12");
+    std::fs::create_dir_all(dir.join("raw"))?;
+    let clip: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+    let raw = dir.join("raw").join("1_1.drp");
+    write_durable(&raw, &clip)?;
+    assert!(vault::is_sealed(&std::fs::read(&raw)?));
+    assert!(read(&raw)? == clip);
+    let ledger = dir.join("synced.txt");
+    append_durable(&ledger, b"v2 1 1 200000 7 60000\n")?;
+    append_durable(&ledger, b"v2 2 2 100 7 90000\n")?;
+    assert!(vault::is_sealed(&std::fs::read(&ledger)?));
+    assert_eq!(
+        read(&ledger)?,
+        b"v2 1 1 200000 7 60000\nv2 2 2 100 7 90000\n"
+    );
+    let left: Vec<PathBuf> = files_under(&dir);
+    assert_eq!(left.len(), 2, "no temporary file is left: {left:?}");
+
+    // locked: neither is written, and what is there stays as it is
+    let before = (std::fs::read(&raw)?, std::fs::read(&ledger)?);
+    lib.lock();
+    assert!(write_durable(&raw, b"other").is_err());
+    assert!(write_durable(&dir.join("raw").join("2_2.drp"), &clip).is_err());
+    assert!(append_durable(&ledger, b"v2 3 3 100 7 99000\n").is_err());
+    assert!(before == (std::fs::read(&raw)?, std::fs::read(&ledger)?));
+    assert_eq!(files_under(&dir).len(), 2);
+    lib.unlock(key)?;
+    assert!(read(&raw)? == clip);
+
+    // and in a plain library the file is the bytes that were given
+    let plain = tmp.path().join("Plain").join("droplet");
+    std::fs::create_dir_all(&plain)?;
+    Library::open_or_create(tmp.path().join("Plain"))?;
+    write_durable(&plain.join("1_1.drp"), &clip)?;
+    assert!(std::fs::read(plain.join("1_1.drp"))? == clip);
+    append_durable(&plain.join("synced.txt"), b"1 1\n")?;
+    append_durable(&plain.join("synced.txt"), b"2 2\n")?;
+    assert_eq!(std::fs::read(plain.join("synced.txt"))?, b"1 1\n2 2\n");
+    assert_eq!(files_under(&plain).len(), 2);
+    Ok(())
+}
+
 /// The index of a library that was plain until now: locked with everything
 /// it held (what was found in recordings, the event log, what the person
 /// corrected), and made plain again the same way.

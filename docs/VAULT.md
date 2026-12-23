@@ -16,10 +16,15 @@ What a protected library does not do yet:
 - record (`lake record` writes a plain file as the sound comes in, and refuses);
 - work on Windows (see "The index").
 
-Not locked yet, and so not safe to rely on once the app opens such a library: the copies a
-Droplet sync keeps under `droplet/` as it writes them, and the copy the player makes in the
-app's cache when it plays a recording. `lake protect` removes the player's copies that are
-there and, run again, locks any plain file it finds where locked files live.
+Not locked yet, and so not safe to rely on once the app opens such a library: a recording
+as it is being made (`inbox/`), and the copy the player makes in the app's cache when it
+plays a recording. `lake protect` removes the player's copies that are there and, run again,
+locks any plain file it finds where locked files live.
+
+A Droplet sync writes its copies under `droplet/` locked (the FLAC, its note, the device's
+own bytes in `raw/`, the ledger), each flushed to the disk and read back through the key
+before the clip may be removed from the Droplet (`library::write_durable`). While the
+library is locked a sync copies nothing and removes nothing from the Droplet.
 
 Protection is against whoever gets at the files: a copied folder, a backup, a lost disk,
 another account, a program that reads files. It does not hide a library from a program that

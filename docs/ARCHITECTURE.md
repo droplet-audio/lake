@@ -178,8 +178,10 @@ Windows build keeps plain SQLite and cannot open a protected library yet. `vault
 turns a library into a protected one and back, file by file, each copy read back and
 compared before it takes the original's place: `lake protect` and `lake unprotect`. Every
 other `lake` command asks for the passphrase of a protected library first. Such a library
-runs no hooks and starts no plugin's program, and the app does not open one yet. Format and
-what is still missing: docs/VAULT.md.
+runs no hooks and starts no plugin's program, and the app does not open one yet. A Droplet
+sync writes its copies through the same door (`library::write_durable`: flushed, then read
+back through the key), so they are locked files there. Format and what is still missing:
+docs/VAULT.md.
 
 ## Labels and learning
 
