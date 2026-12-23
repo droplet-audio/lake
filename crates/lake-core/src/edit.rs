@@ -174,27 +174,54 @@ pub fn set_done(lib: &Library, index: &Index, id: &str, todo: &str, done: bool) 
     heard(lib, index, &dir, m)
 }
 
-/// Remove a memory from the library (its directory goes to `trash/`).
+/// Remove a memory from the library. Its directory goes to `trash/`, where
+/// it stays for `trash::KEEP_DAYS` days, and the other copies Lake made of
+/// its recording go at once (`trash::remove_copies`).
 /// Deleting one that is already gone succeeds: the outcome asked for holds.
 pub fn delete(lib: &Library, index: &Index, id: &str) -> Result<()> {
+    delete_from(lib, index, id, crate::trash::playback_cache().as_deref())
+}
+
+/// `delete`, naming the folder the player's copies are in.
+pub fn delete_from(lib: &Library, index: &Index, id: &str, playback: Option<&Path>) -> Result<()> {
+    let warn = |what: &Path| tracing::warn!("still there: {}", what.display());
     let Ok(dir) = locate(lib, index, id) else {
         // gone from disk (a second click, or removed by hand): drop the index row too
         index.remove(id)?;
+        crate::trash::remove_playback(id, playback, &mut |p| {
+            if std::fs::remove_file(p).is_err() && p.exists() {
+                warn(p)
+            }
+        });
         return Ok(());
     };
-    let trash = lib.root.join("trash");
+    let memory = Library::read_memory(&dir).ok();
+    let trash = crate::trash::dir(lib);
     std::fs::create_dir_all(&trash)?;
     let name = dir
         .file_name()
         .map(|n| n.to_os_string())
         .unwrap_or_default();
-    std::fs::rename(&dir, trash.join(name))?;
+    let kept = trash.join(name);
+    std::fs::rename(&dir, &kept)?;
+    if let Err(e) = crate::trash::mark(&kept) {
+        // without the note its thirty days start when Lake next looks
+        tracing::warn!("{}: {e:#}", kept.display());
+    }
     index.remove(id)?;
     if let Err(e) = crate::searches::forget_memory(lib, id) {
         tracing::warn!("search history still names {id}: {e}");
     }
+    if let Some(m) = &memory {
+        for problem in crate::trash::remove_copies(lib, index, m, &kept, playback) {
+            tracing::warn!("a copy of {id} is still there: {problem}");
+        }
+    }
     index.emit(MEMORY_DELETED, Some(id), BY_USER, json!({}))?;
     crate::rules::settle(lib, index);
+    if let Err(e) = crate::trash::sweep(lib) {
+        tracing::warn!("emptying the trash: {e:#}");
+    }
     Ok(())
 }
 

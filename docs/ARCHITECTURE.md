@@ -132,8 +132,30 @@ with an index of its own. Contract: docs/CONNECTIONS.md.
 <library>/lake.toml, lake.sqlite, state.json, searches.jsonl, memories/YYYY/MM/DD/<stamp>-<ulid>/, learned/, models/, hooks/<event>/, rules/*.toml, rules/lists/*.txt, plugins/<folder>/plugin.toml, notes/<note>.md, scripts/, trash/, inbox/
 ```
 
+`trash/` holds deleted memories (`lake-core/src/trash.rs`). `edit::delete` moves a memory's
+folder there, writes `deleted.json` (`{"at": …}`) into it, and removes the other copies Lake
+made of the recording: the player's WAV in the app's cache, and for a clip synced from a
+Droplet its FLAC, note and `raw/` bytes under `droplet/<serial>/`, when the memory was imported
+from that FLAC and no other memory was. `synced.txt` keeps the clip's line, so a Droplet that
+still holds the clip does not hand it over again. A clip synced before notes were written
+loses its FLAC only, and only when its bytes are the memory's. What the notes export wrote into
+a folder of the person's is not touched. `trash::sweep` removes a folder for good 30 days
+after its `deleted.json` says (`KEEP_DAYS`); it runs when the app starts, when the app's
+Settings are opened, on `lake trash` and after every delete. A folder with no `deleted.json`
+gets one when it is first seen, so nothing deleted before this existed goes early.
+`trash::empty` removes everything at once (Settings > Maintenance, `lake trash empty`). Until
+then a memory comes back by moving its folder under `memories/` and running `lake reindex`;
+a Droplet clip's copies under `droplet/` do not come back with it.
+
 `inbox/` holds a recording from the moment Record is pressed until its import succeeds
 (then the copy inside the memory is the only one). A crash leaves the WAV there.
+
+The library folder belongs to one account: on macOS and Linux `Library::open_or_create` makes
+it with rights for its owner only (`0700`) and takes the group's and everyone else's rights
+away from one that is already there (`library::create_private`), each time it is opened. The
+rights of what is inside are left as they are, since nobody else can get that far, and a hook
+stays runnable. The app keeps its playback copies in a folder closed the same way. On Windows
+the folder keeps the rights of the place it is in; a home folder there is its account's alone.
 
 ## Labels and learning
 

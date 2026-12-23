@@ -36,6 +36,7 @@ impl Library {
 
     pub fn open_or_create(root: impl Into<PathBuf>) -> Result<Library> {
         let root = absolute_path(&root.into())?;
+        create_private(&root)?;
         for sub in ["memories", "learned", "models", "hooks"] {
             std::fs::create_dir_all(root.join(sub))
                 .with_context(|| format!("create {}", root.join(sub).display()))?;
@@ -178,6 +179,55 @@ pub fn absolute_path(p: &Path) -> Result<PathBuf> {
         .collect())
 }
 
+/// Makes the folder `dir` (and the folders above it that are missing) so
+/// that only the account it belongs to can enter it: everything inside is
+/// then out of reach of the computer's other accounts, whatever its own
+/// rights say. A folder that is already there is corrected. On Windows this
+/// only creates the folder: it keeps the rights of the place it is in, and a
+/// home folder is its account's alone there.
+pub fn create_private(dir: &Path) -> Result<()> {
+    if !dir.is_dir() {
+        if let Some(above) = dir.parent() {
+            std::fs::create_dir_all(above)
+                .with_context(|| format!("create {}", above.display()))?;
+        }
+        #[cfg(unix)]
+        let made = {
+            use std::os::unix::fs::DirBuilderExt;
+            std::fs::DirBuilder::new().mode(0o700).create(dir)
+        };
+        #[cfg(not(unix))]
+        let made = std::fs::create_dir(dir);
+        match made {
+            Ok(()) => {}
+            // made by someone else in the meantime
+            Err(_) if dir.is_dir() => {}
+            Err(e) => return Err(e).with_context(|| format!("create {}", dir.display())),
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(dir)
+            .with_context(|| format!("read {}", dir.display()))?
+            .permissions()
+            .mode();
+        if mode & 0o077 != 0 {
+            // A folder Lake may use but not change (another account's, a disk
+            // that keeps no rights) still opens: the person is told, once per start.
+            if let Err(e) =
+                std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode & !0o077))
+            {
+                tracing::warn!(
+                    "{} can be read by other accounts on this computer: {e}",
+                    dir.display()
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
     let tmp = path.with_extension(format!(
         "{}.tmp",
@@ -228,5 +278,39 @@ mod tests {
             .any(|c| matches!(c, std::path::Component::CurDir)));
         assert!(lib.root.ends_with("scratch/Lake"));
         assert!(lib.root.join("memories").is_dir());
+    }
+
+    #[cfg(unix)]
+    fn mode(p: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(p).unwrap().permissions().mode() & 0o7777
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_new_library_is_its_owners_alone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let lib = Library::open_or_create(tmp.path().join("shelf").join("Lake")).unwrap();
+        assert_eq!(mode(&lib.root), 0o700);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_open_library_is_closed_to_other_accounts_and_its_files_stay_as_they_are() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("Lake");
+        let hook = root.join("hooks").join("on-memory").join("10-note.sh");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        std::fs::write(&hook, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o755)).unwrap();
+        Library::open_or_create(&root).unwrap();
+        assert_eq!(mode(&root), 0o700);
+        assert_eq!(mode(&hook), 0o755, "a hook must stay runnable");
+        // a folder its owner narrowed further is left alone
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        Library::open_or_create(&root).unwrap();
+        assert_eq!(mode(&root), 0o700);
     }
 }
