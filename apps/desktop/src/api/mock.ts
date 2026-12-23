@@ -1321,17 +1321,7 @@ export function createMockApi(): LakeApi {
         steps: (found.simple?.then ?? []).map((a) =>
           a.action === "anthropic.ask" || a.action === "openai.ask"
             ? { action: a.action, ok: true, note: a.action === "openai.ask" ? "asked ChatGPT" : "asked Claude", into: "report", reused: new Date(Date.now() - 86400000).toISOString(), made: { kind: "document" as const, title: "Powder skis", body: "Pick the Maverick: it is $449.99 at Evo, the lowest price this week.\n\n- Maverick 105, $449.99, Evo\n- Sender 104, $499.00, REI" } }
-            : a.action === "notion.create-page"
-              ? {
-                  action: a.action, ok: true, note: "would make a page in Notion", into: "page",
-                  made: { kind: "document" as const, title: "", body: "(page: made when the rule really runs)" },
-                  values: [
-                    ...Object.values(a.fields ?? {}).map((f) => ({ name: f.name, value: f.always ?? null, by: "rule", note: f.empty ? "the rule leaves it empty" : undefined })),
-                    { name: "content", value: "Pick the Maverick: it is $449.99 at Evo, the lowest price this week.", by: "rule" },
-                    { name: "Other fields", value: "filled when the rule really runs", by: "claude" },
-                  ],
-                }
-              : { action: a.action, ok: true, note: "would show it in Needs you" },
+            : { action: a.action, ok: true, note: "would show it in Needs you" },
         ),
       };
     },
@@ -1411,9 +1401,7 @@ export function createMockApi(): LakeApi {
       if (key !== null && !key.startsWith("sk-")) throw new Error(`${c.name} does not know this key. Copy it again from its key page.`);
       return "Checked by listing the models it can use. Nothing was billed and none of your text was sent.";
     },
-    connectionChoices: async (id, step) => {
-      if (id === "notion" && step === "database") return [{ value: "ds-deals", label: "Deals" }, { value: "ds-reading", label: "Reading list" }];
-      if (id === "notion") return [{ value: "title", label: "Name" }, { value: "lnk", label: "Link" }, { value: "prc", label: "Price" }, { value: "shop", label: "Shop" }];
+    connectionChoices: async (id) => {
       if (id === "openai") return [{ value: "gpt-6.3-astra", label: "gpt-6.3-astra" }, { value: "gpt-6.1-terra", label: "gpt-6.1-terra" }, { value: "gpt-6-luna", label: "gpt-6-luna" }];
       return [
         { value: "claude-opus-5-6", label: "Claude Opus 5.6" },

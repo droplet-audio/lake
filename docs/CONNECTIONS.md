@@ -152,8 +152,10 @@ code (`connections/asker.rs`). What differs is the service:
 
 ## Filling fields
 
-An action that takes fields, such as a Notion page, can leave some of them to a model. Lake
-then makes one more short call (`anthropic.fill` or `openai.fill` in the record; a rule
+An action that takes fields can leave some of them to a model. No action that ships with
+Lake takes fields today (the Notion one was taken out; its code is kept with the tests, in
+`crates/lake-core/tests/support/notion.rs`), so this is groundwork for the next destination.
+Lake then makes one more short call (`anthropic.fill` or `openai.fill` in the record; a rule
 cannot write either) before the step shows or sends anything. The call goes to the service
 that wrote the result the fields are filled from, so a report ChatGPT wrote is never sent to
 Anthropic, nor Claude's to OpenAI. When they are filled from what was said, it goes to
@@ -173,53 +175,6 @@ Claude, or to ChatGPT when that is the only one set up. `fill_with = "openai"` o
   the rule marks it `needed = true`: then the step stops in Needs you.
 - An answer that is not the form asked for is thrown away and asked for once more; after
   that the step fails. It counts under the cap for calls without a web search.
-
-## Notion (`notion`)
-
-Makes a page in a database of yours. In Notion, make an internal integration that may
-insert content (<https://www.notion.so/profile/integrations>), paste its token into Lake,
-and share each database with it (the database's ••• menu, Connections). Setup, and
-`lake connect test notion`, ask Notion who the token is and which databases it can see, and
-write nothing. Lake speaks version `2026-03-11` of Notion's API.
-
-```toml
-[[rule.then]]
-action    = "notion.create-page"
-database  = "2f8a1c0d-…"            # the data source's id, or the database's id or address
-title     = "{{ report.title }}"    # the page's name when no field gives one
-content   = "{{ report }}"          # the page's text, as Markdown
-fill_from = "report"                # the result Claude fills fields from (else the content)
-fill_hint = "The one deal the report recommends."
-ask_first = true
-into      = "page"
-
-[rule.then.fields]                  # by Notion's id for the column, which outlives a rename
-"%3AUPp" = { always = "Evo", name = "Shop" }
-"Kd%5Dq" = { empty = true }
-```
-
-- **Every run reads the database first**, so the fields are the columns Notion has now.
-  Lake fills these kinds: title, text, number, select, status, link, date, tick box. Others
-  are left alone.
-- **Each field** is one of: `always` (a value, which may use `{{ … }}`), `empty`, or left to
-  Claude, which is what a column the rule does not name gets (the first 12, the page's name
-  first, then by name). `name` is only kept so a message can say which field is meant.
-- **A field the rule names that Notion no longer has stops the run**: "Notion has no Shop
-  field in Deals any more." A renamed column still works.
-- **One request makes the page**: the fields by their ids and the text as Markdown. A select
-  or status value that is not one of the options is refused here, since Notion would make a
-  new option for it.
-- **What it makes** is `page`: `{{ page.url }}` and each field by its column's name, such as
-  `{{ page.Price }}`.
-- **Undo** moves the page to Notion's trash. **Daily cap:** 50 pages.
-- **When it stops:** a token Notion turns down opens the connection's setup from Needs you.
-  A database the integration was not given says how to share it. "Slow down" from Notion is
-  waited out and sent again; any other failed write is not sent again by itself, since the
-  page may exist.
-- The step reaches only your own Notion, so "Don't ask again" is offered on its card.
-- `lake connect choices notion database` lists the databases the integration can see, and
-  `lake connect choices notion fields:<database>` a database's fields with their ids. The
-  rule builder uses the same two lists.
 
 ## Plugins
 

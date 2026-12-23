@@ -16,7 +16,7 @@ export const SUBJECTS: { field: string; input: CondInput; ops: string[] }[] = [
 ];
 
 /** What the builder offers to do: `arg` is the one thing the action is handed. */
-export type ActInput = "none" | "label" | "text" | "script" | "prompt" | "notion";
+export type ActInput = "none" | "label" | "text" | "script" | "prompt";
 export const ACT_KINDS: { action: string; arg: string; input: ActInput }[] = [
   { action: "needs-you.add", arg: "", input: "none" },
   { action: "label.add", arg: "label", input: "label" },
@@ -25,20 +25,13 @@ export const ACT_KINDS: { action: string; arg: string; input: ActInput }[] = [
   { action: "script.run", arg: "script", input: "script" },
   { action: "anthropic.ask", arg: "prompt", input: "prompt" },
   { action: "openai.ask", arg: "prompt", input: "prompt" },
-  { action: "notion.create-page", arg: "database", input: "notion" },
 ];
 
 /** What a step makes, by the name the steps below use for it. */
-export const MAKES: Record<string, string> = { "anthropic.ask": "report", "openai.ask": "report", "notion.create-page": "page" };
+export const MAKES: Record<string, string> = { "anthropic.ask": "report", "openai.ask": "report" };
 
 /** The steps that ask a model, with the name people know it by. */
 export const ASKERS: Record<string, string> = { "anthropic.ask": "Claude", "openai.ask": "ChatGPT" };
-
-/** Who fills the fields a step leaves open: the model that wrote the report above it, else Claude. */
-export function filler(then: { action: string }[], step: number): string {
-  const asked = then.slice(0, step).filter((a) => a.action in ASKERS);
-  return ASKERS[asked[asked.length - 1]?.action] ?? ASKERS["anthropic.ask"];
-}
 
 /** A value's `by` when a model filled it. */
 export const byModel = (by: string | undefined): string | null => Object.values(ASKERS).find((name) => name.toLowerCase() === by) ?? null;
@@ -50,23 +43,12 @@ export const MEMORY_CHIPS: { name: "text" | "title" | "aboutMe"; chip: string; f
   { name: "aboutMe", chip: "{{ about_me }}", field: false },
 ];
 
-export type FieldHow = "claude" | "always" | "memory" | "empty";
-
-/** Who fills a field, from what the rule says about it. */
-export function fieldHow(field: { always?: string; empty?: boolean } | undefined): FieldHow {
-  if (!field) return "claude";
-  if (field.empty) return "empty";
-  return MEMORY_CHIPS.some((m) => m.field && m.chip === field.always) ? "memory" : "always";
-}
-
 /**
  * The steps with their results joined up, so nobody has to: each step that
- * makes something gets a name (`into`), and a Notion page takes its text, its
- * name and its fields from the report above it, or from what was said.
+ * makes something gets a name (`into`).
  */
 export function wire(then: SimpleAct[]): SimpleAct[] {
   const taken = new Set<string>();
-  let report = "";
   return then.map((a) => {
     const base = MAKES[a.action];
     if (!base) return a;
@@ -75,15 +57,6 @@ export function wire(then: SimpleAct[]): SimpleAct[] {
     for (let n = 2; taken.has(name); n++) name = `${base}${n}`;
     taken.add(name);
     args.into = name;
-    if (a.action === "notion.create-page") {
-      args.content = report ? `{{ ${report} }}` : "{{ text }}";
-      args.title = report ? `{{ ${report}.title }}` : "{{ title }}";
-      if (report) args.fill_from = report;
-      else delete args.fill_from;
-      if (!(args.fill_hint ?? "").trim()) delete args.fill_hint;
-      return { ...a, args, flags: { ...a.flags, ask_first: a.flags?.ask_first !== false } };
-    }
-    if (a.action in ASKERS) report = name;
     return { ...a, args };
   });
 }
@@ -144,8 +117,6 @@ export function sayAct(a: SimpleAct, labels: Names, pluginTitle?: string | null)
     case "anthropic.ask":
     case "openai.ask":
       return a.flags?.search ? t.acts.askSearch(ASKERS[a.action]) : t.acts.ask(ASKERS[a.action]);
-    case "notion.create-page":
-      return t.acts.notion;
     default:
       return pluginTitle ?? t.core[a.action] ?? a.action;
   }

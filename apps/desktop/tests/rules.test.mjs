@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { byModel, fieldHow, filler, fromGroups, missing, needsBrackets, phrasesOf, sayAct, sayCond, sayThen, spokenLength, suggestTitle, toGroups, wire } from "../src/lib/rules.ts";
+import { byModel, fromGroups, missing, needsBrackets, phrasesOf, sayAct, sayCond, sayThen, spokenLength, suggestTitle, toGroups, wire } from "../src/lib/rules.ts";
 
 const LABELS = [
   { id: "reminder", name: "Reminder" },
@@ -91,50 +91,19 @@ test("phrases are split at commas and empty ones dropped", () => {
   assert.deepEqual(phrasesOf(" note to self, , remember this,"), ["note to self", "remember this"]);
 });
 
-test("steps are joined up without the person naming anything", () => {
-  const then = wire([
-    act("anthropic.ask", { prompt: "Find deals." }),
-    act("notion.create-page", { database: "ds-deals", fill_hint: " " }),
-    act("anthropic.ask", { prompt: "Shorter." }),
-    act("needs-you.add"),
-  ]);
+test("steps that make something are named without the person naming anything", () => {
+  const then = wire([act("anthropic.ask", { prompt: "Find deals." }), act("openai.ask", { prompt: "Shorter." }), act("needs-you.add")]);
   assert.equal(then[0].args.into, "report");
-  // the page takes its text, its name and its fields from the report above, and asks first
-  assert.deepEqual(then[1].args, { database: "ds-deals", into: "page", content: "{{ report }}", title: "{{ report.title }}", fill_from: "report" });
-  assert.deepEqual(then[1].flags, { ask_first: true });
-  assert.equal(then[2].args.into, "report2");
-  assert.deepEqual(then[3], act("needs-you.add"));
-  // with no report above, a page is made of what was said; a switched-off question stays off
-  const alone = wire([{ ...act("notion.create-page", { database: "d", fill_from: "gone" }), flags: { ask_first: false } }]);
-  assert.deepEqual(alone[0].args, { database: "d", into: "page", content: "{{ text }}", title: "{{ title }}" });
-  assert.deepEqual(alone[0].flags, { ask_first: false });
+  assert.equal(then[1].args.into, "report2");
+  assert.deepEqual(then[2], act("needs-you.add"));
   // a name the rule already has is kept
   assert.equal(wire([act("anthropic.ask", { prompt: "x", into: "deals" })])[0].args.into, "deals");
 });
 
-test("a field is filled by Claude unless the rule says otherwise", () => {
-  assert.equal(fieldHow(undefined), "claude");
-  assert.equal(fieldHow({ name: "Shop", always: "Evo" }), "always");
-  assert.equal(fieldHow({ name: "Name", always: "{{ title }}" }), "memory");
-  assert.equal(fieldHow({ name: "Notes", empty: true }), "empty");
-});
-
-test("the new steps read as plain sentences", () => {
-  assert.equal(sayThen([{ ...act("anthropic.ask", { prompt: "x" }), flags: { search: true } }, act("notion.create-page", { database: "d" })], LABELS), "Ask Claude with a web search and make a Notion page");
-  assert.equal(missing({ id: "", title: "t", groups: [], then: [act("anthropic.ask", { prompt: " " })] }), "Fill in the empty field.");
-});
-
-test("ChatGPT is asked like Claude, and the model that wrote a report fills from it", () => {
-  const then = wire([act("openai.ask", { prompt: "Find deals." }), act("notion.create-page", { database: "ds-deals" })]);
-  assert.equal(then[0].args.into, "report");
-  assert.equal(then[1].args.fill_from, "report");
-  assert.equal(filler(then, 1), "ChatGPT");
-  // the nearest report above decides; with none it is Claude
-  assert.equal(filler([act("openai.ask"), act("anthropic.ask"), act("notion.create-page")], 2), "Claude");
-  assert.equal(filler([act("notion.create-page"), act("openai.ask")], 0), "Claude");
-  assert.equal(sayThen([act("openai.ask", { prompt: "x" })], LABELS), "Ask ChatGPT");
+test("the ask steps read as plain sentences, and a value says which model filled it", () => {
+  assert.equal(sayThen([{ ...act("anthropic.ask", { prompt: "x" }), flags: { search: true } }, act("openai.ask", { prompt: "x" })], LABELS), "Ask Claude with a web search and ask ChatGPT");
   assert.equal(sayThen([{ ...act("openai.ask", { prompt: "x" }), flags: { search: true } }], LABELS), "Ask ChatGPT with a web search");
+  assert.equal(missing({ id: "", title: "t", groups: [], then: [act("anthropic.ask", { prompt: " " })] }), "Fill in the empty field.");
   assert.equal(missing({ id: "", title: "t", groups: [], then: [act("openai.ask", { prompt: " " })] }), "Fill in the empty field.");
-  // a value says which model filled it
   assert.deepEqual([byModel("chatgpt"), byModel("claude"), byModel("rule"), byModel(undefined)], ["ChatGPT", "Claude", null, null]);
 });

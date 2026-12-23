@@ -119,7 +119,7 @@ fn digits(n: f64) -> String {
 
 /// "tomorrow", "next Tuesday", "in 3 days": the day meant, counted here
 /// from today. Claude reads the words; Lake does the arithmetic.
-pub(crate) fn day(words: &str, today: jiff::civil::Date) -> Option<jiff::civil::Date> {
+pub fn day(words: &str, today: jiff::civil::Date) -> Option<jiff::civil::Date> {
     use jiff::civil::Weekday;
     let w = words.trim().to_lowercase();
     if let Ok(date) = w.get(..10).unwrap_or(&w).parse::<jiff::civil::Date>() {
