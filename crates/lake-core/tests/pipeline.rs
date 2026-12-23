@@ -785,6 +785,109 @@ fn a_voice_is_taught_once_and_corrections_take_it_back() -> Result<()> {
     Ok(())
 }
 
+/// Forgetting a person takes their voice print out of every file of the
+/// library, deleted memories included. A name typed into a memory stays.
+#[test]
+fn forgetting_a_person_removes_their_voice_print_everywhere() -> Result<()> {
+    use lake_core::edit::{forget_voice, name_speaker};
+    use lake_core::speakers::{Speaker, Speakers, VoiceBook};
+    let tmp = tempfile::tempdir()?;
+    let lib = Library::open_or_create(tmp.path().join("Lake"))?;
+    let index = Index::open(&lib)?;
+    let clips = std::cell::Cell::new(0.0f32);
+    let run = |dir: Option<&Path>| -> Result<std::path::PathBuf> {
+        let mut engines = Engines {
+            transcriber: &FakeTranscriber,
+            router: None,
+            enricher: &FixedEnricher,
+            diarizer: Some(&FakeDiarizer),
+            embedder: None,
+        };
+        let mut on = |_: lake_core::pipeline::Progress| {};
+        match dir {
+            // the speaker stage alone, again
+            Some(dir) => {
+                let mut m = Library::read_memory(dir)?;
+                m.stages.remove("speakers");
+                Library::write_memory(dir, &m)?;
+                lake_core::pipeline::process(&lib, &index, &mut engines, dir, &mut on)?;
+                Ok(dir.to_path_buf())
+            }
+            None => {
+                let wav = tmp.path().join("clip.wav");
+                clips.set(clips.get() + 1.0);
+                write_wav_hz(&wav, 400.0 + 40.0 * clips.get());
+                let m =
+                    lake_core::pipeline::import_file(&lib, &index, &mut engines, &wav, &mut on)?;
+                Ok(lib.find_dir(&m.id).unwrap())
+            }
+        }
+    };
+    let speaker = |dir: &Path, i: usize| -> Result<Speaker> {
+        Ok(Speakers::read(dir)?.unwrap().speakers.swap_remove(i))
+    };
+    let anna_id = || -> Result<Option<String>> {
+        Ok(VoiceBook::load(&lib.root)?
+            .voices
+            .iter()
+            .find(|v| v.name == "Anna")
+            .map(|v| v.id.clone()))
+    };
+
+    // Anna is named in one memory and recognised in two more, one of which
+    // is then deleted
+    let named = run(None)?;
+    name_speaker(&lib, &index, &named, "S1", "Anna")?;
+    let heard = run(None)?;
+    let binned = run(None)?;
+    assert_eq!(speaker(&heard, 0)?.source, "voice");
+    let binned_id = Library::id_from_dir(&binned)?;
+    lake_core::edit::delete(&lib, &index, &binned_id)?;
+    let binned = lib.root.join("trash").join(binned.file_name().unwrap());
+    assert_eq!(speaker(&binned, 0)?.label, "Anna");
+    for dir in [&named, &heard, &binned] {
+        assert!(!speaker(dir, 0)?.print.is_empty());
+    }
+
+    forget_voice(&lib, &index, &anna_id()?.unwrap())?;
+    assert!(anna_id()?.is_none());
+    // her print is in no memory; the other speaker of each keeps theirs
+    for dir in [&named, &heard, &binned] {
+        assert!(speaker(dir, 0)?.print.is_empty(), "{}", dir.display());
+        assert!(!speaker(dir, 1)?.print.is_empty(), "{}", dir.display());
+    }
+    // the name typed into a memory stays; where she was only recognised it goes
+    let s = speaker(&named, 0)?;
+    assert_eq!((s.label.as_str(), s.source.as_str()), ("Anna", "user"));
+    let s = speaker(&heard, 0)?;
+    assert_eq!((s.label.as_str(), s.voice_id), ("Speaker 1", None));
+    let t = Library::read_transcript(&named)?.unwrap();
+    assert_eq!(t.segments[0].speaker.as_deref(), Some("Anna"));
+
+    // the speaker stage running again keeps the typed name, and does not
+    // bring back the print of a voice Lake was told to forget
+    run(Some(&named))?;
+    let s = speaker(&named, 0)?;
+    assert_eq!((s.label.as_str(), s.source.as_str()), ("Anna", "user"));
+    assert!(s.print.is_empty());
+    assert!(anna_id()?.is_none());
+
+    // naming her again makes her a person Lake knows by name only, until
+    // the speaker stage has heard the recording again
+    name_speaker(&lib, &index, &named, "S1", "Anna")?;
+    let anna = anna_id()?.expect("known again");
+    let known = |id: &str| -> Result<Vec<f32>> {
+        Ok(VoiceBook::load(&lib.root)?.get(id).unwrap().print.clone())
+    };
+    assert!(known(&anna)?.is_empty());
+    assert_eq!(speaker(&heard, 0)?.label, "Speaker 1");
+    run(Some(&named))?;
+    assert_eq!(anna_id()?, Some(anna.clone()));
+    assert!(!speaker(&named, 0)?.print.is_empty());
+    assert!(!known(&anna)?.is_empty());
+    Ok(())
+}
+
 /// No speaker models: the memory is done without labels, and the speakers
 /// stage runs by itself once a diarizer is there.
 #[test]

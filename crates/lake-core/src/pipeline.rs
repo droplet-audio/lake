@@ -768,7 +768,9 @@ fn speakers_stage(
     let previous = Speakers::read(dir).ok().flatten();
     let mut sp = speakers::label(&d, cues.as_deref(), &book, diarizer.id(), diarizer.model());
     if let Some(prev) = &previous {
-        keep_user_names(&mut sp, prev);
+        let known =
+            |voice: &str| book.get(voice).is_some() || taught_before.iter().any(|v| v == voice);
+        keep_user_names(&mut sp, prev, &known);
     }
     let mut learned = !taught_before.is_empty();
     for s in &sp.speakers {
@@ -801,6 +803,19 @@ fn speakers_stage(
     Ok((sp, learned))
 }
 
+/// For how long speaker `i` of `a` and speaker `j` of `b` talk at the same
+/// time, in ms (two runs over one recording).
+fn shared_ms(a: &Speakers, i: usize, b: &Speakers, j: usize) -> u64 {
+    let mut ms = 0u64;
+    for x in a.turns.iter().filter(|t| t.voice == i) {
+        for y in b.turns.iter().filter(|t| t.voice == j) {
+            let (start, end) = (x.start_ms.max(y.start_ms), x.end_ms.min(y.end_ms));
+            ms += end.saturating_sub(start) as u64;
+        }
+    }
+    ms
+}
+
 /// How alike a speaker's prints from two runs over the same audio must be
 /// for a name given by hand to carry over. Two runs differ in which frames
 /// each voice gets and, between Lake versions, in how the print is made
@@ -809,9 +824,35 @@ fn speakers_stage(
 const SAME_SPEAKER_AGAIN: f32 = 0.6;
 
 /// After a re-run, a speaker the user had named keeps its name when the new
-/// voice is the same one (same voice print).
-fn keep_user_names(sp: &mut Speakers, prev: &Speakers) {
-    for old in prev.speakers.iter().filter(|s| s.source == "user") {
+/// voice is the same one (same voice print). A named speaker whose print was
+/// removed with its person (`edit::forget_voice`) is found by when it talks:
+/// the new speaker who talks through at least half of its turns. That one
+/// gets its print back only if Lake knows the voice again (`known`: the
+/// person was named once more since); a forgotten voice stays without one.
+fn keep_user_names(sp: &mut Speakers, prev: &Speakers, known: &dyn Fn(&str) -> bool) {
+    for (i, old) in prev.speakers.iter().enumerate() {
+        if old.source != "user" {
+            continue;
+        }
+        if old.print.is_empty() {
+            let talk = shared_ms(prev, i, prev, i);
+            let best = (0..sp.speakers.len())
+                .filter(|j| sp.speakers[*j].source != "user")
+                .map(|j| (shared_ms(prev, i, sp, j), j))
+                .filter(|(ms, _)| *ms > 0 && *ms * 2 >= talk)
+                .max_by_key(|(ms, _)| *ms);
+            if let Some((_, j)) = best {
+                let s = &mut sp.speakers[j];
+                s.label = old.label.clone();
+                s.voice_id = old.voice_id.clone();
+                s.source = "user".into();
+                if !old.voice_id.as_deref().is_some_and(known) {
+                    s.print = Vec::new();
+                    s.print_s = 0.0;
+                }
+            }
+            continue;
+        }
         let best = sp
             .speakers
             .iter_mut()
