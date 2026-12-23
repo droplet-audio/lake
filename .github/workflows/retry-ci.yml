@@ -1,0 +1,58 @@
+# Starts a CI run's jobs again when GitHub had no machine for them.
+#
+# macOS runners run short some days: a job that waits 15 minutes without one is
+# cancelled by GitHub, and the run is red although nothing was tested. Such a
+# job has no runner and no steps, which is how it is told from a job that ran
+# and broke. scripts/ci/starved.py decides (tests: scripts/ci/test_starved.py):
+# the run's failed jobs start again when at least one got no machine, no job
+# ran and failed, the run has had fewer than four tries, and the branch has no
+# newer run. A test that failed is never run again from here.
+#
+# A run a person or a newer push cancelled ends "cancelled", not "failure",
+# and is left alone.
+
+name: Retry a CI job that got no machine
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  retry:
+    name: Run the starved jobs again
+    if: github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN: ${{ github.event.workflow_run.id }}
+      ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+      WORKFLOW: ${{ github.event.workflow_run.workflow_id }}
+      BRANCH: ${{ github.event.workflow_run.head_branch }}
+      EVENT: ${{ github.event.workflow_run.event }}
+    steps:
+      # main's copy of the rules, never the pull request's: this job can start
+      # runs, so it runs no code a pull request brought
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - name: Which jobs never got a machine
+        id: decide
+        shell: bash # with pipefail: a failure of the script is not hidden by tee
+        run: |
+          gh api "repos/$GH_REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" > "$RUNNER_TEMP/jobs.json"
+          gh api -X GET "repos/$GH_REPO/actions/workflows/$WORKFLOW/runs" \
+            -f branch="$BRANCH" -f event="$EVENT" -F per_page=50 > "$RUNNER_TEMP/runs.json"
+          python3 scripts/ci/starved.py --jobs "$RUNNER_TEMP/jobs.json" --runs "$RUNNER_TEMP/runs.json" \
+            --run "$RUN" --attempt "$ATTEMPT" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Start them again
+        if: steps.decide.outputs.retry == 'true'
+        run: gh api -X POST "repos/$GH_REPO/actions/runs/$RUN/rerun-failed-jobs" >/dev/null
