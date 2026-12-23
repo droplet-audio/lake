@@ -20,6 +20,9 @@ interface Props {
   onExportAll: () => Promise<number>;
   onPullModel: (id: string) => Promise<void>;
   onReindex: () => Promise<number>;
+  /** How many past searches Lake keeps; `null` until it has answered. */
+  searchesKept: number | null;
+  onClearSearches: () => Promise<void>;
   update: UpdateInfo | null;
   updateBusyReason: string | null;
   onUpdateCheck: () => Promise<void>;
@@ -51,6 +54,8 @@ export function Settings({
   onExportAll,
   onPullModel,
   onReindex,
+  searchesKept,
+  onClearSearches,
   update,
   updateBusyReason,
   onUpdateCheck,
@@ -458,6 +463,34 @@ export function Settings({
             </div>
           );
         })}
+      </section>
+
+      <section className="panel" aria-label={s.search.title}>
+        <h2 className="panel__title">{s.search.title}</h2>
+        <label className="field">
+          <span className="field__label">
+            <span>{s.search.remember}</span>
+            <span className="field__hint">{s.search.rememberHint}</span>
+          </span>
+          <input
+            type="checkbox"
+            className="switch"
+            checked={draft.search.remember}
+            onChange={(e) => commit({ ...draft, search: { remember: e.target.checked } })}
+          />
+        </label>
+        {searchesKept !== null && (
+          <div className="field">
+            <div className="field__label">
+              <span>{s.search.kept(searchesKept)}</span>
+            </div>
+            <div className="field__control">
+              <button type="button" className="btn btn--small" disabled={searchesKept === 0 || busy === "searches"} onClick={() => void run("searches", onClearSearches)}>
+                {s.search.clear}
+              </button>
+            </div>
+          </div>
+        )}
       </section>
 
       <section className="panel" aria-label={s.maintenance.title}>
