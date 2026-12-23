@@ -99,6 +99,35 @@ not better.
 
 This is the baseline. A change to search adds its numbers here, measured the same way.
 
+## Tuning a search on it
+
+A search whose weights or thresholds were chosen by looking at these numbers has fitted these
+recordings, and its numbers on them flatter it. So two recordings in five are held out: 25 of
+the 60 conversations and 22 of the 50 videos, with every search that points into them (52 of
+the 112 details, 92 of the 216 descriptions, 322 of the 745 stretches).
+
+```sh
+PART=tune scripts/recall-bench/bench.sh        # while choosing: the other three in five
+PART=held-out scripts/recall-bench/bench.sh    # once, when the choice is made
+```
+
+A recording's side comes from a hash of its name (`held_out` in `recall.py`; the name is the
+clip's file name without a last `-<number>`), so it never changes, every clip of a recording
+is on one side, and a set of your own is split the same way. Every clip stays in the library
+for both runs: the searches of one part still have the other part's clips to be confused with.
+A run of one part writes `results-<label>-<part>.json`, and every row of a results file says
+which part its clip is in (`held_out`).
+
+Compare two builds on the same part, never one part with the other, because the parts are not
+equally hard: 0.2.1 has the clip in its first five for 88.1% of the two-word searches in the
+videos to tune on and for 79.5% of those held out (70.0% and 70.0% in the conversations). And
+the held-out part is small. One of its 52 details is two points, and a number near 90% is
+known to about 8 points either way, so only a large difference between two builds means
+something there.
+
+The tables above are the whole run. A change that was tuned on the benchmark says so, and adds
+its numbers on the held-out part next to the baseline's.
+
 ## The recordings
 
 | Set | What it is | Clips | Licence |

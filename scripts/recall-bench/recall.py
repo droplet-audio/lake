@@ -2,6 +2,7 @@
 
   recall.py SET [SET ...]        SET = a folder prepare.py made, or one of your own
   recall.py --misses 20 SET      also print up to 20 failed searches of each kind
+  recall.py --part tune SET      only the searches to tune a search on (held-out: the rest)
   LAKE_BIN=/path/to/lake recall.py SET
 
 A set is a folder with clips/ (audio), reference.json (the human transcript of
@@ -14,9 +15,9 @@ files or links its code, so any build can be measured against any other.
 Searches are scored against the human transcript, never against what the
 recogniser wrote.
 
-Results: the printed tables and SET/results-<label>.json.
+Results: the printed tables and SET/results-<label>.json (results-<label>-<part>.json for a part).
 """
-import argparse, collections, concurrent.futures, json, math, os, random, re, subprocess, time
+import argparse, collections, concurrent.futures, hashlib, json, math, os, random, re, subprocess, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LAKE = os.environ.get("LAKE_BIN", os.path.join(HERE, "../../target/release/lake"))
@@ -36,6 +37,7 @@ FORMS = [  # (key, what the person typed, group)
     ("typo", "Two words, one mistyped", "clip"),
     ("described", "A description of the moment", "clip"),
 ]
+PARTS = {"all": "", "tune": " for the part to tune on", "held-out": " for the held-out part"}
 
 
 def words(text):
@@ -145,6 +147,17 @@ def questions(folder):
             else:
                 raise SystemExit(f"questions.json: unknown kind {q['kind']!r}")
     return out
+
+
+def recording(clip):
+    """The recording a clip was cut from: its file name without the extension and a last -<number>."""
+    return re.sub(r"-\d+$", "", os.path.splitext(clip)[0])
+
+
+def held_out(clip):
+    """Whether a clip is in the held-out part: two recordings in five, by a hash of the recording's
+    name. Every clip of a recording is on one side, and the sides never change."""
+    return int(hashlib.sha256(recording(clip).encode("utf-8")).hexdigest(), 16) % 5 < 2
 
 
 # ---------- Lake, through its command line
@@ -335,6 +348,7 @@ def main():
     ap.add_argument("--jobs", type=int, default=2, help="`lake import` processes at a time (default 2)")
     ap.add_argument("--label", default="lake", help="names the results file: SET/results-<label>.json")
     ap.add_argument("--misses", type=int, default=0, metavar="N", help="print up to N failed searches per form")
+    ap.add_argument("--part", choices=list(PARTS), default="all", help="run only the searches for clips of the part to tune on, or of the held-out part (every clip stays in the library)")
     a = ap.parse_args()
     if not os.path.exists(LAKE):
         raise SystemExit(f"no lake binary at {LAKE}: build it (cargo build --release -p lake-cli) or set LAKE_BIN")
@@ -348,12 +362,14 @@ def main():
         stray = sorted({q["clip"] for q in qs} - set(ids))
         if stray:
             raise SystemExit(f"{len(stray)} clips are asked about but not in clips/ (first: {stray[0]})")
+        if a.part != "all":  # after the rule has made its searches, so each one is the same as in a whole run
+            qs = [q for q in qs if held_out(q["clip"]) == (a.part == "held-out")]
         t0 = time.time()
         with concurrent.futures.ThreadPoolExecutor(min(8, os.cpu_count() or 1)) as pool:
             found = list(pool.map(lambda q: search(library, q["text"]), qs))
         scored = [(q, score(q, f, ids[q["clip"]])) for q, f in zip(qs, found)]
         summary = summarise(scored)
-        print(f"  {len(ids)} clips, {len(qs)} searches in {time.time() - t0:.0f} s")
+        print(f"  {len(ids)} clips, {len(qs)} searches{PARTS[a.part]} in {time.time() - t0:.0f} s")
         print(table(summary), flush=True)
         for form, label, group in FORMS if a.misses else []:
             timed = group == "detail" and summary.get(form, {}).get("found_in_3") is not None
@@ -361,9 +377,9 @@ def main():
             for q, s in bad[: a.misses]:
                 where = "clip not listed" if s["rank"] is None else f"clip listed {s['rank'] + 1}."
                 print(f"  MISS {label}: {q['text']!r} -> {q['clip']} at {q['start']:.0f} s, {where}" + (f" (answer: {q['answer']})" if q.get("answer") else ""))
-        out = os.path.join(folder, f"results-{a.label}.json")
-        json.dump({"set": name, "lake": version, "clips": len(ids), "summary": summary,
-                   "searches": [{"form": q["form"], "clip": q["clip"], "start": q["start"], "text": q["text"], **s} for q, s in scored]},
+        out = os.path.join(folder, f"results-{a.label}{'' if a.part == 'all' else '-' + a.part}.json")
+        json.dump({"set": name, "lake": version, "clips": len(ids), "part": a.part, "summary": summary,
+                   "searches": [{"form": q["form"], "clip": q["clip"], "held_out": held_out(q["clip"]), "start": q["start"], "text": q["text"], **s} for q, s in scored]},
                   open(out, "w", encoding="utf-8"), indent=1)
         print(f"  {out}")
 

@@ -1,6 +1,7 @@
 """Checks the recall benchmark itself: the word rule, the rule-made searches, the
-scoring, and a whole run against a stand-in for `lake` that answers from an
-invented transcript, once as today's Lake answers and once with moments.
+scoring, the held-out part, and a whole run against a stand-in for `lake` that
+answers from an invented transcript, once as today's Lake answers and once with
+moments.
 
   python3 scripts/recall-bench/selftest.py
 
@@ -12,7 +13,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import recall
 
-# Three invented clips. Each line of talk is 7 s long.
+# Three invented clips. Each line of talk is 7 s long. By its name, the third is in the held-out part.
 TALK = {
     "bicycle.flac": (28, [
         (0, "The mechanic said my bicycle needs a new derailleur and both brake cables replaced."),
@@ -26,7 +27,7 @@ TALK = {
         (14, "Grandma wants forty tulip bulbs planted along the fence before the first frost."),
         (21, "The hardware store sells them for nine dollars a dozen until the end of October."),
     ]),
-    "soup.flac": (80, [
+    "recipe.flac": (80, [
         (0, "Start by roasting the pumpkin with garlic and thyme until the edges turn golden."),
         (7, "Then simmer everything in vegetable stock for twenty minutes and blend it smooth."),
         (60, "My uncle always stirs in a spoonful of miso and a splash of vinegar."),
@@ -35,11 +36,11 @@ TALK = {
 }
 REFERENCE = {f: {"seconds": s, "segments": [{"start": t, "end": t + 7, "text": x} for t, x in lines]} for f, (s, lines) in TALK.items()}
 QUESTIONS = [
-    {"kind": "described", "clip": "soup.flac", "start": 0, "end": 14, "ask": "roasting pumpkin and garlic for the soup"},
+    {"kind": "described", "clip": "recipe.flac", "start": 0, "end": 14, "ask": "roasting pumpkin and garlic for the soup"},
     # the stand-in shows the line before the answer: found (it is said within 30 s), not quoted
     {"kind": "detail", "clip": "bicycle.flac", "start": 7, "end": 14, "ask": "what did the bicycle mechanic want for the derailleur", "key": "quoted labour ready", "answer": "eighty five euros"},
     # the stand-in shows the start of the clip, a minute before the answer, and lists the answer's line second
-    {"kind": "detail", "clip": "soup.flac", "start": 67, "end": 74, "ask": "roasting pumpkin garlic thyme and how long the freezer keeps it", "answer": "three months"},
+    {"kind": "detail", "clip": "recipe.flac", "start": 67, "end": 74, "ask": "roasting pumpkin garlic thyme and how long the freezer keeps it", "answer": "three months"},
 ]
 
 # A stand-in for the lake binary: the commands recall.py uses, answered from reference.json.
@@ -132,6 +133,18 @@ def units():
     assert recall.score(clip, [], "a") == {"rank": None, "results": 0, "timed": False, "moment": False}
 
 
+def split():
+    assert [recall.recording(f) for f in ("SBC001-3.flac", "Y-4lKE4djXg-0.flac", "tuesday.wav")] == ["SBC001", "Y-4lKE4djXg", "tuesday"]
+    assert [recall.held_out(f) for f in ("SBC001-0.flac", "SBC001-3.flac", "SBC002-1.flac", "Y-4lKE4djXg-2.flac")] == [False, False, True, True]
+    assert [recall.held_out(f) for f in TALK] == [False, False, True]
+    # The questions of this repository. If a count changes, the parts changed, and a search that
+    # was tuned on one part has since seen the other.
+    for name, details, described in (("conversations", (27, 68), (50, 120)), ("videos", (25, 44), (42, 96))):
+        for file, counts in (("details.json", details), ("described.json", described)):
+            rows = json.load(open(os.path.join(HERE, "sets", name, file), encoding="utf-8"))
+            assert (sum(recall.held_out(r["rec"] + "-0.flac") for r in rows), len(rows)) == counts, f"{name}/{file}: the held-out part changed"
+
+
 def rule_made():
     ms = recall.moments(REFERENCE)
     assert ms == recall.moments(REFERENCE), "the rule is not repeatable"
@@ -151,8 +164,8 @@ PINNED = [
     ("bicycle.flac", 14.0, "meanwhile borrowed", "meanwhiel borrowed"),
     ("garden.flac", 0.0, "carried lawnmower", "carried lawnmrwer"),
     ("garden.flac", 14.0, "grandma wants", "gransma wants"),
-    ("soup.flac", 56.0, "uncle always", "uncle alwasy"),
-    ("soup.flac", 0.0, "start roasting", "start roasing"),
+    ("recipe.flac", 56.0, "uncle always", "uncle alwasy"),
+    ("recipe.flac", 0.0, "start roasting", "start roasing"),
 ]
 
 
@@ -181,6 +194,18 @@ def whole_run():
             assert ("no times" in printed.getvalue()) == (not moments)
         assert sorted(os.listdir(os.path.join(tmp, "models"))) == ["heard", "quiet", "sorted"]  # the config's models, in the shared folder
 
+        # The two parts are the whole run cut in two by clip: the same searches with the same outcomes.
+        whole = json.load(open(os.path.join(folder, "results-moments.json")))
+        assert whole["part"] == "all" and {r["clip"] for r in whole["searches"] if r["held_out"]} == {"recipe.flac"}
+        for part, held in (("tune", False), ("held-out", True)):
+            sys.argv = ["recall.py", "--label", "moments", "--part", part, "--models", os.path.join(tmp, "models"), folder]
+            printed = io.StringIO()
+            with contextlib.redirect_stdout(printed):
+                recall.main()
+            got = json.load(open(os.path.join(folder, f"results-moments-{part}.json")))
+            assert got["part"] == part and got["searches"] == [r for r in whole["searches"] if r["held_out"] == held], f"{part}:\n{printed.getvalue()}"
+            assert f"{len(got['searches'])} searches for the " in printed.getvalue()
+
 
 def expected(n, moments):
     """What the stand-in must score on the invented set. Today's kind of search wants every word
@@ -200,6 +225,7 @@ def expected(n, moments):
 
 if __name__ == "__main__":
     units()
+    split()
     rule_made()
     whole_run()
     print("recall-bench self-test: ok")

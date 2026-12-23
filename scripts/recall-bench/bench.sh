@@ -7,6 +7,7 @@
 #   scripts/recall-bench/bench.sh videos          # the smaller one
 #   LAKE_BIN=/path/to/lake LABEL=mine scripts/recall-bench/bench.sh
 #   JOBS=3 scripts/recall-bench/bench.sh          # three imports at a time (default 2)
+#   PART=tune scripts/recall-bench/bench.sh       # only the searches to tune a search on (held-out: the rest)
 #
 # Downloads 9.3 GB once into $BENCH (default ~/.cache/lake-recall-bench): 6.6 GB
 # for the conversations, 2.7 GB for the videos, and Lake's own models (1.1 GB).
@@ -64,4 +65,4 @@ if [ ! -x "$LAKE_BIN" ]; then
 fi
 FOLDERS=()
 for set in $SETS; do FOLDERS+=("$BENCH/$set"); done
-python3 "$HERE/recall.py" --models "$BENCH/models" --jobs "${JOBS:-2}" --label "${LABEL:-lake}" "${FOLDERS[@]}"
+python3 "$HERE/recall.py" --models "$BENCH/models" --jobs "${JOBS:-2}" --label "${LABEL:-lake}" --part "${PART:-all}" "${FOLDERS[@]}"
