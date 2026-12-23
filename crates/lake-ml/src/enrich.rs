@@ -119,6 +119,43 @@ pub(crate) fn own_text(t: &Transcript, media: &[TimeRange]) -> String {
     out.join(" ")
 }
 
+/// A word of the clip as it was heard.
+pub(crate) struct Heard<'a> {
+    pub text: &'a str,
+    /// When it was said; of a sentence without word times, when that began.
+    pub start_ms: u32,
+    /// Whose voice (`Segment::speaker_id`), where the voices were told apart.
+    pub voice: Option<&'a str>,
+}
+
+/// The clip's words one by one, the media parts left out as in `own_text`,
+/// with when and by whom each was said. A sentence without word times gives
+/// its words the time it began.
+pub(crate) fn own_words<'a>(t: &'a Transcript, media: &[TimeRange]) -> Vec<Heard<'a>> {
+    let quiet = |ms: u32| media.iter().any(|r| r.holds(ms));
+    let mut out = Vec::new();
+    for seg in &t.segments {
+        let voice = seg.speaker_id.as_deref();
+        let timed = seg.words.iter().map(|w| (w.text.trim(), w.start_ms));
+        let untimed = seg.text.split_whitespace().map(|w| (w, seg.start_ms));
+        let words: Vec<(&str, u32)> = if seg.words.is_empty() {
+            untimed.collect()
+        } else {
+            timed.collect()
+        };
+        for (text, start_ms) in words {
+            if !text.is_empty() && !quiet(start_ms) {
+                out.push(Heard {
+                    text,
+                    start_ms,
+                    voice,
+                });
+            }
+        }
+    }
+    out
+}
+
 impl HeuristicEnricher {
     fn is_sound(&self, word: &str) -> bool {
         let w = word.trim_matches(|c: char| !c.is_alphanumeric());
@@ -292,8 +329,49 @@ mod tests {
                 transcript: t,
                 duration_ms: t.segments.last().map_or(0, |s| s.end_ms as u64),
                 media,
+                press_ms: None,
             })
             .unwrap()
+    }
+
+    #[test]
+    fn the_words_of_a_clip_come_with_their_times_and_voices() {
+        let mut t = clip_of(&[
+            (0, "They came up with a price."),
+            (10, "It was on the radio."),
+            (20, "Nobody timed this one."),
+        ]);
+        // the recogniser wrote two of its words as one in the sentence
+        t.segments[0].text = "They came up witha price.".into();
+        t.segments[0].speaker_id = Some("S1".into());
+        t.segments[2].words.clear();
+        let radio = [TimeRange {
+            start_ms: 10_000,
+            end_ms: 13_000,
+        }];
+        let heard: Vec<(&str, u32, Option<&str>)> = own_words(&t, &radio)
+            .iter()
+            .map(|w| (w.text, w.start_ms, w.voice))
+            .collect();
+        assert_eq!(
+            heard,
+            [
+                ("They", 0, Some("S1")),
+                ("came", 1_000, Some("S1")),
+                ("up", 2_000, Some("S1")),
+                ("with", 3_000, Some("S1")),
+                ("a", 4_000, Some("S1")),
+                ("price.", 5_000, Some("S1")),
+                // the first three words fell in the programme
+                ("the", 13_000, None),
+                ("radio.", 14_000, None),
+                // no word times: the sentence's start for each
+                ("Nobody", 20_000, None),
+                ("timed", 20_000, None),
+                ("this", 20_000, None),
+                ("one.", 20_000, None),
+            ]
+        );
     }
 
     /// Segments of (start in seconds, text), a word a second.
