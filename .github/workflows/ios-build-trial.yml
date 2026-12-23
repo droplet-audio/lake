@@ -1,0 +1,101 @@
+# A trial, not for main: runs the build job of ios-testflight.yml (copied below
+# unchanged but for the branch it checks out) on a push to this branch, because
+# a workflow started by hand has to be on main first. No secret, no signing,
+# nothing sent anywhere. Delete this branch once the real workflow has run.
+
+name: iOS demo build trial
+
+on:
+  push:
+    branches: [ci/try-ios-build-on-github]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-build-trial
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Trial build (iPhone app)
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      # one build number per run: Apple refuses a number it has seen
+      BUILD_NUMBER: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: feat/ready-ios-demo-for-testflight
+          persist-credentials: false
+
+      - name: No recording is in the branch
+        run: |
+          found="$(git ls-files apps/ios | grep -i -E '\.(drp|wav|flac|m4a|mp3|opus|ogg)$' || true)"
+          if [[ -n "$found" ]]; then
+            echo "::error::recordings are in apps/ios; a build from here must carry none:"
+            echo "$found"
+            exit 1
+          fi
+          # the app's own clip folder is filled only on a person's Mac
+          rm -rf apps/ios/DemoClips
+          mkdir -p apps/ios/DemoClips apps/ios/Models
+
+      - name: Tools
+        run: |
+          sw_vers
+          xcodebuild -version
+          command -v xcodegen >/dev/null || brew install xcodegen
+          cargo --version
+          rustup target add aarch64-apple-ios
+
+      - name: The speech model
+        run: apps/ios/scripts/fetch-model.sh
+
+      - name: Lake's core for the iPhone
+        run: PLATFORM_NAME=iphoneos apps/ios/scripts/build-core.sh
+
+      - name: Build the app, unsigned
+        run: |
+          xcodegen generate --spec apps/ios/project.yml
+          set -o pipefail
+          xcodebuild archive -project apps/ios/Droplet.xcodeproj -scheme Droplet -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/Droplet.xcarchive" \
+            -derivedDataPath "$RUNNER_TEMP/derived" -skipPackagePluginValidation -skipMacroValidation \
+            CODE_SIGNING_ALLOWED=NO LAKE_CORE_SKIP=1 CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            | tee "$RUNNER_TEMP/xcodebuild.log" | grep -E "error:|warning: unre|ld: |Undefined symbol|ARCHIVE (SUCCEEDED|FAILED)|The following build commands failed" -A6 \
+            || {
+              # the first errors, where the run's page shows them
+              grep -E "error:|ld: |Undefined symbol" "$RUNNER_TEMP/xcodebuild.log" | sort -u | head -20 \
+                | while IFS= read -r line; do echo "::error::${line}"; done || true
+              tail -80 "$RUNNER_TEMP/xcodebuild.log"
+              exit 1
+            }
+
+      - name: The app carries the model, an icon and no recording
+        run: |
+          app="$RUNNER_TEMP/Droplet.xcarchive/Products/Applications/Droplet.app"
+          [[ -d "$app" ]] || { echo "::error::no app in the archive"; exit 1; }
+          clips="$(find "$app" -iname '*.drp' | wc -l | tr -d ' ')"
+          [[ "$clips" == 0 ]] || { echo "::error::$clips clip files are in the app"; exit 1; }
+          [[ -f "$app/Models/parakeet-v3/parakeet_vocab.json" ]] || { echo "::error::the speech model is not in the app"; exit 1; }
+          [[ -f "$app/PrivacyInfo.xcprivacy" ]] || { echo "::error::the privacy file is not in the app"; exit 1; }
+          [[ -f "$app/Assets.car" ]] || { echo "::error::the icon is not in the app"; exit 1; }
+          plist="$app/Info.plist"
+          {
+            echo "Bundle id: $(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")"
+            echo "Version: $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist") ($(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist"))"
+            echo "Size: $(du -sh "$app" | cut -f1)"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          # a tar keeps what a zip of the folder would lose (links, the program's mode)
+          tar -cf "$RUNNER_TEMP/Droplet.xcarchive.tar" -C "$RUNNER_TEMP" Droplet.xcarchive
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: ios-app-unsigned
+          path: ${{ runner.temp }}/Droplet.xcarchive.tar
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 1
+
