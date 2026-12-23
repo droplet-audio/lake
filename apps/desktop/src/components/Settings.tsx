@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Config, ExportTemplate, KnownVoice, LabelInfo, LoginItem, ModelProgressEvent, ModelStatus, UpdateChannel, UpdateInfo } from "../api/types";
 import { errorMessage, formatMB, formatPercent } from "../lib/format";
+import { modelStage } from "../lib/modelProgress";
 import { currentPlatform } from "../lib/platform";
 import { applyTheme, loadTheme, type Theme } from "../lib/theme";
 import { strings } from "../strings";
@@ -411,6 +412,7 @@ export function Settings({
             m.spec.id === config.models.vad ||
             (config.models.speakers && m.spec.kind.startsWith("diarize"));
           const downloading = downloadingId === m.spec.id;
+          const stage = modelStage(modelProgress ?? { done: 0, total: 0 });
           return (
             <div className="field" key={m.spec.id}>
               <div className="field__label">
@@ -433,14 +435,16 @@ export function Settings({
                 ) : downloading && modelProgress ? (
                   <div className="model-row__progress">
                     <span className="mono faint">
-                      {modelProgress.total > 0
-                        ? `${formatMB(modelProgress.done)} / ${formatMB(modelProgress.total)}`
-                        : s.models.downloading}
+                      {stage.stage === "starting" ? s.models.downloading
+                        : stage.stage === "checking" ? s.models.checking(formatPercent(stage.fraction))
+                        : stage.stage === "unpacking" ? s.models.unpacking(formatPercent(stage.fraction))
+                        : `${formatMB(modelProgress.done)} / ${formatMB(modelProgress.total)}`}
                     </span>
                     <div className="progress" style={{ width: "100%" }}>
                       <div
+                        key={stage.stage}
                         className="progress__fill"
-                        style={{ width: `${formatPercent(modelProgress.total ? modelProgress.done / modelProgress.total : 0)}%` }}
+                        style={{ width: `${formatPercent(stage.fraction)}%` }}
                       />
                     </div>
                   </div>

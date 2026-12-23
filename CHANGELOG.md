@@ -7,6 +7,7 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+- After a model has downloaded, Lake says what it is doing instead of standing at "488 MB of 488 MB": "Checking the download", then "Unpacking the model", each with its own progress. `lake models pull` prints the same steps.
 - A rule's steps can hand results to each other: a step names what it makes with `into` and the steps below use it as `{{ name }}`. Each result is a file in the memory's folder that you can read and change, a failed step shows in Needs you and can be retried from where it stopped (`lake rules retry`), and a run that Lake's quitting cut short goes on at the right step.
 
 ## 0.3.0 (2026-12-23)

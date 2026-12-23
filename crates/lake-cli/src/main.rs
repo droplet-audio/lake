@@ -1662,9 +1662,24 @@ fn main() -> Result<()> {
                     }
                 }
                 ModelsCmd::Pull { id } => {
+                    use lake_ml::models::PullStep;
                     let mut last = 0u64;
-                    let mut on = |done: u64, total: u64| {
-                        if done - last > 20_000_000 || done == total {
+                    let mut step = PullStep::Download;
+                    let mut on = |now: PullStep, done: u64, total: u64| {
+                        // after the last byte comes a check and, for an
+                        // archive, an unpack that takes a while: say so
+                        if now != step {
+                            step = now;
+                            match now {
+                                PullStep::Download => {}
+                                PullStep::Check => eprintln!("  checking the download"),
+                                PullStep::Unpack => eprintln!("  unpacking"),
+                            }
+                        }
+                        if now != PullStep::Download {
+                            return;
+                        }
+                        if done < last || done - last > 20_000_000 || done == total {
                             eprintln!("  {} / {} MB", done / 1_000_000, total / 1_000_000);
                             last = done;
                         }

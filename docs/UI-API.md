@@ -64,7 +64,7 @@ without Tauri) the UI runs against a mock that implements the same contract.
 | `lake://progress` | `{ memory_id, stage, fraction, message }` |
 | `lake://recording` | `RecordingStatus`: `starting` on the click, then every 100 ms while recording (`level` is the loudest RMS since the last event, for a waveform), `idle` on stop, `failed` when the microphone cannot open |
 | `lake://memory-updated` | `id` (string; empty = refresh the list) |
-| `lake://model-progress` | `{ id, done, total, finished?, error? }` |
+| `lake://model-progress` | `{ id, step?, done, total, finished?, error? }`: `step` is `download` (bytes of the model so far), then `check` (the download is read back and compared with its SHA-256) and, for an archive, `unpack`; `done` and `total` are bytes of that step, so each step counts from 0 to its end. A model made of several files checks each file after its download. The card and Settings name the step, because the unpack of the speech model takes tens of seconds |
 | `lake://models-changed` | – |
 | `lake://import-duplicate` | `{ id, name }`: a file the user imported was already in the library as memory `id`; sent after the status settles (the app selects it and says so). Not sent for clips Lake imports by itself |
 | `lake://update` | `UpdateInfo`, whole, on every change (checking, download progress at most 10 a second, ready, errors) |

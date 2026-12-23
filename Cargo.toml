@@ -13,3 +13,12 @@ rust-version = "1.85"
 lto = "thin"
 codegen-units = 1
 strip = true
+
+# A model download ends with a SHA-256 check and a bzip2 unpack of about
+# 500 MB. Unoptimised, those two take minutes in `pnpm tauri dev` (measured:
+# 171 s against 47 s), so they are built optimised in debug builds too.
+[profile.dev.package.sha2]
+opt-level = 3
+
+[profile.dev.package.libbz2-rs-sys]
+opt-level = 3

@@ -1099,10 +1099,10 @@ fn pull_model(app: AppHandle, state: State<AppState>, id: String) -> CmdResult<(
         };
         let app2 = app.clone();
         let id2 = id.clone();
-        let mut on = move |done: u64, total: u64| {
+        let mut on = move |step: lake_ml::models::PullStep, done: u64, total: u64| {
             let _ = app2.emit(
                 "lake://model-progress",
-                serde_json::json!({ "id": id2, "done": done, "total": total }),
+                serde_json::json!({ "id": id2, "step": step, "done": done, "total": total }),
             );
         };
         match mm.pull(&id, &mut on) {
@@ -1677,7 +1677,7 @@ fn fetch_speaker_models(app: &AppHandle, lib: &Library) {
                 if mm.installed(id) {
                     continue;
                 }
-                if let Err(e) = mm.pull(id, &mut |_, _| {}) {
+                if let Err(e) = mm.pull(id, &mut |_, _, _| {}) {
                     tracing::warn!("speaker model {id}: {e:#}");
                     return;
                 }
