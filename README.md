@@ -36,8 +36,7 @@ out who said it, labels it, and keeps it as plain files in a folder you own.
 
 > [!NOTE]
 > Lake is pre-alpha. It works and it updates itself, but things change quickly and some parts
-> are simple for now: summaries and action items come from rules, not a language model, and so do
-> titles until you download the small title model (`lake models pull lake-titler-v2`, 6.5 MB, English).
+> are simple for now: titles, summaries and action items come from rules, not a language model.
 
 ## What it does
 
@@ -49,7 +48,7 @@ out who said it, labels it, and keeps it as plain files in a folder you own.
   ([docs/SPEAKERS.md](docs/SPEAKERS.md)).
 - **Syncs clips from a Droplet** and removes a clip from the device only after it is safely on
   your disk.
-- **Search** across every transcript.
+- **Search** across every transcript, and land on the moment something was said.
 - **Plain files.** The library is a folder of audio, transcripts and Markdown notes that work
   with Obsidian or any editor. Hook scripts run when a memory is made
   ([docs/HOOKS.md](docs/HOOKS.md), [hooks/examples](hooks/examples)).

@@ -118,39 +118,3 @@ license = "CC-BY-4.0"
 notes = "Speaker labels, step 2: a voice print for each voice, so Lake can tell voices apart and recognise people you have named. 27 MB."
 [model.files]
 model = "wespeaker_en_voxceleb_resnet34_LM.onnx"
-
-[[model]]
-id = "lake-titler-v2"
-kind = "titler"
-name = "Lake titler v2"
-# titler v2 (below) fine-tuned by Droplet on human-written titles of real
-# speech: Creative Commons videos, podcasts, interviews and vlogs from
-# PleIAs/YouTube-Commons (CC-BY-4.0) and meeting topics from QMSum (MIT; AMI
-# and ICSI meetings, CC-BY-4.0). No title written by another model was used.
-# The file is an asset of this repository's "models" release.
-url = "https://github.com/droplet-audio/lake/releases/download/models/lake-titler-v2-q8.gguf"
-sha256 = "4eaa5e689e074aca89821054d47cb0217e51834e005aa53d81e1509c9d084e2f"
-size = 6560288
-license = "MIT OR Apache-2.0"
-languages = ["en"]
-notes = "Writes a clip's title: 5.8 million parameters, 6.5 MB, on the CPU. Tuned on real speech, podcasts and conversation included. English only. Without it a title is the clip's first sentence."
-[model.files]
-model = "lake-titler-v2-q8.gguf"
-
-[[model]]
-id = "titler-v2"
-kind = "titler"
-name = "titler v2 (Cyrus Attoun)"
-# One GGUF file pinned to one revision. Licence checked 2026-12-22: code and
-# weights are MIT OR Apache-2.0 (model card and LICENSE files). Its NOTICE
-# lists the training data: prompts from WildChat (ODC-BY), OpenAssistant
-# (Apache-2.0), Chatbot Arena (CC-BY-4.0) and LMSYS-Chat-1M (its own
-# agreement), general text from FineWeb-Edu (ODC-BY); none of it is in the file.
-url = "https://huggingface.co/Cyronius/titler/resolve/510a70d506c0ddd12397c996e6007f45459eb746/titler-v2-q4_k_m.gguf"
-sha256 = "136b600eb36ace59a96e5f715266c5f255dd8682cdad04876ab3857bdec12fa9"
-size = 4100128
-license = "MIT OR Apache-2.0"
-languages = ["en"]
-notes = "The published model that Lake titler v2 was tuned from: 5.8 million parameters, 4 MB, on the CPU. Weaker on conversation. English only. Without it a title is the clip's first sentence."
-[model.files]
-model = "titler-v2-q4_k_m.gguf"

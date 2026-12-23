@@ -14,6 +14,7 @@ pub struct Config {
     pub droplet: DropletConfig,
     pub audio: AudioConfig,
     pub rules: RulesConfig,
+    pub search: SearchConfig,
     /// Labels the person made (`[[labels]]`), beside the ones Lake has.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub labels: Vec<crate::labels::OwnLabel>,
@@ -85,8 +86,8 @@ pub struct ModelsConfig {
     pub vad: String,
     /// Model id of the text embedder the router sorts memories with.
     pub router: String,
-    /// Model id of the model that writes titles; without it a title is the
-    /// clip's first sentence.
+    /// Name of the folder in the models directory that holds the title
+    /// model; without that folder a title is the clip's first sentence.
     pub titler: String,
     /// BCP-47 code or "auto".
     pub language: String,
@@ -125,6 +126,21 @@ pub struct RulesConfig {
     pub off: Vec<String>,
 }
 
+/// Search itself has no settings; this is about what Lake keeps of its use.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SearchConfig {
+    /// Keep past searches and the result opened from each in
+    /// `<library>/searches.jsonl`, on this computer.
+    pub remember: bool,
+}
+
+impl Default for SearchConfig {
+    fn default() -> Self {
+        SearchConfig { remember: true }
+    }
+}
+
 impl Default for Config {
     fn default() -> Self {
         Config {
@@ -135,6 +151,7 @@ impl Default for Config {
             droplet: DropletConfig::default(),
             audio: AudioConfig::default(),
             rules: RulesConfig::default(),
+            search: SearchConfig::default(),
             labels: Vec::new(),
         }
     }
@@ -152,7 +169,7 @@ impl Default for ModelsConfig {
             transcriber: "parakeet-tdt-0.6b-v3-int8".into(),
             vad: "silero-vad".into(),
             router: "multilingual-e5-base".into(),
-            titler: "lake-titler-v2".into(),
+            titler: "flan-t5-title".into(),
             language: "auto".into(),
             threads: 0,
             speakers: true,

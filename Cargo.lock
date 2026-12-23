@@ -3015,7 +3015,7 @@ dependencies = [
 
 [[package]]
 name = "lake-audio"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "cpal",
@@ -3032,7 +3032,7 @@ dependencies = [
 
 [[package]]
 name = "lake-cli"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -3049,7 +3049,7 @@ dependencies = [
 
 [[package]]
 name = "lake-core"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -3074,7 +3074,7 @@ dependencies = [
 
 [[package]]
 name = "lake-desktop"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "auto-launch",
@@ -3103,7 +3103,7 @@ dependencies = [
 
 [[package]]
 name = "lake-device"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "crc32fast",
  "nusb",
@@ -3114,7 +3114,7 @@ dependencies = [
 
 [[package]]
 name = "lake-ml"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "bzip2 0.6.1",
@@ -3132,7 +3132,6 @@ dependencies = [
  "t5-quantized",
  "tar",
  "tempfile",
- "titler",
  "tokenizers",
  "toml 1.2.1+spec-1.1.0",
  "tracing",
@@ -6284,28 +6283,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
-name = "titler"
-version = "0.1.0"
-dependencies = [
- "titler-core",
- "titler-cpu",
-]
-
-[[package]]
-name = "titler-core"
-version = "0.1.0"
-dependencies = [
- "unicode-normalization",
-]
-
-[[package]]
-name = "titler-cpu"
-version = "0.1.0"
-dependencies = [
- "titler-core",
-]
-
-[[package]]
 name = "tokenizers"
 version = "0.23.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6671,15 +6648,6 @@ name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
-
-[[package]]
-name = "unicode-normalization"
-version = "0.1.26"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "75cd3fb03d5288b3ba9a1ee103ac7e9cbb59f0b03d64f8ddfcc04dd42758a85d"
-dependencies = [
- "tinyvec",
-]
 
 [[package]]
 name = "unicode-normalization-alignments"

@@ -127,10 +127,6 @@ impl TitleModel for T5Titler {
             .map_err(|e| anyhow!("{}: {e}", self.id))?;
         Ok(title.trim().trim_matches('"').trim().to_string())
     }
-
-    fn checked(&self) -> bool {
-        false
-    }
 }
 
 /// The best of `beams` candidates grown side by side, without `start` and

@@ -30,6 +30,65 @@ states live in `memory.json`; `process(dir)` runs whatever is not done.
 what the Droplet did; `lake events` prints the log. A person's change to a memory goes through
 `edit.rs` and nowhere else, so every one is an event. Kinds and fields: docs/EVENTS.md.
 
+## Search
+
+`lake-core/src/search.rs`: every transcript is cut into passages of 60 words, a new one every
+30, kept in `lake.sqlite` (`passages` with the time of each word and where speakers change,
+`passage_fts` with the text, stemmed). A memory's title and tags are one more passage, and a
+word of the title counts for every passage of its memory. A search scores each passage by the
+share of the query's words it holds, rare words weighing more, squared, with the keyword rank
+(BM25) ordering passages that hold the same words. A typed word no passage holds (a typo, a
+name the recogniser spelled its own way) stands for the words ever said (`passage_words`) that
+are one letter away from it, two for words of seven letters or more, and the passages holding
+those count for 0.8 of its weight. When there is no such word it is looked up by its letter
+triples in `passage_tri`: the 50 passages sharing the most of them count as holding it, the
+first for 0.8 of its weight, the last for nearly none. Either way the word or pair of words
+most like it is marked in the quote and listed in `near`.
+
+Meaning: where the label router's model (multilingual-e5-base) is installed, every passage also
+gets a vector from it (`engines::Embedder`, implemented by `lake-ml`'s `E5Router` with the
+model's "passage: " and "query: " prefixes), kept as one signed byte per value in
+`passage_vectors` beside a hash of the passage's text. `pipeline::process` makes a memory's
+vectors when it is done, the app's worker and `lake reindex` make the ones that are missing
+(about 30 s per hour of speech on four cores), and `lake reindex` keeps a vector whose passage
+still says the same, since only the model can make it again. A search with an embedder compares
+the query's vector with all of them: the 200 closest passages become candidates, and closeness
+(1 for the closest, 0 for the 200th) takes the keyword rank's place in the score. A passage with
+none of the query's words is `by_meaning`; its quote is the half of the passage that its closer
+neighbour shares. Without the model, or for passages without a vector, search works by words.
+The app's `search` uses the model while it is in memory and loads it in the background when it
+is not, so the first search after a pause answers by words. The answer is one entry per memory: its best
+passage as a moment (a quote of at most 30 words around the matches, its start and end in the
+recording, who said it), then up to three other moments. `Index::upsert` writes a memory's
+passages, `lake reindex` rebuilds them, and `pipeline::backfill_passages` reads the memories an
+older Lake indexed (at the app's start and before `lake search`).
+
+In the app a result is a card per memory (`components/Moments.tsx`): the quote, who said it, when, and
+why it is there when it lacks a typed word. `Index::search_with` orders results by that reason
+(each moment's `fit`: `words` when every typed word is there, `near` when every word is there once
+near spellings count, `some` when a word is missing, `meaning` when none is there) and by score
+within each, so `lake search` prints the order the app shows, as one list without headings. One near spelling beside a missing word is `some`: listing it above results that hold the other
+words as typed cost up to seven points of recall on the benchmark. Opening one hands the moment to the
+detail view, which moves the player to `start_ms`, marks the sentences it covers and puts a tick on
+the waveform for each moment of that memory.
+
+The app searches as the person types: 200 ms after the last key, answers to older queries dropped,
+the last results left standing meanwhile. The Tauri `search` command runs off the main thread, makes
+the query's vector before it locks the index, and never waits for the model: while it is loading (it
+is asked for when the search field is entered) a search answers by words.
+
+A search can be kept to a period (`search::Period`, `Index::search_in`): the memories recorded in
+it are found first (`memories.whenat`), and words, near spellings and the closest passages by
+meaning are all taken among those, so the period never empties a list that has results in it.
+
+`lake-core/src/searches.rs`: the app keeps what was searched and which results were opened in
+`<library>/searches.jsonl`, one JSON object per search (`at`, `lake`, `query`, `shown`, `opened`, and
+`by_words` when the meaning model was not in memory, `since` when it was kept to a period), so search can be judged by real use. `shown`
+and each `rank` follow the order of the screen, top to bottom, which is the order `lake search` prints. A result counts as opened when it stood for two seconds or was
+played. The format only grows. It is the person's file, not an index: `lake reindex` leaves it alone.
+Only the app writes it, `[search] remember = false` stops that, `lake searches clear` empties it, and
+a deleted memory is taken out of it. It belongs to no memory, so exports, hooks, rules and plugins never get it.
+
 ## Rules
 
 `lake-core/src/rules/`: `compile.rs` turns `<library>/rules/*.toml` into a `RuleSet` (every
@@ -53,7 +112,7 @@ what it added (`memory::Added`, kept in `runs`), and `rules::undo` removes exact
 ## Library
 
 ```
-<library>/lake.toml, lake.sqlite, state.json, memories/YYYY/MM/DD/<stamp>-<ulid>/, learned/, models/, hooks/<event>/, rules/*.toml, rules/lists/*.txt, plugins/<folder>/plugin.toml, notes/<note>.md, scripts/, trash/, inbox/
+<library>/lake.toml, lake.sqlite, state.json, searches.jsonl, memories/YYYY/MM/DD/<stamp>-<ulid>/, learned/, models/, hooks/<event>/, rules/*.toml, rules/lists/*.txt, plugins/<folder>/plugin.toml, notes/<note>.md, scripts/, trash/, inbox/
 ```
 
 `inbox/` holds a recording from the moment Record is pressed until its import succeeds
@@ -86,43 +145,29 @@ server, a tray agent, firmware updates from the Droplet tab.
 
 ## Titles
 
-A title is the clip's first sentence that says something (`lake-ml/src/enrich.rs`). When the
-title model is downloaded (`[models] titler` in `lake.toml`, default `lake-titler-v2`: 5.8 million
-parameters, one 6.5 MB file, the published titler v2 tuned by us on human titles of real speech, English only, run on the CPU by the pure-Rust `titler` crate, vendored in `vendor/titler`),
-`lake-ml/src/title.rs` asks it instead, for clips in English with at least 40 of the wearer's
-own words. Where the recogniser names no language the words decide: under a third of them in
-`ordinary_words.txt` means the clip is not English and keeps its first sentence.
+A title is the clip's first sentence that says something (`lake-ml/src/enrich.rs`), unless the
+library has a title model: a folder in its `models` directory, named by `[models] titler` in
+`lake.toml` (default `flan-t5-title`), holding a fine-tuned flan-t5 as `model.gguf` (the weights,
+quantized or not), `config.json` and `tokenizer.json` (as transformers saved them). Lake has no
+download for such a model and none is published; the folder is put there by hand. The name is a
+folder name, never a path.
 
-1. The words are tidied (sentences that are only "Yeah." or "Mm-hmm." and hesitations go) and
-   the model titles the first 170 of them.
-2. The title is refused if it holds a name or a number that was never said in the clip, a filler
-   word, or one word twice. A word nobody said passes only when it is an ordinary English word
-   (`ordinary_words.txt`, 11,000 words that real captions write in lower case; names are not in it).
-3. After a refusal the model titles up to four 110-word passages spread over the clip, and the
-   first title that passes is taken. If none passes, the first sentence stays.
+With the folder there, `lake-ml/src/title.rs` asks the model for clips in English with at least
+40 of the wearer's own words. Where the recogniser names no language the words decide: under a
+third of them in `ordinary_words.txt` (11,000 words that real captions write in lower case)
+means the clip is not English and keeps its first sentence. The words are tidied (sentences that
+are only "Yeah." or "Mm-hmm." and hesitations go), the model titles the first 170 of them, and
+its title is taken as written. No title keeps the first sentence. A check that refused a title
+holding a word nobody said, or one word twice, was measured on real speech and left out: of 140
+titles a fine-tuned flan-t5-large wrote it refused twelve, eight of them good and one bad.
 
-`provenance.enricher` says which wrote the title: `heuristic-v2`, or `heuristic-v2+lake-titler-v2`.
-Memories made before the model was downloaded keep their titles; a title typed by hand is never
-replaced. About 0.3 s a title on one core.
+`provenance.enricher` says which wrote the title: `heuristic-v2`, or `heuristic-v2+<folder>`.
+Memories made before the folder was there keep their titles; a title typed by hand is never
+replaced.
 
-### A flan-t5 in a folder
-
-`[models] titler` can also name a folder in the library's `models` directory that the manifest
-does not know, holding a fine-tuned flan-t5: `model.gguf` (the weights, quantized or not),
-`config.json` and `tokenizer.json` (as transformers saved them). Lake has no download for such a
-model and none is published; the folder is put there by hand. `lake-ml/src/title_t5.rs` runs it
-on the CPU with candle. The name is a folder name, never a path, and `provenance.enricher`
-carries it (`heuristic-v2+<folder>`).
-
-The same clips get a model title (English, at least 40 of the wearer's words) and the words are
-tidied the same way, but the model titles only the first 170 words and its title is taken as
-written: step 2 was made for the tiny model, and of 140 titles a fine-tuned flan-t5-large wrote
-for real speech it refused twelve, eight of them good and one bad. No title at all keeps the
-first sentence.
-
-The model reads "Title this transcript: " and the passage, 400 tokens at most, and writes at
-most 20 tokens, the best of four candidates grown side by side (beam search as transformers'
-`generate` runs it). candle 0.11.1 computes T5's position buckets wrongly in its quantized model,
+`lake-ml/src/title_t5.rs` runs the model on the CPU with candle. The model reads "Title this
+transcript: " and the passage, 400 tokens at most, and writes at most 20 tokens, the best of four
+candidates grown side by side (beam search as transformers' `generate` runs it). candle 0.11.1 computes T5's position buckets wrongly in its quantized model,
 so `vendor/t5-quantized` carries that one file corrected (its README says what differs). A T5 that
 scales its output (the first T5, not flan-t5) is refused: candle scales it the wrong way.
 

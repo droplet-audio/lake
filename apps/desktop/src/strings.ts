@@ -226,6 +226,7 @@ export const strings = {
     shortcutMac: "⌘K",
     shortcutOther: "Ctrl K",
     clearSearch: "Clear search",
+    searching: "Searching",
   },
 
   status: {
@@ -249,6 +250,23 @@ export const strings = {
     noneWithLabel: "No memories with this label yet.",
     inProgressTitle: "In progress",
     memoriesLabel: "Memories",
+  },
+
+  search: {
+    results: "Search results",
+    noneWithAll: "No moment has all of these words. These are the closest.",
+    period: "When it was recorded",
+    periods: { any: "Any time", week: "Past week", month: "Past month", year: "Past year" },
+    noneIn: (query: string, period: string) => `Nothing for “${query}” in the ${period.toLowerCase()}.`,
+    anyTime: "Search any time",
+    heardAs: (words: string[]) => `Heard as ${words.map((w) => `“${w}”`).join(", ")}`,
+    byMeaning: "None of your words, but close in meaning",
+    inTitle: "In the title",
+    from: (title: string) => `From “${title}”`,
+    more: (n: number) => (n === 1 ? "1 more moment here" : `${n} more moments here`),
+    playFrom: (time: string) => `Play from ${time}`,
+    found: "What you searched for",
+    foundHere: "Found here",
   },
 
   empty: {
@@ -617,6 +635,13 @@ export const strings = {
       installing: (v: string) => `Installing Lake ${v}…`,
       lastChecked: (when: string) => `Last checked ${when}.`,
       notes: "What's new",
+    },
+    search: {
+      title: "Search",
+      remember: "Remember my searches",
+      rememberHint: "Lake keeps what you searched for and which result you opened, in your library on this computer, so search can be tuned to how you use it. Nothing is sent anywhere.",
+      kept: (n: number) => (n === 0 ? "No searches kept." : n === 1 ? "1 search kept." : `${n} searches kept.`),
+      clear: "Forget them",
     },
     maintenance: {
       title: "Maintenance",
