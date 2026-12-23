@@ -1094,9 +1094,6 @@ if path == "apps" and method == "GET":
     there = (S / "app-after").exists() and asked > int((S / "app-after").read_text())
     answer(200, {"data": [{"type": "apps", "id": "6700000001", "attributes": {"bundleId": "audio.droplet.demo"}}] if there else
                          [{"type": "apps", "id": "1", "attributes": {"bundleId": "audio.droplet.demo.other"}}]})
-if path == "users" and method == "GET":
-    if (S / "role").read_text() != "ADMIN": refuse(403, "This request is forbidden for security reasons")
-    answer(200, {"data": [{"type": "users", "id": "1"}]})
 # the key is a Developer's: the script only ever reads
 sys.exit(f"apple stub: unexpected {method} {path}")
 """
@@ -1205,8 +1202,8 @@ sys.exit(f"apple stub: unexpected {method} {path}")
         self.assertIn("type  audio.droplet.demo", r.stdout)
         # the lowest role that may upload, never Admin
         self.assertIn("choose \"Developer\"", r.stdout)
-        # Apple is only asked whether the app exists (before and after the person makes it), and whether the key is an Admin's
-        self.assertEqual(self.asked(), ["GET apps", "GET users", "GET apps"])
+        # Apple is only asked whether the app exists: before and after the person makes it
+        self.assertEqual(self.asked(), ["GET apps", "GET apps"])
         self.assertNotIn("Admin", r.stdout)
         got = self.secrets()
         self.assertEqual(sorted(got), ["TESTFLIGHT_API_ISSUER", "TESTFLIGHT_API_KEY_ID", "TESTFLIGHT_API_KEY_P8", "TESTFLIGHT_CERTIFICATE",
@@ -1244,7 +1241,7 @@ sys.exit(f"apple stub: unexpected {method} {path}")
             f.unlink()
         r = self.run_setup()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(self.asked(), ["GET apps", "GET users"])
+        self.assertEqual(self.asked(), ["GET apps"])
         self.assertNotIn("developer.apple.com", r.stdout)
         self.assertIn("is there already", r.stdout)
         self.assertEqual((self.state / "policies").read_text(), "branch:main\n")
@@ -1331,13 +1328,6 @@ sys.exit(f"apple stub: unexpected {method} {path}")
         r = self.run_setup(self.ISSUER)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("needs the role Developer", r.stderr)
-        # an Admin's key is more than an upload needs: it is stored only if the person says so
-        (self.apple / "role").write_text("ADMIN")
-        r = self.run_setup()
-        self.assertNotEqual(r.returncode, 0)
-        self.assertIn("it is an Admin key", r.stdout)
-        self.assertIn("Nothing was changed on GitHub", r.stderr)
-        self.github_untouched()
         # a file that is no key of this account, and files that are no key at all
         (self.apple / "role").write_text("DEVELOPER")
         (self.kept / self.p8.name).unlink()
@@ -1359,14 +1349,6 @@ sys.exit(f"apple stub: unexpected {method} {path}")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("lets more than main use it", r.stderr)
         self.assertEqual(self.secrets(), {})
-        # an Admin key the person chooses to keep is stored like any other
-        (self.state / "policies").write_text("branch:main\n")
-        (self.apple / "role").write_text("ADMIN")
-        r = self.run_setup("", "")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(self.secrets()["TESTFLIGHT_API_KEY_ID"], "ABCDE12345")
-        for f in self.state.glob("secrets-env*"):
-            f.unlink()
         (self.state / "policies").unlink()
         (self.state / "not-admin").touch()
         before = self.asked()

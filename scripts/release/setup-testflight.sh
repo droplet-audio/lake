@@ -263,15 +263,6 @@ app_id() {
 say "4/6 Apple: does the key work"
 app="$(app_id)"
 note "key $key_id is accepted"
-# Only an Admin's key may list the account's users, and uploading needs far less.
-admin="$(curl -sS -X GET -o "$work/answer" -w '%{http_code}' -H "Authorization: Bearer $(token)" "$APPLE/users?limit=1")" || admin=""
-if [[ "$admin" == "200" ]]; then
-  note "But it is an Admin key: it can do far more than upload. Better: revoke it in App Store"
-  note "Connect (Users and Access > Integrations), delete $p8"
-  note "and run this again to make one with the role Developer."
-  read -r -p "   (Return to store this key on GitHub anyway, Control-C to stop) " _ || die "no answer. Nothing was changed on GitHub."
-fi
-
 # ---------- 5. GitHub ----------
 say "5/6 GitHub: the \"$ENVIRONMENT\" environment of $REPO"
 # packed afresh each time from the key and the certificate, with a password nobody needs to keep

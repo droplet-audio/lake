@@ -268,9 +268,8 @@ to an internal tester group. It can be run again at any point.
 - **The lowest key Apple offers.** Uploading a build needs the role Developer or higher, and
   Apple has no key that is limited to one app. Letting Apple keep the certificate ("cloud
   signing") would take an Admin key, so the certificate is the team's own and the key is
-  asked for one thing, the upload. The setup stops and asks before it stores a key that turns
-  out to be an Admin's. What each stored item could do if it leaked is in the table under
-  "Keys and where they live".
+  asked for one thing, the upload. What each stored item could do if it leaked is in the
+  table under "Keys and where they live".
 - **Two jobs.** `build` compiles the app and all it depends on with no secret, without
   signing. `sign` gets that app, puts the certificate in a keychain that lasts as long as the
   step, and has Apple's `xcodebuild` sign the app with it and upload it. It checks nothing
