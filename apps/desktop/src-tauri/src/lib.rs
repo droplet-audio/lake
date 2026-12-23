@@ -2235,6 +2235,8 @@ mod tests {
         );
     }
 
+    // Tauri's stand-in app is not built into the tests on Windows (Cargo.toml)
+    #[cfg(not(windows))]
     #[test]
     fn the_window_loads_files_from_the_folders_it_is_given_and_no_others() {
         let tmp = tempfile::tempdir().unwrap();
