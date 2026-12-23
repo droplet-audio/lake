@@ -210,9 +210,13 @@ candidates grown side by side (beam search as transformers' `generate` runs it).
 so `vendor/t5-quantized` carries that one file corrected (its README says what differs). A T5 that
 scales its output (the first T5, not flan-t5) is refused: candle scales it the wrong way.
 
+The decoder keeps its work between tokens: the keys and values of the passage are computed once a
+title, those of the title so far follow each candidate as the search drops and splits them, and
+each step reads only the newest token. Nothing is kept from one title to the next.
+
 A test holds Lake to PyTorch: `crates/lake-ml/tests/fixtures/tiny-t5` is a T5 of two layers
 with random weights, and Lake must write what PyTorch wrote for six passages.
 
 The weights stay in memory once loaded (about the size of the file). On four cloud CPU cores an
-8-bit flan-t5-base (263 MB) takes about 4 s a title and an 8-bit flan-t5-large (832 MB) about
-11 s; neither is measured on a Mac.
+8-bit flan-t5-base (263 MB) takes about 1.5 s a title and an 8-bit flan-t5-large (832 MB) about
+3 s; neither is measured on a Mac.
