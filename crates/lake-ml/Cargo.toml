@@ -33,6 +33,9 @@ sherpa-onnx = { version = "2.0.1", optional = true }
 candle-core = "0.11.1"
 candle-nn = "0.11.1"
 candle-transformers = "0.11.1"
+# The flan-t5 title engine: candle's quantized T5, one file, with its position
+# buckets corrected, MIT OR Apache-2.0, vendored (see vendor/t5-quantized/README.md).
+t5-quantized = { path = "../../vendor/t5-quantized" }
 tokenizers = { version = "0.23", default-features = false, features = ["fancy-regex"] }
 
 # Apple's Accelerate (BLAS on the CPU's matrix units) makes the encoder
