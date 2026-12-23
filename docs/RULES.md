@@ -105,7 +105,7 @@ look-around and no back-references. Write `(?i)` to ignore case. A named group
 | `tag.add` | adds a tag | `tag` |
 | `label.add` | turns a label on, unless the person turned it off | `label` |
 | `title.set` | gives the memory a title, unless the person typed one: theirs stays. The first line of what it is handed, at most 120 characters. Lake's own titling leaves a rule's title alone | `title`, such as `"{{ report.title }}"` |
-| `memory.add` | adds a text to the memory, kept in `memory.json` under `additions` and shown on the memory's Added tab. What was said is not touched | `text` (Markdown, such as `"{{ report }}"`), `title` |
+| `memory.add` | adds a text to the memory, kept in `memory.json` under `additions` and shown on the memory's Added tab. When the text is what Ask Claude or Ask ChatGPT wrote, the addition keeps which (`by`: `claude` or `chatgpt`), the tab is "Added by Claude" or "Added by ChatGPT", and the memory's row in the lists carries a small mark. What was said is not touched | `text` (Markdown, such as `"{{ report }}"`), `title` |
 | `state.set` | stores a value about this memory, or about the library with `scope = "library"` | `key`, `value`, `scope` |
 | `emit` | says something happened, for other rules to pick up | `event`, `data` |
 

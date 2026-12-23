@@ -27,6 +27,8 @@ interface Props {
   strip: StripPart[];
   /** Places a search found, drawn as ticks over the waveform. */
   ticks?: number[];
+  /** Where the Droplet's button was pressed, drawn as a flag over the waveform. */
+  pressMs?: number | null;
   src: string | null;
   peaks: Peaks | null;
   durationMs: number;
@@ -80,7 +82,7 @@ function drawWave(canvas: HTMLCanvasElement, peaks: Peaks | null, progress: numb
   }
 }
 
-export function Player({ strip, ticks = NO_TICKS, src, peaks, durationMs, onTime, onPlayed, ref }: Props) {
+export function Player({ strip, ticks = NO_TICKS, pressMs = null, src, peaks, durationMs, onTime, onPlayed, ref }: Props) {
   const audioRef = useRef<HTMLAudioElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -239,6 +241,13 @@ export function Player({ strip, ticks = NO_TICKS, src, peaks, durationMs, onTime
           onKeyDown={onWaveKey}
         >
           <canvas ref={canvasRef} className="player__wave" />
+          {durationMs > 0 && pressMs !== null && (
+            <span
+              className="player__press"
+              title={strings.detail.pressedOnWave(formatDuration(pressMs))}
+              style={{ left: `${Math.min(100, (pressMs / durationMs) * 100)}%` }}
+            />
+          )}
           {durationMs > 0 &&
             ticks.map((ms, i) => (
               <span key={i} className="player__tick" title={strings.search.foundHere} style={{ left: `${Math.min(100, (ms / durationMs) * 100)}%` }} />

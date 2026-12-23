@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { KnownVoice, LabelInfo, Memory, MemoryDetail, MemoryStatus, MemorySummary, ModelStatus, RuleActivity, SpeakerInfo } from "../api/types";
+import { addedGroups } from "../lib/addedBy";
 import { formatDateTime, formatDuration } from "../lib/format";
 import type { Landing } from "../lib/moments";
+import { keptOf, lengthText, pressOf } from "../lib/press";
 import { speakerColors } from "../lib/speakers";
 import { strings } from "../strings";
 import { WarningIcon } from "./Icons";
@@ -306,8 +308,11 @@ export function Detail({ detail, summary, labels, models, audioUrl, playbackAudi
   const [busy, setBusy] = useState(false);
   // what rules added sits on a tab of its own; a memory without any has no tabs
   const additions = memory.additions ?? [];
-  const [tab, setTab] = useState<{ memory: string; added: boolean }>({ memory: memory.id, added: false });
-  const onAdded = additions.length > 0 && tab.added && tab.memory === memory.id;
+  // null is the recording; otherwise whose additions: "claude", "chatgpt", or "" for a rule's own
+  const [tab, setTab] = useState<{ memory: string; added: string | null }>({ memory: memory.id, added: null });
+  const groups = addedGroups(additions);
+  const shownGroup = tab.memory === memory.id && tab.added !== null ? groups.find((g) => g.by === tab.added) : undefined;
+  const onAdded = shownGroup !== undefined;
 
   const status = statusOf(memory, summary);
   const durationMs = peaks?.duration_ms || memory.duration_ms;
@@ -329,6 +334,9 @@ export function Detail({ detail, summary, labels, models, audioUrl, playbackAudi
   const src = audio_path && playPath ? audioUrl(playPath) : null;
   const sourceName = summary?.source_name ?? memory.source.original_name ?? memory.source.file ?? null;
   const when = memory.started_at ?? memory.created_at;
+  // a Droplet clip: where its button was pressed, and what it kept around that
+  const pressMs = pressOf(memory);
+  const kept = pressMs === null ? null : keptOf(pressMs, durationMs);
 
   const strip = useMemo<StripPart[]>(() => {
     const colorOf = speakerColors(detail.speakers ?? []);
@@ -388,6 +396,11 @@ export function Detail({ detail, summary, labels, models, audioUrl, playbackAudi
             </>
           )}
         </div>
+        {kept && (
+          <div className="detail__press">
+            {strings.detail.kept(kept.before_ms > 0 ? lengthText(kept.before_ms) : null, kept.after_ms > 0 ? lengthText(kept.after_ms) : null)}
+          </div>
+        )}
         {transcript && (
           <LabelBar memory={memory} labels={labels} busy={busy} onSet={(l, on) => void run(() => onSetLabel(memory.id, l, on))} />
         )}
@@ -403,7 +416,7 @@ export function Detail({ detail, summary, labels, models, audioUrl, playbackAudi
         <SpeakerChips speakers={speakers} colors={colors} active={naming?.speaker.id ?? null} onOpen={openSpeaker} />
       </header>
 
-      <Player ref={player} strip={strip} ticks={found?.ticks} src={src} peaks={peaks} durationMs={durationMs} onTime={onTime} onPlayed={onPlayed} />
+      <Player ref={player} strip={strip} ticks={found?.ticks} pressMs={pressMs} src={src} peaks={peaks} durationMs={durationMs} onTime={onTime} onPlayed={onPlayed} />
 
       {status === "failed" ? (
         <div className="state state--failed">
@@ -422,23 +435,24 @@ export function Detail({ detail, summary, labels, models, audioUrl, playbackAudi
 
       {additions.length > 0 && (
         <div className="tabs" role="tablist" aria-label={strings.detail.tabs}>
-          <button type="button" role="tab" aria-selected={!onAdded} className="tabs__tab" onClick={() => setTab({ memory: memory.id, added: false })}>
+          <button type="button" role="tab" aria-selected={!onAdded} className="tabs__tab" onClick={() => setTab({ memory: memory.id, added: null })}>
             {strings.detail.tabMemory}
           </button>
-          <button type="button" role="tab" aria-selected={onAdded} className="tabs__tab" onClick={() => setTab({ memory: memory.id, added: true })}>
-            {strings.detail.tabAdded(additions.length)}
-          </button>
+          {groups.map((g) => (
+            <button key={g.by} type="button" role="tab" aria-selected={shownGroup?.by === g.by} className="tabs__tab" onClick={() => setTab({ memory: memory.id, added: g.by })}>
+              {g.items.length === 1 ? g.label : `${g.label} (${g.items.length})`}
+            </button>
+          ))}
         </div>
       )}
 
-      {onAdded &&
-        additions.map((a) => (
-          <section key={a.id} className="section" role="tabpanel">
-            <h2 className="section__heading">{a.title || strings.detail.addedUntitled}</h2>
-            <Markdown text={a.text} />
-            <p className="faint added__when">{strings.detail.addedAt(formatDateTime(a.at))}</p>
-          </section>
-        ))}
+      {shownGroup?.items.map((a) => (
+        <section key={a.id} className="section" role="tabpanel">
+          <h2 className="section__heading">{a.title || strings.detail.addedUntitled}</h2>
+          <Markdown text={a.text} />
+          <p className="faint added__when">{strings.detail.addedAt(formatDateTime(a.at))}</p>
+        </section>
+      ))}
 
       {!onAdded && (
         <>
@@ -487,6 +501,7 @@ export function Detail({ detail, summary, labels, models, audioUrl, playbackAudi
             onSpeaker={openSpeaker}
             media={memory.media_parts}
             found={found}
+            pressMs={pressMs}
           />
         </section>
       )}

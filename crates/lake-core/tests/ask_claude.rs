@@ -462,6 +462,45 @@ fn an_answer_titles_the_memory_and_is_added_to_it_and_undo_takes_both_back() {
 }
 
 #[test]
+fn an_addition_says_which_service_wrote_it_and_the_lists_know_until_it_is_undone() {
+    let l = lake(&format!(
+        "{KEEP}
+    [[rule]]
+    id = \"note\"
+    title = \"A fixed line\"
+    [[rule.then]]
+    action = \"memory.add\"
+    text = \"Checked by hand.\"
+"
+    ));
+    let id = l.memory("Kept words about powder skis");
+    let m = l.read(&id);
+    let by: Vec<Option<&str>> = m.additions.iter().map(|a| a.by.as_deref()).collect();
+    assert_eq!(m.additions.len(), 2);
+    // Claude's answer says so; a text the rule itself holds names nobody
+    assert!(by.contains(&Some("claude")) && by.contains(&None), "{by:?}");
+    let row = |id: &str| l.index.get(id).unwrap().unwrap();
+    assert_eq!(row(&id).added_by, ["claude"]);
+    // what the rule did says who wrote it
+    let did = rules::activity(&l.lib, &l.index, None, 10).unwrap();
+    let notes: Vec<&str> = did
+        .iter()
+        .flat_map(|a| &a.did)
+        .map(|d| d.note.as_str())
+        .collect();
+    assert!(notes.contains(&"added by Claude: Powder skis"), "{notes:?}");
+    assert!(notes.contains(&"added a text to the memory"), "{notes:?}");
+
+    rules::undo(&l.lib, &l.index, &id, "ask").unwrap();
+    assert!(row(&id).added_by.is_empty(), "undone, so no longer marked");
+    assert_eq!(
+        l.read(&id).additions.len(),
+        1,
+        "the other rule's line stays"
+    );
+}
+
+#[test]
 fn a_title_the_person_typed_is_left_and_one_they_type_later_survives_undo() {
     let l = lake(KEEP);
     let id = l.new_memory("Mine words about powder skis");

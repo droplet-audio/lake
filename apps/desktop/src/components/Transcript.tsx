@@ -2,6 +2,7 @@ import { memo, useEffect, useRef } from "react";
 import type { Segment, SpeakerInfo, TimeRange, Transcript as TranscriptData } from "../api/types";
 import { formatDuration } from "../lib/format";
 import { inMoment, plainWord, type Landing } from "../lib/moments";
+import { pressPlace } from "../lib/press";
 import { strings } from "../strings";
 
 interface Props {
@@ -16,6 +17,8 @@ interface Props {
   media?: TimeRange[];
   /** The moment a search opened this memory at: its sentences are marked and scrolled to. */
   found?: Landing | null;
+  /** Where the Droplet's button was pressed; marked among the words. */
+  pressMs?: number | null;
 }
 
 const NO_MEDIA: TimeRange[] = [];
@@ -40,6 +43,20 @@ interface SegmentProps {
   plainSpeaker: string | null;
   color: string | undefined;
   onSpeaker?: (speaker: SpeakerInfo, anchor: HTMLElement) => void;
+  /** The button was pressed before this word of the segment (past the last: after its text); -1 when not in it. */
+  pressWord: number;
+  pressMs: number | null;
+}
+
+/** Where the button was pressed, among the words; a click plays from it. */
+function PressMark({ ms, onSeek }: { ms: number; onSeek: (ms: number) => void }) {
+  return (
+    <>
+      <button type="button" className="press-mark" title={strings.detail.pressedAt(formatDuration(ms))} onClick={() => onSeek(ms)}>
+        {strings.detail.pressed}
+      </button>{" "}
+    </>
+  );
 }
 
 const SegmentView = memo(function SegmentView({
@@ -54,7 +71,10 @@ const SegmentView = memo(function SegmentView({
   plainSpeaker,
   color,
   onSpeaker,
+  pressWord,
+  pressMs,
 }: SegmentProps) {
+  const mark = (at: number) => (pressMs !== null && pressWord === at ? <PressMark ms={pressMs} onSeek={onSeek} /> : null);
   const time = formatDuration(segment.start_ms);
   const turn = speaker !== null || plainSpeaker !== null;
   const wordClass = (i: number, startMs: number, text: string) =>
@@ -91,9 +111,11 @@ const SegmentView = memo(function SegmentView({
           plainSpeaker && <span className="seg__speaker">{plainSpeaker}</span>
         )}
         <p className="seg__text">
+          {segment.words.length === 0 && mark(0)}
           {segment.words.length > 0
             ? segment.words.map((w, i) => (
                 <span key={i}>
+                  {mark(i)}
                   <span
                     className={wordClass(i, w.start_ms, w.text)}
                     title={inMedia(media, w.start_ms) ? strings.detail.mediaWords : undefined}
@@ -109,6 +131,8 @@ const SegmentView = memo(function SegmentView({
             : allMedia
               ? <span className="word--media" title={strings.detail.mediaWords}>{segment.text}</span>
               : segment.text}
+          {segment.words.length === 0 && pressWord > 0 && <> </>}
+          {mark(Math.max(1, segment.words.length))}
         </p>
       </div>
     </div>
@@ -155,7 +179,9 @@ export function Transcript({
   onSpeaker,
   media = NO_MEDIA,
   found = null,
+  pressMs = null,
 }: Props) {
+  const press = pressPlace(transcript, pressMs);
   const firstFound = useRef<HTMLDivElement>(null);
   const turn = found?.turn;
   useEffect(() => {
@@ -188,6 +214,8 @@ export function Transcript({
             plainSpeaker={opens && !info ? seg.speaker : null}
             color={info ? colors?.get(info.id) : undefined}
             onSpeaker={onSpeaker}
+            pressWord={press?.segment === i ? press.word : -1}
+            pressMs={press?.segment === i ? pressMs : null}
           />
         );
       })}

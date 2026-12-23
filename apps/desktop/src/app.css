@@ -1402,6 +1402,47 @@ p {
   background: var(--label);
 }
 
+/* Who added to the memory: a mark at the foot of the ribbon, wider than it. */
+.row__by {
+  grid-area: bar;
+  align-self: end;
+  justify-self: center;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: -3px;
+  z-index: 1;
+}
+
+.by-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1px solid var(--hairline);
+  background: var(--bg-raised);
+  color: var(--text);
+}
+
+.by-mark__logo {
+  width: 10px;
+  height: 10px;
+}
+
+/* Claude's own colour, as its logo is published */
+.by-mark--claude {
+  color: #d97757;
+}
+
+.daycard__by {
+  display: inline-flex;
+  gap: 3px;
+  margin-left: var(--sp-2);
+  vertical-align: middle;
+}
+
 .row__title {
   grid-area: title;
   font-weight: 500;
@@ -4300,7 +4341,8 @@ button.gmap__row:hover {
 .picker {
   width: min(560px, calc(100vw - 48px));
   max-height: calc(100vh - 96px);
-  padding: 24px 24px 16px;
+  /* the head brings its own top padding, so it can stay put while the list scrolls */
+  padding: 0 24px 16px;
   border: 1px solid var(--hairline);
   border-radius: var(--radius);
   background: var(--bg-raised);
@@ -4313,10 +4355,16 @@ button.gmap__row:hover {
 }
 
 .picker__head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: var(--sp-3);
+  margin: 0 -24px;
+  padding: 24px 24px var(--sp-3);
+  background: var(--bg-raised);
 }
 
 .picker__head .setup__title {
@@ -4384,4 +4432,62 @@ button.gmap__row:hover {
 .added__when {
   margin: 0;
   font-size: var(--fs-xs);
+}
+
+/* a Droplet clip: where its button was pressed */
+.detail__press {
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+}
+
+.player__press {
+  position: absolute;
+  top: -5px;
+  bottom: -3px;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--text);
+  pointer-events: none;
+}
+
+.player__press::before {
+  content: "";
+  position: absolute;
+  top: -4px;
+  left: -3px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text);
+}
+
+.press-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 7px 0 6px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 999px;
+  background: var(--bg-raised);
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 1.5;
+  vertical-align: 1px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.press-mark::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text);
+}
+
+.press-mark:hover {
+  color: var(--text);
+  border-color: var(--text-3);
 }
