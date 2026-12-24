@@ -553,11 +553,6 @@ fn say_left(report: &switch::Report) {
     }
 }
 
-/// Fewer characters than this is not taken as a passphrase.
-const SHORTEST_PASSPHRASE: usize = 8;
-/// How many of the 24 words are asked back before anything is locked.
-const WORDS_ASKED_BACK: usize = 3;
-
 /// `lake protect`.
 fn protect(cli: &Cli, check: bool) -> Result<()> {
     let root = cli.library.clone().unwrap_or_else(Library::default_root);
@@ -616,8 +611,11 @@ fn protect(cli: &Cli, check: bool) -> Result<()> {
         bail!("Nothing was changed.");
     }
     let passphrase = read_secret("Choose a passphrase: ")?;
-    if passphrase.expose_secret().chars().count() < SHORTEST_PASSPHRASE {
-        bail!("A passphrase needs at least {SHORTEST_PASSPHRASE} characters. Nothing was changed.");
+    if passphrase.expose_secret().chars().count() < lake_core::vault::SHORTEST_PASSPHRASE {
+        bail!(
+            "A passphrase needs at least {} characters. Nothing was changed.",
+            lake_core::vault::SHORTEST_PASSPHRASE
+        );
     }
     let again = read_secret("The same passphrase again: ")?;
     if again.expose_secret() != passphrase.expose_secret() {
@@ -641,7 +639,7 @@ fn protect(cli: &Cli, check: bool) -> Result<()> {
         eprintln!("  {}", line.join(" "));
     }
     eprintln!();
-    for n in asked_back(words.len()) {
+    for n in lake_core::vault::asked_back(words.len()) {
         let typed = read_line(&format!("Word {}: ", n + 1))?;
         if !typed.eq_ignore_ascii_case(words[n]) {
             bail!("That is not word {}. Nothing was changed.", n + 1);
@@ -656,25 +654,6 @@ fn protect(cli: &Cli, check: bool) -> Result<()> {
     );
     say_left(&report);
     Ok(())
-}
-
-/// Which of the `of` words are asked back: a few, at places nobody can
-/// know beforehand, in order.
-fn asked_back(of: usize) -> Vec<usize> {
-    use std::hash::{BuildHasher, Hasher};
-    let mut places: Vec<usize> = Vec::new();
-    while places.len() < WORDS_ASKED_BACK.min(of) {
-        // the system's random numbers, by way of the standard library
-        let n = std::collections::hash_map::RandomState::new()
-            .build_hasher()
-            .finish() as usize
-            % of;
-        if !places.contains(&n) {
-            places.push(n);
-        }
-    }
-    places.sort();
-    places
 }
 
 /// `lake unprotect`.

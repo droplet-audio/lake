@@ -29,10 +29,18 @@ next time the library is unlocked there, once nothing has written to it for ten 
 take that cannot be read at a place before its last piece is not cut there: it stays in
 `inbox/` as it is.
 
+Protection is turned on in the app with a box in Settings > Library, off unless it is
+ticked. Lake then starts again, so that nothing has the library open, and before it opens
+the library it asks for a passphrase (8 characters or more), shows the 24 recovery words
+and asks three of them back. Only then are the files locked, with the same steps as `lake
+protect`. Until that moment nothing is written and "Not now" opens the library as it is.
+Lake does not restart for this while it is recording or working on an import. If the locking
+is cut off, `lake protect` in a terminal goes on where it stopped.
+
 What a protected library does not do yet:
 
-- get protected, unprotected or checked from the app: that is `lake protect` and
-  `lake unprotect` in a terminal;
+- get unprotected or checked from the app: that is `lake unprotect` and `lake protect
+  --check` in a terminal;
 - run hooks, plugins' programs or your own scripts (they are handed the paths of a memory's
   files, which are locked files there, so Lake does not start them: docs/HOOKS.md,
   docs/PLUGINS.md).

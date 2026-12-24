@@ -228,6 +228,24 @@ export interface LibraryLock {
   protected: boolean;
   /** Nothing in the library can be read until `unlockLibrary` succeeds. */
   locked: boolean;
+  /** A plain library waiting to be protected (`prepareProtecting`, `protectLibrary`, `cancelProtecting`): nothing else works until then. */
+  setting_up: boolean;
+  /** A plain library that this build of Lake can protect (`beginProtecting`). */
+  can_protect: boolean;
+}
+
+/** The 24 recovery words of a key just made, and which of them are asked back (counted from 0). */
+export interface RecoveryWords {
+  words: string[];
+  ask: number[];
+}
+
+/** What protecting a library did. */
+export interface Protected {
+  files: number;
+  bytes: number;
+  /** Files left as they are (links, files locked with another key). */
+  left: number;
 }
 
 export interface MemoryDetail {
@@ -640,6 +658,14 @@ export interface LakeApi {
   libraryLock(): Promise<LibraryLock>;
   /** Opens a protected library with its passphrase or its 24 recovery words; rejects with a sentence when they do not open it. */
   unlockLibrary(secret: string): Promise<void>;
+  /** Settings > Library: Lake starts again and the new start sets protection up (`LibraryLock.setting_up`). Rejects with a sentence while Lake is recording or working. */
+  beginProtecting(): Promise<void>;
+  /** The passphrase chosen for the library. Makes its key and answers with the recovery words to show; nothing is written yet. */
+  prepareProtecting(passphrase: string): Promise<RecoveryWords>;
+  /** `words` are the recovery words asked back, in order. Locks every file, then opens the library. Wrong words reject with a sentence and change nothing. */
+  protectLibrary(words: string[]): Promise<Protected>;
+  /** Calls protecting off before anything was locked: the library opens as the plain one it is. */
+  cancelProtecting(): Promise<void>;
   libraryInfo(): Promise<LibraryInfo>;
   listMemories(limit?: number): Promise<MemorySummary[]>;
   getMemory(id: string): Promise<MemoryDetail>;
@@ -751,6 +777,8 @@ export interface LakeApi {
   onStatus(cb: (status: Status) => void): Promise<Unlisten>;
   onProgress(cb: (progress: ProgressEvent) => void): Promise<Unlisten>;
   onRecording(cb: (status: RecordingStatus) => void): Promise<Unlisten>;
+  /** How far `protectLibrary` is: files locked so far, of how many. */
+  onProtecting(cb: (done: number, of: number) => void): Promise<Unlisten>;
   onMemoryUpdated(cb: (id: string) => void): Promise<Unlisten>;
   /** A file that was imported is in the library already, as memory `id`; nothing was added. */
   onImportDuplicate(cb: (e: { id: string; name: string }) => void): Promise<Unlisten>;

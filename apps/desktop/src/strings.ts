@@ -29,6 +29,38 @@ export const strings = {
     where: (path: string) => `Library: ${path}`,
   },
 
+  /** The screens that turn protection on, after the box in Settings was ticked and Lake started again. */
+  protect: {
+    title: "Protect this library",
+    body: "Lake will lock every recording, transcript and note with a key of its own. Choose the passphrase that opens it.",
+    points: [
+      "Lake asks for the passphrase each time it opens.",
+      "Next you get 24 recovery words. They open the library if the passphrase is forgotten.",
+      "Without the passphrase and without the words, nobody can open the library: not you, and not us.",
+      "Hooks and plugins do not run in a protected library.",
+    ],
+    passphrase: "Passphrase",
+    again: "The same passphrase again",
+    tooShort: (n: number) => `A passphrase needs at least ${n} characters.`,
+    notTheSame: "The two are not the same.",
+    notNow: "Not now",
+    next: "Continue",
+    making: "Making the key…",
+    wordsTitle: "Write down your 24 recovery words",
+    wordsBody:
+      "On paper, in this order, and keep the paper somewhere safe. Lake shows them only now. Nothing is locked yet.",
+    written: "I have written them down",
+    checkTitle: "Check your paper",
+    checkBody: "Type these three words from it. Then Lake locks the library.",
+    word: (n: number) => `Word ${n}`,
+    backToWords: "Show the words again",
+    protect: "Protect the library",
+    lockingTitle: "Locking your library",
+    lockingStart: "Starting…",
+    locking: (done: number, of: number) => `${done} of ${of} files`,
+    stoppedTitle: "Protecting stopped",
+  },
+
   rail: {
     today: "Today",
     rules: "Rules",
@@ -747,6 +779,14 @@ export const strings = {
       title: "Library",
       pathLabel: "Memories are stored in",
       version: (v: string) => `Lake ${v}`,
+      protect: "Protect this library with a passphrase",
+      protectHint:
+        "Recordings, transcripts and notes are kept encrypted on the disk, and Lake asks for the passphrase each time it opens.",
+      protectedHint:
+        "On. Recordings, transcripts and notes are kept encrypted on the disk. To turn it off, run \"lake unprotect\" in a terminal.",
+      protectConfirm: "Lake starts again to set this up. Nothing changes until you have chosen a passphrase.",
+      protectYes: "Restart and set up",
+      protectNo: "Not now",
     },
     export: {
       title: "Export",

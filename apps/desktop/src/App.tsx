@@ -38,6 +38,7 @@ import { StatusPill } from "./components/StatusPill";
 import { Rules } from "./components/Rules";
 import { Today } from "./components/Today";
 import type { StepActions } from "./components/StepCard";
+import { Protect } from "./components/Protect";
 import { Unlock } from "./components/Unlock";
 import { UpdateChip } from "./components/UpdateChip";
 import { UpdateDialog } from "./components/UpdateDialog";
@@ -72,7 +73,7 @@ export default function App() {
     apiReady.then((a) => {
       setApi(a);
       a.libraryLock()
-        .catch((): LibraryLock => ({ path: "", protected: false, locked: false }))
+        .catch((): LibraryLock => ({ path: "", protected: false, locked: false, setting_up: false, can_protect: false }))
         .then(setLock);
     });
   }, []);
@@ -80,7 +81,18 @@ export default function App() {
   if (lock.locked) {
     return <Unlock path={lock.path} onUnlock={(secret) => api.unlockLibrary(secret).then(() => setLock({ ...lock, locked: false }))} />;
   }
-  return <Shell api={api} />;
+  // Ticked in Settings just before this start: the library opens once it is protected, or once that is called off.
+  if (lock.setting_up) {
+    return (
+      <Protect
+        path={lock.path}
+        api={api}
+        onDone={() => setLock({ ...lock, protected: true, locked: false, setting_up: false, can_protect: false })}
+        onCancel={() => setLock({ ...lock, setting_up: false })}
+      />
+    );
+  }
+  return <Shell api={api} lock={lock} />;
 }
 
 function isEditable(target: EventTarget | null): boolean {
@@ -92,7 +104,7 @@ function isEditable(target: EventTarget | null): boolean {
 /** Opening a memory from a view that has no list lands on the timeline. */
 const withList = (v: View): View => (v.kind === "timeline" || v.kind === "label" ? v : { kind: "timeline" });
 
-function Shell({ api }: { api: LakeApi }) {
+function Shell({ api, lock }: { api: LakeApi; lock: LibraryLock }) {
   const platform = useMemo(() => currentPlatform(), []);
   const [info, setInfo] = useState<LibraryInfo | null>(null);
   const [status, setStatus] = useState<Status>({ state: "ready" });
@@ -1173,6 +1185,8 @@ function Shell({ api }: { api: LakeApi }) {
           onUpdateRestart={updateRestart}
           loginItem={loginItem}
           onLoginItem={changeLoginItem}
+          protection={lock}
+          onProtect={() => api.beginProtecting()}
           voices={voices}
           onForgetVoice={forgetVoice}
         />

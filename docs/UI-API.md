@@ -8,8 +8,12 @@ without Tauri) the UI runs against a mock that implements the same contract.
 
 | Command | Arguments | Returns |
 |---|---|---|
-| `library_lock` | – | `{ path, protected, locked }`. The window asks this before anything else. `protected`: the library's files are locked with a key (docs/VAULT.md). `locked`: Lake has not been given that key yet, the window shows only the screen that asks for it, and every command that reads or writes the library fails until `unlock_library` succeeds. A plain library is never `locked`. CLI twin: every `lake` command asks for the passphrase of a protected library |
+| `library_lock` | – | `{ path, protected, locked, setting_up, can_protect }`. The window asks this before anything else. `setting_up`: a plain library that was asked to be protected just before this start (`begin_protecting`), so the window shows only the screens that do it and nothing else works until `protect_library` or `cancel_protecting`. `can_protect`: a plain library that this build can protect. `protected`: the library's files are locked with a key (docs/VAULT.md). `locked`: Lake has not been given that key yet, the window shows only the screen that asks for it, and every command that reads or writes the library fails until `unlock_library` succeeds. A plain library is never `locked`. CLI twin: every `lake` command asks for the passphrase of a protected library |
 | `unlock_library` | `{ secret }` | – ; `secret` is the passphrase or the 24 recovery words. Starts everything a plain library has from launch (the index, the import worker, the Droplet watcher, rules). Rejected with a sentence when `secret` does not open the library; checking takes about a second by design. Nothing keeps `secret` |
+| `begin_protecting` | – | – ; Settings > Library. Lake starts again, and the new start has `setting_up`: nothing has the library open while its files change. Rejected with a sentence while a recording runs or imports are queued, for a protected library, and in a build that cannot protect. CLI twin: `lake protect` |
+| `prepare_protecting` | `{ passphrase }` | `{ words, ask }`: the 24 recovery words of the key just made, and which of them are asked back (counted from 0). Rejected for a passphrase under 8 characters. Nothing is written; asked again, it makes another key. Takes about a second |
+| `protect_library` | `{ words }` | `{ files, bytes, left }`; `words` are the words asked back, in order. Locks every file (`lake://protecting`), then starts the library as `unlock_library` does. Wrong words are rejected with a sentence and change nothing |
+| `cancel_protecting` | – | – ; before anything was locked: the library starts as the plain one it is |
 | `library_info` | – | `{ path, count, labels: [{id, name, description, count, color, own}] (`color` 0 for Lake's four, 1 to 6 for the others; `own` for those the person made), config: Config, status: Status, version }` |
 | `list_memories` | `{ limit?: number }` | `MemorySummary[]` newest first |
 | `get_memory` | `{ id }` | `{ memory: Memory, transcript: Transcript \| null, peaks: Peaks \| null, audio_path: string \| null, note: string, dir: string }`. In a protected library `audio_path` is `memory:<id>`, not a file (see Audio playback) |
@@ -80,6 +84,7 @@ without Tauri) the UI runs against a mock that implements the same contract.
 | `lake://status` | `Status` |
 | `lake://progress` | `{ memory_id, stage, fraction, message }` |
 | `lake://recording` | `RecordingStatus`: `starting` on the click, then every 100 ms while recording (`level` is the loudest RMS since the last event, for a waveform), `idle` on stop, `failed` when the microphone cannot open |
+| `lake://protecting` | `[done, of]`: files locked so far by `protect_library`, at most every 100 ms and once at the end |
 | `lake://memory-updated` | `id` (string; empty = refresh the list) |
 | `lake://model-progress` | `{ id, step?, done, total, finished?, error? }`: `step` is `download` (bytes of the model so far), then `check` (the download is read back and compared with its SHA-256) and, for an archive, `unpack`; `done` and `total` are bytes of that step, so each step counts from 0 to its end. A model made of several files checks each file after its download. The card and Settings name the step, because the unpack of the speech model takes tens of seconds |
 | `lake://models-changed` | – |
