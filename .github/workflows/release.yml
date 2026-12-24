@@ -10,17 +10,19 @@
 #   prepare    writes the draft release                 no secrets
 #   build      runs every dependency's build script     no secrets, read-only token
 #   build-mac  the same, plus Apple signing             environment "release-apple"
-#   starved    asks GitHub which builds got no machine  no secrets, reads this run's jobs
-#   build-again, build-mac-again                        as build and build-mac
+#   starved, starved-2, starved-3   ask GitHub which builds got no machine   no secrets, read this run's jobs
+#   build-again, build-mac-again, and -2 and -3 of each   as build and build-mac
 #   sign       signs what the builds made, uploads it   environment "release" (the updater key)
 #
 # GitHub asks for the sign job's approval as soon as the builds start. Approve
 # then or later: the job waits for the builds before it signs anything.
 #
 # macOS runners run short some days, and GitHub cancels a job that waits 15
-# minutes for one. Such a build is started once more inside this run
-# ("Build again"), while the approved sign job keeps waiting, so the release
-# does not ask for a second approval.
+# minutes for one. Such a build is started again inside this run, up to four
+# tries in all ("Build again", "Build, try 3", "Build, try 4"), while the
+# approved sign job keeps waiting, so the release does not ask for a second
+# approval. Measured in December 2026 a job got a Mac on about 6 tries in 10:
+# two tries lost a build in 7, four lose about one in 50.
 #
 # The updater key is the one every installed Lake trusts. It exists only in the
 # "release" environment, and only the sign job (and feed.yml's rollback) names
@@ -310,7 +312,9 @@ jobs:
       RUN_ID: ${{ github.run_id }}
       BUILDS: ${{ needs.prepare.outputs.builds }}
       MAC_BUILDS: ${{ needs.prepare.outputs.mac-builds }}
-    steps:
+      # the try whose builds are looked at
+      TRY: 1
+    steps: &starved_steps
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: refs/tags/${{ env.TAG }}
@@ -319,12 +323,12 @@ jobs:
         id: starved
         run: |
           {
-            echo "builds=$(scripts/release/starved-builds.sh "$BUILDS")"
-            echo "mac=$(scripts/release/starved-builds.sh "$MAC_BUILDS")"
+            echo "builds=$(scripts/release/starved-builds.sh "$BUILDS" "$TRY")"
+            echo "mac=$(scripts/release/starved-builds.sh "$MAC_BUILDS" "$TRY")"
           } >> "$GITHUB_OUTPUT"
 
-  # The second and last try of a build that got no machine. A build that ran
-  # and failed is not built again.
+  # The second try of a build that got no machine. A build that ran and failed
+  # is not built again.
   build-again:
     name: Build again (${{ matrix.name }})
     needs: [prepare, starved]
@@ -355,13 +359,117 @@ jobs:
       TARGET: ${{ matrix.target }}
     steps: *mac_steps
 
+  # Try 3 of a build that got no machine on try 2 either: the same three jobs again.
+  starved-2:
+    name: Which builds got no machine, after try 2
+    needs: [prepare, starved, build-again, build-mac-again]
+    if: ${{ !cancelled() && needs.starved.result == 'success' && (needs.build-again.result == 'failure' || needs.build-again.result == 'cancelled' || needs.build-mac-again.result == 'failure' || needs.build-mac-again.result == 'cancelled') }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      builds: ${{ steps.starved.outputs.builds }}
+      mac-builds: ${{ steps.starved.outputs.mac }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.run_id }}
+      BUILDS: ${{ needs.prepare.outputs.builds }}
+      MAC_BUILDS: ${{ needs.prepare.outputs.mac-builds }}
+      # the try whose builds are looked at
+      TRY: 2
+    steps: *starved_steps
+
+  build-again-2:
+    name: Build, try 3 (${{ matrix.name }})
+    needs: [prepare, starved-2]
+    if: ${{ !cancelled() && needs.starved-2.result == 'success' && needs.starved-2.outputs.builds != '[]' }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.starved-2.outputs.builds) }}
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      TARGET: ${{ matrix.target }}
+      BUNDLES: ${{ matrix.bundles }}
+    steps: *build_steps
+
+  build-mac-again-2:
+    name: Build, try 3 (${{ matrix.name }})
+    needs: [prepare, starved-2]
+    if: ${{ !cancelled() && needs.starved-2.result == 'success' && needs.starved-2.outputs.mac-builds != '[]' }}
+    runs-on: macos-latest
+    environment: release-apple
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.starved-2.outputs.mac-builds) }}
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      TARGET: ${{ matrix.target }}
+    steps: *mac_steps
+
+  # Try 4 of a build that got no machine on try 3 either: the same three jobs again.
+  starved-3:
+    name: Which builds got no machine, after try 3
+    needs: [prepare, starved-2, build-again-2, build-mac-again-2]
+    if: ${{ !cancelled() && needs.starved-2.result == 'success' && (needs.build-again-2.result == 'failure' || needs.build-again-2.result == 'cancelled' || needs.build-mac-again-2.result == 'failure' || needs.build-mac-again-2.result == 'cancelled') }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      builds: ${{ steps.starved.outputs.builds }}
+      mac-builds: ${{ steps.starved.outputs.mac }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.run_id }}
+      BUILDS: ${{ needs.prepare.outputs.builds }}
+      MAC_BUILDS: ${{ needs.prepare.outputs.mac-builds }}
+      # the try whose builds are looked at
+      TRY: 3
+    steps: *starved_steps
+
+  build-again-3:
+    name: Build, try 4 (${{ matrix.name }})
+    needs: [prepare, starved-3]
+    if: ${{ !cancelled() && needs.starved-3.result == 'success' && needs.starved-3.outputs.builds != '[]' }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.starved-3.outputs.builds) }}
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      TARGET: ${{ matrix.target }}
+      BUNDLES: ${{ matrix.bundles }}
+    steps: *build_steps
+
+  build-mac-again-3:
+    name: Build, try 4 (${{ matrix.name }})
+    needs: [prepare, starved-3]
+    if: ${{ !cancelled() && needs.starved-3.result == 'success' && needs.starved-3.outputs.mac-builds != '[]' }}
+    runs-on: macos-latest
+    environment: release-apple
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.starved-3.outputs.mac-builds) }}
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      TARGET: ${{ matrix.target }}
+    steps: *mac_steps
+
   sign:
     name: Sign, manifest and checksums
     # Not `needs: build`: GitHub asks for this job's approval when the builds
     # start, not when they end, and the job waits for them itself (the first
     # step). Approve at any time; nothing is signed before every build is done.
-    # A build that got no machine is built again while this job waits, so the
-    # approval is asked once.
+    # A build that got no machine is built again while this job waits, up to
+    # four tries, so the approval is asked once.
     needs: prepare
     runs-on: ubuntu-24.04
     # the updater key lives here and nowhere else; this job compiles nothing
@@ -383,6 +491,8 @@ jobs:
         env:
           GH_REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
+          # how many tries a build gets above: build, build-again, -2 and -3
+          TRIES: 4
         # Windows, Linux, macOS Apple silicon and macOS Intel
         run: scripts/release/wait-for-builds.sh 4
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
