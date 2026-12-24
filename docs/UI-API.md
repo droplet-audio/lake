@@ -175,12 +175,34 @@ seek table did not help). In WAV every time is an exact byte, and formats the we
 decode (Ogg/Opus on older macOS) play too. The copy is never the record: the memory's own audio stays
 as it was imported.
 
+On Linux the webview's `<audio>` cannot load the asset protocol at all: WebKitGTK before 2.54
+gives media to GStreamer, which has no way to read it
+([WebKit bug 146351](https://bugs.webkit.org/show_bug.cgi?id=146351)). So when the element
+reports an error for its address, the player fetches that same address once
+(`lib/heldAudio.ts`) and plays the bytes from memory through a `blob:` URL, which plays and
+seeks as a file does; a file that cannot be fetched either is shown as not available. The
+whole WAV is held while its memory is open (16 kHz stereo: about 4 MB a minute).
+`tauri.linux.conf.json` carries the two content-security rules this needs, `connect-src` for
+the asset protocol and `blob:` in `media-src`; macOS and Windows keep the rules in
+`tauri.conf.json`, where the fetch is refused and a failed load stays failed.
+
+The Linux packages get GStreamer differently. The `.deb` and `.rpm` use the system's, which
+the WebKitGTK package they depend on brings in (on Ubuntu its base and good plugins, enough
+for WAV). The AppImage carries its own copy of the GStreamer library, which looks for
+plugins only inside the AppImage, so `tauri.linux.conf.json` sets
+`bundle.linux.appimage.bundleMediaFramework` to put the build machine's plugins there;
+without them the player in an AppImage is silent on every computer.
+
 A protected library's audio has no file the window could load: its recordings are locked,
 and a plain copy is what protection is there to avoid. There `audio_path` and
 `playback_audio` are `memory:<id>`, and the player's URL is
 `convertFileSrc(id, "lake-audio")`, the `lake-audio` protocol (`lake-audio://localhost/<id>`,
-on Windows `http://lake-audio.localhost/<id>`; `media-src` in `tauri.conf.json` allows only
-these besides the asset protocol). The backend answers it with the recording as WAV from
+on Windows `http://lake-audio.localhost/<id>`; `media-src` in `tauri.conf.json` and in
+`tauri.linux.conf.json` allows only these besides the asset protocol). The backend answers it with the recording as WAV from
 its memory (a WAV file as it is, any other decoded as the player's copy would be), whole or
 in the byte ranges the player asks for, at most 1000 KiB an answer. It holds one recording
 at a time, answers only for an unlocked protected library, and writes nothing.
+
+On Linux the player cannot load this protocol either (see above), and the page may not
+fetch it: `connect-src` there names only the asset protocol. A protected library's
+recordings do not play on Linux yet.
