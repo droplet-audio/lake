@@ -1601,6 +1601,12 @@ fn worker(
             *queued.lock().unwrap() += n;
         }
     };
+    // memories an older Lake gave a label this one no longer has lose it
+    match lake_core::edit::settle_all(&lib, &index) {
+        Ok(0) => {}
+        Ok(n) => tracing::info!("settled the labels of {n} memories"),
+        Err(e) => tracing::warn!("settling labels: {e:#}"),
+    }
     catch_up(&mut backlog);
     // ... and those whose speakers an older Lake labelled are labelled again
     // (not counted: it only queues the memories it finds)

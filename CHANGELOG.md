@@ -7,6 +7,10 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+- Lake now sorts memories into three labels: Memory, Conversation and Reminder. Research and Notes to self are gone; a memory Lake had called Research becomes a Memory, or whatever else it is. You can make either again as a label of your own.
+
+- A new library starts with two rules: saying "remind me" labels a memory Reminder, and a Reminder shows in Needs you. The "Reading list" and "Note to self" rules no longer come with Lake. A rule of your own that names Research or Notes to self stops running and is marked on the Rules page until you change it or make that label.
+
 ## 0.4.1 (2026-12-24)
 
 - Lake can write a memory's title itself: a few words on what was said around the button press, in place of the clip's first sentence. Download "TinySummary 1.0 (0.7B)" in Settings (494 MB, English only); it runs on your computer, and titles the memories made after that.
