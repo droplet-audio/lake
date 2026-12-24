@@ -46,7 +46,7 @@ import {
   clampList, clampRail, loadLayout, railWidth, saveLayout, type Layout,
 } from "./lib/layout";
 import { completed, latestDay, needsYou, type NeedInput } from "./lib/today";
-import { NONE, range, still, targets, toggle, type Picked } from "./lib/selection";
+import { deleteEach, NONE, range, still, targets, toggle, type Picked } from "./lib/selection";
 import { tagCounts, tagQuery, withTag } from "./lib/tags";
 import { currentPlatform } from "./lib/platform";
 import { useEvent } from "./lib/useEvent";
@@ -603,26 +603,10 @@ function Shell({ api }: { api: LakeApi }) {
 
   const deleteMemories = useCallback(
     async (ids: string[]) => {
-      const list = orderedRef.current;
-      const going = new Set(ids);
-      // the open memory's nearest neighbour that stays takes its place
-      let next = selectedRef.current;
-      if (next && going.has(next)) {
-        const i = list.indexOf(next);
-        next = list.slice(i + 1).find((id) => !going.has(id)) ?? list.slice(0, Math.max(i, 0)).reverse().find((id) => !going.has(id)) ?? null;
-      }
-      let gone = 0;
-      try {
-        for (const id of ids) {
-          await api.deleteMemory(id);
-          gone += 1;
-        }
-      } catch (e) {
-        fail(e);
-      }
+      const { gone, error } = await deleteEach(ids, orderedRef.current, selectedRef.current, api.deleteMemory, setSelectedId);
+      if (error !== undefined) fail(error);
       clearPick();
-      if (gone === 0) return;
-      setSelectedId(next);
+      if (gone.length === 0) return;
       await refresh().catch(fail);
     },
     [api, refresh, fail, clearPick],
