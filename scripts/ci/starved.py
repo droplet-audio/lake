@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Decide whether a failed CI run is started again because GitHub had no machine.
 
-    starved.py --jobs jobs.json --runs runs.json --run <id> --attempt <n>
+    starved.py --jobs jobs.json --runs runs.json --pulls pulls.json --run <id> --attempt <n>
                                    (in retry-ci.yml; writes $GITHUB_OUTPUT)
 
 GitHub's macOS runners run short some days. A job that waits for one is
@@ -19,11 +19,15 @@ holds:
     - the run has been tried fewer than TRIES times: when GitHub has no
       machine for an hour, a person should hear of it;
     - no newer run exists for the same branch: a new push has its own run, and
-      starting the old one again would cancel it (ci.yml's concurrency group).
+      starting the old one again would cancel it (ci.yml's concurrency group);
+    - a pull request's run still has its pull request open: once it is merged
+      or closed nobody waits for the answer, and the jobs would only stand in
+      the queue for machines that an open pull request or a release needs.
 
 --jobs is the answer of GET /repos/<repo>/actions/runs/<id>/attempts/<n>/jobs,
 --runs that of GET /repos/<repo>/actions/workflows/<workflow>/runs for the
-run's branch and event. What it prints is the sentence for the run's summary;
+run's branch and event, --pulls that of GET /repos/<repo>/pulls for the open
+pull requests of the run's branch. What it prints is the sentence for the run's summary;
 $GITHUB_OUTPUT gets retry=true or retry=false.
 """
 
@@ -70,7 +74,16 @@ def superseded(runs: list[dict], run_id: int) -> bool:
     )
 
 
-def decide(jobs: list[dict], runs: list[dict], run_id: int, attempt: int) -> tuple[bool, str]:
+def answered(runs: list[dict], run_id: int, pulls: list[dict] | None) -> bool:
+    """The run is a pull request's, and no pull request of its branch is open
+    any more. `pulls` is None when nobody asked GitHub."""
+    this = next((r for r in runs if r.get("id") == run_id), None)
+    return pulls is not None and not pulls and this is not None and this.get("event") == "pull_request"
+
+
+def decide(
+    jobs: list[dict], runs: list[dict], run_id: int, attempt: int, pulls: list[dict] | None = None
+) -> tuple[bool, str]:
     """(start it again?, the sentence that says why)."""
     no_machine = sorted(j["name"] for j in jobs if starved(j))
     if not no_machine:
@@ -91,6 +104,10 @@ def decide(jobs: list[dict], runs: list[dict], run_id: int, attempt: int) -> tup
         )
     if superseded(runs, run_id):
         return False, f"GitHub had no machine for: {names}. Not started again, because the branch has a newer run."
+    if answered(runs, run_id, pulls):
+        return False, (
+            f"GitHub had no machine for: {names}. Not started again, because the pull request is merged or closed."
+        )
     return True, f"GitHub had no machine for: {names}. Starting try {attempt + 1} of {TRIES}."
 
 
@@ -98,6 +115,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--jobs", required=True, help="file: the jobs of this try of the run")
     ap.add_argument("--runs", required=True, help="file: the newest runs of the workflow for this branch and event")
+    ap.add_argument("--pulls", help="file: the open pull requests of this branch")
     ap.add_argument("--run", required=True, type=int, help="the run's id")
     ap.add_argument("--attempt", required=True, type=int, help="which try of the run this was")
     args = ap.parse_args()
@@ -106,7 +124,11 @@ def main() -> int:
         jobs = json.load(f)["jobs"]
     with open(args.runs, encoding="utf-8") as f:
         runs = json.load(f)["workflow_runs"]
-    retry, why = decide(jobs, runs, args.run, args.attempt)
+    pulls = None
+    if args.pulls:
+        with open(args.pulls, encoding="utf-8") as f:
+            pulls = json.load(f)
+    retry, why = decide(jobs, runs, args.run, args.attempt, pulls)
     print(why)
     out = os.environ.get("GITHUB_OUTPUT")
     if out:

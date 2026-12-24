@@ -1,9 +1,16 @@
 name: CI
 
+# Pull requests and main are checked on Linux and Windows. The macOS jobs run
+# only when this workflow is started by hand (Actions > CI > Run workflow, on
+# any branch), and then only they run: GitHub's macOS runners are short, and a
+# job that waited for one held up every pull request and the release builds.
+# Otherwise macOS is built in a release only (release.yml); its tests run
+# nowhere by themselves, a risk the maintainer took on 23 December 2026.
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 # every job only reads the repository; nothing here holds a secret
 permissions:
@@ -54,6 +61,15 @@ jobs:
           EVENT: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
         run: |
+          # started by hand: the macOS jobs, whatever changed
+          if [ "$EVENT" = workflow_dispatch ]; then
+            {
+              echo "rust=true"; echo "cli=true"; echo "desktop=true"
+              echo "ui=false"; echo "release_scripts=false"; echo "update_e2e=false"
+            } >> "$GITHUB_OUTPUT"
+            echo "Started by hand: the macOS jobs run, and only they." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           # a pull request is checked out as its merge into main: the first
           # parent is main. A push to main is compared with main before it.
           if [ "$EVENT" = pull_request ]; then
@@ -75,7 +91,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, macos-latest, windows-latest]
+        # macOS only by hand (see the top of this file)
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["macos-latest"]' || '["ubuntu-22.04", "windows-latest"]') }}
     steps:
       - name: Skipped, this change cannot affect a crate
         if: env.RUN != 'true'
@@ -257,9 +274,10 @@ jobs:
           path: /tmp/lake-e2e.*/*.log
 
   desktop:
-    # The release's own build on every OS: the steps of release.yml (build.sh
-    # without a signing key, then collect.py), so a release is never the first
-    # time they run.
+    # The release's own build: the steps of release.yml (build.sh without a
+    # signing key, then collect.py), so a release is never the first time they
+    # run on Linux and Windows. The macOS one runs only by hand (see the top
+    # of this file).
     name: Desktop installers (${{ matrix.os }})
     needs: changes
     if: needs.changes.outputs.desktop == 'true'
@@ -267,16 +285,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-22.04
-            target: x86_64-unknown-linux-gnu
-            bundles: appimage,deb,rpm
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            bundles: app,dmg
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-            bundles: nsis
+        include: >-
+          ${{ fromJSON(github.event_name == 'workflow_dispatch'
+          && '[{"os": "macos-latest", "target": "aarch64-apple-darwin", "bundles": "app,dmg"}]'
+          || '[{"os": "ubuntu-22.04", "target": "x86_64-unknown-linux-gnu", "bundles": "appimage,deb,rpm"},
+          {"os": "windows-latest", "target": "x86_64-pc-windows-msvc", "bundles": "nsis"}]') }}
     env:
       TARGET: ${{ matrix.target }}
       BUNDLES: ${{ matrix.bundles }}
@@ -353,6 +366,8 @@ jobs:
     # release.yml's sign job, with a key made for this run instead of the release key
     name: Sign and manifest (dry run)
     needs: desktop
+    # a run by hand has the macOS archive alone
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -379,7 +394,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY="$(cat "$RUNNER_TEMP/ci.key")" TAURI_SIGNING_PRIVATE_KEY_PASSWORD="" \
             python3 scripts/release/sign.py sign --dir dist --version "$v"
           python3 scripts/release/feed.py manifest --version "$v" --dir dist --base-url "https://updates.invalid/v$v" --out dist/release.json
-          # one macOS archive here (a release has two), the Windows installer, AppImage, deb and rpm
+          # the Windows installer, AppImage, deb and rpm (a release has two macOS archives as well)
           python3 scripts/release/sign.py verify --dir dist --version "$v" --pubkey "$(cat "$RUNNER_TEMP/ci.key.pub")" \
-            --at-least 5 --manifest dist/release.json
+            --at-least 4 --manifest dist/release.json
           ls -l dist
