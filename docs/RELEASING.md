@@ -48,7 +48,7 @@ version), and `stable` or `beta`.
 |---|---|---|
 | Version and notes | Works out the version, moves the **Unreleased** notes under it and shows them in the run's summary. Stops here, with nothing pushed, when Unreleased is empty or the version exists. | |
 | Commit and tag on main | Pushes the release commit (`chore: release X`) and the tag `vX`, both or neither. Stops if `main` moved meanwhile: run it again. | |
-| Build and sign | `release.yml`: four builds, and the sign job, which GitHub asks you to approve as the builds start. Approve then or later: it signs only once all four builds have succeeded (`wait-for-builds.sh`). A build that got no machine is built once more (**Build again**) while the approved sign job waits, so you are asked once; its first try stays in the run as a cancelled job, and the run can end red although the release is out (the last job, **The channel serves it**, is the one that says). | **Approve the sign job**, any time from the first minute. |
+| Build and sign | `release.yml`: four builds, and the sign job, which GitHub asks you to approve as the builds start. Approve then or later: it signs only once all four builds have succeeded (`wait-for-builds.sh`, which waits up to five hours for them). A build that got no machine is built once more (**Build again**) while the approved sign job waits, so you are asked once; its first try stays in the run as a cancelled job, and the run can end red although the release is out (the last job, **The channel serves it**, is the one that says). | **Approve the sign job**, any time from the first minute. |
 | Publish | `feed.yml publish`: the draft is checked again and becomes public; Beta gets it. | |
 | Promote | `feed.yml promote`: Stable gets it. Skipped for `beta`. | |
 | The channel serves it | Asks the feed the way Lake does and fails unless it answers with the new version. | |
@@ -196,6 +196,9 @@ a key made for that run, so a release is never the first time those steps run.
 | Cut release deploy key (SSH) | the `cut-release` environment on GitHub, and nowhere else | run `setup-cut-release.sh --new-key` | it can push to `main` unreviewed and make release tags, but cannot sign an update: delete it under Settings > Deploy keys, then `--new-key` |
 | Apple Developer ID certificate (`.p12`) + password | the `release-apple` environment, password manager | make a new one; same Team ID, updates keep working | revoke it at developer.apple.com |
 | App Store Connect API key (`.p8`) | the `release-apple` environment, password manager | make a new one | revoke it in App Store Connect |
+| Apple Distribution certificate for the iPhone demo (`.p12`, with a password made anew each time it is stored) | the `testflight` environment; its key and certificate in `~/Lake-release-keys/testflight/` | make a new one: delete that folder's `distribution.*` files and run `setup-testflight.sh` | it can sign an iPhone app as the team, but such an app installs nowhere until Apple takes it as an upload, which needs the key in the next row too: revoke it at developer.apple.com > Certificates (builds already in TestFlight keep working) |
+| Upload key for the iPhone demo (App Store Connect API key, `.p8`, role Developer; Lake's notarization key if it is on the Mac) | the `testflight` environment, `~/Lake-release-keys/` | make a new one with `setup-testflight.sh` | it can do what a Developer of the Apple account can: upload builds of any of the account's apps, see the apps and their TestFlight builds, have Apple notarize Mac software. It cannot manage users, sign agreements, change prices, make an app, submit one to the App Store or make distribution certificates. With the certificate above it could upload a build of the demo that the internal testers are offered in TestFlight; nothing reaches the App Store or outside testers that way. Revoke it in App Store Connect > Users and Access > Integrations |
+| Provisioning profile for the iPhone demo, and the Team ID | the `testflight` environment | download the profile again from developer.apple.com | nothing: neither is a secret |
 
 The public half of the updater key is the `LAKE_UPDATER_PUBKEY` variable and is compiled into
 every build; release.yml refuses to finish if any installer does not verify against it.
@@ -243,6 +246,48 @@ The next release build signs with the Hardened Runtime, keeps the microphone ent
 (`Entitlements.plist`, checked by the build) and notarizes. A version that is still a draft
 can be built again, signed this time: `gh workflow run release.yml -f tag=vX`. A published
 version's files never change (the feed carries their signatures); the next version is signed.
+
+## The iPhone demo on TestFlight
+
+The iOS demo app (`apps/ios`) is not part of a Lake release. `ios-testflight.yml` builds it
+on one of GitHub's Macs and sends it to TestFlight, so that it reaches an iPhone without a
+Mac that runs a current Xcode: Actions > **iOS demo to TestFlight** > Run workflow, with the
+branch that holds the app. Some minutes after the run ends, the build shows in the TestFlight
+app of the team's internal testers. Builds for internal testers need no review by Apple and
+stay installable for 90 days.
+
+Once, on your Mac: `scripts/release/setup-testflight.sh`. It makes a private key and a
+certificate request, then opens Apple's pages one at a time and checks what comes back from
+each: an Apple Distribution certificate for that request, the app's bundle id, an App Store
+provisioning profile that ties the two together, and an App Store Connect API key with the
+role Developer (Lake's notarization key is one and is used if it is on the Mac). It stores
+them in the `testflight` environment (only `main` can use it) and walks you through the two
+things only Apple's website can do: making the app in App Store Connect, and adding yourself
+to an internal tester group. It can be run again at any point.
+
+- **The lowest key Apple offers.** Uploading a build needs the role Developer or higher, and
+  Apple has no key that is limited to one app. Letting Apple keep the certificate ("cloud
+  signing") would take an Admin key, so the certificate is the team's own and the key is
+  asked for one thing, the upload. What each stored item could do if it leaked is in the
+  table under "Keys and where they live".
+- **Two jobs.** `build` compiles the app and all it depends on with no secret, without
+  signing. `sign` gets that app, puts the certificate in a keychain that lasts as long as the
+  step, and has Apple's `xcodebuild` sign the app with it and upload it. It checks nothing
+  out and compiles nothing; `test_release.py` fails if a job that builds ever names a
+  TestFlight secret, or if the sign job asks Apple to manage signing.
+- **No recordings.** The repository, the workflow's logs and the app it builds are public.
+  The build stops if a clip is in `apps/ios` or in the finished app. Your own clips reach the
+  app on the phone, by AirDrop or from Files.
+- **No cost.** Both jobs run on `macos-26`, a standard runner, free for a public repository.
+  On days GitHub is short of Macs a job waits, and is cancelled after 15 minutes without one;
+  `retry-release.yml` starts it again, up to three times.
+- Each run's build number is the run's number, so Apple never sees one twice.
+- The certificate lasts a year, and so does the profile. When they run out, the sign job
+  says so: delete `distribution.*` and `testflight.mobileprovision` in
+  `~/Lake-release-keys/testflight/` and run the setup again.
+
+Not yet run against Apple: the setup's pages, the signing and the upload. The first run is
+the test.
 
 ## Settings the builds read
 
