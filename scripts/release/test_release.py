@@ -1674,11 +1674,11 @@ sys.stdout.write(subprocess.run(["jq", "-r", a[a.index("--jq") + 1]], input=json
         jobs = [self.job(prefix + "Check the tag and open a draft"), self.job(prefix + "Sign, manifest and checksums", "in_progress")]
         return jobs + [self.job(f"{prefix}Build ({n})", *s) for n, s in zip(names, states)]
 
-    def wait(self, *answers, minutes="1"):
+    def wait(self, *answers, minutes="1", tries=None):
         (self.d / "answers.json").write_text(json.dumps(list(answers)))
         r = subprocess.run(["bash", str(HERE / "wait-for-builds.sh"), "4"], capture_output=True, text=True, env={
             "PATH": f"{self.d / 'bin'}:{os.environ['PATH']}", "GH_STATE": str(self.d), "GH_REPO": "someone/lake", "RUN_ID": "7",
-            "POLL_SECONDS": "0", "WAIT_MINUTES": minutes})
+            "POLL_SECONDS": "0", "WAIT_MINUTES": minutes, **({"TRIES": tries} if tries else {})})
         return r, int((self.d / "asked").read_text())
 
     def test_waits_until_every_build_has_succeeded(self):
@@ -1713,7 +1713,7 @@ sys.stdout.write(subprocess.run(["jq", "-r", a[a.index("--jq") + 1]], input=json
             first + [self.job(lister), unused, self.job(again, "in_progress")],
             first + [self.job(lister), unused, self.job(again)])
         self.assertEqual((r.returncode, asked), (0, 6), r.stdout + r.stderr)
-        self.assertIn("no machine yet for Build and sign / Build (macOS Apple silicon), which gets one more try", r.stdout)
+        self.assertIn("no machine yet for macOS Apple silicon, which is tried again", r.stdout)
         self.assertIn("All 4 builds succeeded.", r.stdout)
 
     def test_a_second_try_that_fails_or_cannot_start_stops_the_signing(self):
@@ -1723,13 +1723,46 @@ sys.stdout.write(subprocess.run(["jq", "-r", a[a.index("--jq") + 1]], input=json
                 ([self.job("Which builds got no machine"), self.job("Build again (macOS Apple silicon)", "completed", "failure")],
                  "Build again (macOS Apple silicon): failure"),
                 ([self.job("Which builds got no machine"), self.job("Build again (macOS Apple silicon)", "completed", "starved")],
-                 "Build again (macOS Apple silicon): cancelled"),
+                 "Build (macOS Apple silicon): got no machine 2 times"),
                 ([self.job("Which builds got no machine", "completed", "failure")],
                  "Build (macOS Apple silicon): got no machine and was not started again"),
                 ([self.job("Which builds got no machine", "completed", "skipped")],
                  "Build (macOS Apple silicon): got no machine and was not started again")):
             (self.d / "asked").unlink(missing_ok=True)
             r, asked = self.wait(first + more, self.builds(ok, ok, ok, ok))
+            self.assertEqual((r.returncode, asked), (1, 1), why + r.stdout)
+            self.assertIn(why, r.stdout)
+
+    def test_four_tries_are_waited_for_and_the_fourth_is_the_last(self):
+        ok, starved = ("completed", "success"), ("completed", "starved")
+        p = "Build and sign / "
+        mac, looker = "macOS Apple silicon", p + "Which builds got no machine"
+        unused = self.job(p + "Build, try 3 (${{ matrix.name }})", "completed", "skipped")
+        first = self.builds(ok, ok, starved, starved, prefix=p) + [self.job(looker)]
+        # Intel is built on its second try; Apple silicon gets no machine three times
+        second = first + [self.job(p + "Build again (macOS Intel)"), self.job(p + f"Build again ({mac})", "completed", "starved")]
+        third = second + [self.job(looker + ", after try 2"), unused, self.job(p + f"Build, try 3 ({mac})", "completed", "starved")]
+        fourth = third + [self.job(looker + ", after try 3")]
+        r, asked = self.wait(
+            second,                                                  # nobody has looked at the second try yet
+            second + [self.job(looker + ", after try 2", "in_progress")],
+            third,
+            fourth + [self.job(p + f"Build, try 4 ({mac})", "queued")],
+            fourth + [self.job(p + f"Build, try 4 ({mac})", "in_progress")],
+            fourth + [self.job(p + f"Build, try 4 ({mac})")], tries="4")
+        self.assertEqual((r.returncode, asked), (0, 6), r.stdout + r.stderr)
+        self.assertIn("All 4 builds succeeded.", r.stdout)
+        # no machine the fourth time either: that was the last try
+        (self.d / "asked").unlink()
+        r, asked = self.wait(fourth + [self.job(p + f"Build, try 4 ({mac})", "completed", "starved")], first, tries="4")
+        self.assertEqual((r.returncode, asked), (1, 1), r.stdout)
+        self.assertIn(f"Build ({mac}): got no machine 4 times", r.stdout)
+        # a later try that ran and broke, and a try nobody can start, stop it too
+        for jobs, why in (
+                (third[:-1] + [self.job(p + f"Build, try 3 ({mac})", "completed", "failure")], f"Build, try 3 ({mac}): failure"),
+                (second + [self.job(looker + ", after try 2", "completed", "failure")], f"Build ({mac}): got no machine and was not started again")):
+            (self.d / "asked").unlink()
+            r, asked = self.wait(jobs, first, tries="4")
             self.assertEqual((r.returncode, asked), (1, 1), why + r.stdout)
             self.assertIn(why, r.stdout)
 
@@ -1762,9 +1795,9 @@ class StarvedBuilds(unittest.TestCase):
     def setUp(self):
         WaitForBuilds.setUp(self)
 
-    def starved(self, jobs, matrix=None):
+    def starved(self, jobs, matrix=None, *more):
         (self.d / "answers.json").write_text(json.dumps([jobs]))
-        r = subprocess.run(["bash", str(HERE / "starved-builds.sh"), json.dumps(self.MATRIX if matrix is None else matrix)],
+        r = subprocess.run(["bash", str(HERE / "starved-builds.sh"), json.dumps(self.MATRIX if matrix is None else matrix), *more],
                            capture_output=True, text=True, env={
             "PATH": f"{self.d / 'bin'}:{os.environ['PATH']}", "GH_STATE": str(self.d), "GH_REPO": "someone/lake", "RUN_ID": "7"})
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -1788,6 +1821,19 @@ class StarvedBuilds(unittest.TestCase):
         self.assertEqual(self.starved([job("Build (macOS Apple silicon)", "completed", "failure"),
                                        job("Build again (macOS Intel)", "completed", "starved"),
                                        job("Build (macOS Intel)")]), [])
+
+    def test_each_try_is_asked_about_by_its_number(self):
+        job = WaitForBuilds.job
+        jobs = [job("Build and sign / Build (macOS Apple silicon)", "completed", "starved"),
+                job("Build and sign / Build (macOS Intel)", "completed", "starved"),
+                job("Build and sign / Build again (macOS Apple silicon)", "completed", "starved"),
+                job("Build and sign / Build again (macOS Intel)"),
+                job("Build and sign / Build, try 3 (macOS Apple silicon)", "completed", "starved")]
+        self.assertEqual(self.starved(jobs), self.MATRIX)
+        self.assertEqual(self.starved(jobs, None, "1"), self.MATRIX)
+        self.assertEqual(self.starved(jobs, None, "2"), [self.MATRIX[0]])
+        self.assertEqual(self.starved(jobs, None, "3"), [self.MATRIX[0]])
+        self.assertEqual(self.starved(jobs, None, "4"), [])
 
     def test_bad_arguments(self):
         r = subprocess.run(["bash", str(HERE / "starved-builds.sh")], capture_output=True, text=True, env={"PATH": os.environ["PATH"]})
@@ -1991,31 +2037,48 @@ class Workflows(unittest.TestCase):
             self.assertRegex(jobs[job], r"(?m)^    name: Build \(", f"{job}: wait-for-builds.sh finds builds by this name")
             self.assertIn("include: ${{ fromJSON(needs.prepare.outputs.%s) }}" % key, jobs[job])
 
-    def test_a_build_without_a_machine_gets_a_second_try_under_the_same_approval(self):
+    def test_a_build_without_a_machine_is_tried_four_times_under_the_same_approval(self):
         jobs = self.jobs("release.yml")
-        starved = jobs["starved"]
-        self.assertIn("needs: [prepare, build, build-mac]", starved)
-        # a run someone cancelled leaves builds that look starved: nothing is built after a cancel
-        self.assertIn("if: ${{ !cancelled() && ", starved)
-        self.assertNotIn("secrets.", starved)
-        self.assertNotIn("environment:", starved)
-        for first, again, key, steps in (("build", "build-again", "builds", "build_steps"),
-                                         ("build-mac", "build-mac-again", "mac-builds", "mac_steps")):
-            a, b = jobs[first], jobs[again]
-            self.assertRegex(b, r"(?m)^    name: Build again \(", "wait-for-builds.sh finds second tries by this name")
+        lookers = ("starved", "starved-2", "starved-3")
+        for n, looker in enumerate(lookers, 1):
+            body = jobs[looker]
+            # a run someone cancelled leaves builds that look starved: nothing is built after a cancel
+            self.assertIn("if: ${{ !cancelled() && ", body)
+            self.assertNotIn("secrets.", body)
+            self.assertNotIn("environment:", body)
+            self.assertIn(f"\n      TRY: {n}\n", body, "it looks at the try before the one it starts")
             # the same steps, not a copy that can drift
-            self.assertIn(f"\n    steps: &{steps}\n", a)
-            self.assertTrue(b.rstrip().endswith(f"\n    steps: *{steps}"), again)
-            self.assertIn("include: ${{ fromJSON(needs.starved.outputs.%s) }}" % key, b)
-            self.assertIn("if: ${{ !cancelled() && needs.starved.result == 'success' && needs.starved.outputs.%s != '[]' }}" % key, b)
-            # and the same rights: what is above the steps differs only in name, needs, if and the list
-            def rest(body):
-                head = body[:body.index("    steps:")]
-                return [l for l in head.splitlines() if l.strip() and not l.lstrip().startswith("#")
-                        and not re.match(r"    (name|needs|if): |        include: ", l)]
-            self.assertEqual(rest(a), rest(b))
-        # the sign job, approved once, is still not waiting for anything through `needs`
+            self.assertIn("\n    steps: &starved_steps\n" if n == 1 else "\n    steps: *starved_steps\n", body, looker)
+        self.assertIn("needs: [prepare, build, build-mac]", jobs["starved"])
+        self.assertIn("needs: [prepare, starved, build-again, build-mac-again]", jobs["starved-2"])
+        self.assertIn("needs: [prepare, starved-2, build-again-2, build-mac-again-2]", jobs["starved-3"])
+        self.assertRegex(jobs["starved-2"], r"(?m)^    name: Which builds got no machine, after try 2$")
+        self.assertRegex(jobs["starved-3"], r"(?m)^    name: Which builds got no machine, after try 3$")
+
+        def rest(body):
+            head = body[:body.index("    steps:")]
+            return [l for l in head.splitlines() if l.strip() and not l.lstrip().startswith("#")
+                    and not re.match(r"    (name|needs|if): |        include: ", l)]
+        tries = 1
+        for suffix, looker, name in (("", "starved", "Build again"), ("-2", "starved-2", "Build, try 3"), ("-3", "starved-3", "Build, try 4")):
+            tries += 1
+            for first, key, steps in (("build", "builds", "build_steps"), ("build-mac", "mac-builds", "mac_steps")):
+                a, b = jobs[first], jobs[f"{first}-again{suffix}"]
+                self.assertRegex(b, rf"(?m)^    name: {name} \(", "wait-for-builds.sh and starved-builds.sh find tries by this name")
+                # the same steps, not a copy that can drift
+                self.assertIn(f"\n    steps: &{steps}\n", a)
+                self.assertIn(f"\n    steps: *{steps}\n", b, first + suffix)
+                self.assertNotIn("\n      - ", b, first + suffix)
+                self.assertIn(f"needs: [prepare, {looker}]", b)
+                self.assertIn("include: ${{ fromJSON(needs.%s.outputs.%s) }}" % (looker, key), b)
+                self.assertIn("if: ${{ !cancelled() && needs.%s.result == 'success' && needs.%s.outputs.%s != '[]' }}" % (looker, looker, key), b)
+                # and the same rights: what is above the steps differs only in name, needs, if and the list
+                self.assertEqual(rest(a), rest(b))
+        # the sign job waits for as many tries as there are, and still for nothing through `needs`
+        self.assertIn(f"\n          TRIES: {tries}\n", jobs["sign"])
         self.assertIn("\n    needs: prepare\n", "\n" + jobs["sign"])
+        self.assertEqual(sorted(j for j in jobs if "again" in j or "starved" in j),
+                         sorted([*lookers, *(f"{f}-again{x}" for f in ("build", "build-mac") for x in ("", "-2", "-3"))]))
 
     def test_cut_release_publishes_what_was_signed_whatever_became_of_a_first_try(self):
         # a starved first try stays in the run as a cancelled job, so "Build and sign" as a whole is not a success
