@@ -202,9 +202,14 @@ server, a tray agent, firmware updates from the Droplet tab.
 A title is the clip's first sentence that says something (`lake-ml/src/enrich.rs`), unless the
 library has a title model: a folder in its `models` directory, named by `[models] titler` in
 `lake.toml` (default `flan-t5-title`), holding a fine-tuned flan-t5 as `model.gguf` (the weights,
-quantized or not), `config.json` and `tokenizer.json` (as transformers saved them). Lake has no
-download for such a model and none is published; the folder is put there by hand. The name is a
+quantized or not), `config.json` and `tokenizer.json` (as transformers saved them). The name is a
 folder name, never a path.
+
+`models/manifest.toml` has a download for the default name: TinySummary 1.0 (0.7B), a flan-t5-large
+fine-tuned to write a few words on what was said around the button press, 494 MB, published at
+`github.com/droplet-audio/tinysummary`. `lake models pull flan-t5-title` or its Download button in
+Settings fetches it; Lake does not fetch it on its own. A folder with another name, or one put under
+the default name by hand, is used the same way; a download replaces what is under the default name.
 
 With the folder there, `lake-ml/src/title.rs` asks the model for clips in English with at least
 40 of the wearer's own words. Where the recogniser names no language the words decide: under a

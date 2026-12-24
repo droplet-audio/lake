@@ -95,6 +95,47 @@ sha256 = "458f963b0526da91fde95c0e61a3097a9a84e02a8d2f8114a53ff26bbc40d5dd"
 size = 556110628
 
 [[model]]
+id = "flan-t5-title"
+kind = "title"
+name = "TinySummary 1.0 (0.7B)"
+# Lake's title model: google/flan-t5-large (Apache-2.0) fine-tuned by Droplet
+# Audio to write a clip's short summary, its 783M weights stored at 4 to 6 bits
+# (GGUF). Four files of one release, each verified (see [[model.parts]]). The
+# id is the folder `[models] titler` names by default, so a library uses the
+# model once it is downloaded.
+url = "https://github.com/droplet-audio/tinysummary/releases/tag/tinysummary1.0-0.7b"
+sha256 = ""
+size = 494385640
+license = "Apache-2.0"
+languages = ["en"]
+notes = "Writes a memory's title: a few words on what was said around the button press. English only; without it a title is the clip's first sentence. 494 MB on disk."
+[model.files]
+weights = "model.gguf"
+config = "config.json"
+tokenizer = "tokenizer.json"
+input = "input.json"
+[[model.parts]]
+file = "model.gguf"
+url = "https://github.com/droplet-audio/tinysummary/releases/download/tinysummary1.0-0.7b/model.gguf"
+sha256 = "04b70cfcd9c3c2ec61c5e1e2a5ec64ac2d0179ce2ee775dfaf7ad494d43c4e8f"
+size = 491960640
+[[model.parts]]
+file = "config.json"
+url = "https://github.com/droplet-audio/tinysummary/releases/download/tinysummary1.0-0.7b/config.json"
+sha256 = "19eeea74fb978afe47984f6c6acd5f123a226f7ab7abbf2695da1ff2a3dbdee9"
+size = 790
+[[model.parts]]
+file = "tokenizer.json"
+url = "https://github.com/droplet-audio/tinysummary/releases/download/tinysummary1.0-0.7b/tokenizer.json"
+sha256 = "39a5a6ce989da884f93838692347372b6ca95d325d12f1ed6d575d709325c872"
+size = 2424166
+[[model.parts]]
+file = "input.json"
+url = "https://github.com/droplet-audio/tinysummary/releases/download/tinysummary1.0-0.7b/input.json"
+sha256 = "42c8ddfd8ae9107213f3427d6c179f283e9c2a04403d76221f2d0f26fc33e452"
+size = 44
+
+[[model]]
 id = "pyannote-segmentation-3.0"
 kind = "diarize-segmentation"
 name = "pyannote segmentation 3.0"
