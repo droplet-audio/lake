@@ -7,6 +7,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+- On Linux, Lake plays a recording straight from the disk. It no longer loads the whole recording into memory first, so a long memory opens sooner and takes less memory.
+
 ## 0.4.1 (2026-12-24)
 
 - Lake can write a memory's title itself: a few words on what was said around the button press, in place of the clip's first sentence. Download "TinySummary 1.0 (0.7B)" in Settings (494 MB, English only); it runs on your computer, and titles the memories made after that.
