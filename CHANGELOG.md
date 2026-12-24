@@ -7,6 +7,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+- Stopping a recording no longer puts a "Recording saved" bar across the top of the window: the status at the top right already shows Lake working on it.
+
 - Deleting several memories at once no longer ends with a "memory … not found" message.
 
 ## 0.4.1 (2026-12-24)

@@ -865,7 +865,6 @@ export const strings = {
   notice: {
     dismiss: "Dismiss",
     recordingTooShort: "That recording was too short to keep.",
-    recordingSaved: (duration: string) => `Recording saved (${duration}). Lake is transcribing it.`,
     imported: (n: number) => (n === 1 ? "1 file queued." : `${n} files queued.`),
     nothingImported: "No audio files were found in what you dropped.",
     alreadyInLibrary: (name: string) => `${name} is already in your library. Here it is.`,
