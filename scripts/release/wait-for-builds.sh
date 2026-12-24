@@ -9,18 +9,23 @@
 #   wait-for-builds.sh <number of builds>
 #
 # A build that got no machine (cancelled by GitHub with no runner and no steps)
-# is built once more by release.yml, as "Build again (...)"; this waits for
-# that too, so the approval already given still counts.
+# is built again by release.yml, up to TRIES times in all, as
+# "Build again (...)", then "Build, try 3 (...)" and so on; this waits for
+# those too, so the approval already given still counts.
 #
-# Needs gh (GH_TOKEN, with actions: read), GH_REPO and RUN_ID. Exits 0 when
-# that many builds have succeeded, first or second try. Exits 1 as soon as a
-# build ran and did not succeed, a second try did not succeed, or a starved
-# build cannot get its second try, and after WAIT_MINUTES (default 300: under the 6 hours GitHub gives a job, since macOS builds can stand in the queue for more than an hour and a timeout here costs a second approval).
+# Needs gh (GH_TOKEN, with actions: read), GH_REPO and RUN_ID; TRIES is how
+# many tries release.yml gives a build (default 2). Exits 0 when that many
+# builds have succeeded, on whichever try. Exits 1 as soon as a build ran and
+# did not succeed, got no machine on its last try, or cannot get its next
+# try, and after WAIT_MINUTES (default 300: under the 6 hours GitHub gives a
+# job, since macOS builds can stand in the queue for more than an hour and a
+# timeout here costs a second approval).
 set -euo pipefail
 
 want="${1:-}"
-[[ "$want" =~ ^[1-9][0-9]*$ && -n "${GH_REPO:-}" && -n "${RUN_ID:-}" ]] \
-  || { echo "usage: GH_REPO=owner/name RUN_ID=<run> $0 <number of builds>" >&2; exit 2; }
+tries="${TRIES:-2}"
+[[ "$want" =~ ^[1-9][0-9]*$ && "$tries" =~ ^[1-9]$ && -n "${GH_REPO:-}" && -n "${RUN_ID:-}" ]] \
+  || { echo "usage: GH_REPO=owner/name RUN_ID=<run> [TRIES=<1-9>] $0 <number of builds>" >&2; exit 2; }
 every="${POLL_SECONDS:-30}"
 deadline=$((SECONDS + ${WAIT_MINUTES:-300} * 60))
 
@@ -30,21 +35,36 @@ while :; do
   if state="$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?per_page=100&filter=latest" --jq '
       def done: .status == "completed";
       def starved: done and .conclusion == "cancelled" and (.runner_id // 0) == 0 and ((.steps // []) | length) == 0;
-      def said: "\(.name): \(.conclusion)";
-      [.jobs[] | select(.name | test("(^|/ )Build \\("))] as $first
-      | [.jobs[] | select(.name | test("(^|/ )Build again \\("))] as $again
-      | ([.jobs[] | select(.name | test("(^|/ )Which builds got no machine$"))] | first) as $lister
-      | [$first[] | select(starved)] as $starved
-      # a skipped second try is the unused half of the matrix, not a build
-      | ([$first[] | select(done and .conclusion != "success" and (starved | not)) | said]
-         + [$again[] | select(done and .conclusion != "success" and .conclusion != "skipped") | said]
-         + (if ($starved | length) > 0 and $lister != null and ($lister | done and .conclusion != "success")
-            then [$starved[] | "\(.name): got no machine and was not started again"] else [] end)) as $bad
-      | [($first | length),
-         ([$first[], $again[] | select(done and .conclusion == "success")] | length),
-         ($bad | join("; ")),
-         ([$starved[] | .name] | join(", "))]
-      | .[]')"; then
+      '"$tries"' as $tries
+      # every try of every build; a skipped job that still shows "${{" is the
+      # unused half of a matrix, not a build
+      | [.jobs[]
+         | select(.name | test("(^|/ )Build( again|, try [0-9]+)? \\("))
+         | select(.name | contains("${{") | not)
+         | . + {target: (.name | capture("\\((?<n>.*)\\)$") | .n)}] as $builds
+      # the jobs that look for starved builds, by the try they look at
+      | [.jobs[]
+         | select(.name | test("(^|/ )Which builds got no machine(, after try [0-9]+)?$"))
+         | . + {after: ((.name | capture(", after try (?<k>[0-9]+)$") | .k | tonumber) // 1)}] as $lookers
+      | [$builds | group_by(.target)[]
+         | {target: .[0].target,
+            good: any(.[]; done and .conclusion == "success"),
+            open: any(.[]; done | not),
+            broke: [.[] | select(done and .conclusion != "success" and (starved | not)) | "\(.name): \(.conclusion)"],
+            starved: ([.[] | select(starved)] | length)}] as $targets
+      | [$targets[]
+         | select(.good | not)
+         | if (.broke | length) > 0 then .broke[]
+           elif .open then empty
+           elif .starved >= $tries then "Build (\(.target)): got no machine \(.starved) times"
+           else (.starved as $k | $lookers | map(select(.after == $k)) | first) as $looker
+             | if $looker != null and ($looker | done and .conclusion != "success")
+               then "Build (\(.target)): got no machine and was not started again" else empty end
+           end] as $bad
+      | ($builds | length),
+        ([$targets[] | select(.good)] | length),
+        ($bad | join("; ")),
+        ([$targets[] | select((.good | not) and .starved > 0) | .target] | join(", "))')"; then
     mapfile -t f <<<"$state"
     total="${f[0]:-0}" good="${f[1]:-0}" bad="${f[2]:-}" starved="${f[3]:-}"
     if [[ -n "$bad" ]]; then
@@ -55,7 +75,7 @@ while :; do
       echo "All $good builds succeeded."
       exit 0
     fi
-    echo "$good of $want builds are done (${total:-0} started)${starved:+; no machine yet for $starved, which gets one more try}"
+    echo "$good of $want builds are done (${total:-0} started)${starved:+; no machine yet for $starved, which is tried again}"
   else
     echo "could not ask GitHub about the builds; trying again"
   fi

@@ -86,14 +86,6 @@ impl Transcript {
         }
         v
     }
-
-    /// Total speech time covered by segments, ms.
-    pub fn speech_ms(&self) -> u64 {
-        self.segments
-            .iter()
-            .map(|s| s.end_ms.saturating_sub(s.start_ms) as u64)
-            .sum()
-    }
 }
 
 /// `HH:MM:SS` for a millisecond offset.
