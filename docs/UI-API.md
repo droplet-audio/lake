@@ -12,8 +12,8 @@ without Tauri) the UI runs against a mock that implements the same contract.
 | `unlock_library` | `{ secret }` | – ; `secret` is the passphrase or the 24 recovery words. Starts everything a plain library has from launch (the index, the import worker, the Droplet watcher, rules). Rejected with a sentence when `secret` does not open the library; checking takes about a second by design. Nothing keeps `secret` |
 | `library_info` | – | `{ path, count, labels: [{id, name, description, count, color, own}] (`color` 0 for Lake's four, 1 to 6 for the others; `own` for those the person made), config: Config, status: Status, version }` |
 | `list_memories` | `{ limit?: number }` | `MemorySummary[]` newest first |
-| `get_memory` | `{ id }` | `{ memory: Memory, transcript: Transcript \| null, peaks: Peaks \| null, audio_path: string \| null, note: string, dir: string }`. `audio_path` is `null` in a protected library, whose recordings the app does not play yet |
-| `playback_audio` | `{ id }` | `string \| null`: the file the player plays for this memory. Its own audio when that is WAV; otherwise a 16-bit WAV copy (same rate and channels) in Lake's cache folder (`<app cache>/playback/<id>.wav`), made on first use, which can take seconds for a long recording. The folder is kept under 1 GB, oldest copies first, and only this account can open it. `null` when the memory has no audio, and in a protected library (no plain copy of a locked recording is made) |
+| `get_memory` | `{ id }` | `{ memory: Memory, transcript: Transcript \| null, peaks: Peaks \| null, audio_path: string \| null, note: string, dir: string }`. In a protected library `audio_path` is `memory:<id>`, not a file (see Audio playback) |
+| `playback_audio` | `{ id }` | `string \| null`: the file the player plays for this memory. Its own audio when that is WAV; otherwise a 16-bit WAV copy (same rate and channels) in Lake's cache folder (`<app cache>/playback/<id>.wav`), made on first use, which can take seconds for a long recording. The folder is kept under 1 GB, oldest copies first, and only this account can open it. `null` when the memory has no audio. In a protected library no copy is made: the answer is `memory:<id>` (see Audio playback) |
 | `import_paths` | `{ paths: string[] }` | number of audio files found (folders are expanded); files already waiting are not queued twice but still count, so 0 means "no audio files here". A file whose audio is already in the library (same bytes, any name) makes no second memory: `lake://import-duplicate` names the one that exists |
 | `prime_recording` | – | – (looks the microphone up ahead of a click; silent, nothing opens) |
 | `start_recording` | – | Rejected with a sentence in a protected library, where a take would be a plain file. `RecordingStatus` `starting` at once; `lake://recording` says when audio flows (into `<library>/inbox`) |
@@ -169,3 +169,13 @@ behind the time the player reported, so the transcript's highlight ran ahead of 
 seek table did not help). In WAV every time is an exact byte, and formats the webview cannot
 decode (Ogg/Opus on older macOS) play too. The copy is never the record: the memory's own audio stays
 as it was imported.
+
+A protected library's audio has no file the window could load: its recordings are locked,
+and a plain copy is what protection is there to avoid. There `audio_path` and
+`playback_audio` are `memory:<id>`, and the player's URL is
+`convertFileSrc(id, "lake-audio")`, the `lake-audio` protocol (`lake-audio://localhost/<id>`,
+on Windows `http://lake-audio.localhost/<id>`; `media-src` in `tauri.conf.json` allows only
+these besides the asset protocol). The backend answers it with the recording as WAV from
+its memory (a WAV file as it is, any other decoded as the player's copy would be), whole or
+in the byte ranges the player asks for, at most 1000 KiB an answer. It holds one recording
+at a time, answers only for an unlocked protected library, and writes nothing.

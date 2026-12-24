@@ -80,7 +80,7 @@ export default function App() {
   if (lock.locked) {
     return <Unlock path={lock.path} onUnlock={(secret) => api.unlockLibrary(secret).then(() => setLock({ ...lock, locked: false }))} />;
   }
-  return <Shell api={api} protectedLibrary={lock.protected} />;
+  return <Shell api={api} />;
 }
 
 function isEditable(target: EventTarget | null): boolean {
@@ -92,7 +92,7 @@ function isEditable(target: EventTarget | null): boolean {
 /** Opening a memory from a view that has no list lands on the timeline. */
 const withList = (v: View): View => (v.kind === "timeline" || v.kind === "label" ? v : { kind: "timeline" });
 
-function Shell({ api, protectedLibrary }: { api: LakeApi; protectedLibrary: boolean }) {
+function Shell({ api }: { api: LakeApi }) {
   const platform = useMemo(() => currentPlatform(), []);
   const [info, setInfo] = useState<LibraryInfo | null>(null);
   const [status, setStatus] = useState<Status>({ state: "ready" });
@@ -1189,7 +1189,6 @@ function Shell({ api, protectedLibrary }: { api: LakeApi; protectedLibrary: bool
           labels={info?.labels ?? []}
           models={models}
           audioUrl={api.audioUrl}
-          protectedLibrary={protectedLibrary}
           playbackAudio={api.playbackAudio}
           player={player}
           onSetTitle={setTitle}

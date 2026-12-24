@@ -182,6 +182,9 @@ pub struct AppState {
     /// click on Retry).
     inflight: Inflight,
     router: RouterSlot,
+    /// The recording the player plays in a protected library, as WAV: held
+    /// here and nowhere on the disk, one at a time.
+    playing: Mutex<Option<(String, Arc<Vec<u8>>)>>,
 }
 
 type Inflight = Arc<Mutex<std::collections::HashSet<PathBuf>>>;
@@ -299,14 +302,145 @@ pub struct LabelCount {
 /// 16 kHz stereo); the oldest go first.
 const PLAYBACK_CACHE_BYTES: u64 = 1 << 30;
 
-/// A memory's audio as a file the window can be given to play. A protected
-/// library has none yet: its recordings are locked files, and the player's
-/// copy would be a plain one outside the library.
-fn audio_file(lib: &Library, dir: &Path, memory: &Memory) -> Option<PathBuf> {
-    if lib.is_protected() {
-        return None;
+/// The scheme the window plays a protected library's recordings through:
+/// `lake-audio://localhost/<memory id>` (docs/UI-API.md).
+const AUDIO_SCHEME: &str = "lake-audio";
+
+/// What the window is given in place of a file for a memory's audio in a
+/// protected library: `memory:<id>`, which it plays through [`AUDIO_SCHEME`].
+const FROM_MEMORY: &str = "memory:";
+
+/// The most bytes one answer of the audio protocol carries, as in Tauri's
+/// own asset protocol: the player asks for the next part.
+const AUDIO_PART: u64 = 1000 * 1024;
+
+/// A memory's audio as the window is given it: the file, or for a protected
+/// library `memory:<id>`. A recording is a locked file there, and a copy
+/// the player could open would be a plain one, so it is played from Lake's
+/// memory. `None` when the memory has no audio.
+fn audio_for_window(lib: &Library, dir: &Path, memory: &Memory) -> Option<String> {
+    let source = Library::source_file(dir, memory)?;
+    Some(if lib.is_protected() {
+        format!("{FROM_MEMORY}{}", memory.id)
+    } else {
+        source.to_string_lossy().into_owned()
+    })
+}
+
+/// A recording as the WAV the player plays, read through the library's door
+/// (a locked file is unlocked into memory): a WAV file as it is, any other
+/// as the 16-bit WAV the player's copy is in a plain library.
+fn wav_of(source: &Path) -> anyhow::Result<Vec<u8>> {
+    if lake_audio::playback::needs_copy(source) {
+        lake_audio::playback::wav_bytes(&lake_core::library::decode(source)?)
+    } else {
+        Ok(lake_core::library::read(source)?)
     }
-    Library::source_file(dir, memory)
+}
+
+/// The audio of the memory `id` for the player, in memory. The one held is
+/// let go when another is asked for; a second request for the same one
+/// (the player asks in parts) waits for the first and shares its bytes.
+fn playing(state: &AppState, id: &str) -> anyhow::Result<Arc<Vec<u8>>> {
+    let mut slot = state.playing.lock().unwrap();
+    if let Some((held, wav)) = slot.as_ref() {
+        if held == id {
+            return Ok(wav.clone());
+        }
+    }
+    *slot = None;
+    anyhow::ensure!(
+        !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric()),
+        "not the id of a memory"
+    );
+    let dir = locate(state, id).map_err(anyhow::Error::msg)?;
+    let memory = Library::read_memory(&dir)?;
+    let source = Library::source_file(&dir, &memory)
+        .ok_or_else(|| anyhow::anyhow!("memory {id} has no audio"))?;
+    let wav = Arc::new(wav_of(&source)?);
+    *slot = Some((id.to_string(), wav.clone()));
+    Ok(wav)
+}
+
+/// The first range of a `Range` header (`bytes=a-b`, `bytes=a-`,
+/// `bytes=-n`) as first and last byte within `len` bytes. `None` when it
+/// asks for none of them, or is not such a header.
+fn byte_range(header: &str, len: u64) -> Option<(u64, u64)> {
+    let last = len.checked_sub(1)?;
+    let spec = header.trim().strip_prefix("bytes=")?.split(',').next()?;
+    let (from, to) = spec.trim().split_once('-')?;
+    let (start, end) = match (from.trim(), to.trim()) {
+        ("", n) => (
+            len.saturating_sub(n.parse::<u64>().ok().filter(|n| *n > 0)?),
+            last,
+        ),
+        (from, "") => (from.parse().ok()?, last),
+        (from, to) => (from.parse().ok()?, to.parse::<u64>().ok()?.min(last)),
+    };
+    (start <= end).then_some((start, end))
+}
+
+/// One answer of the audio protocol: all of `wav`, or the part a `Range`
+/// header asks for, at most [`AUDIO_PART`] bytes of it.
+fn audio_response(wav: &[u8], range: Option<&str>) -> tauri::http::Response<Vec<u8>> {
+    use tauri::http::{header, Response, StatusCode};
+    let len = wav.len() as u64;
+    let answer = Response::builder()
+        .header(header::CONTENT_TYPE, "audio/wav")
+        .header(header::ACCEPT_RANGES, "bytes");
+    let Some(range) = range else {
+        return answer
+            .header(header::CONTENT_LENGTH, len)
+            .body(wav.to_vec())
+            .expect("a response");
+    };
+    let Some((start, end)) = byte_range(range, len) else {
+        return answer
+            .status(StatusCode::RANGE_NOT_SATISFIABLE)
+            .header(header::CONTENT_RANGE, format!("bytes */{len}"))
+            .body(Vec::new())
+            .expect("a response");
+    };
+    let end = end.min(start + AUDIO_PART - 1);
+    answer
+        .status(StatusCode::PARTIAL_CONTENT)
+        .header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{len}"))
+        .header(header::CONTENT_LENGTH, end + 1 - start)
+        .body(wav[start as usize..=end as usize].to_vec())
+        .expect("a response")
+}
+
+/// Answers the window's request for a memory's audio. Only an unlocked
+/// protected library is played this way; a plain one plays its files.
+fn answer_audio(
+    app: &AppHandle,
+    request: &tauri::http::Request<Vec<u8>>,
+) -> tauri::http::Response<Vec<u8>> {
+    use tauri::http::{Response, StatusCode};
+    let refuse = |status: StatusCode| {
+        Response::builder()
+            .status(status)
+            .body(Vec::new())
+            .expect("a response")
+    };
+    let Some(state) = app.try_state::<AppState>() else {
+        return refuse(StatusCode::FORBIDDEN);
+    };
+    if !state.lib.is_protected() {
+        return refuse(StatusCode::NOT_FOUND);
+    }
+    let id = request.uri().path().trim_start_matches('/');
+    let range = request
+        .headers()
+        .get(tauri::http::header::RANGE)
+        .and_then(|r| r.to_str().ok());
+    match playing(&state, id) {
+        Ok(wav) => audio_response(&wav, range),
+        Err(e) => {
+            tracing::warn!("audio of {id}: {e:#}");
+            refuse(StatusCode::NOT_FOUND)
+        }
+    }
 }
 
 /// The file the player plays for a memory: its audio when that is WAV,
@@ -321,9 +455,13 @@ async fn playback_audio(
 ) -> CmdResult<Option<String>> {
     let dir = locate(&state, &id)?;
     let memory = Library::read_memory(&dir).map_err(err)?;
-    let Some(source) = audio_file(&state.lib, &dir, &memory) else {
+    let Some(source) = Library::source_file(&dir, &memory) else {
         return Ok(None);
     };
+    if state.lib.is_protected() {
+        // no copy on the disk: the window plays it from Lake's memory
+        return Ok(audio_for_window(&state.lib, &dir, &memory));
+    }
     let cache = app.path().app_cache_dir().map_err(err)?.join("playback");
     // the copies are recordings: as closed to other accounts as the library
     lake_core::library::create_private(&cache).map_err(err)?;
@@ -465,8 +603,7 @@ fn get_memory(state: State<AppState>, id: String) -> CmdResult<MemoryDetail> {
     let peaks = lake_core::library::read_to_string(&dir.join(PEAKS_JSON))
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok());
-    let audio_path =
-        audio_file(&state.lib, &dir, &memory).map(|p| p.to_string_lossy().into_owned());
+    let audio_path = audio_for_window(&state.lib, &dir, &memory);
     let note = lake_core::library::read_to_string(&dir.join(MEMORY_MD)).unwrap_or_default();
     Ok(MemoryDetail {
         memory,
@@ -2192,6 +2329,7 @@ fn open_state(lib: &Library) -> anyhow::Result<(AppState, Receiver<Job>)> {
         pulling: Arc::new(Mutex::new(std::collections::HashSet::new())),
         inflight: Inflight::default(),
         router: RouterSlot::default(),
+        playing: Mutex::new(None),
     };
     Ok((state, rx))
 }
@@ -2345,6 +2483,12 @@ pub fn run() {
                 .pubkey(updates::PUBKEY)
                 .build(),
         )
+        // a protected library's audio, from memory; on a thread, because a
+        // long recording takes seconds to unlock and decode
+        .register_asynchronous_uri_scheme_protocol(AUDIO_SCHEME, |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            std::thread::spawn(move || responder.respond(answer_audio(&app, &request)));
+        })
         .manage(Door {
             lib: lib.clone(),
             trying: Mutex::new(()),
@@ -2599,7 +2743,8 @@ mod tests {
             .unwrap()
             .dir;
         let memory = Library::read_memory(&dir).unwrap();
-        assert!(audio_file(&lib, &dir, &memory).is_some_and(|f| f.starts_with(&dir)));
+        let file = audio_for_window(&lib, &dir, &memory).expect("audio");
+        assert!(Path::new(&file).starts_with(&dir), "{file}");
     }
 
     #[test]
@@ -2626,14 +2771,8 @@ mod tests {
         // the recording waiting for its transcript is picked up, as at any start
         assert!(matches!(jobs.try_recv(), Ok(Job::Resume(_))));
         assert!(jobs.try_recv().is_err());
-        // the app does not record into it yet, and hands the window no audio:
-        // the recording is a locked file, and no plain copy of it is made
+        // the app does not record into it yet
         assert!(cannot_record(&lib).is_some());
-        let index = state.index.lock().unwrap();
-        let dir = lib.find_dir(&index.list(1).unwrap()[0].id).unwrap();
-        let memory = Library::read_memory(&dir).unwrap();
-        assert!(Library::source_file(&dir, &memory).is_some());
-        assert_eq!(audio_file(&lib, &dir, &memory), None);
     }
 
     #[test]
@@ -2647,6 +2786,140 @@ mod tests {
         unlock(&lib, key.recovery_words().expose_secret().into()).unwrap();
         let (state, _jobs) = open_state(&lib).unwrap();
         assert_eq!(state.index.lock().unwrap().count().unwrap(), 1);
+    }
+
+    #[test]
+    fn a_protected_recording_is_played_from_memory_and_no_copy_is_written() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (lib, _key) = protected(tmp.path(), "correct horse battery");
+        // a second recording, compressed: a Droplet clip is FLAC
+        unlock(&lib, "correct horse battery".into()).unwrap();
+        let (state, _jobs) = open_state(&lib).unwrap();
+        let tone: Vec<i16> = (0..8000).map(|i| ((i % 100) * 200) as i16).collect();
+        let clip = tmp.path().join("clip.flac");
+        let flac = lake_audio::droplet::flac_bytes(16_000, &[tone.clone(), tone]).unwrap();
+        std::fs::write(&clip, &flac).unwrap();
+        let clip_dir = {
+            let index = state.index.lock().unwrap();
+            lake_core::pipeline::ingest(&lib, &index, &clip, &mut |_| {})
+                .unwrap()
+                .dir
+        };
+        let ids: Vec<(String, PathBuf)> = {
+            let index = state.index.lock().unwrap();
+            let list = index.list(10).unwrap();
+            list.iter()
+                .map(|m| (m.id.clone(), lib.find_dir(&m.id).unwrap()))
+                .collect()
+        };
+        assert_eq!(ids.len(), 2);
+        let (take_id, take_dir) = ids.iter().find(|(_, d)| *d != clip_dir).unwrap();
+        let (clip_id, _) = ids.iter().find(|(_, d)| *d == clip_dir).unwrap();
+
+        // the window is given a name to ask by, not a file
+        let memory = Library::read_memory(take_dir).unwrap();
+        assert_eq!(
+            audio_for_window(&lib, take_dir, &memory),
+            Some(format!("memory:{take_id}"))
+        );
+
+        let before = files(tmp.path());
+        // a WAV recording is played as it was imported, byte for byte
+        let take = playing(&state, take_id).unwrap();
+        assert!(*take == wav());
+        // asked again (the player asks in parts): the same bytes, not a second copy
+        assert!(Arc::ptr_eq(&take, &playing(&state, take_id).unwrap()));
+        // a compressed one is played as the WAV a plain library's player gets
+        let played = playing(&state, clip_id).unwrap();
+        let plain = lake_audio::playback::wav_bytes(
+            &lake_audio::decode_source(Box::new(std::io::Cursor::new(flac)), &clip).unwrap(),
+        )
+        .unwrap();
+        assert!(*played == plain && played.starts_with(b"RIFF"));
+        // only one recording is held
+        assert!(!Arc::ptr_eq(&take, &playing(&state, take_id).unwrap()));
+        // nothing was written for any of it, in the library or beside it
+        assert_eq!(files(tmp.path()), before);
+
+        // what is not a memory's id is not looked for
+        for id in ["", "nope", "../take", "a/b"] {
+            assert!(playing(&state, id).is_err(), "{id:?}");
+        }
+        // and while the library is locked nothing is played
+        lib.lock();
+        *state.playing.lock().unwrap() = None;
+        assert!(playing(&state, take_id).is_err());
+    }
+
+    #[test]
+    fn the_player_is_answered_in_the_parts_it_asks_for() {
+        use tauri::http::{header, StatusCode};
+        let wav: Vec<u8> = (0..3_000_000u32).map(|i| (i % 251) as u8).collect();
+        let head = |r: &tauri::http::Response<Vec<u8>>, name: header::HeaderName| {
+            r.headers()
+                .get(name)
+                .map(|v| v.to_str().unwrap().to_string())
+        };
+
+        // no range: all of it
+        let all = audio_response(&wav, None);
+        assert_eq!(all.status(), StatusCode::OK);
+        assert!(*all.body() == wav);
+        assert_eq!(
+            head(&all, header::CONTENT_TYPE).as_deref(),
+            Some("audio/wav")
+        );
+        assert_eq!(head(&all, header::ACCEPT_RANGES).as_deref(), Some("bytes"));
+
+        // a part, first and last byte included
+        let part = audio_response(&wav, Some("bytes=100-299"));
+        assert_eq!(part.status(), StatusCode::PARTIAL_CONTENT);
+        assert!(part.body()[..] == wav[100..300]);
+        assert_eq!(
+            head(&part, header::CONTENT_RANGE).as_deref(),
+            Some("bytes 100-299/3000000")
+        );
+        assert_eq!(head(&part, header::CONTENT_LENGTH).as_deref(), Some("200"));
+
+        // "from here on" is answered with one part, and says where it ends
+        let open = audio_response(&wav, Some("bytes=2000-"));
+        assert_eq!(open.body().len() as u64, AUDIO_PART);
+        assert_eq!(
+            head(&open, header::CONTENT_RANGE),
+            Some(format!("bytes 2000-{}/3000000", 2000 + AUDIO_PART - 1))
+        );
+        // the end of the file, asked for three ways
+        for range in ["bytes=2999990-", "bytes=-10", "bytes=2999990-9999999"] {
+            let tail = audio_response(&wav, Some(range));
+            assert!(tail.body()[..] == wav[2_999_990..], "{range}");
+            assert_eq!(
+                head(&tail, header::CONTENT_RANGE).as_deref(),
+                Some("bytes 2999990-2999999/3000000"),
+                "{range}"
+            );
+        }
+
+        // past the end, backwards, or not a range of bytes
+        for range in [
+            "bytes=3000000-",
+            "bytes=5-2",
+            "bytes=-0",
+            "seconds=1-2",
+            "bytes=a-b",
+            "",
+        ] {
+            let none = audio_response(&wav, Some(range));
+            assert_eq!(none.status(), StatusCode::RANGE_NOT_SATISFIABLE, "{range}");
+            assert!(none.body().is_empty());
+            assert_eq!(
+                head(&none, header::CONTENT_RANGE).as_deref(),
+                Some("bytes */3000000")
+            );
+        }
+        assert_eq!(
+            audio_response(&[], Some("bytes=0-")).status(),
+            StatusCode::RANGE_NOT_SATISFIABLE
+        );
     }
 
     #[test]

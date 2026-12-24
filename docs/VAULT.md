@@ -13,11 +13,13 @@ of the app that does starts only once it is unlocked. Quitting Lake locks it aga
 whose protection was being turned on or off when that stopped is not opened: the app says
 which `lake` command finishes it.
 
+The app plays a protected library's recordings from its own memory: the recording is
+unlocked there (a compressed one decoded to the WAV the player needs), handed to the window
+in parts through the `lake-audio` protocol, and let go when another is played. No copy is
+written to the disk, in the library or in the app's cache.
+
 What a protected library does not do yet:
 
-- play its recordings in the app (the window is given no audio there: a recording is a
-  locked file, and the player's copy would be a plain one outside the library). Transcripts,
-  search, labels, speakers and everything else work;
 - get protected, unprotected or checked from the app: that is `lake protect` and
   `lake unprotect` in a terminal;
 - run hooks, plugins' programs or your own scripts (they are handed the paths of a memory's
@@ -124,8 +126,9 @@ entry carried over from another library, or another library's recovery words, is
 An age file (<https://age-encryption.org/v1>) for the library's `lock` and nobody else: a text
 header of about 1.7 KB, then the content in pieces of 64 KiB, each sealed with
 ChaCha20-Poly1305. Any place in it can be read by unlocking the one piece it is in
-(`Key::opened` on a reader that can seek), which is how a long recording is played without
-unlocking all of it. A file that is cut short, changed by one bit or locked with another key
+(`Key::opened` on a reader that can seek), so a long recording need not be unlocked whole
+to read a part of it (the app's player does not use this yet: it unlocks the recording it
+plays whole, into memory). A file that is cut short, changed by one bit or locked with another key
 does not open.
 
 A locked file begins with the line `age-encryption.org/v1` (`vault::is_sealed`).
