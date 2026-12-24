@@ -1794,6 +1794,43 @@ class StarvedBuilds(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
 
 
+class Signed(unittest.TestCase):
+    """signed.sh against the same stand-in gh."""
+
+    GH = WaitForBuilds.GH
+
+    def setUp(self):
+        WaitForBuilds.setUp(self)
+
+    def signed(self, jobs):
+        (self.d / "answers.json").write_text(json.dumps([jobs]))
+        r = subprocess.run(["bash", str(HERE / "signed.sh")], capture_output=True, text=True, env={
+            "PATH": f"{self.d / 'bin'}:{os.environ['PATH']}", "GH_STATE": str(self.d), "GH_REPO": "someone/lake", "RUN_ID": "7"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout
+
+    def test_signed_although_a_first_try_got_no_machine(self):
+        job = WaitForBuilds.job
+        # 0.4.0: the cancelled first try made "Build and sign" a failure, and the release was not published
+        jobs = [job("Build and sign / Build (macOS Apple silicon)", "completed", "starved"),
+                job("Build and sign / Build again (macOS Apple silicon)"),
+                job("Build and sign / Sign, manifest and checksums")]
+        self.assertEqual(self.signed(jobs), "true\n")
+        self.assertEqual((self.d / "path").read_text(), "repos/someone/lake/actions/runs/7/jobs?per_page=100&filter=latest")
+
+    def test_not_signed(self):
+        job = WaitForBuilds.job
+        for sign in ([], [job("Build and sign / Sign, manifest and checksums", "completed", "failure")],
+                     [job("Build and sign / Sign, manifest and checksums", "completed", "cancelled")],
+                     [job("Build and sign / Sign, manifest and checksums", "in_progress")],
+                     [job("Sign and send to TestFlight")]):
+            self.assertEqual(self.signed([job("Build and sign / Build (Linux x64)"), *sign]), "false\n", sign)
+
+    def test_bad_arguments(self):
+        r = subprocess.run(["bash", str(HERE / "signed.sh")], capture_output=True, text=True, env={"PATH": os.environ["PATH"]})
+        self.assertEqual(r.returncode, 2)
+
+
 class RetryRelease(unittest.TestCase):
     """retry-release.yml's script against a stand-in gh: when a failed run is started again."""
 
@@ -1972,7 +2009,7 @@ class Workflows(unittest.TestCase):
         self.assertIn("uses: ./.github/workflows/release.yml", cut["release"])
         for job in ("publish", "promote"):
             self.assertIn("uses: ./.github/workflows/feed.yml", cut[job])
-        self.assertIn("needs: [plan, release]", cut["publish"], "nothing is published before it is signed")
+        self.assertIn("needs: [plan, release, signed]", cut["publish"], "nothing is published before it is signed")
 
     def test_the_sign_job_is_approved_early_and_signs_late(self):
         jobs = self.jobs("release.yml")
@@ -2025,8 +2062,19 @@ class Workflows(unittest.TestCase):
         self.assertIn("      signed: ${{ steps.upload.outputs.signed }}\n", sign)
         upload = sign[sign.index("        id: upload\n"):sign.index("      - name: Summary")]
         self.assertTrue(upload.rstrip().endswith('echo "signed=true" >> "$GITHUB_OUTPUT"'), "said last, after the upload")
+        # GitHub hands on no output of a called workflow that failed, and one with a starved first
+        # try has: 0.4.0 was signed and not published. So a job asks for the sign job itself.
         cut = self.jobs("cut-release.yml")
-        self.assertIn("if: ${{ !cancelled() && needs.release.outputs.signed == 'true' }}", cut["publish"])
+        self.assertNotIn("needs.release.outputs", (ROOT / ".github/workflows/cut-release.yml").read_text())
+        signed = cut["signed"]
+        self.assertIn("needs: [plan, release]", signed)
+        self.assertIn("if: ${{ !cancelled() && needs.release.result != 'skipped' }}", signed)
+        self.assertIn("      actions: read\n", signed)
+        self.assertNotIn("secrets.", signed)
+        self.assertNotIn("environment:", signed)
+        self.assertIn('run: echo "signed=$(scripts/release/signed.sh)" >> "$GITHUB_OUTPUT"', signed)
+        self.assertIn("needs: [plan, release, signed]", cut["publish"])
+        self.assertIn("if: ${{ !cancelled() && needs.signed.outputs.signed == 'true' }}", cut["publish"])
         self.assertIn("if: ${{ !cancelled() && needs.publish.result == 'success' && inputs.channel == 'stable' }}", cut["promote"])
 
     def test_a_called_workflow_that_reads_secrets_is_passed_them(self):
