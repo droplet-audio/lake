@@ -8,12 +8,15 @@
 # jobs run again, at most three times (the sign job then asks again). A build
 # that really failed is left alone, and so is a run whose release was signed
 # and published in spite of the starved first try.
+#
+# ios-testflight.yml's two jobs both need a Mac and have no second try of their
+# own: either one that starved is started again here.
 
 name: Retry a release build that got no machine
 
 on:
   workflow_run:
-    workflows: ["Cut release", "Release"]
+    workflows: ["Cut release", "Release", "iOS demo to TestFlight"]
     types: [completed]
 
 permissions:
@@ -36,7 +39,7 @@ jobs:
         run: |
           starved="$(gh api "repos/$GH_REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" --jq '
             [.jobs[]
-             | select(.name | test("Build \\("))
+             | select(.name | test("Build \\(|^Sign and send to TestFlight$"))
              | select(.conclusion == "cancelled" and (.runner_id // 0) == 0 and (.steps | length) == 0)
              | .name] | join(", ")')"
           if [[ -z "$starved" ]]; then
