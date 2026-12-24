@@ -74,6 +74,10 @@ pub struct Reading {
     /// Whether sentences that are only "Yeah." or "Mm-hmm." and hesitations
     /// are taken out first.
     pub tidy: bool,
+    /// What the model may never write into a title: its own marks, such as
+    /// "A:" or "^". A candidate title is not grown with the token that would
+    /// complete one of these.
+    pub banned: Vec<String>,
 }
 
 /// How a title model is told that another voice speaks.
@@ -101,6 +105,7 @@ impl Default for Reading {
             window: 170,
             before: 60,
             tidy: true,
+            banned: vec![],
         }
     }
 }
@@ -683,6 +688,15 @@ mod tests {
             Reading::of_folder(dir.path()).unwrap(),
             Reading {
                 tidy: false,
+                ..Reading::default()
+            }
+        );
+        // marks the model may never write
+        write(r#"{"banned": ["A:", "^"]}"#);
+        assert_eq!(
+            Reading::of_folder(dir.path()).unwrap(),
+            Reading {
+                banned: vec!["A:".into(), "^".into()],
                 ..Reading::default()
             }
         );
