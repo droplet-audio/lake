@@ -607,8 +607,7 @@ fn protect(cli: &Cli, check: bool) -> Result<()> {
          - You will choose a passphrase and be shown 24 recovery words. Whoever has either\n\
          \x20 can open the library. Without both of them nobody can: not you, and not us.\n\
          - The Lake app and `lake` ask for the passphrase each time they start. In a\n\
-         \x20 protected library the app does not make recordings yet, and hooks and plugins\n\
-         \x20 do not run.\n\
+         \x20 protected library hooks and plugins do not run.\n\
          - `lake unprotect` makes it a plain library again, every file as it was.\n\
          - If this is stopped halfway, nothing is lost: run it again to go on.\n",
         lib.root.display()
@@ -1709,19 +1708,14 @@ fn run() -> Result<()> {
                 return Ok(());
             }
             let (lib, index) = open(&cli)?;
-            if lib.is_protected() {
-                // the recorder writes a plain file as the sound comes in
-                bail!(
-                    "`lake record` does not work in a protected library yet: record with \
-                     another program and `lake import` the file."
-                );
-            }
             let now = jiff::Zoned::now();
             let path = lib.root.join("inbox").join(format!(
                 "Recording {}.wav",
                 now.strftime("%Y-%m-%d %H.%M.%S")
             ));
-            let recorder = lake_audio::capture::Recorder::start(&path, device.as_deref())?;
+            // in a protected library the take is locked as it is written
+            let input = lake_audio::capture::PreparedInput::open(device.as_deref())?;
+            let recorder = lake_core::library::start_take(input, &path)?;
             match seconds {
                 Some(n) => {
                     eprintln!("recording from {} for {n} s", recorder.device());
@@ -1734,6 +1728,7 @@ fn run() -> Result<()> {
                 }
             }
             let rec = recorder.stop()?;
+            lake_core::library::finish_take(&rec.path)?;
             eprintln!(
                 "{} · {} at {} Hz",
                 rec.path.display(),

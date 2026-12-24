@@ -326,14 +326,6 @@ fn a_library_is_protected_used_and_unprotected_from_the_terminal() {
         ran.err
     );
 
-    // what does not work there yet says so
-    let ran = lake(&root, &["record", "--seconds", "1"], pass);
-    assert!(
-        !ran.ok && ran.err.contains("protected library yet"),
-        "{}",
-        ran.err
-    );
-
     // every locked file reads to its end; asking to protect again finds
     // nothing left to do
     let ran = lake(&root, &["protect", "--check"], pass);
