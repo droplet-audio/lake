@@ -8,7 +8,7 @@ without Tauri) the UI runs against a mock that implements the same contract.
 
 | Command | Arguments | Returns |
 |---|---|---|
-| `library_info` | – | `{ path, count, labels: [{id, name, description, count, color, own}] (`color` 0 for Lake's four, 1 to 6 for the others; `own` for those the person made), config: Config, status: Status, version }` |
+| `library_info` | – | `{ path, count, labels: [{id, name, description, count, color, own}] (`color` 0 for Lake's three, 1 to 6 for the others; `own` for those the person made), config: Config, status: Status, version }` |
 | `list_memories` | `{ limit?: number }` | `MemorySummary[]` newest first |
 | `get_memory` | `{ id }` | `{ memory: Memory, transcript: Transcript \| null, peaks: Peaks \| null, audio_path: string \| null, note: string, dir: string }` |
 | `playback_audio` | `{ id }` | `string \| null`: the file the player plays for this memory. Its own audio when that is WAV; otherwise a 16-bit WAV copy (same rate and channels) in Lake's cache folder (`<app cache>/playback/<id>.wav`), made on first use, which can take seconds for a long recording. The folder is kept under 1 GB, oldest copies first, and only this account can open it. `null` when the memory has no audio |

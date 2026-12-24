@@ -1,17 +1,16 @@
 # The label router
 
-Lake gives every memory at least one of four labels.
+Lake gives every memory at least one of three labels.
 
 | Label | Means | Scope |
 |---|---|---|
 | memory | Something you said or heard that is none of the others: a thought, a note, a moment. | what is left |
 | conversation | You and other people talking, in person or on a call. | your own parts of the clip |
 | reminder | Something you told yourself to do: a to-do, an appointment, a deadline, something to add to a list. | one sentence is enough |
-| research | Something you want looked up or found out later. | one sentence is enough |
 
-Conversation, reminder and research are found by the router and can come together (a chat
+Conversation and reminder are found by the router and can come together (a chat
 that ends with "remind me to bring wine" is a conversation and a reminder). **Memory is what a
-clip is when it is none of them**, so no memory is left without a label: a thought said
+clip is when it is neither**, so no memory is left without a label: a thought said
 aloud, "testing, testing", humming, a clip with no words, a film playing in the room.
 
 Until Lake 0.1.1 there were six labels (conversation, reminder, idea, research, list, media)
@@ -19,6 +18,16 @@ and a memory could have none. On the first real Droplet library that left 9 of 1
 unlabelled: they were short things said alone, and no label meant that. An idea is
 now a memory and something to add to a list is a reminder. Media is no longer a label, but TV and film are still found and set aside
 (below), so a film's script is not read as your conversation or your reminder.
+
+Until Lake 0.4.1 Research ("something you want looked up or found out later") was a fourth
+label. It was taken out to keep the set small: such a memory is now a Memory, or whatever else
+it is. No head was trained again for that. Each label has a head of its own, fitted and given
+its threshold apart from the others, so the research head was removed from `heads.json` and the
+other four are the same numbers as before; the router is still `e5-router-v3` and nothing is
+sorted again. A library from before opens as it is: a memory Lake called Research loses that
+label the next time the app starts (or with `lake route --all`), and one you set to Research
+by hand keeps it in `memory.json`, where it shows again if you make a label of that name
+(`lake labels add Research`).
 
 ## How it works
 
@@ -38,11 +47,11 @@ now a memory and something to add to a list is a reminder. Media is no longer a 
    evening does not. The parts set aside are stored with the memory as `media_parts` (times)
    and shown dimmed in the transcript.
 4. **The labels read only what is left**, the wearer's own passages: conversation is their
-   mean, reminder and research take the best span, which is shown as the reason under **Why**.
+   mean, reminder takes its best span, which is shown as the reason under **Why**.
    A film's "I'll see you around" is therefore nobody's reminder. Passages under 12 words are
    not a conversation: "Hello test test test" is a memory.
-5. Five logistic heads (`models/router/heads.json`, 37 KB, in the binary) turn vectors into
-   scores: conversation, reminder, research, media and list, each with its own threshold.
+5. Four logistic heads (`models/router/heads.json`, 30 KB, in the binary) turn vectors into
+   scores: conversation, reminder, media and list, each with its own threshold.
    List is not a label either: "we're out of milk, put it on the shopping list" is a
    reminder. A sentence's reminder score is the higher of the reminder head and the list
    head, the list head's score first put on the reminder head's scale, so the reminder
@@ -51,12 +60,12 @@ now a memory and something to add to a list is a reminder. Media is no longer a 
    threshold.) The media
    threshold is picked for precision (F0.5): setting your own talk aside hides it, which is
    worse than missing a film.
-6. **Memory** has no head. Its score is one minus the highest of the other three, and it is on
-   when none of them is. The rule is applied again after your own changes
+6. **Memory** has no head. Its score is one minus the higher of the other two, and it is on
+   when neither is. The rule is applied again after your own changes
    (`Memory::settle_labels`): turn Conversation off on a clip and it becomes a Memory, turn
    Conversation on on a Memory and it is a Conversation. Memory can also be set by hand beside
    another label, or turned off.
-7. Corrections: clicking Conversation, Reminder or Research on a memory stores that memory's
+7. Corrections: clicking Conversation or Reminder on a memory stores that memory's
    vector with the answer in `<library>/learned/router.json`. A later memory within cosine
    0.88 of a correction is pulled towards it, harder the closer it is; everything else is
    untouched. A label set by hand always wins over Lake, and "Let Lake decide" hands it back.
@@ -83,14 +92,14 @@ title; a clip with no words at all is titled "No speech" and is a memory.
   (CC BY 4.0), CHiME-6 dinner parties at home (CC BY 4.0). Media: the Cornell Movie-Dialogs
   Corpus, as many windows as there are conversations. The films' text belongs to their owners
   and the corpus is distributed for research; none of it is in this repository or in the
-  model's download. It is fetched at training time and what remains of it is six rows of
+  model's download. It is fetched at training time and what remains of it is rows of
   numbers in `heads.json`. If that is not acceptable for a release, train without it and
   expect film recall to fall to where it was (below).
-- The data files still carry the six old labels. `train.py` reads idea as a plain memory and
-  list as a reminder (`today`). A row that is only a list item trains the list head and is
+- The data files still carry the six old labels. `train.py` reads idea and research as a
+  plain memory and list as a reminder (`today`). A row that is only a list item trains the list head and is
   left out of the reminder head's training.
 - The passage heads learn conversation and media from those windows; 600 of their sentences
-  also serve as examples of what is not a reminder or a research request.
+  also serve as examples of what is not a reminder.
   Real rows are weighted to half of the passage heads' training and a quarter of the span
   heads', classes balanced, and cross-validation folds never split a meeting, dialogue,
   evening or film.
@@ -101,6 +110,11 @@ title; a clip with no words at all is titled "No speech" and is a memory.
 
 All numbers from the commands under Retraining, router `e5-router-v3`. "Exactly right" means
 the clip got its labels and no other; media is not a label and is reported apart.
+
+They were measured while Research was a fourth label and have not been measured again since
+it was taken out. The conversation, reminder, media and list heads are the same, so the rows
+about them hold. "Exactly right", micro F1 and the memory row counted research too: a clip
+that was a research request now counts as a memory, which moves those figures a little.
 
 ### Bag of words against the embedder
 
@@ -120,21 +134,21 @@ vectors. Same spans, same passages, same media rule, thresholds picked the same 
 | Friends at dinner (CHiME-6, 2 held-out evenings): a conversation | 150 | 96.7% | 94.0% |
 | Film dialogue (Cornell, 123 held-out films): a memory, nothing else | 150 | 96.7% | 96.7% |
 | Talk then a film, or a film then talk: a conversation | 60 | 90.0% | 90.0% |
-| Single spoken commands, English (MASSIVE test): reminder F1 / research F1 | 2,292 | 0.62 / 0.60 | 0.66 / 0.67 |
-| Single spoken commands, German: reminder F1 / research F1 | 2,292 | 0.03 / 0.11 | 0.60 / 0.70 |
-| Single spoken commands, Hungarian: reminder F1 / research F1 | 2,292 | 0.14 / 0.03 | 0.75 / 0.62 |
+| Single spoken commands, English (MASSIVE test): reminder F1 | 2,292 | 0.62 | 0.66 |
+| Single spoken commands, German: reminder F1 | 2,292 | 0.03 | 0.60 |
+| Single spoken commands, Hungarian: reminder F1 | 2,292 | 0.14 | 0.75 |
 
 Reading it: telling a conversation from a film or from one person is mostly a matter of
 which words are there, and a bag of words does that as well as the embedder, a little better
 on dinner-table talk (those windows come from corpora it also trained on, though from other
-meetings, evenings and films). Reminder and research depend on what a sentence means, and
-there the embedder is ahead everywhere: 80% against 66% of the written clips exactly right,
-research found with no false alarm against 6. The bag of words knows no word of any language
+meetings, evenings and films). A reminder depends on what a sentence means, and
+there the embedder is ahead everywhere: 80% against 66% of the written clips exactly right.
+The bag of words knows no word of any language
 it was not trained in. The embedder is what ships. The bag of words stays in `train.py` as
 the baseline to beat.
 
 The real Droplet clips are all things said alone, or a film: every one is a memory, and
-two of them hold a film that is set aside. The bag of words called one of them research.
+two of them hold a film that is set aside.
 Their text is not in this repository.
 
 ### The shipped router, per label
@@ -146,10 +160,9 @@ Lake's written clips, English, 152:
 | memory | 0.75 | 0.90 | 0.82 |
 | conversation | 0.83 | 0.81 | 0.82 |
 | reminder | 0.91 | 0.87 | 0.89 |
-| research | 1.00 | 0.78 | 0.88 |
 
 Most of what is wrongly called a memory is a missed label: a conversation set aside as
-media, a research request or a reminder said too much in passing. Media parts on the same
+media, or a reminder said too much in passing. Media parts on the same
 set: precision 0.82, recall 0.75 (24 clips hold media). On the real corpora media is found
 in 149 of 150 film windows, and wrongly in 12 of 150 dinner windows, 6 of 150 phone
 dialogues and 1 of 60 meetings.

@@ -174,16 +174,16 @@ the folder keeps the rights of the place it is in; a home folder there is its ac
 
 ## Labels and learning
 
-Four fixed labels (`lake-core/src/labels.rs`), at least one per memory: conversation, reminder
-and research where they fit, memory for everything else (`Memory::settle_labels`). TV and film
+Three fixed labels (`lake-core/src/labels.rs`), at least one per memory: conversation and
+reminder where they fit, memory for everything else (`Memory::settle_labels`). TV and film
 are not a label: the router sets those parts aside (`media_parts`). The router (`lake-ml/src/router.rs`) embeds each sentence span with
 multilingual-e5-base and scores them with logistic heads from `models/router/heads.json`; how
 they were trained and how well they do is in docs/ROUTER.md. `memory.json` keeps every score
 (`routing`, with the passage behind each label that is on), the user's `label_overrides` (they
 always win) and `hook_labels`; `labels` is what the three settle to.
 
-Beside the four there are labels the router does not sort into: `notes-to-self`, which ships
-with Lake, and the person's own (`[[labels]]` in `lake.toml`, `labels::add`, `lake labels`).
+Beside the three there are labels the router does not sort into: the person's own
+(`[[labels]]` in `lake.toml`, `labels::add`, `lake labels`).
 A rule's `label.add` or the person puts them on a memory, and they sit beside whatever the
 router decided. Removing one from the list does not rewrite memories that carry it.
 
