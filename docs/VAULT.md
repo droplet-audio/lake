@@ -16,7 +16,9 @@ which `lake` command finishes it.
 The app plays a protected library's recordings from its own memory: the recording is
 unlocked there (a compressed one decoded to the WAV the player needs), handed to the window
 in parts through the `lake-audio` protocol, and let go when another is played. No copy is
-written to the disk, in the library or in the app's cache.
+written to the disk, in the library or in the app's cache. On Linux, where the player
+cannot read that protocol, the window's page fetches the whole recording from it and holds
+it while the memory is open; only Lake's own page may read what the protocol answers.
 
 A recording made in a protected library (the app's Record button, `lake record`) is locked
 as the sound comes in: the take in `inbox/` is a locked file from its first piece, and no

@@ -3108,7 +3108,7 @@ mod tests {
             .get_mut("media-src")
             .expect("media-src")
             .push("blob:".into());
-        let fetched = ["'self'", "asset:", "http://asset.localhost"];
+        let fetched = ["'self'", "asset:", "http://asset.localhost", "lake-audio:"];
         expected.insert(
             "connect-src".into(),
             fetched.iter().map(|s| s.to_string()).collect(),
