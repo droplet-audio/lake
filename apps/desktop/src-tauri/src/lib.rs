@@ -3048,6 +3048,37 @@ mod tests {
         );
     }
 
+    /// On Linux the player has to fetch a recording and play it from memory
+    /// (docs/UI-API.md). The Linux rules replace the common ones whole, so
+    /// they must stay the common ones plus exactly that.
+    #[test]
+    fn linux_content_rules_add_only_what_playing_from_memory_needs() {
+        fn rules(conf: &str) -> std::collections::BTreeMap<String, Vec<String>> {
+            let conf: serde_json::Value = serde_json::from_str(conf).unwrap();
+            let csp = conf
+                .pointer("/app/security/csp")
+                .and_then(|c| c.as_str())
+                .expect("a content-security policy");
+            csp.split(';')
+                .map(|rule| {
+                    let mut words = rule.split_whitespace().map(str::to_string);
+                    (words.next().expect("a directive"), words.collect())
+                })
+                .collect()
+        }
+        let mut expected = rules(include_str!("../tauri.conf.json"));
+        expected
+            .get_mut("media-src")
+            .expect("media-src")
+            .push("blob:".into());
+        let fetched = ["'self'", "asset:", "http://asset.localhost"];
+        expected.insert(
+            "connect-src".into(),
+            fetched.iter().map(|s| s.to_string()).collect(),
+        );
+        assert_eq!(rules(include_str!("../tauri.linux.conf.json")), expected);
+    }
+
     // Tauri's stand-in app is not built into the tests on Windows (Cargo.toml)
     #[cfg(not(windows))]
     #[test]
