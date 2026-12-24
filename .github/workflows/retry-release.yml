@@ -2,9 +2,9 @@
 #
 # macOS runners run short some days: a job that waits 15 minutes without one is
 # cancelled by GitHub. Such a job has no runner and no steps, which is how it
-# is told from a build that broke. release.yml gives it a second try inside the
-# run, so that the signing approval is asked once. This workflow is what is
-# left when that second try starved too: the run has failed, and its failed
+# is told from a build that broke. release.yml tries it up to four times inside
+# the run, so that the signing approval is asked once. This workflow is what is
+# left when the fourth try starved too: the run has failed, and its failed
 # jobs run again, at most three times (the sign job then asks again). A build
 # that really failed is left alone, and so is a run whose release was signed
 # and published in spite of the starved first try.
