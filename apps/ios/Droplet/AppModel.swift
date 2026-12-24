@@ -14,6 +14,10 @@ final class AppModel: ObservableObject {
         case failed(String)
     }
 
+    enum Page: Hashable {
+        case today, droplet, timings
+    }
+
     enum Scenario: String, CaseIterable, Identifiable {
         case instant, radio
         var id: String { rawValue }
@@ -21,6 +25,7 @@ final class AppModel: ObservableObject {
     }
 
     @Published var ready: Ready = .preparing
+    @Published var tab: Page = .today
     @Published var memories: [MemoryBrief] = []
     /// Clips whose first words are here and whose memory is not yet.
     @Published var arriving: [ClipNotice] = []
@@ -60,7 +65,10 @@ final class AppModel: ObservableObject {
     /// Called at every launch, also the ones iOS makes in the background.
     func start() {
         notifier.onNotice = { [weak self] notice in self?.noticed(notice) }
-        notifier.onOpen = { [weak self] id in self?.opened = [id] }
+        notifier.onOpen = { [weak self] id in
+            self?.tab = .today
+            self?.opened = [id]
+        }
         notifier.start()
         bluetooth.onState = { [weak self] state in self?.link = state }
         bluetooth.onReady = { [weak self] in self?.sync(real: true, began: Date()) }
@@ -98,7 +106,7 @@ final class AppModel: ObservableObject {
             self.flow = flow
             let clips = demoClipData()
             demoClips = clips.count
-            simulated = SimulatedDroplet(clips: AppModel.served(clips))
+            simulated = SimulatedDroplet(clips: clips)
             ready = .ready
             // a Droplet that connected while the model loaded
             if link == .connected { sync(real: true, began: Date()) }
@@ -120,22 +128,19 @@ final class AppModel: ObservableObject {
 
     private func demoClipData() -> [Data] { AppModel.bundledClips() + shelf.clips() }
 
-    /// No clip at all: a few seconds of silence still shows the path.
-    private static func served(_ clips: [Data]) -> [Data] {
-        clips.isEmpty ? [SimulatedDroplet.silentClip(seconds: 5)] : clips
-    }
-
     /// Keeps clip files the person chose in Files, or sent to the app by
     /// AirDrop, for the simulated Droplet. They stay in this app.
     func addClips(_ files: [URL]) {
         let inbox = AppModel.documents.appendingPathComponent("Inbox").standardizedFileURL.path
-        var added = 0, known = 0, refused = 0
+        var added = 0, known = 0, refused = 0, unread = 0
         for file in files {
             let scoped = file.startAccessingSecurityScopedResource()
             do {
                 if try shelf.add(file) { added += 1 } else { known += 1 }
-            } catch {
+            } catch ClipShelf.Refusal.notAClip {
                 refused += 1
+            } catch {
+                unread += 1
             }
             if scoped { file.stopAccessingSecurityScopedResource() }
             // a file sent to the app arrives as a copy of the app's own
@@ -145,8 +150,10 @@ final class AppModel: ObservableObject {
         }
         let clips = demoClipData()
         demoClips = clips.count
-        simulated?.load(AppModel.served(clips))
-        clipsNote = Strings.clipsAdded(added, known: known, refused: refused)
+        simulated?.load(clips)
+        clipsNote = Strings.clipsAdded(added, known: known, refused: refused, unread: unread)
+        // where what just happened is said, also for a file sent from another app
+        tab = .droplet
     }
 
     func reload() {
@@ -168,7 +175,8 @@ final class AppModel: ObservableObject {
     // ---- fetching ----
 
     func simulatePress() {
-        guard let simulated = simulated else { return }
+        // nothing to play is said on the page, not recorded as a silent memory
+        guard let simulated = simulated, demoClips > 0 else { return }
         // about what an iPhone gets from the Droplet's radio (docs/IOS.md)
         simulated.bitsPerSecond = scenario == .radio ? 600_000 : nil
         simulated.press()

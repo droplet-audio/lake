@@ -9,6 +9,9 @@ enum Strings {
 
     static let emptyTitle = "Nothing yet"
     static let emptyBody = "Press the button on your Droplet, or simulate a press from the Droplet tab."
+    static let emptyBodyNoClips =
+        "Press the button on your Droplet. To try the app without one, add a few of your clips on the Droplet tab and simulate a press."
+    static let goAddClips = "Add clips"
     static let arriving = "Arriving"
     static let firstWords = "First words, from one microphone"
     static let estimatedTime = "Time estimated"
@@ -42,13 +45,20 @@ enum Strings {
         "Plays one of the \(clips == 1 ? "1 clip" : "\(clips) clips") in this demo through the same code a real Droplet uses."
     }
     static let noDemoClips =
-        "No clips are in this demo yet, so a simulated press records silence. Add your own: AirDrop clip files (.drp) from your Mac and choose Droplet, or pick them from Files. They stay on this phone."
+        "No clips are in this demo yet, so there is nothing for a simulated press to play. Add your own: AirDrop clip files (.drp) from your Mac and choose Droplet, or pick them from Files. They stay on this phone."
+    /// What a file must be, said when one was refused.
+    static let whatAClipIs =
+        "A clip is a .drp file: the ones Lake keeps in its library under droplet, in a folder named raw, or one saved by droplet_sync.py. Sound files (FLAC, WAV, M4A) cannot be played as a press."
     static let addClips = "Add clips from Files"
-    static func clipsAdded(_ added: Int, known: Int, refused: Int) -> String {
+    static func clipsAdded(_ added: Int, known: Int, refused: Int, unread: Int) -> String {
         var parts = [added == 1 ? "1 clip added." : "\(added) clips added."]
         if known > 0 { parts.append(known == 1 ? "1 was here already." : "\(known) were here already.") }
+        if unread > 0 {
+            parts.append(unread == 1 ? "1 file could not be read." : "\(unread) files could not be read.")
+        }
         if refused > 0 {
             parts.append(refused == 1 ? "1 file is not a Droplet clip." : "\(refused) files are not Droplet clips.")
+            parts.append(whatAClipIs)
         }
         return parts.joined(separator: " ")
     }

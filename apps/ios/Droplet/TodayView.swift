@@ -64,7 +64,11 @@ struct TodayView: View {
                 Section {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(Strings.emptyTitle).font(.headline)
-                        Text(Strings.emptyBody).foregroundStyle(.secondary)
+                        Text(model.demoClips == 0 ? Strings.emptyBodyNoClips : Strings.emptyBody)
+                            .foregroundStyle(.secondary)
+                        if model.demoClips == 0 {
+                            Button(Strings.goAddClips) { model.tab = .droplet }
+                        }
                     }
                 }
             }
