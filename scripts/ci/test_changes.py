@@ -4,6 +4,7 @@
     python3 scripts/ci/test_changes.py        (needs cargo, for the crate graph)
 """
 
+import json
 import re
 import sys
 import unittest
@@ -128,6 +129,37 @@ class Decide(unittest.TestCase):
         self.assertIsNone(changes.changed_files("0" * 40, "HEAD"))
         self.assertIsNone(changes.changed_files("not-a-commit", "HEAD"))
         self.assertEqual(changes.changed_files("HEAD", "HEAD"), [])
+
+
+class MacJobs(unittest.TestCase):
+    """macOS runners are short: ci.yml's Mac jobs run only when it is started
+    by hand. A release builds for the Mac and runs no Mac tests."""
+
+    ci = (changes.ROOT / ".github/workflows/ci.yml").read_text()
+
+    def lists(self):
+        """The (by hand, otherwise) halves of every matrix that picks by event."""
+        found = re.findall(r"fromJSON\(github\.event_name == 'workflow_dispatch'\s+&& '(.*?)'\s+\|\| '(.*?)'\) \}\}", self.ci, re.S)
+        return [(json.loads(hand), json.loads(other)) for hand, other in found]
+
+    def test_a_pull_request_or_a_push_starts_no_mac_job(self):
+        self.assertIn("\n  workflow_dispatch:\n", self.ci)
+        lists = self.lists()
+        self.assertEqual(len(lists), 2, "the Rust jobs and the installers")
+        for hand, other in lists:
+            self.assertIn("macos", json.dumps(hand))
+            self.assertNotIn("macos", json.dumps(other))
+            self.assertIn("ubuntu-22.04", json.dumps(other))
+            self.assertIn("windows-latest", json.dumps(other))
+        # no job names a Mac runner any other way
+        rest = re.sub(r"fromJSON\(.*?\) \}\}", "", self.ci, flags=re.S)
+        self.assertNotRegex(rest, r"(?m)^\s*(runs-on|os|- os):.*macos")
+
+    def test_the_dry_run_does_not_wait_for_a_mac_archive(self):
+        self.assertIn("--at-least 4 --manifest", self.ci)
+        dry = self.ci[self.ci.index("\n  sign-dry-run:\n"):]
+        self.assertIn("if: github.event_name != 'workflow_dispatch'", dry)
+
 
 
 if __name__ == "__main__":
