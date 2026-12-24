@@ -192,12 +192,36 @@ jobs:
     # by the environment each job names.
     secrets: inherit
 
+  # Asks GitHub whether the sign job succeeded. Publish cannot read that off
+  # "Build and sign": a build that got no machine and was built again leaves a
+  # cancelled job behind in it, the called workflow then counts as failed, and
+  # GitHub hands on none of its outputs.
+  signed:
+    name: Was it signed
+    needs: [plan, release]
+    if: ${{ !cancelled() && needs.release.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      signed: ${{ steps.signed.outputs.signed }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Ask for the sign job of this run
+        id: signed
+        run: echo "signed=$(scripts/release/signed.sh)" >> "$GITHUB_OUTPUT"
+
   publish:
     name: Publish
-    needs: [plan, release]
-    # Not the result of "Build and sign" as a whole: a build that got no
-    # machine and was built again leaves a cancelled job behind in it.
-    if: ${{ !cancelled() && needs.release.outputs.signed == 'true' }}
+    needs: [plan, release, signed]
+    if: ${{ !cancelled() && needs.signed.outputs.signed == 'true' }}
     permissions:
       contents: write
     uses: ./.github/workflows/feed.yml

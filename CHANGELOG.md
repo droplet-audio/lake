@@ -8,6 +8,7 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 ## Unreleased
 
 - New, from a terminal only for now: `lake protect` locks a library with a key of its own, so that its recordings, transcripts and notes are files nobody can read without your passphrase or the 24 recovery words it shows you once. `lake unprotect` makes the library a plain one again, every file as it was. The Lake app asks for the passphrase when it starts on a protected library and opens it like any other, except that it does not play or make recordings there yet. A protected library runs no hooks or plugins, and `lake` asks for the passphrase each time.
+- Recordings play on Linux. The player said "The audio file is not available" for every memory.
 
 ## 0.4.0 (2026-12-23)
 

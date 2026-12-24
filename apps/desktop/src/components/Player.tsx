@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import type { Peaks } from "../api/types";
 import { formatDuration } from "../lib/format";
+import { holdInMemory } from "../lib/heldAudio";
 import { strings } from "../strings";
 import { PauseIcon, PlayIcon } from "./Icons";
 
@@ -91,6 +92,10 @@ export function Player({ strip, ticks = NO_TICKS, pressMs = null, src, unavailab
   const [playing, setPlaying] = useState(false);
   const [timeMs, setTimeMs] = useState(0);
   const [failed, setFailed] = useState(false);
+  // Where the player could not load `src` itself (Linux, see lib/heldAudio): the same
+  // recording held in memory.
+  const [held, setHeld] = useState<{ src: string; url: string } | null>(null);
+  const holding = useRef<string | null>(null);
   const [rate, setRate] = useState(1);
   const lastBucket = useRef(-1);
 
@@ -160,6 +165,36 @@ export function Player({ strip, ticks = NO_TICKS, pressMs = null, src, unavailab
   );
 
   useImperativeHandle(ref, () => ({ toggle, seek, playFrom }), [toggle, seek, playFrom]);
+
+  // The webview could not load the audio. Once per file, fetch it and play that; if that
+  // fails too, there is nothing to play.
+  const onLoadError = useCallback(() => {
+    if (!src || holding.current === src) {
+      setFailed(true);
+      return;
+    }
+    holding.current = src;
+    holdInMemory(src).then(
+      (url) => {
+        if (holding.current === src) setHeld({ src, url });
+        else URL.revokeObjectURL(url);
+      },
+      () => {
+        if (holding.current === src) setFailed(true);
+      },
+    );
+  }, [src]);
+  useEffect(() => {
+    if (!held) return;
+    return () => URL.revokeObjectURL(held.url);
+  }, [held]);
+  // the player is gone: a fetch still on its way must not leave its copy behind
+  useEffect(
+    () => () => {
+      holding.current = null;
+    },
+    [],
+  );
 
   // Animation loop while playing; a single draw otherwise.
   useEffect(() => {
@@ -289,7 +324,7 @@ export function Player({ strip, ticks = NO_TICKS, pressMs = null, src, unavailab
       {src && (
         <audio
           ref={audioRef}
-          src={src}
+          src={held?.src === src ? held.url : src}
           preload="metadata"
           onPlay={() => {
             setPlaying(true);
@@ -308,7 +343,7 @@ export function Player({ strip, ticks = NO_TICKS, pressMs = null, src, unavailab
             e.currentTarget.playbackRate = rate;
             draw();
           }}
-          onError={() => setFailed(true)}
+          onError={onLoadError}
         />
       )}
     </div>
