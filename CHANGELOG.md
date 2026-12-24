@@ -7,6 +7,10 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+- Stopping a recording no longer puts a "Recording saved" bar across the top of the window: the status at the top right already shows Lake working on it.
+
+- Deleting several memories at once no longer ends with a "memory … not found" message.
+
 - Lake now sorts memories into three labels: Memory, Conversation and Reminder. Research and Notes to self are gone; a memory Lake had called Research becomes a Memory, or whatever else it is. You can make either again as a label of your own.
 
 - A new library starts with two rules: saying "remind me" labels a memory Reminder, and a Reminder shows in Needs you. The "Reading list" and "Note to self" rules no longer come with Lake. A rule of your own that names Research or Notes to self stops running and is marked on the Rules page until you change it or make that label.
