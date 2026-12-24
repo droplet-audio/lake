@@ -34,13 +34,14 @@ import { SearchField } from "./components/SearchField";
 import { Connections } from "./components/Connections";
 import { Settings } from "./components/Settings";
 import { StatusPill } from "./components/StatusPill";
+import { noticeAfterRecording } from "./lib/recording";
 import { Rules } from "./components/Rules";
 import { Today } from "./components/Today";
 import type { StepActions } from "./components/StepCard";
 import { UpdateChip } from "./components/UpdateChip";
 import { UpdateDialog } from "./components/UpdateDialog";
 import { UpdatePrompt } from "./components/UpdatePrompt";
-import { dayKey, errorMessage, formatDuration, weekday } from "./lib/format";
+import { dayKey, errorMessage, weekday } from "./lib/format";
 import {
   DEFAULT_LAYOUT, LIST_MAX, LIST_MIN, RAIL_MAX, RAIL_MIN_OPEN,
   clampList, clampRail, loadLayout, railWidth, saveLayout, type Layout,
@@ -432,9 +433,7 @@ function Shell({ api }: { api: LakeApi }) {
         const r = await api.stopRecording();
         setRecording({ state: "idle" });
         setRecordLevels([]);
-        if (st === "recording") {
-          setNotice(r.imported ? strings.notice.recordingSaved(formatDuration(r.duration_ms)) : strings.notice.recordingTooShort, true);
-        }
+        if (st === "recording") setNotice(noticeAfterRecording(r.imported), true);
         scheduleRefresh();
       } else {
         // show the take at once; the host confirms when audio is flowing
