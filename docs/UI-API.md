@@ -8,13 +8,15 @@ without Tauri) the UI runs against a mock that implements the same contract.
 
 | Command | Arguments | Returns |
 |---|---|---|
+| `library_lock` | – | `{ path, protected, locked }`. The window asks this before anything else. `protected`: the library's files are locked with a key (docs/VAULT.md). `locked`: Lake has not been given that key yet, the window shows only the screen that asks for it, and every command that reads or writes the library fails until `unlock_library` succeeds. A plain library is never `locked`. CLI twin: every `lake` command asks for the passphrase of a protected library |
+| `unlock_library` | `{ secret }` | – ; `secret` is the passphrase or the 24 recovery words. Starts everything a plain library has from launch (the index, the import worker, the Droplet watcher, rules). Rejected with a sentence when `secret` does not open the library; checking takes about a second by design. Nothing keeps `secret` |
 | `library_info` | – | `{ path, count, labels: [{id, name, description, count, color, own}] (`color` 0 for Lake's four, 1 to 6 for the others; `own` for those the person made), config: Config, status: Status, version }` |
 | `list_memories` | `{ limit?: number }` | `MemorySummary[]` newest first |
-| `get_memory` | `{ id }` | `{ memory: Memory, transcript: Transcript \| null, peaks: Peaks \| null, audio_path: string \| null, note: string, dir: string }` |
-| `playback_audio` | `{ id }` | `string \| null`: the file the player plays for this memory. Its own audio when that is WAV; otherwise a 16-bit WAV copy (same rate and channels) in Lake's cache folder (`<app cache>/playback/<id>.wav`), made on first use, which can take seconds for a long recording. The folder is kept under 1 GB, oldest copies first, and only this account can open it. `null` when the memory has no audio |
+| `get_memory` | `{ id }` | `{ memory: Memory, transcript: Transcript \| null, peaks: Peaks \| null, audio_path: string \| null, note: string, dir: string }`. `audio_path` is `null` in a protected library, whose recordings the app does not play yet |
+| `playback_audio` | `{ id }` | `string \| null`: the file the player plays for this memory. Its own audio when that is WAV; otherwise a 16-bit WAV copy (same rate and channels) in Lake's cache folder (`<app cache>/playback/<id>.wav`), made on first use, which can take seconds for a long recording. The folder is kept under 1 GB, oldest copies first, and only this account can open it. `null` when the memory has no audio, and in a protected library (no plain copy of a locked recording is made) |
 | `import_paths` | `{ paths: string[] }` | number of audio files found (folders are expanded); files already waiting are not queued twice but still count, so 0 means "no audio files here". A file whose audio is already in the library (same bytes, any name) makes no second memory: `lake://import-duplicate` names the one that exists |
 | `prime_recording` | – | – (looks the microphone up ahead of a click; silent, nothing opens) |
-| `start_recording` | – | `RecordingStatus` `starting` at once; `lake://recording` says when audio flows (into `<library>/inbox`) |
+| `start_recording` | – | Rejected with a sentence in a protected library, where a take would be a plain file. `RecordingStatus` `starting` at once; `lake://recording` says when audio flows (into `<library>/inbox`) |
 | `stop_recording` | – | `{ duration_ms, imported }`; the take is queued like an import, or dropped when under 500 ms; during `starting` it cancels; when nothing is recording it returns `{ duration_ms: 0, imported: false }` (a second click is not an error) |
 | `recording_state` | – | `RecordingStatus` |
 | `resume_memory` | `{ id }` | – |

@@ -11,7 +11,7 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 - A clip from your Droplet now shows where you pressed the button: a flag on the waveform, a mark in the transcript you can click to play from, and a line that says how much was kept from before the press and how long it went on recording. The note of the memory says it too.
 
-- New, from a terminal only for now: `lake protect` locks a library with a key of its own, so that its recordings, transcripts and notes are files nobody can read without your passphrase or the 24 recovery words it shows you once. `lake unprotect` makes the library a plain one again, every file as it was. A protected library cannot be opened in the Lake app yet, runs no hooks or plugins, and `lake` asks for the passphrase each time.
+- New, from a terminal only for now: `lake protect` locks a library with a key of its own, so that its recordings, transcripts and notes are files nobody can read without your passphrase or the 24 recovery words it shows you once. `lake unprotect` makes the library a plain one again, every file as it was. The Lake app asks for the passphrase when it starts on a protected library and opens it like any other, except that it does not play or make recordings there yet. A protected library runs no hooks or plugins, and `lake` asks for the passphrase each time.
 
 - Your library folder is now yours alone: on a Mac or on Linux, other accounts on the same computer can no longer open it. Lake sets this each time it opens the library.
 

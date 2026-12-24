@@ -22,6 +22,7 @@ import type {
   DragDropEvent,
   LakeApi,
   LibraryInfo,
+  LibraryLock,
   Memory,
   MemoryDetail,
   MemorySummary,
@@ -41,6 +42,8 @@ const AUDIO_EXTENSIONS = [
 ];
 
 export const tauriApi: LakeApi = {
+  libraryLock: () => invoke<LibraryLock>("library_lock"),
+  unlockLibrary: (secret) => invoke<void>("unlock_library", { secret }),
   libraryInfo: () => invoke<LibraryInfo>("library_info"),
   listMemories: (limit) => invoke<MemorySummary[]>("list_memories", { limit }),
   getMemory: (id) => invoke<MemoryDetail>("get_memory", { id }),

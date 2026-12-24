@@ -19,6 +19,16 @@ export const strings = {
   /** The name as it is drawn at the top of a view. */
   wordmark: "lake",
 
+  unlock: {
+    title: "This library is protected",
+    body: "Type its passphrase to open it. Its 24 recovery words open it too.",
+    label: "Passphrase",
+    open: "Open",
+    opening: "Opening…",
+    /** Under the field: where the library is. */
+    where: (path: string) => `Library: ${path}`,
+  },
+
   rail: {
     today: "Today",
     rules: "Rules",
@@ -480,6 +490,8 @@ export const strings = {
     failedTitle: "This memory could not be processed.",
     failedRetry: "Try again",
     audioUnavailable: "The audio file is not available.",
+    /** In a protected library, where the recording is kept and the app cannot play it yet. */
+    audioLocked: "No playback in a protected library yet.",
     play: "Play",
     pause: "Pause",
     waveformLabel: "Waveform, click to seek",

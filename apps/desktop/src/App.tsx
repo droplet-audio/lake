@@ -5,6 +5,7 @@ import type {
   KnownVoice,
   LakeApi,
   LibraryInfo,
+  LibraryLock,
   Memory,
   MemoryDetail,
   MemorySummary,
@@ -37,6 +38,7 @@ import { StatusPill } from "./components/StatusPill";
 import { Rules } from "./components/Rules";
 import { Today } from "./components/Today";
 import type { StepActions } from "./components/StepCard";
+import { Unlock } from "./components/Unlock";
 import { UpdateChip } from "./components/UpdateChip";
 import { UpdateDialog } from "./components/UpdateDialog";
 import { UpdatePrompt } from "./components/UpdatePrompt";
@@ -64,10 +66,21 @@ const SEARCH_PAUSE_MS = 200;
 
 export default function App() {
   const [api, setApi] = useState<LakeApi | null>(null);
+  // A protected library is shut until its passphrase is typed: nothing else is asked of it before.
+  const [lock, setLock] = useState<LibraryLock | null>(null);
   useEffect(() => {
-    apiReady.then(setApi);
+    apiReady.then((a) => {
+      setApi(a);
+      a.libraryLock()
+        .catch((): LibraryLock => ({ path: "", protected: false, locked: false }))
+        .then(setLock);
+    });
   }, []);
-  return api ? <Shell api={api} /> : null;
+  if (!api || !lock) return null;
+  if (lock.locked) {
+    return <Unlock path={lock.path} onUnlock={(secret) => api.unlockLibrary(secret).then(() => setLock({ ...lock, locked: false }))} />;
+  }
+  return <Shell api={api} protectedLibrary={lock.protected} />;
 }
 
 function isEditable(target: EventTarget | null): boolean {
@@ -79,7 +92,7 @@ function isEditable(target: EventTarget | null): boolean {
 /** Opening a memory from a view that has no list lands on the timeline. */
 const withList = (v: View): View => (v.kind === "timeline" || v.kind === "label" ? v : { kind: "timeline" });
 
-function Shell({ api }: { api: LakeApi }) {
+function Shell({ api, protectedLibrary }: { api: LakeApi; protectedLibrary: boolean }) {
   const platform = useMemo(() => currentPlatform(), []);
   const [info, setInfo] = useState<LibraryInfo | null>(null);
   const [status, setStatus] = useState<Status>({ state: "ready" });
@@ -1176,6 +1189,7 @@ function Shell({ api }: { api: LakeApi }) {
           labels={info?.labels ?? []}
           models={models}
           audioUrl={api.audioUrl}
+          protectedLibrary={protectedLibrary}
           playbackAudio={api.playbackAudio}
           player={player}
           onSetTitle={setTitle}

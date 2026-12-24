@@ -186,7 +186,9 @@ with, and without a key it reads and writes plain SQLite files. `vault::switch`
 turns a library into a protected one and back, file by file, each copy read back and
 compared before it takes the original's place: `lake protect` and `lake unprotect`. Every
 other `lake` command asks for the passphrase of a protected library first. Such a library
-runs no hooks and starts no plugin's program, and the app does not open one yet. A Droplet
+runs no hooks and starts no plugin's program. The app asks for its passphrase before it
+reads anything (`library_lock`, `unlock_library`: its state, worker and watchers start once
+it is unlocked), and does not play or record there yet. A Droplet
 sync writes its copies through the same door (`library::write_durable`: flushed, then read
 back through the key), so they are locked files there. Format and what is still missing:
 docs/VAULT.md.

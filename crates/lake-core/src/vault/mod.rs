@@ -379,6 +379,19 @@ impl Vault {
         self.check(&key)?;
         Ok(key)
     }
+
+    /// Opens with what a person typed where Lake asks for the passphrase:
+    /// the passphrase, or the 24 recovery words. 24 words are tried as the
+    /// recovery words first, and as a passphrase when they are not those.
+    pub fn unlock_with(&self, typed: &SecretString) -> Result<Key, VaultError> {
+        let text = typed.expose_secret();
+        if text.split_whitespace().count() == words::COUNT {
+            if let Ok(key) = self.unlock_with_recovery_words(text) {
+                return Ok(key);
+            }
+        }
+        self.unlock_with_passphrase(SecretString::from(text.to_string()))
+    }
 }
 
 #[cfg(test)]
@@ -518,6 +531,39 @@ mod tests {
         let mut all = Vec::new();
         r.read_to_end(&mut all).unwrap();
         assert!(all == plain);
+    }
+
+    #[test]
+    fn what_is_typed_opens_as_the_passphrase_or_as_the_recovery_words() {
+        let key = Key::generate();
+        let mut vault = Vault::new(&key);
+        vault
+            .set_passphrase_at(&key, secret("correct horse battery"), QUICK)
+            .unwrap();
+        let typed = |text: &str| vault.unlock_with(&secret(text)).map(|k| k.lock());
+        assert_eq!(typed("correct horse battery").unwrap(), key.lock());
+        assert_eq!(
+            typed(key.recovery_words().expose_secret()).unwrap(),
+            key.lock()
+        );
+        assert!(matches!(
+            typed("correct horse batterx"),
+            Err(VaultError::WrongPassphrase)
+        ));
+        // 24 words that are not the recovery words are a wrong passphrase,
+        // and the recovery words of another library do not open this one
+        let other = Key::generate();
+        assert!(matches!(
+            typed(other.recovery_words().expose_secret()),
+            Err(VaultError::WrongPassphrase)
+        ));
+        // a passphrase of 24 words is still a passphrase
+        let long = ["word"; words::COUNT].join(" ");
+        vault.set_passphrase_at(&key, secret(&long), QUICK).unwrap();
+        assert_eq!(
+            vault.unlock_with(&secret(&long)).unwrap().lock(),
+            key.lock()
+        );
     }
 
     #[test]

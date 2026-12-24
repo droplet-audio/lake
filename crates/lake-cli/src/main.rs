@@ -504,16 +504,7 @@ fn unlock(lib: &Library, vault: &Vault) -> Result<Key> {
     eprintln!("This library is protected.");
     for left in (0..tries).rev() {
         let typed = read_secret("Passphrase (or the 24 recovery words): ")?;
-        let typed = typed.expose_secret();
-        // 24 words are the recovery words, unless they are a passphrase
-        let by_words = (typed.split_whitespace().count() == 24)
-            .then(|| vault.unlock_with_recovery_words(typed).ok())
-            .flatten();
-        let key = match by_words {
-            Some(key) => Ok(key),
-            None => vault.unlock_with_passphrase(SecretString::from(typed.to_string())),
-        };
-        match key {
+        match vault.unlock_with(&typed) {
             Ok(key) => {
                 lib.unlock(key.clone())?;
                 return Ok(key);
@@ -615,8 +606,9 @@ fn protect(cli: &Cli, check: bool) -> Result<()> {
          - Close the Lake app first, and leave the library alone until this is done.\n\
          - You will choose a passphrase and be shown 24 recovery words. Whoever has either\n\
          \x20 can open the library. Without both of them nobody can: not you, and not us.\n\
-         - The Lake app cannot open a protected library yet. Until it can, you use it with\n\
-         \x20 `lake`, which asks for the passphrase each time. Hooks and plugins do not run.\n\
+         - The Lake app and `lake` ask for the passphrase each time they start. In a\n\
+         \x20 protected library the app does not play or make recordings yet, and hooks and\n\
+         \x20 plugins do not run.\n\
          - `lake unprotect` makes it a plain library again, every file as it was.\n\
          - If this is stopped halfway, nothing is lost: run it again to go on.\n",
         lib.root.display()

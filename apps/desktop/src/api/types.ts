@@ -222,6 +222,14 @@ export interface LibraryInfo {
   version: string;
 }
 
+/** Whether the library is a protected one (its files locked with a key), and whether Lake holds that key yet. */
+export interface LibraryLock {
+  path: string;
+  protected: boolean;
+  /** Nothing in the library can be read until `unlockLibrary` succeeds. */
+  locked: boolean;
+}
+
 export interface MemoryDetail {
   memory: Memory;
   transcript: Transcript | null;
@@ -628,6 +636,10 @@ export interface PluginList {
 
 export interface LakeApi {
   // Commands
+  /** Asked before anything else: every other command needs the library unlocked. */
+  libraryLock(): Promise<LibraryLock>;
+  /** Opens a protected library with its passphrase or its 24 recovery words; rejects with a sentence when they do not open it. */
+  unlockLibrary(secret: string): Promise<void>;
   libraryInfo(): Promise<LibraryInfo>;
   listMemories(limit?: number): Promise<MemorySummary[]>;
   getMemory(id: string): Promise<MemoryDetail>;
