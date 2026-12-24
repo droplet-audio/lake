@@ -8,13 +8,15 @@
 //! - `config.json` and `tokenizer.json`: as transformers saved them.
 //!
 //! - `input.json`, if the model was not taught on plain tidied words: how it
-//!   reads a clip, and which marks it may never write (`title::Reading`).
+//!   reads a clip, which marks it may never write, and whether it is kept
+//!   from writing a word twice (`title::Reading`).
 //!
 //! The model reads its prefix ("Title this transcript: " unless `input.json`
 //! names another) and the passage, 400 tokens at most, and writes at most 20
 //! tokens: the best of four candidates grown side by side (beam search).
 //! These are the settings it was trained and graded with; `title.rs` makes
 //! the passage as the model's `Reading` says, and takes its title as written.
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -44,6 +46,8 @@ pub struct T5Titler {
     eos: u32,
     /// `reading.banned` as the tokens the model would write them with.
     banned: Vec<Vec<u32>>,
+    /// `reading.no_repeat`: the words a title holds are closed to it.
+    repeats: Option<Repeats>,
 }
 
 impl T5Titler {
@@ -106,6 +110,16 @@ impl T5Titler {
             }
             banned.push(tokens.get_ids().to_vec());
         }
+        let repeats = reading.no_repeat.then(|| {
+            let marks: HashSet<u32> = tokenizer
+                .get_added_tokens_decoder()
+                .into_iter()
+                .filter(|(_, token)| token.special)
+                .map(|(id, _)| id)
+                .collect();
+            let vocab = tokenizer.get_vocab(true);
+            Repeats::new(vocab.into_iter().filter(|(_, id)| !marks.contains(id)))
+        });
         Ok(T5Titler {
             id: id.to_string(),
             reading,
@@ -114,6 +128,7 @@ impl T5Titler {
             start: config.decoder_start_token_id.unwrap_or(config.pad_token_id) as u32,
             eos: config.eos_token_id as u32,
             banned,
+            repeats,
         })
     }
 }
@@ -145,6 +160,7 @@ impl TitleModel for T5Titler {
             beams: BEAMS,
             max_new: MAX_NEW_TOKENS,
             banned: &self.banned,
+            repeats: self.repeats.as_ref(),
         };
         let tokens = beam_search(&search, |grown| {
             let (from, newest): (Vec<u32>, Vec<u32>) = grown
@@ -175,6 +191,124 @@ struct Search<'a> {
     /// Token sequences no candidate may hold: a candidate that ends with all
     /// but the last token of one is not grown with that last token.
     banned: &'a [Vec<u32>],
+    /// A candidate is not grown with a token that would write a word it
+    /// already holds.
+    repeats: Option<&'a Repeats>,
+}
+
+/// Words a title may hold more than once.
+const GLUE: &[&str] = &[
+    "a", "an", "the", "of", "to", "in", "on", "for", "and", "with", "about", "at", "from", "by",
+    "vs", "or", "is", "as", "it's", "its", "into", "over", "after", "before", "than", "how",
+    "what", "why", "when", "who", "where", "not", "no", "my", "your", "our", "his", "her", "their",
+];
+
+/// The mark sentencepiece puts on a piece that starts a word.
+const WORD_START: char = '\u{2581}';
+
+/// Keeps a title from holding a word twice ("Reading slump + reading
+/// slump"), which small models write often. It looks only at the title being
+/// written, never at the clip.
+///
+/// Words are compared in lower case, without punctuation at their ends,
+/// without "'s" and without a plural "s" (`plain`), and the words in `GLUE`
+/// and pieces without a letter or digit ("+") are always free. A candidate
+/// may not start a word with a piece that alone is a word it holds, and may
+/// not carry the word it is writing on to within two letters of one. This is
+/// `NoRepeatWord` of `ml-training` (`tinysummary-routes/scripts/norepeat.py`),
+/// which wrote the summaries the rule was measured on.
+struct Repeats {
+    /// Each piece: whether it starts a word, and its letters.
+    pieces: HashMap<u32, (bool, String)>,
+    /// A word as `plain` writes it: the word-start pieces that alone are it.
+    whole: HashMap<String, Vec<u32>>,
+    /// Letters in lower case: the pieces that go on a word with them.
+    tails: HashMap<String, Vec<u32>>,
+}
+
+/// A word as the repeat rule compares it.
+fn plain(word: &str) -> String {
+    let lower = word.to_lowercase();
+    let mut word = lower.trim_matches(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit()));
+    word = word.strip_suffix("'s").unwrap_or(word);
+    if word.chars().count() > 3 && word.ends_with('s') && !word.ends_with("ss") {
+        word = &word[..word.len() - 1];
+    }
+    word.to_string()
+}
+
+impl Repeats {
+    /// From the model's pieces and their tokens, its marks left out.
+    fn new(vocab: impl IntoIterator<Item = (String, u32)>) -> Repeats {
+        let mut repeats = Repeats {
+            pieces: HashMap::new(),
+            whole: HashMap::new(),
+            tails: HashMap::new(),
+        };
+        for (piece, token) in vocab {
+            let starts = piece.starts_with(WORD_START);
+            let letters = piece.strip_prefix(WORD_START).unwrap_or(&piece).to_string();
+            if starts {
+                let word = plain(&letters);
+                if !word.is_empty() && !GLUE.contains(&word.as_str()) {
+                    repeats.whole.entry(word).or_default().push(token);
+                }
+            } else if !letters.is_empty() {
+                let tail = letters.to_lowercase();
+                repeats.tails.entry(tail).or_default().push(token);
+            }
+            repeats.pieces.insert(token, (starts, letters));
+        }
+        repeats
+    }
+
+    /// The tokens a candidate that holds `tokens` may not be grown with.
+    fn closed(&self, tokens: &[u32]) -> BTreeSet<u32> {
+        // the words the candidate has finished, and the one it is writing
+        let mut finished: Vec<String> = vec![];
+        let mut writing: Option<String> = None;
+        for token in tokens {
+            let Some((starts, letters)) = self.pieces.get(token) else {
+                continue;
+            };
+            if *starts {
+                finished.extend(writing.take());
+                writing = Some(letters.clone());
+            } else if let Some(word) = writing.as_mut() {
+                word.push_str(letters);
+            }
+        }
+        let counts = |word: &String| !word.is_empty() && !GLUE.contains(&word.as_str());
+        let held: HashSet<String> = finished.iter().map(|w| plain(w)).filter(counts).collect();
+        let mut closed = BTreeSet::new();
+        // no word starts with a piece that is a held word, or the word being
+        // written as far as it has come
+        let so_far = writing.as_deref().map(plain).filter(counts);
+        for word in held.iter().chain(&so_far) {
+            closed.extend(self.whole.get(word).into_iter().flatten());
+        }
+        // the word being written is not carried on into a held one: closed
+        // once it would come within two letters of it, so that the model
+        // turns off early and does not end on a stump
+        let Some(writing) = writing else {
+            return closed;
+        };
+        let so_far: Vec<char> = writing.to_lowercase().chars().collect();
+        for word in &held {
+            let near = word.chars().count().saturating_sub(2);
+            for end in ["", "s", "'s"] {
+                let full: Vec<char> = word.chars().chain(end.chars()).collect();
+                if !full.starts_with(&so_far) {
+                    continue;
+                }
+                for upto in (so_far.len() + 1).max(4).max(near)..=full.len() {
+                    let tail: String = full[so_far.len()..upto].iter().collect();
+                    closed.extend(self.tails.get(&tail).into_iter().flatten());
+                }
+            }
+        }
+        closed
+    }
 }
 
 /// The best of `beams` candidates grown side by side, without `start` and
@@ -189,6 +323,7 @@ struct Search<'a> {
 /// their number. This is the beam search of transformers' `generate`
 /// (`num_beams`, `length_penalty` 1, `early_stopping` false), which wrote
 /// the titles the model was graded on, and `banned` is its `bad_words_ids`.
+/// `repeats` closes tokens the same way, by what each candidate holds.
 fn beam_search(
     search: &Search,
     mut step: impl FnMut(&[(usize, u32)]) -> Result<Vec<Vec<f32>>>,
@@ -199,6 +334,7 @@ fn beam_search(
         beams,
         max_new,
         banned,
+        repeats,
     } = search;
     let by_score = |a: &(Vec<u32>, f32), b: &(Vec<u32>, f32)| b.1.total_cmp(&a.1);
     let mut live: Vec<(Vec<u32>, f32)> = vec![(vec![start], 0.0)];
@@ -212,6 +348,13 @@ fn beam_search(
                 if let Some((&last, before)) = mark.split_last() {
                     if live[i].0.ends_with(before) && (last as usize) < log_probs.len() {
                         log_probs[last as usize] = f32::NEG_INFINITY;
+                    }
+                }
+            }
+            if let Some(repeats) = repeats {
+                for token in repeats.closed(&live[i].0) {
+                    if (token as usize) < log_probs.len() {
+                        log_probs[token as usize] = f32::NEG_INFINITY;
                     }
                 }
             }
@@ -283,6 +426,7 @@ mod tests {
             beams,
             max_new,
             banned: &[],
+            repeats: None,
         }
     }
 
@@ -365,6 +509,80 @@ mod tests {
         assert_eq!(with(&[vec![1, 1]]), vec![2]);
         // a token past the model's vocabulary bans nothing
         assert_eq!(with(&[vec![7]]), vec![2]);
+    }
+
+    /// A vocabulary of sentencepiece's kind: a piece that starts a word
+    /// carries the mark, the others go on a word.
+    fn pieces() -> Repeats {
+        let pieces = [
+            "<pad>",
+            "</s>",
+            "<unk>",
+            "\u{2581}Reading",
+            "\u{2581}reading",
+            "\u{2581}slump",
+            "\u{2581}+",
+            "\u{2581}the",
+            "\u{2581}Rent",
+            "ing",
+            "\u{2581}renting",
+            "\u{2581}slumps",
+            "\u{2581}rent",
+            "al",
+            "s",
+            "\u{2581}Robbie",
+            "'s",
+            "\u{2581}read",
+            "er",
+            "\u{2581}Robbie's",
+        ];
+        let vocab = pieces.iter().enumerate().skip(2);
+        Repeats::new(vocab.map(|(token, piece)| (piece.to_string(), token as u32)))
+    }
+
+    /// What `NoRepeatWord` in `ml-training` closes for the same pieces and
+    /// candidates; token 0 is where a title starts.
+    #[test]
+    fn a_word_the_title_holds_is_closed_to_it() {
+        let repeats = pieces();
+        let closed = |tokens: &[u32]| repeats.closed(tokens).into_iter().collect::<Vec<u32>>();
+        assert_eq!(closed(&[0]), Vec::<u32>::new());
+        // glue words and "+" are free
+        assert_eq!(closed(&[0, 7]), Vec::<u32>::new());
+        // "Reading slump": neither word again, in either case or number
+        assert_eq!(closed(&[0, 3, 5]), vec![3, 4, 5, 11]);
+        assert_eq!(closed(&[0, 3, 5, 6]), vec![3, 4, 5, 11]);
+        // "renting + Rent": not on to "renting", though "Rent" "al" is open
+        assert_eq!(closed(&[0, 10, 6, 8]), vec![8, 9, 10, 12]);
+        // a word written from two pieces is held as the whole word
+        assert_eq!(closed(&[0, 8, 9, 6]), vec![10]);
+        // "Reading read": not "read" "ing", though "read" "er" is open
+        assert_eq!(closed(&[0, 17]), vec![17]);
+        assert_eq!(closed(&[0, 3, 17]), vec![3, 4, 9, 17]);
+        // "Robbie's + Robbie": the name is held, with and without "'s"
+        assert_eq!(closed(&[0, 15, 6]), vec![15, 19]);
+        assert_eq!(closed(&[0, 19, 6, 15]), vec![14, 15, 16, 19]);
+    }
+
+    /// A model that would write "slump" for ever, and "Reading" where it
+    /// may not.
+    #[test]
+    fn beam_search_never_writes_a_word_twice() {
+        const END: u32 = 1;
+        let step = |grown: &[(usize, u32)]| {
+            let mut next = vec![f32::MIN; 20];
+            (next[5], next[3], next[END as usize]) = (0.5_f32.ln(), 0.3_f32.ln(), 0.2_f32.ln());
+            Ok(vec![next; grown.len()])
+        };
+        let free = search(0, END, 1, 4);
+        assert_eq!(beam_search(&free, step).unwrap(), vec![5, 5, 5, 5]);
+        let repeats = pieces();
+        let kept = Search {
+            repeats: Some(&repeats),
+            ..search(0, END, 1, 4)
+        };
+        // "slump", then "Reading", then nothing is left but the end
+        assert_eq!(beam_search(&kept, step).unwrap(), vec![5, 3]);
     }
 
     #[test]
@@ -465,6 +683,63 @@ mod tests {
         std::fs::write(&reading, r#"{"banned": [""]}"#).unwrap();
         let error = T5Titler::open("x", dir.path()).err().unwrap();
         assert!(error.to_string().contains("nothing to ban"), "{error}");
+    }
+
+    /// The fixture's titles are one word over and over. With `no_repeat` in
+    /// its folder Lake must write what PyTorch writes under `NoRepeatWord`
+    /// (`expected-no-repeat.json`, see the fixture's README). The rule tells
+    /// words by sentencepiece's word-start mark, which the fixture's
+    /// tokenizer does not use, so its words get the mark here; the tokens and
+    /// the model stay the same.
+    #[test]
+    fn a_model_kept_from_repeating_writes_what_pytorch_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        for f in [MODEL_FILE, CONFIG_FILE] {
+            std::fs::copy(fixture().join(f), dir.path().join(f)).unwrap();
+        }
+        let tokenizer = std::fs::read_to_string(fixture().join(TOKENIZER_FILE)).unwrap();
+        let mut tokenizer: serde_json::Value = serde_json::from_str(&tokenizer).unwrap();
+        let words = tokenizer["model"]["vocab"].as_object().unwrap().clone();
+        let marked = words
+            .into_iter()
+            .map(|(word, token)| match word.starts_with('<') {
+                true => (word, token),
+                false => (format!("{WORD_START}{word}"), token),
+            });
+        tokenizer["model"]["vocab"] = serde_json::Value::Object(marked.collect());
+        let metaspace = serde_json::json!({"type": "Metaspace", "replacement": WORD_START,
+            "prepend_scheme": "always", "split": true});
+        tokenizer["pre_tokenizer"] = metaspace.clone();
+        tokenizer["decoder"] = metaspace;
+        std::fs::write(dir.path().join(TOKENIZER_FILE), tokenizer.to_string()).unwrap();
+        let read = |file: &str| -> Vec<serde_json::Value> {
+            serde_json::from_str(&std::fs::read_to_string(fixture().join(file)).unwrap()).unwrap()
+        };
+        let (free, kept) = (read("expected.json"), read("expected-no-repeat.json"));
+        assert_eq!(kept.len(), 6);
+
+        // the marks alone change nothing
+        let model = T5Titler::open("x", dir.path()).unwrap();
+        for case in &free {
+            let passage = case["passage"].as_str().unwrap();
+            assert_eq!(
+                model.title(passage).unwrap(),
+                case["title"].as_str().unwrap()
+            );
+        }
+        let reading = dir.path().join(crate::title::READING_FILE);
+        std::fs::write(reading, r#"{"no_repeat": true}"#).unwrap();
+        let model = T5Titler::open("x", dir.path()).unwrap();
+        let mut changed = 0;
+        for (case, free) in kept.iter().zip(&free) {
+            let passage = case["passage"].as_str().unwrap();
+            assert_eq!(
+                model.title(passage).unwrap(),
+                case["title"].as_str().unwrap()
+            );
+            changed += usize::from(case["title"] != free["title"]);
+        }
+        assert!(changed >= 4, "the rule changed {changed} of 6 titles");
     }
 
     #[test]

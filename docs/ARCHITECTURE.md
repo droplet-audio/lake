@@ -235,13 +235,18 @@ own: `input.json` in its folder (`title::Reading`). Every field may be left out:
 | `sep` | `" "` | what joins the voice turns and the press mark |
 | `window`, `before` | `170`, `60` | how many words are read, and how many of them from before the press in a clip that went on |
 | `banned` | `[]` | what the model may never write into a title, such as its own marks `"A:"` and `"^"`: a candidate title is not grown with the token that would complete one |
+| `no_repeat` | `false` | `true`: the model is kept from writing a word twice into one title ("Reading slump + reading slump"), which small models do: a candidate title is not grown with a token that would write a word it already holds |
 
 A folder without the file is read the default way, as the first title models were taught: tidied
 words, no marks. A file with a field Lake does not know, or values it cannot follow, means Lake
 cannot hand a clip over as the model expects: the folder is not used and titles stay first
 sentences. The voices are the speaker stage's (`speaker_id`); which of them is the wearer is not
 marked. A model writes none of the marks its `banned` list names; a list entry the tokenizer
-makes nothing of is refused like an unknown field. No title keeps the first sentence. A check
+makes nothing of is refused like an unknown field. Under `no_repeat` two words are the same
+when they differ only in capitals, punctuation at their ends, "'s" or a plural "s"; glue words
+("the", "of", "and", "with" and their like) and "+" stay free, and only the title being written
+is looked at, never the clip. Words are told by the word-start mark of a sentencepiece
+vocabulary, which every flan-t5 has. No title keeps the first sentence. A check
 that refused a title holding a word nobody said, or one word twice, was measured on real speech
 and left out: of 140 titles a fine-tuned flan-t5-large wrote it refused twelve, eight of them
 good and one bad.

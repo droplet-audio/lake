@@ -78,6 +78,10 @@ pub struct Reading {
     /// "A:" or "^". A candidate title is not grown with the token that would
     /// complete one of these.
     pub banned: Vec<String>,
+    /// Whether the model is kept from writing a word twice into one title
+    /// ("Reading slump + reading slump"). Small models do that; see
+    /// `title_t5::Repeats` for what counts as the same word.
+    pub no_repeat: bool,
 }
 
 /// How a title model is told that another voice speaks.
@@ -106,6 +110,7 @@ impl Default for Reading {
             before: 60,
             tidy: true,
             banned: vec![],
+            no_repeat: false,
         }
     }
 }
@@ -697,6 +702,15 @@ mod tests {
             Reading::of_folder(dir.path()).unwrap(),
             Reading {
                 banned: vec!["A:".into(), "^".into()],
+                ..Reading::default()
+            }
+        );
+        // a model that is kept from writing a word twice
+        write(r#"{"no_repeat": true}"#);
+        assert_eq!(
+            Reading::of_folder(dir.path()).unwrap(),
+            Reading {
+                no_repeat: true,
                 ..Reading::default()
             }
         );
