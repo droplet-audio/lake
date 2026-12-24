@@ -400,6 +400,29 @@ mod tests {
     use lake_core::engines::TimeRange;
     use lake_core::transcript::{Segment, Transcript, Word};
 
+    /// The folder `[models] titler` names by default can be downloaded: the
+    /// manifest has it, with the files a title model's folder is known by
+    /// and the file that says how this model reads a clip.
+    #[test]
+    fn the_default_title_model_is_in_the_manifest() {
+        let mm = crate::ModelManager::new("unused").unwrap();
+        let id = lake_core::config::ModelsConfig::default().titler;
+        let spec = mm
+            .spec(&id)
+            .unwrap_or_else(|| panic!("{id} is not in models/manifest.toml"));
+        assert_eq!(spec.kind, "title");
+        for file in ["model.gguf", "config.json", "tokenizer.json", "input.json"] {
+            assert!(
+                spec.parts.iter().any(|p| p.file == file),
+                "{file} is not downloaded"
+            );
+            assert!(
+                spec.files.values().any(|f| f == file),
+                "{file} is not checked for"
+            );
+        }
+    }
+
     /// A model with one title, that counts how often it is asked and keeps
     /// what it was last shown.
     struct Fake(&'static str, std::sync::Mutex<(usize, String)>, Reading);

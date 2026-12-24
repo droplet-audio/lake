@@ -1,8 +1,9 @@
 //! Titles from a fine-tuned flan-t5: an encoder-decoder of a few hundred
 //! million parameters, run on the CPU by candle from a GGUF file.
 //!
-//! Lake has no download for such a model. It is a folder somebody put in the
-//! library's `models` directory and named in `[models] titler`:
+//! The model is a folder in the library's `models` directory, named in
+//! `[models] titler`. The manifest has a download for the default name
+//! (`models/manifest.toml`); any other folder is one somebody put there:
 //!
 //! - `model.gguf`: the weights, quantized or not;
 //! - `config.json` and `tokenizer.json`: as transformers saved them.
