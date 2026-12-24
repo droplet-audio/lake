@@ -5,8 +5,10 @@
 # job has no runner and no steps, which is how it is told from a job that ran
 # and broke. scripts/ci/starved.py decides (tests: scripts/ci/test_starved.py):
 # the run's failed jobs start again when at least one got no machine, no job
-# ran and failed, the run has had fewer than four tries, and the branch has no
-# newer run. A test that failed is never run again from here.
+# ran and failed, the run has had fewer than four tries, the branch has no
+# newer run, and a pull request's run still has its pull request open (a run
+# of a merged one would only stand in the queue for machines). A test that
+# failed is never run again from here.
 #
 # A run a person or a newer push cancelled ends "cancelled", not "failure",
 # and is left alone.
@@ -29,6 +31,7 @@ jobs:
     permissions:
       contents: read
       actions: write
+      pull-requests: read
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -36,6 +39,7 @@ jobs:
       ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
       WORKFLOW: ${{ github.event.workflow_run.workflow_id }}
       BRANCH: ${{ github.event.workflow_run.head_branch }}
+      HEAD_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
       EVENT: ${{ github.event.workflow_run.event }}
     steps:
       # main's copy of the rules, never the pull request's: this job can start
@@ -51,7 +55,9 @@ jobs:
           gh api "repos/$GH_REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" > "$RUNNER_TEMP/jobs.json"
           gh api -X GET "repos/$GH_REPO/actions/workflows/$WORKFLOW/runs" \
             -f branch="$BRANCH" -f event="$EVENT" -F per_page=50 > "$RUNNER_TEMP/runs.json"
+          gh api -X GET "repos/$GH_REPO/pulls" -f head="$HEAD_OWNER:$BRANCH" -f state=open > "$RUNNER_TEMP/pulls.json"
           python3 scripts/ci/starved.py --jobs "$RUNNER_TEMP/jobs.json" --runs "$RUNNER_TEMP/runs.json" \
+            --pulls "$RUNNER_TEMP/pulls.json" \
             --run "$RUN" --attempt "$ATTEMPT" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Start them again
         if: steps.decide.outputs.retry == 'true'
