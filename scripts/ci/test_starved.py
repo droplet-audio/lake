@@ -115,16 +115,34 @@ class Decide(unittest.TestCase):
         self.assertFalse(starved.decide(jobs, [run(9, 221)], 7, 1)[0])
 
 
+    def test_a_pull_request_that_is_merged_or_closed_is_left_alone(self):
+        # lake, 23 December 2026: thirty runs of merged pull requests stood in
+        # the queue for Macs while a release waited for one
+        jobs = GREEN + [no_machine("Rust (macos-latest)")]
+        retry, why = starved.decide(jobs, THIS, 7, 1, pulls=[])
+        self.assertFalse(retry)
+        self.assertIn("the pull request is merged or closed", why)
+        # an open one is waited for, and so is a run nobody asked GitHub about
+        self.assertTrue(starved.decide(jobs, THIS, 7, 1, pulls=[{"number": 12, "state": "open"}])[0])
+        self.assertTrue(starved.decide(jobs, THIS, 7, 1)[0])
+        # main's own runs have no pull request and are still started again
+        self.assertTrue(starved.decide(jobs, [run(7, 220, branch="main", event="push")], 7, 1, pulls=[])[0])
+
+
 class CommandLine(unittest.TestCase):
-    def ask(self, jobs, runs=THIS, attempt=1):
+    def ask(self, jobs, runs=THIS, attempt=1, pulls=None):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             (tmp / "jobs.json").write_text(json.dumps({"total_count": len(jobs), "jobs": jobs}))
             (tmp / "runs.json").write_text(json.dumps({"total_count": len(runs), "workflow_runs": runs}))
             (tmp / "out").write_text("")
+            more = []
+            if pulls is not None:
+                (tmp / "pulls.json").write_text(json.dumps(pulls))
+                more = ["--pulls", str(tmp / "pulls.json")]
             done = subprocess.run(
                 [sys.executable, str(HERE / "starved.py"), "--jobs", str(tmp / "jobs.json"),
-                 "--runs", str(tmp / "runs.json"), "--run", "7", "--attempt", str(attempt)],
+                 "--runs", str(tmp / "runs.json"), "--run", "7", "--attempt", str(attempt), *more],
                 env={**os.environ, "GITHUB_OUTPUT": str(tmp / "out")},
                 capture_output=True, text=True, check=True,
             )  # fmt: skip
@@ -136,6 +154,11 @@ class CommandLine(unittest.TestCase):
         self.assertEqual(said, "GitHub had no machine for: Rust (macos-latest). Starting try 2 of 4.\n")
         out, _ = self.ask(GREEN + [job("UI", "failure")])
         self.assertEqual(out, "retry=false\n")
+        out, said = self.ask(GREEN + [no_machine("Rust (macos-latest)")], pulls=[])
+        self.assertEqual(out, "retry=false\n")
+        self.assertIn("merged or closed", said)
+        out, _ = self.ask(GREEN + [no_machine("Rust (macos-latest)")], pulls=[{"number": 12}])
+        self.assertEqual(out, "retry=true\n")
 
 
 class Workflow(unittest.TestCase):
@@ -157,6 +180,11 @@ class Workflow(unittest.TestCase):
         self.assertIn("python3 scripts/ci/starved.py", self.text)
         self.assertIn("if: steps.decide.outputs.retry == 'true'", self.text)
         self.assertIn("/rerun-failed-jobs", self.text)
+
+    def test_it_asks_for_the_open_pull_requests_of_the_branch(self):
+        self.assertIn('-f head="$HEAD_OWNER:$BRANCH" -f state=open', self.text)
+        self.assertIn('--pulls "$RUNNER_TEMP/pulls.json"', self.text)
+        self.assertIn("pull-requests: read", self.text)
 
     def test_ci_runs_these_tests(self):
         ci = (ROOT / ".github/workflows/ci.yml").read_text()
