@@ -143,8 +143,8 @@ with a case in `scripts/ci/test_changes.py`.
 Pull requests and `main` are checked on Linux and Windows only. The macOS jobs (the Rust
 tests and the installer check) run when CI is started by hand, on any branch: Actions > CI >
 Run workflow, or `gh workflow run ci.yml --ref <branch>`; such a run holds the macOS jobs and
-nothing else. Do that for a change that touches code only a Mac runs. A release runs the
-macOS tests itself, in its Apple silicon build, before anything is signed.
+nothing else. Do that for a change that touches code only a Mac runs: a release builds for
+the Mac but runs no tests there.
 
 GitHub's macOS runners run short some days. A job that waits 15 minutes for one is cancelled
 ("The job was not acquired by Runner of type hosted even after multiple attempts") and the run

@@ -133,7 +133,7 @@ class Decide(unittest.TestCase):
 
 class MacJobs(unittest.TestCase):
     """macOS runners are short: ci.yml's Mac jobs run only when it is started
-    by hand, and a release runs the Mac tests itself before it signs."""
+    by hand. A release builds for the Mac and runs no Mac tests."""
 
     ci = (changes.ROOT / ".github/workflows/ci.yml").read_text()
 
@@ -160,15 +160,6 @@ class MacJobs(unittest.TestCase):
         dry = self.ci[self.ci.index("\n  sign-dry-run:\n"):]
         self.assertIn("if: github.event_name != 'workflow_dispatch'", dry)
 
-    def test_a_release_runs_the_mac_tests_before_it_builds_or_reads_a_secret(self):
-        release = (changes.ROOT / ".github/workflows/release.yml").read_text()
-        mac = release[release.index("\n  build-mac:\n"):release.index("\n  starved:\n")]
-        test = mac.index("run: cargo test --workspace")
-        self.assertLess(test, mac.index("secrets.APPLE_CERTIFICATE"))
-        self.assertLess(test, mac.index("scripts/release/build.sh"))
-        # the second try of a starved build runs the same steps, so the tests too
-        self.assertIn("    steps: &mac_steps\n", mac)
-        self.assertIn("    steps: *mac_steps", release)
 
 
 if __name__ == "__main__":

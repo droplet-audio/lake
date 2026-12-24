@@ -4,8 +4,8 @@ name: CI
 # only when this workflow is started by hand (Actions > CI > Run workflow, on
 # any branch), and then only they run: GitHub's macOS runners are short, and a
 # job that waited for one held up every pull request and the release builds.
-# A release runs the macOS tests itself, before anything is signed
-# (release.yml).
+# Otherwise macOS is built in a release only (release.yml); its tests run
+# nowhere by themselves, a risk the maintainer took on 23 December 2026.
 on:
   push:
     branches: [main]
