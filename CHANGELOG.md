@@ -7,6 +7,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+- Recordings play on Linux. The player said "The audio file is not available" for every memory.
+
 ## 0.4.0 (2026-12-23)
 
 - A clip from your Droplet now shows where you pressed the button: a flag on the waveform, a mark in the transcript you can click to play from, and a line that says how much was kept from before the press and how long it went on recording. The note of the memory says it too.
