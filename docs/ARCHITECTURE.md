@@ -191,7 +191,8 @@ other `lake` command asks for the passphrase of a protected library first. Such 
 runs no hooks and starts no plugin's program. The app turns protection on from a box in
 Settings, after starting again so that nothing has the library open (`begin_protecting`,
 `protect_library`). It asks for a protected library's passphrase before it reads anything
-(`library_lock`, `unlock_library`: its state, worker and watchers start once it is unlocked), plays its recordings from memory through a protocol of its own (no plain
+(`library_lock`, `unlock_library`: its state, worker and watchers start once it is unlocked),
+or on a Mac for a fingerprint, when the person turned that on (`vault::kept`, `presence.rs`), plays its recordings from memory through a protocol of its own (no plain
 copy on the disk: docs/UI-API.md), and records there into a take that is locked as the
 sound comes in (`library::start_take`, `library::finish_take`). A Droplet
 sync writes its copies through the same door (`library::write_durable`: flushed, then read

@@ -232,7 +232,12 @@ export interface LibraryLock {
   setting_up: boolean;
   /** A plain library that this build of Lake can protect (`beginProtecting`). */
   can_protect: boolean;
+  /** Whether a fingerprint (Touch ID on a Mac) opens this library on this computer. */
+  touch_id: TouchId;
 }
+
+/** `unavailable`: a plain library, or no fingerprint check Lake can use here. `on`: `unlockWithTouchId` opens the library. */
+export type TouchId = "unavailable" | "off" | "on";
 
 /** The 24 recovery words of a key just made, and which of them are asked back (counted from 0). */
 export interface RecoveryWords {
@@ -658,6 +663,10 @@ export interface LakeApi {
   libraryLock(): Promise<LibraryLock>;
   /** Opens a protected library with its passphrase or its 24 recovery words; rejects with a sentence when they do not open it. */
   unlockLibrary(secret: string): Promise<void>;
+  /** Opens a protected library after a fingerprint, when `LibraryLock.touch_id` is `on`; rejects with a sentence otherwise, or when the fingerprint is not given. */
+  unlockWithTouchId(): Promise<void>;
+  /** Settings > Library: lets a fingerprint open the library from now on (asks for one first), or no longer. Answers with how it stands. */
+  setTouchId(on: boolean): Promise<TouchId>;
   /** Settings > Library: Lake starts again and the new start sets protection up (`LibraryLock.setting_up`). Rejects with a sentence while Lake is recording or working. */
   beginProtecting(): Promise<void>;
   /** The passphrase chosen for the library. Makes its key and answers with the recovery words to show; nothing is written yet. */

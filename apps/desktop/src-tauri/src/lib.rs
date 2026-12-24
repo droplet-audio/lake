@@ -21,6 +21,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 mod login_item;
+mod presence;
 mod updates;
 use updates::Updates;
 
@@ -2292,6 +2293,110 @@ pub struct LibraryLock {
     setting_up: bool,
     /// A plain library that this build of Lake can protect.
     can_protect: bool,
+    /// Whether a fingerprint opens this library on this computer.
+    touch_id: TouchId,
+}
+
+/// Opening a protected library with a fingerprint (Touch ID on a Mac): the
+/// library's key is kept in the system's key store, and Lake asks for the
+/// fingerprint before it takes it from there.
+#[derive(Serialize, Debug, Clone, Copy, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum TouchId {
+    /// A plain library, or a computer with no fingerprint check Lake can use.
+    Unavailable,
+    Off,
+    /// The key store holds this library's key.
+    On,
+}
+
+fn touch_id_of(
+    lib: &Library,
+    available: bool,
+    store: &dyn lake_core::connections::keys::KeyStore,
+) -> TouchId {
+    use lake_core::vault::kept;
+    if !available || !lib.is_protected() {
+        return TouchId::Unavailable;
+    }
+    match lib.vault().ok().flatten().map(|v| kept::kept_in(store, &v)) {
+        Some(Ok(Some(_))) => TouchId::On,
+        _ => TouchId::Off,
+    }
+}
+
+/// Opens the protected library with the key the key store holds, once
+/// `present` has let the person through (their fingerprint). The key is not
+/// read before that.
+fn unlock_with_kept_key(
+    lib: &Library,
+    store: &dyn lake_core::connections::keys::KeyStore,
+    present: &mut dyn FnMut(&str) -> Result<(), String>,
+) -> anyhow::Result<()> {
+    use anyhow::Context as _;
+    let vault = lib
+        .vault()?
+        .context("This library is not a protected one.")?;
+    present("open your library").map_err(anyhow::Error::msg)?;
+    let key = lake_core::vault::kept::kept_in(store, &vault)?.context(
+        "Touch ID is not set up for this library on this computer. Type the passphrase.",
+    )?;
+    lib.unlock(key)
+}
+
+/// Settings: lets a fingerprint open the library from now on (the key goes
+/// into the key store, after one fingerprint), or no longer.
+fn set_touch_id_in(
+    lib: &Library,
+    store: &dyn lake_core::connections::keys::KeyStore,
+    on: bool,
+    present: &mut dyn FnMut(&str) -> Result<(), String>,
+) -> anyhow::Result<()> {
+    use anyhow::Context as _;
+    use lake_core::vault::kept;
+    let vault = lib
+        .vault()?
+        .context("This library is not a protected one.")?;
+    if on {
+        present("let Touch ID open your library").map_err(anyhow::Error::msg)?;
+        kept::keep_in(store, lib)
+    } else {
+        kept::forget_in(store, &vault)
+    }
+}
+
+/// Opens the protected library after a fingerprint, as `unlock_library`
+/// does after a passphrase.
+#[tauri::command]
+async fn unlock_with_touch_id(app: AppHandle) -> CmdResult<()> {
+    on_a_thread(move || {
+        let door = app.state::<Door>();
+        let _one = door.trying.lock().unwrap();
+        if app.try_state::<AppState>().is_some() {
+            return Ok(());
+        }
+        let store = lake_core::connections::keys::store();
+        unlock_with_kept_key(&door.lib, store, &mut presence::check).map_err(err)?;
+        start(&app, &door.lib).map_err(|e| {
+            door.lib.lock();
+            err(e)
+        })
+    })
+    .await
+}
+
+/// Settings > Library > Open with Touch ID. Answers with how it stands now.
+#[tauri::command]
+async fn set_touch_id(app: AppHandle, on: bool) -> CmdResult<TouchId> {
+    on_a_thread(move || {
+        let state = app
+            .try_state::<AppState>()
+            .ok_or("The library is not open.")?;
+        let store = lake_core::connections::keys::store();
+        set_touch_id_in(&state.lib, store, on, &mut presence::check).map_err(err)?;
+        Ok(touch_id_of(&state.lib, presence::available(), store))
+    })
+    .await
 }
 
 fn lock_of(door: &Door) -> LibraryLock {
@@ -2302,6 +2407,12 @@ fn lock_of(door: &Door) -> LibraryLock {
         locked: !lib.is_unlocked(),
         setting_up: door.setup.lock().unwrap().is_some(),
         can_protect: !lib.is_protected() && lake_core::index::can_lock(),
+        // the key store is asked only where a fingerprint can be
+        touch_id: if presence::available() {
+            touch_id_of(lib, true, lake_core::connections::keys::store())
+        } else {
+            TouchId::Unavailable
+        },
     }
 }
 
@@ -2823,6 +2934,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             library_lock,
             unlock_library,
+            unlock_with_touch_id,
+            set_touch_id,
             begin_protecting,
             prepare_protecting,
             protect_library,
@@ -3453,6 +3566,67 @@ mod tests {
         unlock(&lib, "correct horse battery".into()).unwrap();
         let (state, _jobs) = open_state(&lib).unwrap();
         assert!(cannot_protect_now(&state).unwrap().contains("already"));
+    }
+
+    #[test]
+    fn a_fingerprint_opens_a_protected_library_once_that_is_turned_on() {
+        use lake_core::connections::keys::InMemory;
+        let tmp = tempfile::tempdir().unwrap();
+        let (lib, _key) = protected(tmp.path(), "correct horse battery");
+        let store = InMemory::default();
+        let asked = std::cell::RefCell::new(Vec::<String>::new());
+        let mut yes = |why: &str| {
+            asked.borrow_mut().push(why.to_string());
+            Ok(())
+        };
+        let mut no = |_: &str| Err("The fingerprint was not accepted.".to_string());
+
+        // not offered without a reader, and off until it is turned on
+        assert_eq!(touch_id_of(&lib, false, &store), TouchId::Unavailable);
+        assert_eq!(touch_id_of(&lib, true, &store), TouchId::Off);
+        let not_set_up = unlock_with_kept_key(&lib, &store, &mut yes).unwrap_err();
+        assert!(
+            not_set_up.to_string().contains("not set up"),
+            "{not_set_up}"
+        );
+        assert!(!lib.is_unlocked());
+        // a locked library has no key to keep
+        assert!(set_touch_id_in(&lib, &store, true, &mut yes).is_err());
+
+        // turned on from the open library, after a fingerprint
+        unlock(&lib, "correct horse battery".into()).unwrap();
+        assert!(set_touch_id_in(&lib, &store, true, &mut no).is_err());
+        assert_eq!(touch_id_of(&lib, true, &store), TouchId::Off);
+        set_touch_id_in(&lib, &store, true, &mut yes).unwrap();
+        assert_eq!(touch_id_of(&lib, true, &store), TouchId::On);
+
+        // the next start: no fingerprint, no key; with it, the library opens
+        lib.lock();
+        let refused = unlock_with_kept_key(&lib, &store, &mut no).unwrap_err();
+        assert!(refused.to_string().contains("not accepted"), "{refused}");
+        assert!(!lib.is_unlocked());
+        unlock_with_kept_key(&lib, &store, &mut yes).unwrap();
+        assert!(lib.is_unlocked());
+        let (state, _jobs) = open_state(&lib).unwrap();
+        assert_eq!(state.index.lock().unwrap().list(10).unwrap().len(), 1);
+        drop(state);
+        // the passphrase opens it as before
+        lib.lock();
+        unlock(&lib, "correct horse battery".into()).unwrap();
+
+        // turned off: the key leaves the store, and asks for no fingerprint
+        let before = asked.borrow().len();
+        set_touch_id_in(&lib, &store, false, &mut yes).unwrap();
+        assert_eq!(asked.borrow().len(), before);
+        assert_eq!(touch_id_of(&lib, true, &store), TouchId::Off);
+        lib.lock();
+        assert!(unlock_with_kept_key(&lib, &store, &mut yes).is_err());
+        assert!(!lib.is_unlocked());
+
+        // a plain library is never offered it
+        let plain = Library::open_or_create(tmp.path().join("Plain")).unwrap();
+        assert_eq!(touch_id_of(&plain, true, &store), TouchId::Unavailable);
+        assert!(set_touch_id_in(&plain, &store, true, &mut yes).is_err());
     }
 
     #[test]

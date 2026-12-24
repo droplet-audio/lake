@@ -25,6 +25,7 @@ import type {
   LibraryLock,
   Protected,
   RecoveryWords,
+  TouchId,
   Memory,
   MemoryDetail,
   MemorySummary,
@@ -49,6 +50,8 @@ const FROM_MEMORY = "memory:";
 export const tauriApi: LakeApi = {
   libraryLock: () => invoke<LibraryLock>("library_lock"),
   unlockLibrary: (secret) => invoke<void>("unlock_library", { secret }),
+  unlockWithTouchId: () => invoke<void>("unlock_with_touch_id"),
+  setTouchId: (on) => invoke<TouchId>("set_touch_id", { on }),
   beginProtecting: () => invoke<void>("begin_protecting"),
   prepareProtecting: (passphrase) => invoke<RecoveryWords>("prepare_protecting", { passphrase }),
   protectLibrary: (words) => invoke<Protected>("protect_library", { words }),

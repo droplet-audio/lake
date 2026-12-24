@@ -37,6 +37,21 @@ protect`. Until that moment nothing is written and "Not now" opens the library a
 Lake does not restart for this while it is recording or working on an import. If the locking
 is cut off, `lake protect` in a terminal goes on where it stopped.
 
+On a Mac with Touch ID, "Open with Touch ID" in Settings > Library (off unless ticked)
+lets a fingerprint open the library in place of the passphrase. Lake then keeps the library's
+key in the login Keychain, as an entry of its own named after the key ("Lake", "library
+key · <id>"), and at each start asks for the fingerprint before it takes the key from there.
+The passphrase and the recovery words open the library as before. What this is and is not:
+
+- macOS gives a Keychain entry to the program that made it, and asks the person before it
+  gives it to another program. The fingerprint check is Lake's own step before reading the
+  entry; the Keychain does not demand a fingerprint itself. (That stronger form needs a
+  provisioning profile in the signed app, which Lake does not have.)
+- A copy of Lake built from source is signed differently at each build, so macOS asks for
+  the login password when a new build reads the entry.
+- Unticking the box removes the entry. `lake unprotect` does not: untick the box first.
+- `lake` in a terminal does not use it and asks for the passphrase.
+
 What a protected library does not do yet:
 
 - get unprotected or checked from the app: that is `lake unprotect` and `lake protect

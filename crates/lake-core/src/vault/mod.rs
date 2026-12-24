@@ -14,6 +14,7 @@ use std::str::FromStr;
 use age::secrecy::zeroize::Zeroizing;
 use serde::{Deserialize, Serialize};
 
+pub mod kept;
 pub mod open;
 pub mod switch;
 mod words;

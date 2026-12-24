@@ -46,5 +46,12 @@ tempfile = "3"
 
 # The same tauri, with its stand-in app for tests. Not on Windows: a test
 # program built with it does not start there (STATUS_ENTRYPOINT_NOT_FOUND).
+# Touch ID (src/presence.rs)
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSString", "NSError"] }
+objc2-local-authentication = { version = "0.3", features = ["LAContext", "block2"] }
+block2 = "0.6"
+
 [target.'cfg(not(windows))'.dev-dependencies]
 tauri = { version = "2", features = ["test"] }

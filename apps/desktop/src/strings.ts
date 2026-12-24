@@ -25,6 +25,7 @@ export const strings = {
     label: "Passphrase",
     open: "Open",
     opening: "Opening…",
+    touchId: "Use Touch ID",
     /** Under the field: where the library is. */
     where: (path: string) => `Library: ${path}`,
   },
@@ -784,6 +785,9 @@ export const strings = {
         "Recordings, transcripts and notes are kept encrypted on the disk, and Lake asks for the passphrase each time it opens.",
       protectedHint:
         "On. Recordings, transcripts and notes are kept encrypted on the disk. To turn it off, run \"lake unprotect\" in a terminal.",
+      touchId: "Open with Touch ID",
+      touchIdHint:
+        "Your fingerprint opens the library in place of the passphrase. The library's key is kept in this Mac's Keychain. The passphrase and the 24 recovery words still open it.",
       protectConfirm: "Lake starts again to set this up. Nothing changes until you have chosen a passphrase.",
       protectYes: "Restart and set up",
       protectNo: "Not now",

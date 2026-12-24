@@ -34,7 +34,9 @@ interface Props {
   onUpdatePrefs: (prefs: { auto?: boolean; channel?: UpdateChannel }) => Promise<void>;
   onUpdateRestart: () => void;
   /** Whether the library is a protected one, and whether this build can make it one. */
-  protection: Pick<LibraryLock, "protected" | "can_protect">;
+  protection: Pick<LibraryLock, "protected" | "can_protect" | "touch_id">;
+  /** Lets a fingerprint open the library, or no longer; rejects with a sentence when the fingerprint is not given. */
+  onTouchId: (on: boolean) => Promise<void>;
   /** Lake starts again to set protection up; rejects with a sentence when it cannot right now. */
   onProtect: () => Promise<void>;
   /** `null` until the system has answered. */
@@ -74,6 +76,7 @@ export function Settings({
   onUpdateRestart,
   protection,
   onProtect,
+  onTouchId,
   loginItem,
   onLoginItem,
   voices,
@@ -88,6 +91,7 @@ export function Settings({
   const [emptying, setEmptying] = useState(false);
   const [protecting, setProtecting] = useState(false);
   const [protectError, setProtectError] = useState<string | null>(null);
+  const [touchIdError, setTouchIdError] = useState<string | null>(null);
   const [draft, setDraft] = useState<Config>(config);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -208,6 +212,25 @@ export function Settings({
               )}
             </div>
           </div>
+        )}
+        {protection.touch_id !== "unavailable" && (
+          <label className="field">
+            <span className="field__label">
+              <span>{s.library.touchId}</span>
+              <span className="field__hint">{touchIdError ?? s.library.touchIdHint}</span>
+            </span>
+            <input
+              type="checkbox"
+              className="switch"
+              checked={protection.touch_id === "on"}
+              disabled={busy === "touchid"}
+              onChange={(e) => {
+                const on = e.target.checked;
+                setTouchIdError(null);
+                void run("touchid", () => onTouchId(on).catch((err: unknown) => setTouchIdError(errorMessage(err))));
+              }}
+            />
+          </label>
         )}
         {!update && (
           <div className="field">

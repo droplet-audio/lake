@@ -8,7 +8,16 @@ import { LockIcon } from "./Icons";
  * field for the passphrase (or the 24 recovery words). `onUnlock` rejects
  * with a sentence when what was typed does not open the library.
  */
-export function Unlock({ path, onUnlock }: { path: string; onUnlock: (secret: string) => Promise<void> }) {
+export function Unlock({
+  path,
+  onUnlock,
+  onTouchId,
+}: {
+  path: string;
+  onUnlock: (secret: string) => Promise<void>;
+  /** Given when a fingerprint opens this library: asked for once as the screen appears, and again from its button. */
+  onTouchId?: () => Promise<void>;
+}) {
   const t = strings.unlock;
   const [secret, setSecret] = useState("");
   const [busy, setBusy] = useState(false);
@@ -18,6 +27,27 @@ export function Unlock({ path, onUnlock }: { path: string; onUnlock: (secret: st
   useEffect(() => {
     if (!busy) input.current?.focus();
   }, [busy]);
+
+  const touch = () => {
+    if (!onTouchId || busy) return;
+    setBusy(true);
+    setError(null);
+    onTouchId().catch((err: unknown) => {
+      setError(errorMessage(err));
+      setBusy(false);
+    });
+  };
+  // once, as the screen appears (a ref, so that a development double mount asks once too)
+  const asked = useRef(false);
+  useEffect(() => {
+    if (asked.current || !onTouchId) return;
+    asked.current = true;
+    setBusy(true);
+    onTouchId().catch((err: unknown) => {
+      setError(errorMessage(err));
+      setBusy(false);
+    });
+  }, [onTouchId]);
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -59,6 +89,11 @@ export function Unlock({ path, onUnlock }: { path: string; onUnlock: (secret: st
           {busy ? t.opening : t.open}
         </button>
       </div>
+      {onTouchId && (
+        <button type="button" className="btn btn--quiet" disabled={busy} onClick={touch}>
+          {t.touchId}
+        </button>
+      )}
       <p className="unlock__error" role="alert">
         {error}
       </p>
