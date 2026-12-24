@@ -2089,9 +2089,6 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-#[allow(dead_code)]
-fn _unused(_: &Path) {}
-
 #[cfg(feature = "sherpa")]
 fn lake_ml_speaker_models() -> Vec<String> {
     lake_ml::diarize::MODELS

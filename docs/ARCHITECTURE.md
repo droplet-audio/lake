@@ -208,7 +208,7 @@ folder name, never a path.
 
 With the folder there, `lake-ml/src/title.rs` asks the model for clips in English with at least
 40 of the wearer's own words. Where the recogniser names no language the words decide: under a
-third of them in `ordinary_words.txt` (11,000 words that real captions write in lower case)
+third of them in `ordinary_words.txt.bz2` (11,000 words that real captions write in lower case)
 means the clip is not English and keeps its first sentence. The model titles 170 of the words, and
 its title is taken as written. Which 170 goes by the button press that made the clip
 (`EnrichInput::press_ms`, from `Memory::pressed_at`), because what the person kept the clip for
