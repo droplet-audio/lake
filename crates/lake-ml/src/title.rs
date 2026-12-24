@@ -32,7 +32,6 @@
 //!
 //! A title typed by hand is never replaced; the pipeline sees to that.
 use std::collections::HashSet;
-use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -180,22 +179,8 @@ impl Reading {
 }
 
 /// Ordinary English words (lower case), one a line, counted from captions
-/// that write them in lower case. Names are not in it. Kept as bzip2
-/// (`bzip2 -9`): read with `bunzip2 -c`, and compress an edited list again.
-const ORDINARY: &[u8] = include_bytes!("ordinary_words.txt.bz2");
-
-/// The ordinary-word list, unpacked.
-fn ordinary_words() -> HashSet<String> {
-    let mut text = String::new();
-    bzip2::read::BzDecoder::new(ORDINARY)
-        .read_to_string(&mut text)
-        .expect("the word list in the binary is whole");
-    text.lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .map(str::to_string)
-        .collect()
-}
+/// that write them in lower case. Names are not in it.
+const ORDINARY: &str = include_str!("ordinary_words.txt");
 
 /// Writes a title for a passage.
 pub trait TitleModel: Send + Sync {
@@ -350,7 +335,7 @@ impl Enricher for TitlingEnricher {
 }
 
 struct Rules {
-    ordinary: HashSet<String>,
+    ordinary: HashSet<&'static str>,
     /// A sentence's leading filler: "Yeah, so, um, ".
     lead: Regex,
     /// A hesitation anywhere in a sentence.
@@ -360,7 +345,7 @@ struct Rules {
 impl Rules {
     fn new() -> Rules {
         Rules {
-            ordinary: ordinary_words(),
+            ordinary: ORDINARY.lines().map(str::trim).filter(|l| !l.is_empty()).collect(),
             lead: Regex::new(
                 r"(?i)^((um+|uh+|uh-huh|mm+|mm-hmm|mhm|hm+|oh|ah|eh|er|yeah|yep|yes|no|okay|ok|alright|right|well|like|so)[,.!?]*\s+)+",
             )
@@ -739,14 +724,6 @@ mod tests {
         let none = TitlingEnricher::new(None);
         assert_eq!(none.id(), "heuristic-v2");
         assert_eq!(title_of(&none, &clip(HORSES, Some("en")), &[]), first);
-    }
-
-    #[test]
-    fn the_word_list_unpacks_whole() {
-        let words = ordinary_words();
-        assert_eq!(words.len(), 11_013);
-        assert!(words.contains("the") && words.contains("because"));
-        assert!(words.iter().all(|w| *w == w.trim().to_lowercase()));
     }
 
     #[test]
