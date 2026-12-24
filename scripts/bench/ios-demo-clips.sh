@@ -5,7 +5,7 @@
 # library is not changed, and nothing is sent anywhere.
 #
 # Run on the Mac:
-#   bash <(curl -fsSL https://raw.githubusercontent.com/droplet-audio/lake/feat/ready-ios-demo-for-testflight/scripts/bench/ios-demo-clips.sh)
+#   bash <(curl -fsSL https://raw.githubusercontent.com/droplet-audio/lake/feat/add-ios-demo-app/scripts/bench/ios-demo-clips.sh)
 # Then, in the Finder window that opens: select the files, right-click, Share,
 # AirDrop, your iPhone; on the phone choose Droplet.
 #   LIBRARY=...  another library folder (default ~/Lake)

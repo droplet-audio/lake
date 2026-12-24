@@ -30,7 +30,8 @@ The Droplet is one of two things:
 - **Simulated**: "Simulate a press" serves one of the demo's clips through the same
   protocol code, at once or paced at 600 kbit/s, about what an iPhone gets from an nRF5340.
   Only the radio is simulated; speech, rules, storage and the notification are real.
-  With no clip in the demo it serves five seconds of silence ([Your own clips](#your-own-clips)).
+  With no clip in the demo there is nothing to press: the app says so and offers to add
+  some ([Your own clips](#your-own-clips)).
 - **Real**: the nRF5340 DK running `firmware/ble_standin` of droplet-device, which serves
   stored clips over the protocol in that repository's `docs/BLE.md`. Set it up from the
   Droplet tab (AccessorySetupKit). The app holds a connection request open, so iOS wakes or
@@ -63,7 +64,9 @@ prebuilt Rust library, and two Rust static libraries in one binary clash (FluidA
 ## Your own clips
 
 The simulated Droplet plays clip files as a Droplet stores them (`raw/*.drp` in a Lake
-library). They reach the app in one of three ways, and never through this repository:
+library), or as droplet-device's `droplet_sync.py --keep-raw` saves them (the same bytes
+behind a `DRP1` header). They reach the app in one of three ways, and never through this
+repository:
 
 - **AirDrop**: send the files from the Mac to the phone and choose Droplet. The app says it
   opens `.drp` files, so iOS offers it.
@@ -73,14 +76,15 @@ library). They reach the app in one of three ways, and never through this reposi
 
 `scripts/bench/ios-demo-clips.sh` gathers your newest clips into a folder on the Desktop,
 ready to AirDrop. Added clips are kept in the app's `Documents/DemoClips`, each once; a
-file that holds no recording is refused. Deleting the app removes them.
+file that holds no recording (a FLAC, a WAV) is refused, and the Droplet tab says what a
+clip is. Deleting the app removes them.
 
 ## What an upload to Apple needs
 
 The app carries what App Store Connect checks before it takes a build for TestFlight: an
 icon (Lake's), `PrivacyInfo.xcprivacy` (nothing collected, nobody tracked, and the reasons
 for the system calls Apple wants one for), a line saying why it uses Bluetooth, and
-`ITSAppUsesNonExemptEncryption`. None of it has been through an upload yet.
+`ITSAppUsesNonExemptEncryption`. Apple took the first build on 24 December 2026.
 
 ## Checks
 

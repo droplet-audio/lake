@@ -342,6 +342,31 @@ func checkAddedClipsAreServed() async throws {
     try expect(try shelf.add(file), "a new clip")
     try expect(try !shelf.add(file), "the same clip again")
     try expectEqual(shelf.clips(), [long], "what the shelf holds")
+    // the firmware's host tool saves the same recording behind a "DRP1"
+    // header: it is taken, and kept as the Droplet stores it
+    func hostFile(_ recording: Data) -> Data {
+        func le(_ v: UInt32, _ bytes: Int) -> [UInt8] { (0..<bytes).map { UInt8(v >> (8 * UInt32($0)) & 0xff) } }
+        // version, header length, id, start, duration, bytes, flags, channels, frame ms, rate, spare
+        let head: [(UInt32, Int)] = [
+            (1, 2), (32, 2), (7, 4), (1_700_000_000, 4), (2000, 4), (UInt32(recording.count), 4), (0, 1), (2, 1),
+            (20, 2), (16000, 4), (0, 4),
+        ]
+        return Data("DRP1".utf8) + Data(head.flatMap { le($0.0, $0.1) }) + recording
+    }
+    let short = SimulatedDroplet.silentClip(seconds: 2)
+    let host = root.appendingPathComponent("1700000000_7.drp")
+    try hostFile(short).write(to: host)
+    let fromHost = ClipShelf(folder: root.appendingPathComponent("FromTheHostTool"))
+    try expect(try fromHost.add(host), "a clip saved by the host tool")
+    try expectEqual(fromHost.clips(), [short], "the recording kept")
+    try short.write(to: host)
+    try expect(try !fromHost.add(host), "the same clip, in the other file form")
+    // a header with nothing behind it is no clip
+    try hostFile(Data()).write(to: host)
+    do {
+        try fromHost.add(host)
+        throw CheckFailure(description: "an empty host file was taken for a clip")
+    } catch ClipShelf.Refusal.notAClip {}
 
     // a Droplet that had only silence serves the added clip from the next press on
     let droplet = SimulatedDroplet(clips: [SimulatedDroplet.silentClip(seconds: 1)])

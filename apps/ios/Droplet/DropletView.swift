@@ -37,7 +37,7 @@ struct DropletView: View {
                 Toggle(Strings.wholeFirst, isOn: Binding(
                     get: { !model.speechFirst }, set: { model.speechFirst = !$0 }))
                 Button(Strings.simulate) { model.simulatePress() }
-                    .disabled(model.ready != .ready)
+                    .disabled(model.ready != .ready || model.demoClips == 0)
                 Button(Strings.addClips) { choosingClips = true }
             } header: {
                 Text(Strings.stillSimulated)
