@@ -9,7 +9,7 @@
 #
 #   prepare    writes the draft release                 no secrets
 #   build      runs every dependency's build script     no secrets, read-only token
-#   build-mac  the same, plus Apple signing             environment "release-apple"
+#   build-mac  the same, plus the macOS tests and Apple signing   environment "release-apple"
 #   starved    asks GitHub which builds got no machine  no secrets, reads this run's jobs
 #   build-again, build-mac-again                        as build and build-mac
 #   sign       signs what the builds made, uploads it   environment "release" (the updater key)
@@ -226,6 +226,14 @@ jobs:
           node-version: 22
       - run: pnpm install --frozen-lockfile
         working-directory: apps/desktop
+
+      - name: Tests on macOS
+        # Pull requests are tested on Linux and Windows only (ci.yml), so this
+        # is where a problem that only a Mac has is caught: a failure here
+        # fails the build, and the sign job signs nothing. Once, on the
+        # runner's own architecture, and before any Apple secret is read.
+        if: matrix.target == 'aarch64-apple-darwin'
+        run: cargo test --workspace
 
       - name: Apple signing and notarization (when set up)
         id: apple
