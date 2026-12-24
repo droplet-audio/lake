@@ -15,14 +15,14 @@
 # Needs gh (GH_TOKEN, with actions: read), GH_REPO and RUN_ID. Exits 0 when
 # that many builds have succeeded, first or second try. Exits 1 as soon as a
 # build ran and did not succeed, a second try did not succeed, or a starved
-# build cannot get its second try, and after WAIT_MINUTES (default 90).
+# build cannot get its second try, and after WAIT_MINUTES (default 300: under the 6 hours GitHub gives a job, since macOS builds can stand in the queue for more than an hour and a timeout here costs a second approval).
 set -euo pipefail
 
 want="${1:-}"
 [[ "$want" =~ ^[1-9][0-9]*$ && -n "${GH_REPO:-}" && -n "${RUN_ID:-}" ]] \
   || { echo "usage: GH_REPO=owner/name RUN_ID=<run> $0 <number of builds>" >&2; exit 2; }
 every="${POLL_SECONDS:-30}"
-deadline=$((SECONDS + ${WAIT_MINUTES:-90} * 60))
+deadline=$((SECONDS + ${WAIT_MINUTES:-300} * 60))
 
 while :; do
   # filter=latest: after "Re-run failed jobs", each job's newest result
@@ -60,7 +60,7 @@ while :; do
     echo "could not ask GitHub about the builds; trying again"
   fi
   if (( SECONDS >= deadline )); then
-    echo "::error::the builds did not finish in ${WAIT_MINUTES:-90} minutes"
+    echo "::error::the builds did not finish in ${WAIT_MINUTES:-300} minutes"
     exit 1
   fi
   sleep "$every"

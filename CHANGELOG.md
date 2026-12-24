@@ -7,13 +7,13 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
-- With a title model installed, a clip from your Droplet is now titled from what was said around the button press: what led up to it for a look-back save, mostly what followed for a recording that went on. It was the clip's opening before, which in a long look-back save can be minutes from the press.
+## 0.4.0 (2026-12-23)
 
 - A clip from your Droplet now shows where you pressed the button: a flag on the waveform, a mark in the transcript you can click to play from, and a line that says how much was kept from before the press and how long it went on recording. The note of the memory says it too.
 
-- Your library folder is now yours alone: on a Mac or on Linux, other accounts on the same computer can no longer open it. Lake sets this each time it opens the library.
+- Your library folder is private to your account on a Mac or on Linux. Lake sets this each time it opens the library.
 
-- Building a rule: what a step does is picked from a list that says what each action is for, not from a menu. What Claude or ChatGPT writes is called "Claude response" or "ChatGPT response" (it was "Report"), and when a rule asks more than once, Change the title and Add to the memory let you pick which response they use.
+- Building a rule: what a step does is picked from a list that says what each action is for, not from a menu. What Claude or ChatGPT writes is called "Claude response" or "ChatGPT response", and when a rule asks more than once, Change the title and Add to the memory let you pick which response they use.
 
 - In the "What should this step do?" pop-up, the title and Close stay in place while the list of actions scrolls.
 
@@ -33,8 +33,6 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 - A memory that Claude or ChatGPT added to says so: its row in the lists carries a small Claude or OpenAI logo at the foot of its coloured ribbon, and the memory has a tab for each, "Added by Claude" and "Added by ChatGPT". Additions made before this update stay under "Added".
 
-- The Notion step is gone: rules can no longer make Notion pages, and Lake no longer talks to Notion.
-
 - Ask ChatGPT: a rule step can ask OpenAI's models the way Ask Claude asks Claude, with your own OpenAI API key (Settings > Connections, or `lake connect openai`). It is off until you set it up and sends only what Ask Claude would send.
 
 - While Claude or ChatGPT is still writing, "What rules did" says "Claude is working on it…" instead of a yellow "Could not: runs in the background". A step waiting for your yes, or one you said no to, no longer looks failed there either.
@@ -49,7 +47,7 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 - Ask Claude: a rule can hand a memory to Claude with a prompt you write and keep the answer as a report (`anthropic.ask`), with a web search if you turn it on. Set it up with your own Anthropic key in Settings > Connections or `lake connect anthropic`. Nothing is sent until you do, and Lake's privacy wording now says so: nothing leaves your computer unless you connect a service.
 
-- Lake can keep connections to outside services, each with your own key in the system keychain (Settings > Connections, `lake connect`). A connection can only reach the service it names, has a daily limit, and every call is on the record. None ships yet: this is the groundwork for Ask Claude.
+- Lake can keep connections to outside services, each with your own key in the system keychain (Settings > Connections, `lake connect`). A connection can only reach the service it names, has a daily limit, and every call is on the record. Claude and ChatGPT are the two so far.
 
 - A rule's step that sends something out can ask first (`ask_first = true`): it waits in Needs you showing the exact values, with Send, Edit, Don't send and "Don't ask again for this step" (`lake rules approve`, `lake rules reject`). Rule runs lists the values each step sent.
 
