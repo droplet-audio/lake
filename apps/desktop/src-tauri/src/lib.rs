@@ -411,6 +411,39 @@ fn audio_response(wav: &[u8], range: Option<&str>) -> tauri::http::Response<Vec<
         .expect("a response")
 }
 
+/// The origin of the page at `url` as the webview names it in a request:
+/// `tauri://localhost`, on Windows `http://tauri.localhost`, in a
+/// development build the address of the dev server. `None` for a page
+/// without a host.
+fn origin_of(url: &tauri::Url) -> Option<String> {
+    let host = url.host_str()?;
+    Some(match url.port() {
+        Some(port) => format!("{}://{host}:{port}", url.scheme()),
+        None => format!("{}://{host}", url.scheme()),
+    })
+}
+
+/// `answer` of the audio protocol, readable by a script of the page at
+/// `page` and of no other. The player needs no such leave. A page that
+/// fetches the recording does (where the player cannot load it itself, see
+/// docs/UI-API.md): the protocol is another origin than the page, and the
+/// webview hands a script only what names the script's own origin.
+fn for_page(
+    mut answer: tauri::http::Response<Vec<u8>>,
+    page: Option<&tauri::Url>,
+) -> tauri::http::Response<Vec<u8>> {
+    use tauri::http::{header, HeaderValue};
+    let origin = page
+        .and_then(origin_of)
+        .and_then(|o| HeaderValue::from_str(&o).ok());
+    if let Some(origin) = origin {
+        answer
+            .headers_mut()
+            .insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
+    }
+    answer
+}
+
 /// Answers the window's request for a memory's audio. Only an unlocked
 /// protected library is played this way; a plain one plays its files.
 fn answer_audio(
@@ -2909,7 +2942,11 @@ pub fn run() {
         // long recording takes seconds to unlock and decode
         .register_asynchronous_uri_scheme_protocol(AUDIO_SCHEME, |ctx, request, responder| {
             let app = ctx.app_handle().clone();
-            std::thread::spawn(move || responder.respond(answer_audio(&app, &request)));
+            let window = ctx.webview_label().to_string();
+            std::thread::spawn(move || {
+                let page = app.get_webview_window(&window).and_then(|w| w.url().ok());
+                responder.respond(for_page(answer_audio(&app, &request), page.as_ref()))
+            });
         })
         .manage(Door {
             lib: lib.clone(),
@@ -3284,6 +3321,40 @@ mod tests {
         lib.lock();
         *state.playing.lock().unwrap() = None;
         assert!(playing(&state, take_id).is_err());
+    }
+
+    #[test]
+    fn only_the_page_of_the_window_that_asked_may_fetch_a_recording() {
+        use tauri::http::header::ACCESS_CONTROL_ALLOW_ORIGIN;
+        let wav = vec![7u8; 4096];
+        let allowed = |page: Option<&str>| {
+            let page = page.map(|p| tauri::Url::parse(p).unwrap());
+            let answer = for_page(audio_response(&wav, None), page.as_ref());
+            assert_eq!(answer.body(), &wav, "the recording itself is untouched");
+            let named: Vec<String> = answer
+                .headers()
+                .get_all(ACCESS_CONTROL_ALLOW_ORIGIN)
+                .iter()
+                .map(|v| v.to_str().unwrap().to_string())
+                .collect();
+            named
+        };
+        // Lake's page as a packaged build has it, on Windows, and in a development build
+        assert_eq!(
+            allowed(Some("tauri://localhost/index.html")),
+            ["tauri://localhost"]
+        );
+        assert_eq!(
+            allowed(Some("http://tauri.localhost/")),
+            ["http://tauri.localhost"]
+        );
+        assert_eq!(
+            allowed(Some("http://localhost:1420/?library=locked")),
+            ["http://localhost:1420"]
+        );
+        // never every page, and none when the window or its page is not known
+        assert!(allowed(None).is_empty());
+        assert!(allowed(Some("data:text/html,hello")).is_empty());
     }
 
     #[test]

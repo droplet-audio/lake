@@ -186,3 +186,9 @@ these besides the asset protocol). The backend answers it with the recording as 
 its memory (a WAV file as it is, any other decoded as the player's copy would be), whole or
 in the byte ranges the player asks for, at most 1000 KiB an answer. It holds one recording
 at a time, answers only for an unlocked protected library, and writes nothing.
+
+Each answer names the page of the window that asked, and no other, in
+`Access-Control-Allow-Origin` (`tauri://localhost`, on Windows `http://tauri.localhost`, in
+a development build the dev server). The player does not need that. A script of the page
+that fetches the recording does, because the protocol is another origin than the page:
+without it the webview keeps the answer from the script.
