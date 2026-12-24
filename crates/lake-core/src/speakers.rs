@@ -585,12 +585,6 @@ impl Speakers {
             .find(|s| s.id == id)
             .map(|s| s.label.as_str())
     }
-
-    pub fn is_me(&self, id: &str) -> bool {
-        self.speakers
-            .iter()
-            .any(|s| s.id == id && s.voice_id.as_deref() == Some(ME))
-    }
 }
 
 /// Puts names on a diarization: wearer cues (one per voice, Droplet clips
