@@ -2328,11 +2328,14 @@ pub struct LibraryLock {
     can_protect: bool,
     /// Whether a fingerprint opens this library on this computer.
     touch_id: TouchId,
+    /// For a protected library on a computer whose fingerprint check cannot
+    /// be used now: the system's reason, for Settings to show.
+    touch_id_why: Option<String>,
 }
 
 /// Opening a protected library with a fingerprint (Touch ID on a Mac): the
 /// library's key is kept in the system's key store, and Lake asks for the
-/// fingerprint before it takes it from there.
+/// fingerprint before it opens the library with it.
 #[derive(Serialize, Debug, Clone, Copy, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum TouchId {
@@ -2355,6 +2358,15 @@ fn touch_id_of(
     match lib.vault().ok().flatten().map(|v| kept::kept_in(store, &v)) {
         Some(Ok(Some(_))) => TouchId::On,
         _ => TouchId::Off,
+    }
+}
+
+/// Why a fingerprint cannot be asked for to open this protected library,
+/// where the system has such a check and it cannot be used now.
+fn touch_id_why_of(lib: &Library, reader: &Result<(), Option<String>>) -> Option<String> {
+    match reader {
+        Err(Some(why)) if lib.is_protected() => Some(why.clone()),
+        _ => None,
     }
 }
 
@@ -2427,13 +2439,14 @@ async fn set_touch_id(app: AppHandle, on: bool) -> CmdResult<TouchId> {
             .ok_or("The library is not open.")?;
         let store = lake_core::connections::keys::store();
         set_touch_id_in(&state.lib, store, on, &mut presence::check).map_err(err)?;
-        Ok(touch_id_of(&state.lib, presence::available(), store))
+        Ok(touch_id_of(&state.lib, presence::reader().is_ok(), store))
     })
     .await
 }
 
 fn lock_of(door: &Door) -> LibraryLock {
     let lib = &door.lib;
+    let reader = presence::reader();
     LibraryLock {
         path: lib.root.to_string_lossy().into_owned(),
         protected: lib.is_protected(),
@@ -2441,11 +2454,8 @@ fn lock_of(door: &Door) -> LibraryLock {
         setting_up: door.setup.lock().unwrap().is_some(),
         can_protect: !lib.is_protected() && lake_core::index::can_lock(),
         // the key store is asked only where a fingerprint can be
-        touch_id: if presence::available() {
-            touch_id_of(lib, true, lake_core::connections::keys::store())
-        } else {
-            TouchId::Unavailable
-        },
+        touch_id: touch_id_of(lib, reader.is_ok(), lake_core::connections::keys::store()),
+        touch_id_why: touch_id_why_of(lib, &reader),
     }
 }
 
@@ -3728,6 +3738,17 @@ mod tests {
         // a plain library is never offered it
         let plain = Library::open_or_create(tmp.path().join("Plain")).unwrap();
         assert_eq!(touch_id_of(&plain, true, &store), TouchId::Unavailable);
+
+        // a reader that cannot be used now: Settings is told why, for a
+        // protected library only, and never where Lake has no such check
+        let shut = Err(Some("The lid is closed.".to_string()));
+        assert_eq!(
+            touch_id_why_of(&lib, &shut).as_deref(),
+            Some("The lid is closed.")
+        );
+        assert_eq!(touch_id_why_of(&lib, &Ok(())), None);
+        assert_eq!(touch_id_why_of(&lib, &Err(None)), None);
+        assert_eq!(touch_id_why_of(&plain, &shut), None);
         assert!(set_touch_id_in(&plain, &store, true, &mut yes).is_err());
     }
 

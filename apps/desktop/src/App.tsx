@@ -39,11 +39,13 @@ import { Rules } from "./components/Rules";
 import { Today } from "./components/Today";
 import type { StepActions } from "./components/StepCard";
 import { Protect } from "./components/Protect";
+import { TouchIdOffer } from "./components/TouchIdOffer";
 import { Unlock } from "./components/Unlock";
 import { UpdateChip } from "./components/UpdateChip";
 import { UpdateDialog } from "./components/UpdateDialog";
 import { UpdatePrompt } from "./components/UpdatePrompt";
 import { dayKey, errorMessage, formatDuration, weekday } from "./lib/format";
+import { markOffered, offersTouchId, wasOffered } from "./lib/touchIdOffer";
 import {
   DEFAULT_LAYOUT, LIST_MAX, LIST_MIN, RAIL_MAX, RAIL_MIN_OPEN,
   clampList, clampRail, loadLayout, railWidth, saveLayout, type Layout,
@@ -73,18 +75,33 @@ export default function App() {
     apiReady.then((a) => {
       setApi(a);
       a.libraryLock()
-        .catch((): LibraryLock => ({ path: "", protected: false, locked: false, setting_up: false, can_protect: false, touch_id: "unavailable" }))
+        .catch(
+          (): LibraryLock => ({
+            path: "",
+            protected: false,
+            locked: false,
+            setting_up: false,
+            can_protect: false,
+            touch_id: "unavailable",
+            touch_id_why: null,
+          }),
+        )
         .then(setLock);
     });
   }, []);
+  // Touch ID is offered once by Lake itself: after protecting, or after the passphrase (lib/touchIdOffer).
+  const [offering, setOffering] = useState(false);
   if (!api || !lock) return null;
   if (lock.locked) {
-    const opened = () => setLock({ ...lock, locked: false });
+    const opened = (by: "passphrase" | "touch_id") => {
+      setOffering(offersTouchId(lock.touch_id, by, wasOffered(lock.path)));
+      setLock({ ...lock, locked: false });
+    };
     return (
       <Unlock
         path={lock.path}
-        onUnlock={(secret) => api.unlockLibrary(secret).then(opened)}
-        onTouchId={lock.touch_id === "on" ? () => api.unlockWithTouchId().then(opened) : undefined}
+        onUnlock={(secret) => api.unlockLibrary(secret).then(() => opened("passphrase"))}
+        onTouchId={lock.touch_id === "on" ? () => api.unlockWithTouchId().then(() => opened("touch_id")) : undefined}
       />
     );
   }
@@ -99,9 +116,24 @@ export default function App() {
           api
             .libraryLock()
             .catch((): LibraryLock => ({ ...lock, protected: true, locked: false, setting_up: false, can_protect: false }))
-            .then(setLock)
+            .then((now) => {
+              setOffering(offersTouchId(now.touch_id, "setup", wasOffered(now.path)));
+              setLock(now);
+            })
         }
         onCancel={() => setLock({ ...lock, setting_up: false })}
+      />
+    );
+  }
+  if (offering) {
+    return (
+      <TouchIdOffer
+        path={lock.path}
+        onUse={() => api.setTouchId(true).then((touch_id) => setLock({ ...lock, touch_id }))}
+        onDone={() => {
+          markOffered(lock.path);
+          setOffering(false);
+        }}
       />
     );
   }

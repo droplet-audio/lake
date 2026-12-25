@@ -1165,8 +1165,9 @@ export function createMockApi(): LakeApi {
   let locked = protectedLibrary;
   let settingUp = params.get("library") === "protect";
   let chosen = false;
-  // `?touchid=on` or `off`: a computer with a fingerprint reader
+  // `?touchid=on` or `off`: a computer with a fingerprint reader; `notnow`: one whose reader cannot be used
   let touchId: TouchId = params.get("touchid") === "on" ? "on" : params.get("touchid") === "off" ? "off" : "unavailable";
+  const touchIdWhy = params.get("touchid") === "notnow" ? "Biometry is not available on this device." : null;
 
   return {
     libraryLock: async () => ({
@@ -1176,6 +1177,7 @@ export function createMockApi(): LakeApi {
       setting_up: settingUp,
       can_protect: !protectedLibrary,
       touch_id: protectedLibrary ? touchId : "unavailable",
+      touch_id_why: protectedLibrary ? touchIdWhy : null,
     }),
     unlockWithTouchId: async () => {
       // the system's own prompt, and the finger
