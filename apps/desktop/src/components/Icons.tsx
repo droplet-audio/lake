@@ -142,6 +142,60 @@ export function GearIcon({ className }: IconProps) {
   );
 }
 
+export function FolderIcon({ className }: IconProps) {
+  return (
+    <svg {...base(className)}>
+      <path d="M2 4.5a1 1 0 0 1 1-1h3.2l1.5 1.7H13a1 1 0 0 1 1 1v5.8a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V4.5Z" />
+    </svg>
+  );
+}
+
+export function TagIcon({ className }: IconProps) {
+  return (
+    <svg {...base(className)}>
+      <path d="M2.5 3.5a1 1 0 0 1 1-1h4.1l6 6a1 1 0 0 1 0 1.4l-3.7 3.7a1 1 0 0 1-1.4 0l-6-6z" />
+      <circle cx="5.5" cy="5.5" r="0.6" />
+    </svg>
+  );
+}
+
+export function PersonIcon({ className }: IconProps) {
+  return (
+    <svg {...base(className)}>
+      <circle cx="8" cy="5.5" r="2.5" />
+      <path d="M3 13.5c.5-2.6 2.5-4 5-4s4.5 1.4 5 4" />
+    </svg>
+  );
+}
+
+/** A model: something that runs on this computer. */
+export function ChipIcon({ className }: IconProps) {
+  return (
+    <svg {...base(className)}>
+      <rect x="4" y="4" width="8" height="8" rx="1" />
+      <path d="M6.5 1.5V4M9.5 1.5V4M6.5 12v2.5M9.5 12v2.5M1.5 6.5H4M1.5 9.5H4M12 6.5h2.5M12 9.5h2.5" />
+    </svg>
+  );
+}
+
+/** Out of Lake: the arrow leaves the tray, where ImportIcon's arrow lands in it. */
+export function ExportIcon({ className }: IconProps) {
+  return (
+    <svg {...base(className)}>
+      <path d="M8 10V2.5M5 5.5l3-3 3 3M2.5 10.5v2a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-2" />
+    </svg>
+  );
+}
+
+export function LinkIcon({ className }: IconProps) {
+  return (
+    <svg {...base(className)}>
+      <path d="M6.8 9.2a3 3 0 0 0 4.2 0l2-2a3 3 0 0 0-4.2-4.2l-.8.8" />
+      <path d="M9.2 6.8a3 3 0 0 0-4.2 0l-2 2a3 3 0 0 0 4.2 4.2l.8-.8" />
+    </svg>
+  );
+}
+
 export function ImportIcon({ className }: IconProps) {
   return (
     <svg {...base(className)}>
