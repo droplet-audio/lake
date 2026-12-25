@@ -210,5 +210,9 @@ its memory (a WAV file as it is, any other decoded as the player's copy would be
 in the byte ranges the player asks for, at most 1000 KiB an answer. It holds one recording
 at a time, answers only for an unlocked protected library, and writes nothing.
 
-On Linux the player cannot load this protocol either (see above), and the media server
-sends files only, so a protected library's recordings do not play on Linux yet.
+On Linux the player cannot load this protocol either (see above), so there the media server
+sends a protected library's recording too: `audioUrl` gives `<server and secret>.memory/<id>`,
+an address no file has (a file's goes on with `/`), and the server asks the backend for the
+same WAV it holds for the `lake-audio` protocol and sends it from memory, whole or in the
+byte ranges asked for. The server can ask only once an unlocked protected library has
+started, and it refuses such an address like any other without the secret.
