@@ -2269,6 +2269,122 @@ button.seg__speaker:hover {
   font-size: var(--fs-sm);
 }
 
+/* A list of pages beside the page that is open. The list stays put while the page scrolls. */
+.settings-pages {
+  max-width: 920px;
+  padding: var(--sp-2) var(--page-x) var(--sp-6);
+  display: grid;
+  grid-template-columns: 184px minmax(0, 1fr);
+  align-items: start;
+  gap: var(--sp-5);
+}
+
+.settings-pages__side {
+  position: sticky;
+  top: var(--sp-2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  min-width: 0;
+}
+
+.settings-pages__side .search__input {
+  padding-right: 26px;
+}
+
+.settings-pages__nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.settings-pages__item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-2);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.settings-pages__item .icon {
+  flex: none;
+}
+
+.settings-pages__item:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.settings-pages__item--on,
+.settings-pages__item--on:hover {
+  background: var(--accent-soft);
+  color: var(--text);
+  font-weight: 500;
+}
+
+.settings-pages__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  min-width: 0;
+}
+
+/* a place with no panel in it takes no room, so it leaves no gap */
+.settings-pages__slot {
+  display: contents;
+}
+
+.settings-pages__slot[hidden] {
+  display: none;
+}
+
+.settings-pages__none {
+  padding: var(--sp-3) 0;
+  color: var(--text-2);
+}
+
+/* a row that says what was searched for */
+.settings-pages .field[data-hit] {
+  box-shadow: inset 2px 0 0 var(--accent);
+  background: var(--accent-soft);
+}
+
+.settings-pages__side .settings__saved {
+  min-height: 1.4em;
+  padding: 0 10px;
+}
+
+/* a narrow pane: the pages become a row above */
+.detail--settings {
+  container-type: inline-size;
+}
+
+@container (max-width: 700px) {
+  .settings-pages {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--sp-3);
+  }
+
+  .settings-pages__side {
+    position: static;
+  }
+
+  .settings-pages__nav {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+
+  .settings-pages__side .settings__saved {
+    display: none;
+  }
+}
+
 .panel {
   border: 1px solid var(--hairline);
   border-radius: var(--radius);

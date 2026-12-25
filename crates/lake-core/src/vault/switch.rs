@@ -152,15 +152,22 @@ pub fn turn_on_from(
         left,
         ..Report::default()
     };
+    let copies = copies_beside(&files);
     for (i, path) in files.iter().enumerate() {
-        match lock_in_place(path, key, &lock).with_context(|| format!("lock {}", path.display()))? {
-            Done::Changed(bytes) => {
-                report.changed += 1;
-                report.bytes += bytes;
+        if copies.contains(path) && !path.exists() {
+            // a copy left beside a file: locking that file wrote over it
+        } else {
+            match lock_in_place(path, key, &lock)
+                .with_context(|| format!("lock {}", path.display()))?
+            {
+                Done::Changed(bytes) => {
+                    report.changed += 1;
+                    report.bytes += bytes;
+                }
+                Done::Already => report.already += 1,
+                Done::NotOurs => report.left.push(path.clone()),
+                Done::Damaged => unreachable!("only unlocking finds damage"),
             }
-            Done::Already => report.already += 1,
-            Done::NotOurs => report.left.push(path.clone()),
-            Done::Damaged => unreachable!("only unlocking finds damage"),
         }
         let step = Step {
             done: i + 1,
@@ -247,15 +254,26 @@ pub fn turn_off(
         ..Report::default()
     };
     let mut damaged = Vec::new();
+    let copies = copies_beside(&files);
     for (i, path) in files.iter().enumerate() {
-        match unlock_in_place(path, key).with_context(|| format!("unlock {}", path.display()))? {
-            Done::Changed(bytes) => {
-                report.changed += 1;
-                report.bytes += bytes;
+        if copies.contains(path) && !path.exists() {
+            // a copy left beside a file: unlocking that file wrote over it
+        } else {
+            match unlock_in_place(path, key)
+                .with_context(|| format!("unlock {}", path.display()))?
+            {
+                Done::Changed(bytes) => {
+                    report.changed += 1;
+                    report.bytes += bytes;
+                }
+                Done::Already => report.already += 1,
+                Done::NotOurs => report.left.push(path.clone()),
+                // the half-made locked copy of the file it is beside, which
+                // is whole and comes before it: nothing is lost with it
+                Done::Damaged if copies.contains(path) => std::fs::remove_file(path)
+                    .with_context(|| format!("remove {}", path.display()))?,
+                Done::Damaged => damaged.push(path.clone()),
             }
-            Done::Already => report.already += 1,
-            Done::NotOurs => report.left.push(path.clone()),
-            Done::Damaged => damaged.push(path.clone()),
         }
         let step = Step {
             done: i + 1,
@@ -342,6 +360,14 @@ enum Done {
     Already,
     NotOurs,
     Damaged,
+}
+
+/// Where the new copy of each of `files` is written before it takes the
+/// file's place (`library::beside`). A Lake that was stopped while it wrote
+/// one leaves it there, half made, and the walk finds it as a file of its
+/// own after the file it belongs to.
+fn copies_beside(files: &[PathBuf]) -> std::collections::HashSet<PathBuf> {
+    files.iter().map(|f| library::beside(f)).collect()
 }
 
 /// Whether the file at `path` begins as a locked file does.
