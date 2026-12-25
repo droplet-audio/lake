@@ -572,7 +572,7 @@ fn protect(cli: &Cli, check: bool) -> Result<()> {
     let root = cli.library.clone().unwrap_or_else(Library::default_root);
     let lib = Library::open_or_create(&root)?;
     if !lake_core::index::can_lock() {
-        bail!("This build of Lake cannot protect a library yet (not on Windows).");
+        bail!("This build of Lake cannot protect a library.");
     }
     if let Some(vault) = lib.vault()? {
         if vault.state.as_deref() == Some(switch::TURNING_OFF) {
@@ -947,7 +947,7 @@ fn read_key(prompt: &str) -> Result<String> {
         }
         #[cfg(not(unix))]
         {
-            eprintln!("(the key shows as you type on this system; clear the window after)");
+            eprintln!("(what you type shows on this system; clear the window after)");
             stdin.read_line(&mut key)?;
         }
     } else {
@@ -1110,7 +1110,20 @@ fn connect(
     Ok(())
 }
 
+/// The stack `lake` runs on. The first thread of a program gets 1 MB on
+/// Windows, and in a build without optimisation the table of commands alone
+/// needs more than that, so `lake` does its work on a thread of its own.
+const STACK: usize = 8 * 1024 * 1024;
+
 fn main() -> Result<()> {
+    std::thread::Builder::new()
+        .stack_size(STACK)
+        .spawn(run)?
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
+fn run() -> Result<()> {
     #[cfg(unix)]
     unsafe {
         libc::signal(libc::SIGPIPE, libc::SIG_DFL);

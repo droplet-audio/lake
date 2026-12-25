@@ -48,6 +48,26 @@ if [[ -n "${TAURI_SIGNING_PRIVATE_KEY:-}${TAURI_SIGNING_PRIVATE_KEY_PATH:-}" ]];
   exit 1
 fi
 
+# On Windows this runs in Git Bash, whose own Perl comes first on the path and
+# lacks modules that OpenSSL's configure uses. OpenSSL is built from source
+# there for the index (docs/VAULT.md), so name a Perl that has them: the first
+# on the path that does, or Strawberry Perl where GitHub's machines keep it.
+# OPENSSL_SRC_PERL, if already set, is left as it is.
+if [[ "${OS:-}" == "Windows_NT" && -z "${OPENSSL_SRC_PERL:-}" ]]; then
+  while IFS= read -r perl; do
+    if [[ -n "$perl" ]] && "$perl" -MLocale::Maketext::Simple -MIPC::Cmd -e1 >/dev/null 2>&1; then
+      OPENSSL_SRC_PERL="$(cygpath -m "$perl")"
+      export OPENSSL_SRC_PERL
+      break
+    fi
+  done < <(type -ap perl 2>/dev/null; echo /c/Strawberry/perl/bin/perl.exe)
+  [[ -n "${OPENSSL_SRC_PERL:-}" ]] || {
+    echo "error: no Perl here can configure OpenSSL (the one that comes with Git for Windows cannot). Install Strawberry Perl, or set OPENSSL_SRC_PERL to a full Perl." >&2
+    exit 1
+  }
+  echo "OpenSSL is configured with $OPENSSL_SRC_PERL"
+fi
+
 cd "$ROOT/apps/desktop"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT

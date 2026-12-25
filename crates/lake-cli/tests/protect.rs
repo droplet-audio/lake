@@ -1,7 +1,5 @@
 //! `lake protect` and `lake unprotect`, as a person at a terminal meets
 //! them: the built `lake` is started and answered prompt by prompt.
-//! Not on Windows, where Lake cannot protect a library yet.
-#![cfg(not(windows))]
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
@@ -230,7 +228,10 @@ fn a_library_is_protected_used_and_unprotected_from_the_terminal() {
     untouched(&root);
 
     // and one who does it all. The player's plain copy of the recording,
-    // kept outside the library, goes with it; another library's stays
+    // kept outside the library, goes with it; another library's stays.
+    // (Windows finds the cache folder without asking the environment, so
+    // there the program cannot be shown this test's folder: the two files
+    // are where it does not look, and that part is not checked.)
     let (copy, another) = (
         players_copy(&root, &id),
         players_copy(&root, "01ANOTHERLIBRARY"),
@@ -250,8 +251,10 @@ fn a_library_is_protected_used_and_unprotected_from_the_terminal() {
         "{}",
         ran.out
     );
-    assert!(ran.err.contains("Removed 1 plain copy"), "{}", ran.err);
-    assert!(!copy.exists() && another.exists());
+    if cfg!(not(windows)) {
+        assert!(ran.err.contains("Removed 1 plain copy"), "{}", ran.err);
+        assert!(!copy.exists() && another.exists());
+    }
     let words = words_shown(&ran.err);
     assert_eq!(words.len(), 24, "{}", ran.err);
     assert_eq!(

@@ -897,9 +897,7 @@ mod tests {
         assert!(left.iter().any(|k| k.id == listed[1].id));
     }
 
-    /// What follows needs a library that can be protected, which a Windows
-    /// build cannot make yet (docs/VAULT.md).
-    #[cfg(not(windows))]
+    /// The same in a protected library (docs/VAULT.md).
     mod protected {
         use super::*;
         use lake_core::vault::{self, switch, Key, Vault};

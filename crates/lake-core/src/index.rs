@@ -139,7 +139,7 @@ fn must_lock() -> Result<()> {
     if !can_lock() {
         bail!(
             "this build of Lake cannot keep an index locked, so it cannot open or make a \
-             protected library (not yet on Windows)"
+             protected library"
         );
     }
     Ok(())
@@ -271,7 +271,12 @@ fn rewrite(path: &Path, key: &Key, lock: bool) -> Result<()> {
             }
         }
     }
-    std::fs::File::open(&new)?.sync_all()?;
+    // opened for writing: Windows flushes a file only through such a handle
+    std::fs::File::options()
+        .write(true)
+        .open(&new)
+        .and_then(|copy| copy.sync_all())
+        .with_context(|| format!("flush {}", new.display()))?;
     drop(from);
     // what SQLite kept beside the old file must not be read into the new one
     for old in beside(path) {
@@ -699,34 +704,17 @@ mod tests {
     use super::*;
 
     /// Not a secret: the key the files in `vault/testdata` are locked with.
-    #[cfg(not(windows))]
     const TEST_WORDS: &str = "hamster diagram private dutch cause delay private meat slide \
         toddler razor book happy fancy gospel tennis maple dilemma loan word shrug inflict \
         delay length";
 
-    /// Where this build cannot lock an index it says so, before anything is
-    /// read or written, and never leaves a plain file where a locked one
-    /// was asked for.
+    /// Lake is built with SQLCipher on every system. Plain SQLite would
+    /// take a key without a word and write a plain file.
     #[test]
-    fn a_build_that_cannot_lock_says_so_and_writes_nothing() {
-        assert_eq!(can_lock(), !cfg!(windows));
-        if can_lock() {
-            return;
-        }
-        let tmp = tempfile::tempdir().unwrap();
-        let path = tmp.path().join("lake.sqlite");
-        let key = Key::generate();
-        let refused = Index::open_locked(&path, &key).err().unwrap();
-        assert!(format!("{refused:#}").contains("cannot keep an index locked"));
-        assert!(!path.exists());
-        drop(Index::open_path(&path).unwrap());
-        let plain = std::fs::read(&path).unwrap();
-        assert!(lock_file(&path, &key).is_err());
-        assert!(unlock_file(&path, &key).is_err());
-        assert_eq!(std::fs::read(&path).unwrap(), plain);
+    fn this_build_can_lock_an_index() {
+        assert!(can_lock());
     }
 
-    #[cfg(not(windows))]
     #[test]
     fn an_index_locked_long_ago_still_opens() {
         // written by SQLCipher 4.19 with the settings it comes with; the
@@ -760,7 +748,6 @@ mod tests {
         assert_eq!(said(&index).unwrap(), "Locked long ago, opened today.");
     }
 
-    #[cfg(not(windows))]
     #[test]
     fn there_is_nothing_to_lock_where_there_is_no_index() {
         let tmp = tempfile::tempdir().unwrap();

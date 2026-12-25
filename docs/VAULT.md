@@ -4,8 +4,8 @@ A library can be locked with a key of its own, so that its files are unreadable 
 This file is the format. It only grows.
 
 What exists today: `lake protect` turns a library into a protected one and `lake unprotect`
-turns it back (below), on a Mac and on Linux. A library without `vault.json` is read and
-written exactly as before.
+turns it back (below). A library without `vault.json` is read and written exactly as
+before.
 
 What a protected library does not do yet:
 
@@ -13,8 +13,7 @@ What a protected library does not do yet:
 - run hooks, plugins' programs or your own scripts (they are handed the paths of a memory's
   files, which are locked files there, so Lake does not start them: docs/HOOKS.md,
   docs/PLUGINS.md);
-- record (`lake record` writes a plain file as the sound comes in, and refuses);
-- work on Windows (see "The index").
+- record (`lake record` writes a plain file as the sound comes in, and refuses).
 
 Not locked yet, and so not safe to rely on once the app opens such a library: a recording
 as it is being made (`inbox/`), and the copy the player makes in the app's cache when it
@@ -35,7 +34,8 @@ library is unlocked.
 
 `lake protect` on a plain library, after a plain "yes":
 
-1. asks for a passphrase twice (at least 8 characters; not shown as it is typed);
+1. asks for a passphrase twice (at least 8 characters; not shown as it is typed, except on
+   Windows, where the terminal shows it and the command says so);
 2. shows the 24 recovery words, on the terminal only, and asks three of them back by number;
 3. only then locks the library (`vault::switch::turn_on`, below), with a line of progress.
 
@@ -173,10 +173,10 @@ Its key is made from the library key, so that nothing more has to be kept: HKDF-
 key's 32 bytes, no salt, the text `lake index 1` as the info (`Key::derived`), given to
 SQLCipher as 32 raw bytes (`PRAGMA key = "x'…'"`), not as a passphrase.
 
-- Not on Windows yet. A Windows build of Lake keeps plain SQLite, because building SQLCipher
-  there needs OpenSSL built from source and a Perl the release build does not find. It
-  cannot open or make a protected library and says so (`index::can_lock`): plain SQLite
-  would take a key without a word and write a plain file.
+- Every build of Lake reads its index with SQLCipher: with the system's own crypto on a
+  Mac, with OpenSSL built into Lake on Linux and Windows. A build made with plain SQLite
+  would take a key without a word and write a plain file, so `index::can_lock` asks the
+  library it was built with, and nothing is protected or opened where the answer is no.
 - `Index::open` gives the locked index of an unlocked protected library, and makes it if
   there is none. For a locked library it fails, and a plain index in a protected library is
   refused, not read. A plain library's index is the plain SQLite file it always was, opened
