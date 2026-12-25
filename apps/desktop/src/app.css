@@ -67,11 +67,17 @@ p {
 
 /* ---------- controls ---------- */
 
+/* The text's line is as tall as the button, which centres the letters, and an
+   icon is placed from the text's baseline, so it is level with the letters in
+   any font. Centring the icon against the line box instead depends on the
+   font's ascent and descent and left it up to 2 px off. */
 .btn {
+  --btn-h: 28px;
   display: inline-flex;
-  align-items: center;
+  align-items: baseline;
   gap: var(--sp-1);
-  height: 28px;
+  height: var(--btn-h);
+  line-height: calc(var(--btn-h) - 2px);
   padding: 0 12px;
   border: 1px solid var(--hairline-strong);
   border-radius: var(--radius-sm);
@@ -80,6 +86,15 @@ p {
   box-shadow: var(--shadow);
   white-space: nowrap;
   transition: background-color var(--dur) var(--ease), border-color var(--dur) var(--ease), opacity var(--dur) var(--ease);
+}
+
+/* The icon's middle sits on the middle of a capital letter (capitals are about
+   0.72em tall). The negative margin keeps the icon from making the line taller. */
+.btn .icon {
+  --icon: 14px;
+  position: relative;
+  top: calc(var(--icon) / 2 - 0.36em);
+  margin-top: calc(-1 * var(--icon));
 }
 
 .btn:hover {
@@ -126,7 +141,7 @@ p {
 }
 
 .btn--small {
-  height: 24px;
+  --btn-h: 24px;
   padding: 0 var(--sp-2);
   font-size: var(--fs-sm);
 }
@@ -3356,12 +3371,11 @@ button.gmap__row:hover {
 .builder__add {
   align-self: flex-start;
   margin-left: calc(72px + var(--sp-2));
-  display: inline-flex;
-  align-items: center;
   gap: 6px;
 }
 
-.builder__add svg {
+.builder__add .icon {
+  --icon: 12px;
   width: 12px;
   height: 12px;
 }
@@ -3486,8 +3500,6 @@ button.gmap__row:hover {
 }
 
 .pickbar .btn {
-  display: inline-flex;
-  align-items: center;
   gap: 4px;
 }
 

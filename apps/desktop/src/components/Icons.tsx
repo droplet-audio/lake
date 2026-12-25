@@ -153,7 +153,7 @@ export function ImportIcon({ className }: IconProps) {
 export function FolderIcon({ className }: IconProps) {
   return (
     <svg {...base(className)}>
-      <path d="M2 4.5a1 1 0 0 1 1-1h3.2l1.5 1.7H13a1 1 0 0 1 1 1v5.8a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V4.5Z" />
+      <path d="M2 4.1a1 1 0 0 1 1-1h3.2l1.5 1.7H13a1 1 0 0 1 1 1v5.8a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V4.1Z" />
     </svg>
   );
 }
