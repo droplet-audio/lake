@@ -13,9 +13,10 @@ change saves you work: say what you want to change and why, and wait for a yes.
    ```sh
    cargo fmt --all --check
    cargo clippy --workspace --all-targets -- -D warnings
-   cargo test --workspace
-   cd apps/desktop && pnpm install && pnpm lint && pnpm build
+   cargo test --workspace        # on Linux: xvfb-run -a cargo test --workspace
+   cd apps/desktop && pnpm install && pnpm lint && pnpm test && pnpm build
    ```
+   With [just](https://github.com/casey/just), `just check` and `just test` run the same.
 3. Add a line under `Unreleased` in [CHANGELOG.md](CHANGELOG.md) if a person using Lake would
    notice the change.
 4. Open a pull request. CI does not start on a pull request from a fork until a maintainer

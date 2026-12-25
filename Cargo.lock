@@ -3140,6 +3140,7 @@ dependencies = [
  "anyhow",
  "auto-launch",
  "base64 0.23.1",
+ "gtk",
  "jiff",
  "lake-audio",
  "lake-core",
@@ -3160,6 +3161,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "webkit2gtk",
 ]
 
 [[package]]
