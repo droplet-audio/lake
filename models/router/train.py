@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Train and evaluate Lake's memory router (models/router/heads.json).
 
-The router gives every memory at least one of four labels: conversation, reminder and
-research where they fit (more than one at a time), and memory for everything else. It
+The router gives every memory at least one of three labels: conversation and reminder
+where they fit (both at a time if so), and memory for everything else. It
 embeds short spans of the transcript with a small sentence-embedding model and scores them
-with one logistic head each for conversation, reminder and research, and one for media
+with one logistic head each for conversation and reminder, and one for media
 (TV, radio: never shown as a label, its parts are set aside before the others are read).
 This script trains those heads and measures them; the Rust side (crates/lake-ml/src/
 router.rs) runs the same spans, the same embedder and the same heads.
@@ -42,23 +42,23 @@ warnings.filterwarnings("ignore", category=FutureWarning)
 HERE = Path(__file__).resolve().parent
 # What a memory can be called. "memory" has no head: it is what a clip is when it is none
 # of the others (a thought, a note, a mic test, a film in the room).
-LABELS = ["memory", "conversation", "reminder", "research"]
-SPECIFIC = ["conversation", "reminder", "research"]
+LABELS = ["memory", "conversation", "reminder"]
+SPECIFIC = ["conversation", "reminder"]
 # What is trained. "media" is not a label: its passages are set aside and shown dimmed.
 # "list" is not a label either: something to add to a list is a reminder, and a sentence is
 # a reminder when the reminder head or the list head says so (see `span_scores`).
-HEADS = ["conversation", "reminder", "research", "media", "list"]
+HEADS = ["conversation", "reminder", "media", "list"]
 # Labels a single sentence can set off (a clip takes its best span), and their heads.
-SPAN_LABELS = ["reminder", "research"]
-SPAN_HEADS = ["reminder", "research", "list"]
+SPAN_LABELS = ["reminder"]
+SPAN_HEADS = ["reminder", "list"]
 # Heads that describe the whole passage (scored per chunk, a clip takes the mean).
 PASSAGE_LABELS = ["conversation", "media"]
-# The data files were written for six labels. "idea" is now a plain memory. Something to
-# add to a list ("we're out of milk, put it on the shopping list") is a reminder.
+# The data files were written for six labels. "idea" and "research" are now a plain memory.
+# Something to add to a list ("we're out of milk, put it on the shopping list") is a reminder.
 
 
 def today(labels) -> set[str]:
-    """A row's labels as they are read today (the files still say idea, list, media)."""
+    """A row's labels as they are read today (the files still say idea, research, list, media)."""
     out = set(labels)
     if "list" in out:
         out.add("reminder")
@@ -90,7 +90,7 @@ def span_scores(heads, thresholds, E) -> dict[str, np.ndarray]:
     that one threshold (the reminder head's) decides."""
     rem = heads["reminder"](E)
     lst = onto(heads["list"](E), thresholds["list"], thresholds["reminder"])
-    return {"reminder": np.maximum(rem, lst), "research": heads["research"](E)}
+    return {"reminder": np.maximum(rem, lst)}
 
 
 # ---------------------------------------------------------------- spans (mirrors router.rs)
@@ -695,7 +695,7 @@ def labels_of(scores, thresholds) -> set[str]:
 
 
 def wanted(c) -> tuple[set[str], set[str], bool]:
-    """A clip's labels in today's four, the labels not scored for it, and whether it holds
+    """A clip's labels in today's three, the labels not scored for it, and whether it holds
     media. The files say idea, list and media: see `today`."""
     old = set(c["labels"])
     want = today(old) & set(SPECIFIC)
@@ -718,7 +718,7 @@ def prf(tp, fp, fn):
 
 
 def evaluate(emb, heads, thresholds, clips, title, show_errors=False):
-    """The four labels, and apart from them "media": whether a clip that holds TV or film
+    """The three labels, and apart from them "media": whether a clip that holds TV or film
     had any of it set aside (not a label, so not in the F1 or in "exactly right")."""
     stats = {l: [0, 0, 0] for l in LABELS + ["media"]}
     exact = 0
@@ -876,7 +876,7 @@ def main():
             # Conversations: nobody labelled their sentences, so only the two passage labels
             # are scored. Films: every label is scored, since nothing in a film is the wearer's.
             only = None if name == "films" else {"conversation", "media"}
-            # a film is a memory: nothing in it is the wearer's conversation, reminder or research
+            # a film is a memory: nothing in it is the wearer's conversation or reminder
             clips_x = [{"id": f"{name}{i}", "labels": set(l), "only": only, "note": "", "text": t} for i, (t, l) in enumerate(rows)]
             report[f"eval_{name}"] = evaluate(emb, heads, thresholds, clips_x, f"{name}: real speech", False)
     if a.dev_only:

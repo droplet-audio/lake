@@ -42,7 +42,7 @@ out who said it, labels it, and keeps it as plain files in a folder you own.
 
 - **Transcribes on your computer.** Record from the microphone or import wav, flac, mp3, m4a,
   ogg and opus files. Speech recognition is NVIDIA Parakeet, run locally with sherpa-onnx.
-- **Labels every memory** as a Memory, Conversation, Reminder or Research, with a small local
+- **Labels every memory** as a Memory, Conversation or Reminder, with a small local
   model that learns from your corrections ([docs/ROUTER.md](docs/ROUTER.md)).
 - **Knows who is speaking.** Name a voice once and Lake recognises it in later recordings
   ([docs/SPEAKERS.md](docs/SPEAKERS.md)).
