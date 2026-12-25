@@ -230,6 +230,12 @@ export interface LibraryLock {
   locked: boolean;
   /** A plain library waiting to be protected (`prepareProtecting`, `protectLibrary`, `cancelProtecting`): nothing else works until then. */
   setting_up: boolean;
+  /**
+   * A protected library waiting to be made plain again (`unprotectLibrary`, `unprotectWithTouchId`): nothing else
+   * works until then. `asked`: in Settings just before this start, and `cancelUnprotecting` calls it off.
+   * `unfinished`: the unlocking was started and cut off, and has to be finished before the library opens.
+   */
+  turning_off: "asked" | "unfinished" | null;
   /** A plain library that this build of Lake can protect (`beginProtecting`). */
   can_protect: boolean;
   /** Whether a fingerprint (Touch ID on a Mac) opens this library on this computer. */
@@ -245,6 +251,15 @@ export type TouchId = "unavailable" | "off" | "on";
 export interface RecoveryWords {
   words: string[];
   ask: number[];
+}
+
+/** What turning a library's protection off did. */
+export interface Unprotected {
+  /** Files unlocked. */
+  files: number;
+  bytes: number;
+  /** Files left as they are (links, files locked with another key). */
+  left: number;
 }
 
 /** What protecting a library did. */
@@ -677,6 +692,14 @@ export interface LakeApi {
   protectLibrary(words: string[]): Promise<Protected>;
   /** Calls protecting off before anything was locked: the library opens as the plain one it is. */
   cancelProtecting(): Promise<void>;
+  /** Settings > Library, the switch turned off: Lake starts again and the new start asks for the passphrase (`LibraryLock.turning_off`). Rejects with a sentence while Lake is recording or working. */
+  beginUnprotecting(): Promise<void>;
+  /** `secret` is the passphrase or the 24 recovery words: every file is unlocked (`onUnprotecting`) and the library opens as a plain one. Rejects with a sentence when they do not open it; stopped by an error, it can be asked again. */
+  unprotectLibrary(secret: string): Promise<Unprotected>;
+  /** `unprotectLibrary` after a fingerprint, when `LibraryLock.touch_id` is `on`. */
+  unprotectWithTouchId(): Promise<Unprotected>;
+  /** Calls it off before anything was unlocked: the library stays protected and locked. Rejects once the unlocking has started. */
+  cancelUnprotecting(): Promise<void>;
   libraryInfo(): Promise<LibraryInfo>;
   listMemories(limit?: number): Promise<MemorySummary[]>;
   getMemory(id: string): Promise<MemoryDetail>;
@@ -790,6 +813,8 @@ export interface LakeApi {
   onRecording(cb: (status: RecordingStatus) => void): Promise<Unlisten>;
   /** How far `protectLibrary` is: files locked so far, of how many. */
   onProtecting(cb: (done: number, of: number) => void): Promise<Unlisten>;
+  /** How far `unprotectLibrary` is: files unlocked so far, of how many. */
+  onUnprotecting(cb: (done: number, of: number) => void): Promise<Unlisten>;
   onMemoryUpdated(cb: (id: string) => void): Promise<Unlisten>;
   /** A file that was imported is in the library already, as memory `id`; nothing was added. */
   onImportDuplicate(cb: (e: { id: string; name: string }) => void): Promise<Unlisten>;

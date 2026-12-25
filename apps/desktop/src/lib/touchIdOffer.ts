@@ -37,6 +37,16 @@ export function markOffered(path: string, store?: Pick<Storage, "getItem" | "set
   }
 }
 
+/** Forgets that Touch ID was offered for the library at `path`: its protection was turned off, and protecting it again offers it again. */
+export function forgetOffered(path: string, store?: Pick<Storage, "getItem" | "setItem">): void {
+  try {
+    const s = store ?? localStorage;
+    s.setItem(KEY, JSON.stringify(offeredFor(s).filter((p) => p !== path)));
+  } catch {
+    // fine: it is then not offered a second time
+  }
+}
+
 /**
  * Whether to offer Touch ID now that the library is open: a fingerprint could open it on
  * this computer and does not yet, the person did not just use one, and it was not offered

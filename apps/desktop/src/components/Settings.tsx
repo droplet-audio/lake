@@ -64,6 +64,8 @@ interface Props {
   onTouchId: (on: boolean) => Promise<void>;
   /** Lake starts again to set protection up; rejects with a sentence when it cannot right now. */
   onProtect: () => Promise<void>;
+  /** Lake starts again to turn protection off; rejects with a sentence when it cannot right now. */
+  onUnprotect: () => Promise<void>;
   /** `null` until the system has answered. */
   loginItem: LoginItem | null;
   onLoginItem: (enabled: boolean) => Promise<void>;
@@ -103,6 +105,7 @@ export function Settings({
   onUpdateRestart,
   protection,
   onProtect,
+  onUnprotect,
   onTouchId,
   loginItem,
   onLoginItem,
@@ -360,12 +363,23 @@ export function Settings({
                 <label className="field__label" htmlFor="protect-library">
                   <span>{s.library.protect}</span>
                   <span className="field__hint">
-                    {protectError ?? (protection.protected ? s.library.protectedHint : protecting ? s.library.protectConfirm : s.library.protectHint)}
+                    {protectError ??
+                      (protecting
+                        ? protection.protected
+                          ? s.library.unprotectConfirm
+                          : s.library.protectConfirm
+                        : protection.protected
+                          ? s.library.protectedHint
+                          : s.library.protectHint)}
                   </span>
                 </label>
                 <div className="field__control">
                   {protecting ? (
-                    <span className="confirm" role="alertdialog" aria-label={s.library.protectConfirm}>
+                    <span
+                      className="confirm"
+                      role="alertdialog"
+                      aria-label={protection.protected ? s.library.unprotectConfirm : s.library.protectConfirm}
+                    >
                       <button
                         type="button"
                         className="btn btn--small btn--primary"
@@ -373,14 +387,14 @@ export function Settings({
                         onClick={() =>
                           void run("protect", () =>
                             // on success Lake is starting again; a refusal is a sentence to show
-                            onProtect().catch((e: unknown) => {
+                            (protection.protected ? onUnprotect : onProtect)().catch((e: unknown) => {
                               setProtectError(errorMessage(e));
                               setProtecting(false);
                             }),
                           )
                         }
                       >
-                        {s.library.protectYes}
+                        {protection.protected ? s.library.unprotectYes : s.library.protectYes}
                       </button>
                       <button type="button" className="btn btn--quiet btn--small" autoFocus onClick={() => setProtecting(false)}>
                         {s.library.protectNo}
@@ -392,7 +406,6 @@ export function Settings({
                       type="checkbox"
                       className="switch"
                       checked={protection.protected}
-                      disabled={protection.protected}
                       onChange={() => {
                         setProtectError(null);
                         setProtecting(true);
