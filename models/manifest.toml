@@ -61,38 +61,46 @@ model = "silero_vad.onnx"
 id = "multilingual-e5-base"
 kind = "text-embedder"
 name = "multilingual-e5-base (intfloat)"
-# Three files, each pinned to one revision and verified (see [[model.parts]]).
+# Three files of one release, each verified (see [[model.parts]]).
 # Licence checked 2026-12-20: the model card says MIT; XLM-RoBERTa, which it is
-# fine-tuned from, is MIT as well. The weights come as 16-bit floats from
-# mlx-community's conversion (MIT): every one of the 278,043,648 values is
-# bit-identical to intfloat's 32-bit file (all of them are exact 16-bit values),
-# so scores do not change and the download halves. Lake widens them to 32 bits
-# on load.
-url = "https://huggingface.co/intfloat/multilingual-e5-base/tree/d128750597153bb5987e10b1c3493a34e5a4502a"
+# fine-tuned from, is MIT as well. config.json and tokenizer.json are
+# intfloat's own files (revision d128750597153bb5987e10b1c3493a34e5a4502a).
+# model.gguf is that revision's weights, written by
+# crates/lake-ml/examples/pack_embedder.rs: the word table (192 of the 278
+# million weights) at 8 bits a weight, every other matrix as 16-bit floats,
+# which hold the original's values exactly. 375 MB instead of 556 MB. Lake
+# expands it to 32-bit floats on load, so the model runs as before, and labels
+# and search measure the same as from the float file (docs/ROUTER.md).
+url = "https://github.com/droplet-audio/multilingual-e5-8bit-embedding/releases/tag/multilingual-e5-8bit1.0-0.3b"
 sha256 = ""
-size = 573193982
+size = 392245722
 license = "MIT"
 languages = ["multilingual"]
-notes = "Tells conversations and reminders apart from your other memories, and finds TV and film in a clip. About 100 languages; Lake's router was trained in English and checked in Hungarian and German. 573 MB on disk."
+notes = "Tells conversations and reminders apart from your other memories, and finds TV and film in a clip. About 100 languages; Lake's router was trained in English and checked in Hungarian and German. 392 MB on disk."
 [model.files]
 config = "config.json"
 tokenizer = "tokenizer.json"
+weights = "model.gguf"
+# Lake 0.4 and older downloaded all the weights as 16-bit floats (573 MB with
+# the other two files). Lake still reads that file, so a library that has it
+# is not asked to download the model again.
+[model.older_files]
 weights = "model.safetensors"
 [[model.parts]]
 file = "config.json"
-url = "https://huggingface.co/intfloat/multilingual-e5-base/resolve/d128750597153bb5987e10b1c3493a34e5a4502a/config.json"
+url = "https://github.com/droplet-audio/multilingual-e5-8bit-embedding/releases/download/multilingual-e5-8bit1.0-0.3b/config.json"
 sha256 = "9dab198f24c8c0879e481cf7822005d5ecbceedbacb390ffafa594e28d31bac4"
 size = 694
 [[model.parts]]
 file = "tokenizer.json"
-url = "https://huggingface.co/intfloat/multilingual-e5-base/resolve/d128750597153bb5987e10b1c3493a34e5a4502a/tokenizer.json"
+url = "https://github.com/droplet-audio/multilingual-e5-8bit-embedding/releases/download/multilingual-e5-8bit1.0-0.3b/tokenizer.json"
 sha256 = "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626"
 size = 17082660
 [[model.parts]]
-file = "model.safetensors"
-url = "https://huggingface.co/mlx-community/multilingual-e5-base-mlx/resolve/576fdf3eab52a419f6d126a0c4d7c59b3882ffde/weights.00.safetensors"
-sha256 = "458f963b0526da91fde95c0e61a3097a9a84e02a8d2f8114a53ff26bbc40d5dd"
-size = 556110628
+file = "model.gguf"
+url = "https://github.com/droplet-audio/multilingual-e5-8bit-embedding/releases/download/multilingual-e5-8bit1.0-0.3b/model.gguf"
+sha256 = "bd4c444937b9abac53bfc22aa6fe20ac92b21badfc97683d05b6ab415113f5c3"
+size = 375162368
 
 [[model]]
 id = "flan-t5-title"
