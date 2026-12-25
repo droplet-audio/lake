@@ -1551,6 +1551,60 @@ p {
   margin-top: var(--sp-3);
 }
 
+/* ---------- a protected library, before it is unlocked ---------- */
+
+.unlock {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  padding: var(--sp-6);
+  text-align: center;
+}
+
+.unlock__glyph {
+  width: 40px;
+  height: 40px;
+  stroke-width: 1;
+  color: var(--text-3);
+  margin-bottom: var(--sp-2);
+}
+
+.unlock__title {
+  font-size: var(--fs-lg);
+  font-weight: 600;
+}
+
+.unlock__body {
+  max-width: 380px;
+  color: var(--text-2);
+}
+
+.unlock__row {
+  display: flex;
+  gap: var(--sp-2);
+  margin-top: var(--sp-3);
+}
+
+.unlock__input {
+  width: 260px;
+}
+
+.unlock__error {
+  min-height: calc(var(--fs) * var(--lh));
+  max-width: 380px;
+  color: var(--danger);
+}
+
+.unlock__where {
+  max-width: 100%;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
+}
+
 /* ---------- card (model download) ---------- */
 
 .card {

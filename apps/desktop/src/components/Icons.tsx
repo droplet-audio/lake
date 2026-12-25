@@ -240,6 +240,15 @@ export function DropletIcon({ className }: IconProps) {
 }
 
 /** Lake's mark: the moon over its reflection, from the app icon. */
+export function LockIcon({ className }: IconProps) {
+  return (
+    <svg {...base(className)}>
+      <rect x="3.5" y="7" width="9" height="6.5" rx="1.5" />
+      <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" />
+    </svg>
+  );
+}
+
 export function LakeMark({ className }: IconProps) {
   return (
     <svg className={className ?? "mark"} viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">

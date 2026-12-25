@@ -30,6 +30,8 @@ interface Props {
   /** Where the Droplet's button was pressed, drawn as a flag over the waveform. */
   pressMs?: number | null;
   src: string | null;
+  /** What to say when there is nothing to play, if not that the file is missing. */
+  unavailable?: string;
   peaks: Peaks | null;
   durationMs: number;
   onTime: (ms: number) => void;
@@ -82,7 +84,7 @@ function drawWave(canvas: HTMLCanvasElement, peaks: Peaks | null, progress: numb
   }
 }
 
-export function Player({ strip, ticks = NO_TICKS, pressMs = null, src, peaks, durationMs, onTime, onPlayed, ref }: Props) {
+export function Player({ strip, ticks = NO_TICKS, pressMs = null, src, unavailable, peaks, durationMs, onTime, onPlayed, ref }: Props) {
   const audioRef = useRef<HTMLAudioElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -271,7 +273,7 @@ export function Player({ strip, ticks = NO_TICKS, pressMs = null, src, peaks, du
           <span className="player__time mono">
             {formatDuration(timeMs)} / {formatDuration(durationMs)}
           </span>
-          {!ready && <span className="faint">{strings.detail.audioUnavailable}</span>}
+          {!ready && <span className="faint">{(!src && unavailable) || strings.detail.audioUnavailable}</span>}
           <span className="player__spacer" />
           <button type="button" className="player__step" aria-label={strings.detail.back15} disabled={!ready} onClick={() => skip(-SKIP_MS)}>
             {strings.detail.back15Short}

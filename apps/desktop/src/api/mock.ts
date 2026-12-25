@@ -766,6 +766,9 @@ function mockDroplet(params: URLSearchParams, bus: Emitter) {
   return { state, set, setPreroll, sync };
 }
 
+/** What opens the mock's protected library (`?library=locked`). */
+export const MOCK_PASSPHRASE = "correct horse battery";
+
 export function createMockApi(): LakeApi {
   const bus = new Emitter();
   const libraryPath = "/Users/you/Lake";
@@ -1139,11 +1142,23 @@ export function createMockApi(): LakeApi {
     return detail;
   };
 
+  // `?library=locked`: a protected library, shut until its passphrase is typed
+  const protectedLibrary = params.get("library") === "locked";
+  let locked = protectedLibrary;
+
   return {
+    libraryLock: async () => ({ path: libraryPath, protected: protectedLibrary, locked }),
+    unlockLibrary: async (secret) => {
+      // checking a passphrase takes about a second by design
+      await new Promise((r) => setTimeout(r, 900));
+      if (secret !== MOCK_PASSPHRASE) throw "That does not open this library. Check the passphrase, or type the 24 recovery words.";
+      locked = false;
+    },
     libraryInfo: async () => info(),
     listMemories: async (limit) => sorted().slice(0, limit ?? 500),
-    getMemory: async (id) => detailOf(get(id)),
-    playbackAudio: async (id) => detailOf(get(id)).audio_path,
+    // a protected library hands the window no audio yet
+    getMemory: async (id) => (protectedLibrary ? { ...detailOf(get(id)), audio_path: null } : detailOf(get(id))),
+    playbackAudio: async (id) => (protectedLibrary ? null : detailOf(get(id)).audio_path),
     importPaths: async (paths) => {
       if (!installed.has(config.models.transcriber)) throw "The speech model is not installed yet.";
       for (const p of paths) {

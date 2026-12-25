@@ -7,18 +7,27 @@ What exists today: `lake protect` turns a library into a protected one and `lake
 turns it back (below). A library without `vault.json` is read and written exactly as
 before.
 
+The Lake app opens a protected library after asking for its passphrase (or its 24 recovery
+words) on a screen of its own. Until then it reads nothing of the library, and every part
+of the app that does starts only once it is unlocked. Quitting Lake locks it again. A library
+whose protection was being turned on or off when that stopped is not opened: the app says
+which `lake` command finishes it.
+
 What a protected library does not do yet:
 
-- open in the app, which has no screen to ask for the key and says so in a message box;
+- play its recordings in the app (the window is given no audio there: a recording is a
+  locked file, and the player's copy would be a plain one outside the library). Transcripts,
+  search, labels, speakers and everything else work;
+- get protected, unprotected or checked from the app: that is `lake protect` and
+  `lake unprotect` in a terminal;
 - run hooks, plugins' programs or your own scripts (they are handed the paths of a memory's
   files, which are locked files there, so Lake does not start them: docs/HOOKS.md,
   docs/PLUGINS.md);
-- record (`lake record` writes a plain file as the sound comes in, and refuses).
+- record (a take is written as a plain file as the sound comes in, so `lake record` and
+  the app's Record button refuse).
 
-Not locked yet, and so not safe to rely on once the app opens such a library: a recording
-as it is being made (`inbox/`), and the copy the player makes in the app's cache when it
-plays a recording. `lake protect` removes the player's copies that are there and, run again,
-locks any plain file it finds where locked files live.
+`lake protect` removes the copies the app's player made before the library was protected
+and, run again, locks any plain file it finds where locked files live.
 
 A Droplet sync writes its copies under `droplet/` locked (the FLAC, its note, the device's
 own bytes in `raw/`, the ledger), each flushed to the disk and read back through the key
@@ -27,8 +36,8 @@ library is locked a sync copies nothing and removes nothing from the Droplet.
 
 Protection is against whoever gets at the files: a copied folder, a backup, a lost disk,
 another account, a program that reads files. It does not hide a library from a program that
-watches the terminal while the passphrase is typed, or that reads Lake's memory while the
-library is unlocked.
+watches the terminal or the app's window while the passphrase is typed, or that reads Lake's
+memory while the library is unlocked.
 
 ## From a terminal
 
