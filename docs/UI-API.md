@@ -172,7 +172,9 @@ as it was imported.
 On Linux the webview's `<audio>` cannot load the asset protocol at all: WebKitGTK before 2.54
 gives media to GStreamer, which has no way to read it
 ([WebKit bug 146351](https://bugs.webkit.org/show_bug.cgi?id=146351)). So on Linux the
-backend runs a server for the player (`media_server.rs`). It listens on `127.0.0.1` only, on
+backend runs a server for the player (`media_server.rs`), started when Lake opens: a start
+that fails is tried again a few times, and if none succeeds nothing plays until Lake is opened
+again. It listens on `127.0.0.1` only, on
 a port the system picks, and sends a file only to a request that carries a secret made at
 each start and names a file inside the folders `allow_assets` is given, links followed.
 Before the page's scripts run, the backend puts the server's address and secret in
