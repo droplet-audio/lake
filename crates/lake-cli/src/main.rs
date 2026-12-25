@@ -601,8 +601,7 @@ fn protect(cli: &Cli, check: bool) -> Result<()> {
          - Close the Lake app first, and leave the library alone until this is done.\n\
          - You will choose a passphrase and be shown 24 recovery words. Whoever has either\n\
          \x20 can open the library. Without both of them nobody can: not you, and not us.\n\
-         - The Lake app and `lake` ask for the passphrase each time they start. In a\n\
-         \x20 protected library hooks and plugins do not run.\n\
+         - The Lake app and `lake` ask for the passphrase each time they start.\n\
          - `lake unprotect` makes it a plain library again, every file as it was.\n\
          - If this is stopped halfway, nothing is lost: run it again to go on.\n",
         lib.root.display()

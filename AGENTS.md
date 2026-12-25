@@ -24,6 +24,8 @@ If a rule blocks the task, stop and say so. Do not work around it.
 
 - **Recordings are never lost or altered.** Source audio is never modified. Nothing is deleted
   from a Droplet before a verified copy exists.
+- **Protection costs no feature.** What works in a plain library works in an unlocked
+  protected one (`docs/VAULT.md`), with a test in both.
 - **Files are the truth.** `lake.sqlite` is an index that `lake reindex` rebuilds.
 - **Pipeline stages are idempotent** and mark themselves in `memory.json`.
 - **Nothing leaves the computer unasked.** No network request that `docs/NETWORK.md` does not list.

@@ -187,8 +187,9 @@ Its index is a SQLCipher file locked with a key made from the library's
 with, and without a key it reads and writes plain SQLite files. `vault::switch`
 turns a library into a protected one and back, file by file, each copy read back and
 compared before it takes the original's place: `lake protect` and `lake unprotect`. Every
-other `lake` command asks for the passphrase of a protected library first. Such a library
-runs no hooks and starts no plugin's program. The app turns protection on from a box in
+other `lake` command asks for the passphrase of a protected library first. A hook, a
+plugin's program or a script runs there on a plain copy of the memory's folder that Lake
+lays out outside the library and takes the changes back from (`working.rs`). The app turns protection on from a box in
 Settings, after starting again so that nothing has the library open (`begin_protecting`,
 `protect_library`). It asks for a protected library's passphrase before it reads anything
 (`library_lock`, `unlock_library`: its state, worker and watchers start once it is unlocked),

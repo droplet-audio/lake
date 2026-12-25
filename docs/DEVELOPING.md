@@ -123,6 +123,10 @@ compared before and after.
 - No network calls except model downloads from the manifest and integrations the user turns
   on. Keep it that way; list any new host in `docs/NETWORK.md`.
 - User-facing strings in the UI live in `apps/desktop/src/strings.ts`.
+- A protected library (docs/VAULT.md) does what a plain one does. Protection is a choice
+  about privacy, not a smaller Lake: build and test each feature in both, read and write a
+  library's files only through `lake_core::library`, and list in docs/VAULT.md what cannot
+  work there yet.
 - Hook scripts follow the contract in [HOOKS.md](HOOKS.md); a change to it changes the doc and
   `crates/lake-core/tests/hooks.rs` with it.
 - Commit at green checkpoints; `just check` before pushing (fmt, clippy, lint).

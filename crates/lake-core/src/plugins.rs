@@ -536,12 +536,10 @@ pub(crate) fn built_in(
     })
 }
 
-/// Why a plugin's program or a script of the person's was not started.
-pub const NOT_IN_A_PROTECTED_LIBRARY: &str =
-    "programs are not started in a protected library: its files are locked";
-
 /// Run a plugin's program for a memory and merge what it answers, the way a
-/// hook's answer is merged: it can add, never take away.
+/// hook's answer is merged: it can add, never take away. In a protected
+/// library it runs on a plain copy of the memory's folder, as a hook does
+/// (`crate::working`).
 pub(crate) fn run_program(
     lib: &Library,
     action: &Action,
@@ -551,18 +549,15 @@ pub(crate) fn run_program(
     m: &mut Memory,
     timeout: Duration,
 ) -> Result<Outcome, String> {
-    // as with hooks: a program cannot read a locked file, and one that wrote
-    // into it would damage it (docs/VAULT.md)
-    if lib.is_protected() {
-        return Err(NOT_IN_A_PROTECTED_LIBRARY.into());
-    }
     let event = if Some(program) == action.undo.as_deref() {
         "undo"
     } else {
         "action"
     };
-    let mut payload =
-        serde_json::to_value(hooks::event_for(lib, event, dir, m)).unwrap_or_default();
+    let working = crate::working::for_programs(lib, dir)
+        .map_err(|e| format!("{} could not be started: {e:#}", action.id))?;
+    let at = working.as_ref().map_or(dir, |copy| copy.dir());
+    let mut payload = serde_json::to_value(hooks::event_for(lib, event, at, m)).unwrap_or_default();
     if let (Some(payload), Value::Object(extra)) = (payload.as_object_mut(), extra) {
         payload.insert("action".into(), json!(action.id));
         payload.extend(extra);
@@ -570,7 +565,7 @@ pub(crate) fn run_program(
     let result = hooks::run_one(
         program,
         payload.to_string().as_bytes(),
-        dir,
+        at,
         &m.id,
         event,
         timeout,
@@ -581,6 +576,7 @@ pub(crate) fn run_program(
             ("LAKE_PLUGIN", action.plugin.clone()),
         ],
     );
+    crate::working::finish(working, dir, m.source.file.as_deref());
     hooks::result_ok(&result).map_err(|e| e.to_string())?;
     if event == "undo" {
         return Ok((format!("took back {}", action.id), Added::default(), None));
@@ -615,7 +611,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn no_program_is_started_in_a_protected_library() {
+    fn a_program_is_started_in_a_protected_library_once_it_is_unlocked() {
         use crate::memory::Source;
         let tmp = tempfile::tempdir().unwrap();
         let program = tmp.path().join("no-such-program");
@@ -644,18 +640,19 @@ mod tests {
         // a plain library tries, and says what went wrong with the program
         let plain = Library::open_or_create(tmp.path().join("Plain")).unwrap();
         let tried = run(&plain).unwrap_err();
-        assert_ne!(tried, NOT_IN_A_PROTECTED_LIBRARY);
         assert!(tried.contains("no-such-program"), "{tried}");
 
-        // a protected one does not try, unlocked or locked
+        // a protected one does not try while it is locked, and does once it is open
         let root = tmp.path().join("Protected");
         Library::open_or_create(&root).unwrap();
         let key = crate::vault::Key::generate();
         crate::vault::Vault::new(&key).save(&root).unwrap();
         let lib = Library::open_or_create(&root).unwrap();
-        assert_eq!(run(&lib).unwrap_err(), NOT_IN_A_PROTECTED_LIBRARY);
+        let locked = run(&lib).unwrap_err();
+        assert!(locked.contains("the library is locked"), "{locked}");
         lib.unlock(key).unwrap();
-        assert_eq!(run(&lib).unwrap_err(), NOT_IN_A_PROTECTED_LIBRARY);
+        let tried = run(&lib).unwrap_err();
+        assert!(tried.contains("no-such-program"), "{tried}");
     }
 
     #[test]

@@ -280,3 +280,43 @@ fn how_each_hook_went_is_noted_in_the_memory() {
     assert_eq!(f.memory.runs.len(), 2, "its failure is forgotten with it");
     assert_eq!(hooks::first_failure(&f.memory), None);
 }
+
+/// In a protected library (docs/VAULT.md) the files a hook is told about are
+/// plain copies in a folder of Lake's own, outside the library, and what the
+/// hook writes there is kept in the memory's folder, locked.
+#[test]
+fn in_a_protected_library_a_hook_gets_plain_files_and_what_it_writes_is_kept() {
+    use lake_core::library;
+    use lake_core::vault::{is_sealed, switch, Key, Vault};
+    let mut f = fixture();
+    let key = Key::generate();
+    switch::turn_on(&f.lib, &key, Vault::new(&key), &mut |_| true).unwrap();
+    f.lib.unlock(key).unwrap();
+    f.dir = f.lib.root.join("memories/2026/12/25/01TEST");
+    std::fs::create_dir_all(&f.dir).unwrap();
+    library::write_atomic(&f.dir.join("transcript.json"), b"said").unwrap();
+    script(
+        &f.lib,
+        "10-copy.sh",
+        "cat >/dev/null; pwd > where; cp transcript.json \"$LAKE_MEMORY_DIR/heard.txt\"",
+        0o755,
+    );
+
+    let results = run(&f, Duration::from_secs(10));
+    assert_eq!(results[0].exit, 0, "{}", results[0].stderr);
+    for name in ["transcript.json", "where", "heard.txt"] {
+        assert!(
+            is_sealed(&std::fs::read(f.dir.join(name)).unwrap()),
+            "{name}"
+        );
+    }
+    assert_eq!(
+        library::read_to_string(&f.dir.join("heard.txt")).unwrap(),
+        "said"
+    );
+    let ran_in = library::read_to_string(&f.dir.join("where")).unwrap();
+    let ran_in = PathBuf::from(ran_in.trim());
+    assert!(!ran_in.starts_with(&f.lib.root));
+    assert_eq!(ran_in.file_name(), f.dir.file_name());
+    assert!(!ran_in.exists(), "the copy is removed when the hooks ended");
+}

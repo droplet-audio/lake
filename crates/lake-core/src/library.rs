@@ -127,6 +127,8 @@ impl Library {
         // a protected library (docs/VAULT.md) is locked until `unlock`
         if let Some(vault) = lib.vault()? {
             crate::vault::open::protect(&lib.root, vault.lock()?);
+            // readable copies of its memories that a crash left behind
+            crate::working::sweep(&vault.id);
         }
         Ok(lib)
     }

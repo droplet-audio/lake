@@ -83,9 +83,38 @@ and is not:
 What a protected library does not do yet:
 
 - get checked from the app: that is `lake protect --check` in a terminal;
-- run hooks, plugins' programs or your own scripts (they are handed the paths of a memory's
-  files, which are locked files there, so Lake does not start them: docs/HOOKS.md,
-  docs/PLUGINS.md).
+- let a hook, a plugin's program or a script use `lake` without the passphrase: `lake` asks
+  for it at each start, also when a program Lake started runs it.
+
+Protection is a choice about privacy and not about features: what Lake does in a plain
+library it does in a protected one that is unlocked. A new feature is built and tested for
+both, and where one cannot work in a protected library yet it is listed here.
+
+## Hooks, plugins and scripts
+
+A hook, a plugin's program and a script under `scripts/` run in a protected library while it
+is unlocked, with what docs/HOOKS.md and docs/PLUGINS.md promise them. They are told the
+paths of a memory's files, and a program cannot read a locked file, so for the time they
+run Lake lays the memory's folder out as plain files (`lake-core/src/working.rs`):
+
+- The copy is made in `lake-working-<user id>/<library id>/<a name of its own>/` under
+  `$XDG_RUNTIME_DIR` on Linux, which is kept in memory, and under the system's temporary
+  folder elsewhere (and on Linux when the copy does not fit in memory). The folder is this
+  account's alone (mode 0700 on a Mac and on Linux, where Lake does not use one that is a
+  link, another account's, or open to others; on Windows the temporary folder is inside the
+  account's own profile).
+- The programs of one event, or the one program of a rule's step, run with the copy as
+  their working directory. Then every file they made or changed is written into the
+  memory's folder through the door every file goes through, so it is a locked file, and the
+  copy is removed. The recording is never taken back, and a file a program removed stays.
+- While they run, the memory's recording, transcript and note are readable files on this
+  computer for anything running as this account, as they are at every moment in a plain
+  library. Removing a file does not wipe its bytes from a disk.
+- A copy that a crash or a power cut left behind is removed the next time the library is
+  opened, the next time a program is run, and when protection is turned off. A lock file
+  beside each copy, held by the Lake that made it, tells a copy in use from one left behind.
+- A program is not started in a library that is still locked: the hook or the action fails
+  and says so.
 
 `lake protect` removes the copies the app's player made before the library was protected
 and, run again, locks any plain file it finds where locked files live.
