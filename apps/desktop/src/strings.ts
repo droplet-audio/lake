@@ -23,8 +23,19 @@ export const strings = {
     label: "Passphrase",
     open: "Open",
     opening: "Opening…",
+    touchId: "Use Touch ID",
     /** Under the field: where the library is. */
     where: (path: string) => `Library: ${path}`,
+  },
+
+  /** Asked once: after a library was protected, or after the passphrase opened one that Touch ID could open. */
+  touchIdOffer: {
+    title: "Open Lake with Touch ID?",
+    body: "Your fingerprint can open this library in place of the passphrase. Lake keeps the library's key in this Mac's Keychain and asks for your fingerprint each time it starts. The passphrase and the 24 recovery words still open it.",
+    use: "Use Touch ID",
+    asking: "Waiting for Touch ID…",
+    notNow: "Not now",
+    later: "You can change this in Settings, under Library.",
   },
 
   /** The screens that turn protection on, after the box in Settings was ticked and Lake started again. */
@@ -787,6 +798,11 @@ export const strings = {
         "Recordings, transcripts and notes are kept encrypted on the disk, and Lake asks for the passphrase each time it opens.",
       protectedHint:
         "On. Recordings, transcripts and notes are kept encrypted on the disk. To turn it off, run \"lake unprotect\" in a terminal.",
+      touchId: "Open with Touch ID",
+      touchIdHint:
+        "Your fingerprint opens the library in place of the passphrase. The library's key is kept in this Mac's Keychain. The passphrase and the 24 recovery words still open it.",
+      /** In place of the hint when the Mac's Touch ID cannot be used: `why` is macOS's own sentence. */
+      touchIdNotNow: (why: string) => `Touch ID cannot be used on this Mac right now. macOS says: ${why}`,
       protectConfirm: "Lake starts again to set this up. Nothing changes until you have chosen a passphrase.",
       protectYes: "Restart and set up",
       protectNo: "Not now",

@@ -7,6 +7,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+- New on a Mac with Touch ID: your fingerprint can open a protected library in place of the passphrase. Lake offers it when you protect a library, or the next time you type the passphrase, and "Open with Touch ID" in Settings turns it on or off.
+
 - New, and off unless you turn it on: "Protect this library with a passphrase" in Settings (or `lake protect` in a terminal) locks a library with a key of its own, so that its recordings, transcripts and notes are files nobody can read without your passphrase or the 24 recovery words it shows you once. `lake unprotect` in a terminal makes the library a plain one again, every file as it was. The Lake app asks for the passphrase when it starts on a protected library and opens it like any other, playing its recordings without writing a readable copy to the disk, and what you record there is locked as the sound comes in. A protected library runs no hooks or plugins, and `lake` asks for the passphrase each time.
 
 - Settings is split into pages (General, Library, Labels, Speakers, Models, Export, Connections) picked from a list on the left, and has a search box that finds a setting by any word on it. Every setting is still there.

@@ -81,7 +81,8 @@ pub fn use_memory_for_tests() {
     let _ = STORE.set(Box::<InMemory>::default());
 }
 
-pub(crate) fn store() -> &'static dyn KeyStore {
+/// The system keychain, or what `use_memory_for_tests` put in its place.
+pub fn store() -> &'static dyn KeyStore {
     STORE.get_or_init(|| Box::new(Keychain)).as_ref()
 }
 

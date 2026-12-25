@@ -41,6 +41,7 @@ import type {
   LoginItem,
   UpdateInfo,
   UpdatePhase,
+  TouchId,
 } from "./types";
 
 // ---------- tiny event bus ----------
@@ -1153,6 +1154,9 @@ export function createMockApi(): LakeApi {
   let locked = protectedLibrary;
   let settingUp = params.get("library") === "protect";
   let chosen = false;
+  // `?touchid=on` or `off`: a computer with a fingerprint reader; `notnow`: one whose reader cannot be used
+  let touchId: TouchId = params.get("touchid") === "on" ? "on" : params.get("touchid") === "off" ? "off" : "unavailable";
+  const touchIdWhy = params.get("touchid") === "notnow" ? "Biometry is not available on this device." : null;
 
   return {
     libraryLock: async () => ({
@@ -1161,7 +1165,21 @@ export function createMockApi(): LakeApi {
       locked,
       setting_up: settingUp,
       can_protect: !protectedLibrary,
+      touch_id: protectedLibrary ? touchId : "unavailable",
+      touch_id_why: protectedLibrary ? touchIdWhy : null,
     }),
+    unlockWithTouchId: async () => {
+      // the system's own prompt, and the finger
+      await new Promise((r) => setTimeout(r, 700));
+      if (touchId !== "on") throw "Touch ID is not set up for this library on this computer. Type the passphrase.";
+      locked = false;
+    },
+    setTouchId: async (on) => {
+      if (touchId === "unavailable") throw "This computer has no fingerprint check that Lake can use.";
+      await new Promise((r) => setTimeout(r, on ? 700 : 100));
+      touchId = on ? "on" : "off";
+      return touchId;
+    },
     beginProtecting: async () => {
       if (status.state !== "ready") throw "Lake is still working on your recordings. Try again when it is done.";
       // the app starts again; the mock loads the page again
