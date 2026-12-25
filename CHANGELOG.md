@@ -7,6 +7,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+- Settings is split into pages (General, Library, Labels, Speakers, Models, Export, Connections) picked from a list on the left, and has a search box that finds a setting by any word on it. Every setting is still there.
+
 - More buttons carry an icon beside their name: a plus on New rule, a folder on Show folder and Show files, a bin on Delete, and others for trying, editing, undoing and downloading.
 
 ## 0.4.2 (2026-12-25)
