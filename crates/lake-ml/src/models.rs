@@ -28,6 +28,11 @@ pub struct ModelSpec {
     /// Role -> file name inside the model directory.
     #[serde(default)]
     pub files: std::collections::BTreeMap<String, String>,
+    /// Role -> the file an earlier Lake downloaded for it, where the engine
+    /// still reads that file. A folder that has it counts as installed, so a
+    /// newer manifest never asks for a download the library does not need.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub older_files: std::collections::BTreeMap<String, String>,
     #[serde(default)]
     pub notes: String,
     /// Models made of several files (a Hugging Face repo): each is downloaded
@@ -105,7 +110,8 @@ impl ModelManager {
         self.dir.join(id)
     }
 
-    /// Installed when every file the spec names exists.
+    /// Installed when every file the spec names exists, or the file an
+    /// earlier Lake downloaded in its place (`older_files`).
     pub fn installed(&self, id: &str) -> bool {
         match self.spec(id) {
             Some(s) => {
@@ -113,7 +119,12 @@ impl ModelManager {
                 if s.files.is_empty() {
                     dir.join(".ok").exists()
                 } else {
-                    s.files.values().all(|f| dir.join(f).exists())
+                    s.files.iter().all(|(role, f)| {
+                        dir.join(f).exists()
+                            || s.older_files
+                                .get(role)
+                                .is_some_and(|older| dir.join(older).exists())
+                    })
                 }
             }
             None => false,
@@ -950,6 +961,7 @@ mod tests {
             languages: vec![],
             archive_root: None,
             files: [("model".to_string(), "model.bin".to_string())].into(),
+            older_files: Default::default(),
             notes: String::new(),
             parts: vec![],
         }
@@ -1146,6 +1158,27 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Lake 0.4 downloaded the sorting model's weights as `model.safetensors`.
+    /// A library that has that folder is not asked to download the model
+    /// again; a folder with neither weights file is not installed.
+    #[test]
+    fn a_sorting_model_from_an_older_lake_is_still_installed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mm = ModelManager::new(tmp.path()).unwrap();
+        let id = "multilingual-e5-base";
+        let dir = mm.path(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in ["config.json", "tokenizer.json"] {
+            std::fs::write(dir.join(f), b"x").unwrap();
+        }
+        assert!(!mm.installed(id));
+        std::fs::write(dir.join("model.safetensors"), b"x").unwrap();
+        assert!(mm.installed(id));
+        std::fs::remove_file(dir.join("model.safetensors")).unwrap();
+        std::fs::write(dir.join("model.gguf"), b"x").unwrap();
+        assert!(mm.installed(id));
     }
 
     #[test]

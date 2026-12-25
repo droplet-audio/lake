@@ -153,7 +153,7 @@ fn what_a_rule_added_can_be_taken_back_and_stays_away() {
         when = ["memory.ready", "memory.changed"]
         then = [
           { action = "tag.add", tag = "idea" },
-          { action = "label.add", label = "research" },
+          { action = "label.add", label = "conversation" },
           { action = "needs-you.add", text = "Think about: {{ title }}" },
           { action = "state.set", key = "kind", value = "idea" },
         ]
@@ -163,12 +163,12 @@ fn what_a_rule_added_can_be_taken_back_and_stays_away() {
     let m = l.read(&id);
     assert_eq!(
         (m.tags.len(), m.labels.as_slice(), m.needs.len()),
-        (2, &["research".to_string()][..], 1)
+        (2, &["conversation".to_string()][..], 1)
     );
 
     let m = rules::undo(&l.lib, &l.index, &id, "ideas").unwrap();
     assert_eq!(m.tags, ["mine"], "only what the rule added goes");
-    assert!(!m.labels.contains(&"research".to_string()));
+    assert!(!m.labels.contains(&"conversation".to_string()));
     assert!(m.needs.is_empty());
     assert_eq!(m.state["kind"], "idea", "state is the rule's own and stays");
     assert!(m.runs["rule:ideas/1"].undone.is_some());
@@ -377,10 +377,17 @@ fn a_plugin_for_another_system_is_listed_and_its_actions_are_refused() {
         .contains("Lake has no action reminders.add"));
 }
 
-/// The other two rules Lake starts with, and the note plugin behind them.
+/// The note plugin: a rule keeps a list in a note, in Lake's notes and in the vault.
 #[test]
-fn research_goes_on_the_reading_list_and_ideas_are_kept() {
-    let l = lake("");
+fn a_rule_keeps_a_reading_list_in_a_note() {
+    let l = lake(
+        r#"
+        [[rule]]
+        id = "reading-list"
+        if = { tags.has = "read" }
+        then = [{ action = "note.append", note = "Reading list" }]
+    "#,
+    );
     let vault = l.lib.root.parent().unwrap().join("vault");
     let mut cfg = l.lib.config().unwrap();
     cfg.export.enabled = true;
@@ -389,7 +396,7 @@ fn research_goes_on_the_reading_list_and_ideas_are_kept() {
     let mine = l.lib.notes_dir().join("Reading list.md");
     let theirs = vault.join(&cfg.export.folder).join("Reading list.md");
     let research = |m: &mut Memory| {
-        m.labels = vec!["research".into()];
+        m.tags = vec!["read".into()];
         m.started_at = Some("2026-12-21T10:00:00Z".into());
     };
 
@@ -398,7 +405,7 @@ fn research_goes_on_the_reading_list_and_ideas_are_kept() {
     let text = std::fs::read_to_string(&mine).unwrap();
     assert_eq!(text, format!("# Reading list\n\n{first}\n"));
     assert_eq!(std::fs::read_to_string(&theirs).unwrap(), text);
-    let run = &l.read(&id).runs["rule:default.reading-list/1"];
+    let run = &l.read(&id).runs["rule:reading-list/1"];
     let kept = &run.added.notes[0];
     assert_eq!(
         (kept.note.as_str(), kept.line.as_str()),
@@ -423,7 +430,7 @@ fn research_goes_on_the_reading_list_and_ideas_are_kept() {
     assert_eq!(std::fs::read_to_string(&mine).unwrap(), before);
 
     // undo takes the line out of both notes and nothing else
-    rules::undo(&l.lib, &l.index, &id, "default.reading-list").unwrap();
+    rules::undo(&l.lib, &l.index, &id, "reading-list").unwrap();
     assert_eq!(
         std::fs::read_to_string(&theirs).unwrap(),
         "# Reading list\n\nMy own words.\n- Soil for tomatoes (2026-12-21)\n"
@@ -432,14 +439,6 @@ fn research_goes_on_the_reading_list_and_ideas_are_kept() {
         .unwrap()
         .contains("Heat pumps"));
 
-    // "note to self": labelled so, beside what the router would say
-    let idea = l.memory("Note to self, a lighter case", |m| {
-        m.label_overrides.insert("memory".into(), true);
-        m.settle_labels();
-    });
-    assert_eq!(l.read(&idea).labels, ["memory", "notes-to-self"]);
-    rules::undo(&l.lib, &l.index, &idea, "default.ideas").unwrap();
-    assert_eq!(l.read(&idea).labels, ["memory"]);
     let plain = l.memory("A walk by the river", |_| {});
     assert!(l.read(&plain).runs.is_empty());
 }
@@ -524,21 +523,14 @@ fn the_rule_list_and_what_rules_did_can_be_shown() {
         then = [{ action = "no.such" }]
     "#,
     );
-    let idea = l.memory("Note to self, a lighter case", |_| {});
+    let idea = l.memory("Remind me to try a lighter case", |_| {});
     let plain = l.memory("A walk by the river", |_| {});
 
     let listing = rules::list(&l.lib, &l.index).unwrap();
     let ids: Vec<&str> = listing.rules.iter().map(|r| r.id.as_str()).collect();
     assert_eq!(
         ids,
-        [
-            "mine",
-            "default.ideas",
-            "default.reading-list",
-            "default.remind-me",
-            "default.reminders",
-            "two"
-        ]
+        ["mine", "default.remind-me", "default.reminders", "two"]
     );
     let mine = &listing.rules[0];
     assert_eq!(
@@ -549,45 +541,44 @@ fn the_rule_list_and_what_rules_did_can_be_shown() {
         (mine.ran_week, &mine.last_ran, mine.file.as_str()),
         (0, &None, "mine.toml")
     );
-    let ideas = &listing.rules[1];
+    let remind = &listing.rules[1];
     assert_eq!(
-        (ideas.ran_week, ideas.on, ideas.file.as_str()),
+        (remind.ran_week, remind.on, remind.file.as_str()),
         (1, true, "built in")
     );
-    assert!(ideas.last_ran.is_some());
-    let titles: Vec<_> = ideas
+    assert!(remind.last_ran.is_some());
+    let titles: Vec<_> = remind
         .then
         .iter()
         .map(|t| (t.action.as_str(), t.title.as_deref()))
         .collect();
     assert_eq!(titles, [("label.add", None)]);
-    let reading = &listing.rules[2].then[0];
+    let needs = &listing.rules[2].then[0];
     assert_eq!(
-        (reading.action.as_str(), reading.title.as_deref()),
-        ("note.append", Some("Add a line to a note"))
+        (needs.action.as_str(), needs.title.as_deref()),
+        ("needs-you.add", Some("Show in Needs you"))
     );
     assert_eq!(listing.problems.len(), 1);
     assert_eq!(listing.problems[0].rule.as_deref(), Some("broken"));
 
     // one entry per time a rule acted, its actions in order, newest first
     let all = rules::activity(&l.lib, &l.index, None, 10).unwrap();
-    assert_eq!(all.len(), 2);
-    let did: Vec<_> = all[0].did.iter().map(|d| d.note.as_str()).collect();
+    assert_eq!(all.len(), 3);
+    // labelled Reminder by one starting rule, so shown in Needs you by the other
+    assert_eq!(all[0].rule, "default.reminders");
+    let did: Vec<_> = all[1].did.iter().map(|d| d.note.as_str()).collect();
     assert_eq!(
-        (all[0].rule.as_str(), did),
+        (all[1].rule.as_str(), did),
         ("two", vec!["tagged a", "tagged b"])
     );
-    let a = &all[1];
+    let a = &all[2];
     assert_eq!(
         (a.memory_id.as_deref(), a.memory_title.as_str()),
-        (Some(idea.as_str()), "Note to self, a lighter case")
+        (Some(idea.as_str()), "Remind me to try a lighter case")
     );
     assert_eq!(
         (a.rule.as_str(), a.rule_title.as_str()),
-        (
-            "default.ideas",
-            "\"Note to self\" is labelled Notes to self"
-        )
+        ("default.remind-me", "\"Remind me\" is labelled Reminder")
     );
     let did: Vec<_> = a.did.iter().map(|d| (d.action.as_str(), d.ok)).collect();
     assert_eq!(did, [("label.add", true)]);
@@ -597,8 +588,8 @@ fn the_rule_list_and_what_rules_did_can_be_shown() {
         .is_empty());
 
     // taken back: still told, as undone
-    rules::undo(&l.lib, &l.index, &idea, "default.ideas").unwrap();
-    let a = &rules::activity(&l.lib, &l.index, Some(&idea), 10).unwrap()[1];
+    rules::undo(&l.lib, &l.index, &idea, "default.remind-me").unwrap();
+    let a = &rules::activity(&l.lib, &l.index, Some(&idea), 10).unwrap()[2];
     assert!(a.undone && !a.can_undo);
 
     // a memory that is gone is not told about
@@ -672,7 +663,7 @@ fn a_rule_made_in_the_app_is_saved_run_changed_and_removed() {
     assert!(!by_hand.editable && by_hand.simple.is_some());
     let defaults = listed.rules.iter().filter(|r| r.file == "built in");
     assert!(
-        defaults.clone().count() == 4
+        defaults.clone().count() == 2
             && defaults
                 .into_iter()
                 .all(|r| r.simple.is_some() && !r.editable)
@@ -746,7 +737,7 @@ fn a_rule_made_in_the_app_is_saved_run_changed_and_removed() {
         .unwrap_err()
         .to_string()
         .contains("not made in the app"));
-    assert!(rules::delete(&l.lib, "default.ideas").is_err());
+    assert!(rules::delete(&l.lib, "default.remind-me").is_err());
     assert_eq!(
         std::fs::read_to_string(l.lib.rules_dir().join("mine.toml")).unwrap(),
         mine
@@ -806,7 +797,7 @@ fn only_a_plain_rule_is_offered_to_the_form() {
     assert!(listed.problems.is_empty(), "{:?}", listed.problems);
 }
 
-/// Labels beyond the router's four: the one Lake ships and the person's own.
+/// Labels beyond the router's three: the person's own.
 #[test]
 fn a_label_of_your_own_is_made_set_by_hand_and_by_rule_and_removed() {
     use lake_core::labels;
@@ -816,23 +807,16 @@ fn a_label_of_your_own_is_made_set_by_hand_and_by_rule_and_removed() {
         (made.id.as_str(), made.name.as_str(), made.own),
         ("shopping-list", "Shopping list", true)
     );
-    assert_eq!(made.color, 2, "the least used colour: Notes to self has 1");
+    assert_eq!(
+        made.color, 1,
+        "the least used colour, the first when none is used"
+    );
     assert!(labels::add(&l.lib, "shopping LIST", None).is_err());
     assert!(labels::add(&l.lib, "Reminder", None).is_err());
     assert!(labels::add(&l.lib, "x", Some(9)).is_err());
     let all = labels::all(&l.lib.config().unwrap().labels);
     let ids: Vec<&str> = all.iter().map(|l| l.id.as_str()).collect();
-    assert_eq!(
-        ids,
-        [
-            "memory",
-            "conversation",
-            "reminder",
-            "research",
-            "notes-to-self",
-            "shopping-list"
-        ]
-    );
+    assert_eq!(ids, ["memory", "conversation", "reminder", "shopping-list"]);
 
     // a rule may name it, by name or by id, in a condition and in an action
     std::fs::write(
@@ -901,10 +885,60 @@ fn a_label_of_your_own_is_made_set_by_hand_and_by_rule_and_removed() {
 
     // removed: off the list, the memory is not rewritten, Lake's own labels stay
     labels::remove(&l.lib, "shopping-list").unwrap();
-    assert!(labels::remove(&l.lib, "notes-to-self").is_err());
     assert!(labels::remove(&l.lib, "reminder").is_err());
     assert!(!labels::all(&l.lib.config().unwrap().labels)
         .iter()
         .any(|l| l.id == "shopping-list"));
     assert_eq!(l.read(&other).labels, ["memory", "shopping-list"]);
+}
+
+/// Research was a label of the router's once. A library from then opens with
+/// three labels: what Lake called Research is what else it is, or a Memory.
+#[test]
+fn a_memory_an_older_lake_called_research_is_settled_without_it() {
+    use lake_core::engines::LabelScore;
+    let l = lake("");
+    let routed = |on: &[&str]| -> Vec<LabelScore> {
+        ["memory", "conversation", "reminder", "research"]
+            .iter()
+            .map(|label| LabelScore {
+                label: label.to_string(),
+                score: if on.contains(label) { 0.9 } else { 0.1 },
+                on: on.contains(label),
+                evidence: None,
+            })
+            .collect()
+    };
+    let old = |on: &'static [&'static str]| {
+        move |m: &mut Memory| {
+            m.routing = routed(on);
+            m.labels = on.iter().map(|s| s.to_string()).collect();
+        }
+    };
+    let only = l.memory("How do heat pumps work", old(&["research"]));
+    let both = l.memory(
+        "Ask Anna how heat pumps work",
+        old(&["reminder", "research"]),
+    );
+    let by_hand = l.memory("A walk by the river", |m| {
+        old(&["memory"])(m);
+        m.labels.push("research".into());
+        m.label_overrides.insert("research".into(), true);
+    });
+
+    assert_eq!(lake_core::edit::settle_all(&l.lib, &l.index).unwrap(), 3);
+    assert_eq!(l.read(&only).labels, ["memory"]);
+    assert_eq!(l.read(&both).labels, ["reminder"]);
+    assert!(l.read(&only).routing.iter().all(|s| s.label != "research"));
+    // the index and the note follow
+    let counts = l.index.label_counts().unwrap();
+    assert!(counts.contains(&("memory".into(), 2)) && counts.contains(&("reminder".into(), 1)));
+    let note = std::fs::read_to_string(l.lib.find_dir(&only).unwrap().join("memory.md")).unwrap();
+    assert!(note.contains("\nlabels: [memory]\n"), "{note}");
+    // what the person set by hand is not taken out of the file
+    let m = l.read(&by_hand);
+    assert_eq!(m.labels, ["memory", "research"]);
+    assert_eq!(m.label_overrides.get("research"), Some(&true));
+    // nothing is left to do
+    assert_eq!(lake_core::edit::settle_all(&l.lib, &l.index).unwrap(), 0);
 }

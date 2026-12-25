@@ -107,6 +107,29 @@ pub fn set_label(
     heard(lib, index, &dir, m)
 }
 
+/// After Lake dropped a label of the router's: every memory the router gave
+/// it to is settled again without it, so it is what else it is, or a Memory.
+/// What the person or a rule set stays in `memory.json` (the label is no
+/// longer shown, and comes back with them if the person makes one of that
+/// name). Says how many memories changed; a second call changes none.
+pub fn settle_all(lib: &Library, index: &Index) -> Result<usize> {
+    let known = |label: &str| crate::labels::def(label).is_some();
+    let mut n = 0;
+    for dir in lib.memory_dirs() {
+        let Ok(mut m) = Library::read_memory(&dir) else {
+            continue;
+        };
+        if m.routing.iter().all(|s| known(&s.label)) {
+            continue;
+        }
+        m.routing.retain(|s| known(&s.label));
+        m.settle_labels();
+        after_edit(lib, index, &dir, &mut m)?;
+        n += 1;
+    }
+    Ok(n)
+}
+
 pub fn set_title(lib: &Library, index: &Index, id: &str, title: &str) -> Result<Memory> {
     let dir = locate(lib, index, id)?;
     let mut m = Library::read_memory(&dir)?;
