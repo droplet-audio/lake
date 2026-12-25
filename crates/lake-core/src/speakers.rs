@@ -350,7 +350,8 @@ impl VoiceBook {
                 voices: Vec::new(),
             });
         }
-        let text = std::fs::read_to_string(&p).with_context(|| format!("read {}", p.display()))?;
+        let text =
+            crate::library::read_to_string(&p).with_context(|| format!("read {}", p.display()))?;
         let mut book: VoiceBook =
             serde_json::from_str(&text).with_context(|| format!("parse {}", p.display()))?;
         // a file from before contributions were kept: the print is the seed
@@ -566,7 +567,8 @@ impl Speakers {
         if !p.exists() {
             return Ok(None);
         }
-        let text = std::fs::read_to_string(&p).with_context(|| format!("read {}", p.display()))?;
+        let text =
+            crate::library::read_to_string(&p).with_context(|| format!("read {}", p.display()))?;
         Ok(Some(
             serde_json::from_str(&text).with_context(|| format!("parse {}", p.display()))?,
         ))

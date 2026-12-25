@@ -389,7 +389,7 @@ fn note_files(lib: &Library, note: &str) -> Vec<PathBuf> {
 /// Add `line` to the end of a note unless it is there, starting the note
 /// with its name as the heading. What else is in the file is left alone.
 fn append_line(file: &Path, note: &str, line: &str) -> Result<(), String> {
-    let old = std::fs::read_to_string(file).unwrap_or_default();
+    let old = crate::library::read_to_string(file).unwrap_or_default();
     if old.lines().any(|l| l == line) {
         return Ok(());
     }
@@ -414,7 +414,7 @@ fn append_line(file: &Path, note: &str, line: &str) -> Result<(), String> {
 pub(crate) fn remove_lines(lib: &Library, lines: &[NoteLine]) {
     for l in lines {
         for file in note_files(lib, &l.note) {
-            let Ok(old) = std::fs::read_to_string(&file) else {
+            let Ok(old) = crate::library::read_to_string(&file) else {
                 continue;
             };
             let kept: String = old
