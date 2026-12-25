@@ -39,6 +39,30 @@ const IDENTITY_PREFIX: &str = "age-secret-key-pq-";
 /// How hard a passphrase is made to guess: scrypt with N = 2^18, the `age`
 /// tool's own setting (about a second and 256 MB per try).
 pub const PASSPHRASE_WORK: u8 = 18;
+
+/// Fewer characters than this is not taken as a new passphrase.
+pub const SHORTEST_PASSPHRASE: usize = 8;
+/// How many of the 24 recovery words are asked back before anything is locked.
+pub const WORDS_ASKED_BACK: usize = 3;
+
+/// Which of the `of` recovery words are asked back: a few, at places nobody
+/// can know beforehand, in order (counted from 0).
+pub fn asked_back(of: usize) -> Vec<usize> {
+    use std::hash::{BuildHasher, Hasher};
+    let mut places: Vec<usize> = Vec::new();
+    while places.len() < WORDS_ASKED_BACK.min(of) {
+        // the system's random numbers, by way of the standard library
+        let n = std::collections::hash_map::RandomState::new()
+            .build_hasher()
+            .finish() as usize
+            % of;
+        if !places.contains(&n) {
+            places.push(n);
+        }
+    }
+    places.sort();
+    places
+}
 /// The most work a `vault.json` may ask of this computer before a passphrase
 /// is even checked (N = 2^22, about 16 times [`PASSPHRASE_WORK`]).
 const PASSPHRASE_WORK_MOST: u8 = 22;

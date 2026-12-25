@@ -2250,6 +2250,41 @@ struct Door {
     lib: Library,
     /// Held while a passphrase is tried, so two tries cannot open it twice.
     trying: Mutex<()>,
+    /// The library is a plain one that the person asked to protect: nothing
+    /// of it is started until that is done or called off.
+    setup: Mutex<Option<Setup>>,
+}
+
+/// How far protecting the library from the app has got.
+enum Setup {
+    /// Asked for in Settings. Nothing is chosen yet.
+    Asked,
+    /// A passphrase is chosen and the library's key is made. Nothing is
+    /// written yet: the key lives here until the recovery words were typed
+    /// back.
+    Ready(Box<Prepared>),
+    /// The files are being locked, or that stopped with an error.
+    Locking,
+}
+
+/// The key made for a library that is about to be protected.
+struct Prepared {
+    key: lake_core::vault::Key,
+    vault: lake_core::vault::Vault,
+    /// Which of the 24 words are asked back, counted from 0.
+    ask: Vec<usize>,
+}
+
+/// Lake starts itself again to protect the library, so that nothing has the
+/// library open while its files change. This variable tells the new start
+/// what the person asked for; it is read once and removed.
+const SETUP_ENV: &str = "LAKE_LIBRARY_SETUP";
+const SETUP_PROTECT: &str = "protect";
+
+/// Whether this start is the one that protects the library: asked for, and
+/// the library is a plain one this build can protect.
+fn setup_asked(lib: &Library, asked: Option<&str>) -> bool {
+    asked == Some(SETUP_PROTECT) && !lib.is_protected() && lake_core::index::can_lock()
 }
 
 /// What the window asks before anything else.
@@ -2260,19 +2295,243 @@ pub struct LibraryLock {
     protected: bool,
     /// Lake has not been given that key yet.
     locked: bool,
+    /// The library is a plain one waiting to be protected (`prepare_protecting`,
+    /// `protect_library`, `cancel_protecting`): nothing else works until then.
+    setting_up: bool,
+    /// A plain library that this build of Lake can protect.
+    can_protect: bool,
 }
 
-fn lock_of(lib: &Library) -> LibraryLock {
+fn lock_of(door: &Door) -> LibraryLock {
+    let lib = &door.lib;
     LibraryLock {
         path: lib.root.to_string_lossy().into_owned(),
         protected: lib.is_protected(),
         locked: !lib.is_unlocked(),
+        setting_up: door.setup.lock().unwrap().is_some(),
+        can_protect: !lib.is_protected() && lake_core::index::can_lock(),
     }
 }
 
 #[tauri::command]
 fn library_lock(door: State<Door>) -> LibraryLock {
-    lock_of(&door.lib)
+    lock_of(&door)
+}
+
+/// Why the library cannot be protected right now, as a sentence: it is
+/// protected, this build cannot, or Lake is in the middle of something that
+/// a restart would cut off.
+fn cannot_protect_now(state: &AppState) -> Option<String> {
+    if state.lib.is_protected() {
+        return Some("This library is protected already.".into());
+    }
+    if !lake_core::index::can_lock() {
+        return Some("This build of Lake cannot protect a library.".into());
+    }
+    if !matches!(*state.recording.lock().unwrap(), RecSlot::Idle) {
+        return Some("Stop the recording first.".into());
+    }
+    if *state.queued.lock().unwrap() > 0 {
+        return Some("Lake is still working on your recordings. Try again when it is done.".into());
+    }
+    None
+}
+
+/// Settings > Library > Protect: Lake starts again, and the new start asks
+/// for a passphrase before it opens the library (`LibraryLock.setting_up`).
+#[tauri::command]
+fn begin_protecting(app: AppHandle, state: State<AppState>) -> CmdResult<()> {
+    if let Some(why) = cannot_protect_now(&state) {
+        return Err(why);
+    }
+    std::env::set_var(SETUP_ENV, SETUP_PROTECT);
+    app.restart()
+}
+
+/// The 24 recovery words of the key just made, and which of them are asked
+/// back (counted from 0).
+#[derive(Serialize, Debug)]
+pub struct RecoveryWords {
+    words: Vec<String>,
+    ask: Vec<usize>,
+}
+
+/// Takes the passphrase the person chose and makes the library's key.
+/// Nothing is written: the key waits in the door for `protect_now`. `work`
+/// is how hard the passphrase is made to guess (`vault::PASSPHRASE_WORK`). Asked
+/// again, it makes another key with other words.
+fn prepare_protecting_with(
+    door: &Door,
+    passphrase: lake_core::vault::SecretString,
+    work: u8,
+) -> anyhow::Result<RecoveryWords> {
+    use lake_core::vault::{ExposeSecret, Key, Vault, SHORTEST_PASSPHRASE};
+    let mut setup = door.setup.lock().unwrap();
+    if !matches!(*setup, Some(Setup::Asked | Setup::Ready(_))) {
+        anyhow::bail!("Lake was not asked to protect this library.");
+    }
+    if passphrase.expose_secret().chars().count() < SHORTEST_PASSPHRASE {
+        anyhow::bail!("A passphrase needs at least {SHORTEST_PASSPHRASE} characters.");
+    }
+    let key = Key::generate();
+    let mut vault = Vault::new(&key);
+    vault.set_passphrase_at(&key, passphrase, work)?;
+    let words: Vec<String> = key
+        .recovery_words()
+        .expose_secret()
+        .split_whitespace()
+        .map(str::to_string)
+        .collect();
+    let ask = lake_core::vault::asked_back(words.len());
+    *setup = Some(Setup::Ready(Box::new(Prepared {
+        key,
+        vault,
+        ask: ask.clone(),
+    })));
+    Ok(RecoveryWords { words, ask })
+}
+
+/// Locks the library with the key `prepare_protecting` made, once `typed`
+/// are the words that were asked back, in their order. With other words
+/// nothing is written and they can be typed again. The library is unlocked
+/// when this returns. `playback` is the folder of the player's copies,
+/// which go.
+fn protect_now(
+    door: &Door,
+    typed: &[String],
+    playback: Option<&Path>,
+    progress: &mut dyn FnMut(&lake_core::vault::switch::Step) -> bool,
+) -> anyhow::Result<lake_core::vault::switch::Report> {
+    use anyhow::Context as _;
+    use lake_core::vault::ExposeSecret;
+    let (key, vault) = {
+        let mut setup = door.setup.lock().unwrap();
+        let Some(Setup::Ready(prepared)) = &*setup else {
+            anyhow::bail!("Choose a passphrase first.");
+        };
+        let words = prepared.key.recovery_words();
+        let words: Vec<&str> = words.expose_secret().split_whitespace().collect();
+        let right = typed.len() == prepared.ask.len()
+            && prepared
+                .ask
+                .iter()
+                .zip(typed)
+                .all(|(n, word)| word.trim().eq_ignore_ascii_case(words[*n]));
+        if !right {
+            anyhow::bail!(
+                "Those are not the words Lake asked for. Nothing was changed: check the \
+                 paper and type them again."
+            );
+        }
+        let Some(Setup::Ready(prepared)) = setup.replace(Setup::Locking) else {
+            unreachable!("it was ready a moment ago, under the same lock");
+        };
+        let Prepared { key, vault, .. } = *prepared;
+        (key, vault)
+    };
+    let report = lake_core::vault::switch::turn_on_from(&door.lib, &key, vault, playback, progress)
+        .context(
+            "Protecting stopped. Nothing is lost: quit Lake, and `lake protect` in a terminal \
+             goes on where it stopped",
+        )?;
+    door.lib.unlock(key)?;
+    *door.setup.lock().unwrap() = None;
+    Ok(report)
+}
+
+/// Runs `work` on a thread of its own and waits for it without holding up
+/// the async runtime. What `start` starts must not be started from inside
+/// that runtime (see `unlock_library`).
+async fn on_a_thread<T: Send + 'static>(
+    work: impl FnOnce() -> CmdResult<T> + Send + 'static,
+) -> CmdResult<T> {
+    let (done, result) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = done.send(work());
+    });
+    // the thread ended without an answer: it panicked
+    result
+        .await
+        .unwrap_or_else(|_| Err("Lake could not finish that.".into()))
+}
+
+/// The passphrase for the library that is about to be protected. Answers
+/// with the recovery words to show; making the key's passphrase entry
+/// takes about a second.
+#[tauri::command]
+async fn prepare_protecting(app: AppHandle, passphrase: String) -> CmdResult<RecoveryWords> {
+    let passphrase = lake_core::vault::SecretString::from(passphrase);
+    on_a_thread(move || {
+        let work = lake_core::vault::PASSPHRASE_WORK;
+        prepare_protecting_with(&app.state::<Door>(), passphrase, work).map_err(err)
+    })
+    .await
+}
+
+/// What `protect_library` answers with when the library is protected.
+#[derive(Serialize, Debug)]
+pub struct Protected {
+    /// Files locked.
+    files: usize,
+    bytes: u64,
+    /// Files left as they are (links, files locked with another key).
+    left: usize,
+}
+
+/// How often the window hears how far the locking is, at most.
+const PROTECTING_TICK: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// `words` are the recovery words that were asked back. Locks every file
+/// (`lake://protecting` says how far it is), then opens the library as
+/// `unlock_library` does.
+#[tauri::command]
+async fn protect_library(app: AppHandle, words: Vec<String>) -> CmdResult<Protected> {
+    on_a_thread(move || {
+        let door = app.state::<Door>();
+        let playback = lake_core::trash::playback_cache();
+        let mut told = std::time::Instant::now() - PROTECTING_TICK;
+        let report = protect_now(&door, &words, playback.as_deref(), &mut |step| {
+            if step.done == step.of || told.elapsed() >= PROTECTING_TICK {
+                told = std::time::Instant::now();
+                let _ = app.emit("lake://protecting", (step.done, step.of));
+            }
+            true
+        })
+        .map_err(err)?;
+        start(&app, &door.lib).map_err(err)?;
+        Ok(Protected {
+            files: report.changed,
+            bytes: report.bytes,
+            left: report.left.len(),
+        })
+    })
+    .await
+}
+
+/// Calls protecting off before anything was written.
+fn cancel_setup(door: &Door) -> anyhow::Result<()> {
+    let mut setup = door.setup.lock().unwrap();
+    match *setup {
+        Some(Setup::Locking) => anyhow::bail!("The library is being protected."),
+        _ => *setup = None,
+    }
+    Ok(())
+}
+
+/// The person changed their mind before anything was locked: the library
+/// opens as the plain one it is.
+#[tauri::command]
+async fn cancel_protecting(app: AppHandle) -> CmdResult<()> {
+    on_a_thread(move || {
+        let door = app.state::<Door>();
+        let _one = door.trying.lock().unwrap();
+        if app.try_state::<AppState>().is_some() {
+            return Ok(());
+        }
+        cancel_setup(&door).map_err(err)?;
+        start(&app, &door.lib).map_err(err)
+    })
+    .await
 }
 
 /// Unlocks a protected library with what was typed: its passphrase, or its
@@ -2524,6 +2783,9 @@ pub fn run() {
         Ok(Some(why)) => return say_and_quit(context, why),
         Err(e) => return say_and_quit(context, format!("{e:#}")),
     }
+    // asked for in Settings just before this start; no later start inherits it
+    let setting_up = setup_asked(&lib, std::env::var(SETUP_ENV).ok().as_deref());
+    std::env::remove_var(SETUP_ENV);
     // partial model downloads left by a quit or a crash (on a thread: it walks the disk)
     {
         let models_dir = lib.models_dir();
@@ -2562,6 +2824,7 @@ pub fn run() {
         .manage(Door {
             lib: lib.clone(),
             trying: Mutex::new(()),
+            setup: Mutex::new(setting_up.then_some(Setup::Asked)),
         })
         .manage(device::DeviceSlot::default())
         .manage(device::SyncState::default())
@@ -2578,8 +2841,9 @@ pub fn run() {
                 media_server::bypass_proxy_in(app);
                 app.manage(media);
             }
-            // a protected library starts when it is unlocked (`unlock_library`)
-            if lib.is_unlocked() {
+            // a protected library starts when it is unlocked (`unlock_library`),
+            // one that is to be protected when that is done or called off
+            if lib.is_unlocked() && !setting_up {
                 start(app.handle(), &lib)?;
             }
             Ok(())
@@ -2587,6 +2851,10 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             library_lock,
             unlock_library,
+            begin_protecting,
+            prepare_protecting,
+            protect_library,
+            cancel_protecting,
             library_info,
             list_memories,
             get_memory,
@@ -2806,6 +3074,14 @@ mod tests {
         out
     }
 
+    fn door(lib: &Library, setup: Option<Setup>) -> Door {
+        Door {
+            lib: lib.clone(),
+            trying: Mutex::new(()),
+            setup: Mutex::new(setup),
+        }
+    }
+
     /// A library holding one recording that is not transcribed yet, then
     /// protected with a passphrase, as a new start of Lake finds it: locked.
     fn protected(tmp: &Path, passphrase: &str) -> (Library, lake_core::vault::Key) {
@@ -2830,7 +3106,7 @@ mod tests {
     fn a_plain_library_is_open_from_the_start() {
         let tmp = tempfile::tempdir().unwrap();
         let lib = Library::open_or_create(tmp.path().join("Lake")).unwrap();
-        let lock = lock_of(&lib);
+        let lock = lock_of(&door(&lib, None));
         assert!(!lock.protected && !lock.locked, "{lock:?}");
         assert_eq!(half_switched(&lib).unwrap(), None);
         let (state, _jobs) = open_state(&lib).unwrap();
@@ -2853,7 +3129,7 @@ mod tests {
     fn a_protected_library_opens_in_the_app_with_its_passphrase_and_not_without() {
         let tmp = tempfile::tempdir().unwrap();
         let (lib, _key) = protected(tmp.path(), "correct horse battery");
-        let lock = lock_of(&lib);
+        let lock = lock_of(&door(&lib, None));
         assert!(lock.protected && lock.locked, "{lock:?}");
         assert_eq!(half_switched(&lib).unwrap(), None);
 
@@ -2862,12 +3138,12 @@ mod tests {
         assert!(open_state(&lib).is_err());
         let wrong = unlock(&lib, "correct horse batterx".into()).unwrap_err();
         assert!(wrong.to_string().contains("does not open"), "{wrong}");
-        assert!(lock_of(&lib).locked);
+        assert!(lock_of(&door(&lib, None)).locked);
         assert!(open_state(&lib).is_err());
         assert_eq!(files(&lib.root), before);
 
         unlock(&lib, "correct horse battery".into()).unwrap();
-        assert!(!lock_of(&lib).locked && lock_of(&lib).protected);
+        assert!(!lock_of(&door(&lib, None)).locked && lock_of(&door(&lib, None)).protected);
         let (state, jobs) = open_state(&lib).unwrap();
         assert_eq!(state.index.lock().unwrap().count().unwrap(), 1);
         // the recording waiting for its transcript is picked up, as at any start
@@ -2882,7 +3158,7 @@ mod tests {
         let (lib, key) = protected(tmp.path(), "correct horse battery");
         let other = lake_core::vault::Key::generate().recovery_words();
         assert!(unlock(&lib, other.expose_secret().into()).is_err());
-        assert!(lock_of(&lib).locked);
+        assert!(lock_of(&door(&lib, None)).locked);
         unlock(&lib, key.recovery_words().expose_secret().into()).unwrap();
         let (state, _jobs) = open_state(&lib).unwrap();
         assert_eq!(state.index.lock().unwrap().count().unwrap(), 1);
@@ -3096,6 +3372,141 @@ mod tests {
         std::fs::create_dir_all(plain.root.join("inbox")).unwrap();
         std::fs::write(plain.root.join("inbox").join("Recording.wav"), wav()).unwrap();
         assert!(leftover_takes(&plain, std::time::Duration::ZERO).is_empty());
+    }
+
+    #[test]
+    fn a_plain_library_is_protected_from_the_app_and_opens_after() {
+        use lake_core::vault::ExposeSecret;
+        let tmp = tempfile::tempdir().unwrap();
+        let lib = Library::open_or_create(tmp.path().join("Lake")).unwrap();
+        let take = tmp.path().join("take.wav");
+        std::fs::write(&take, wav()).unwrap();
+        {
+            let index = Index::open(&lib).unwrap();
+            lake_core::pipeline::ingest(&lib, &index, &take, &mut |_| {}).unwrap();
+        }
+        let plain = files(&lib.root.join("memories"));
+        let everything = files(&lib.root);
+
+        // only a start that was asked to, on a plain library, sets it up
+        assert!(setup_asked(&lib, Some("protect")));
+        assert!(!setup_asked(&lib, None) && !setup_asked(&lib, Some("something else")));
+        let door = door(&lib, Some(Setup::Asked));
+        let lock = lock_of(&door);
+        assert!(lock.setting_up && lock.can_protect && !lock.protected && !lock.locked);
+
+        // nothing happens before a passphrase is chosen, and not with a short one
+        assert!(protect_now(&door, &[], None, &mut |_| true).is_err());
+        let short = prepare_protecting_with(&door, "seven77".into(), 4).unwrap_err();
+        assert!(short.to_string().contains("at least 8"), "{short}");
+        let first = prepare_protecting_with(&door, "correct horse battery".into(), 4).unwrap();
+        assert_eq!((first.words.len(), first.ask.len()), (24, 3));
+        // choosing again makes another key
+        let chosen = prepare_protecting_with(&door, "correct horse battery".into(), 4).unwrap();
+        assert_ne!(chosen.words, first.words);
+
+        // the wrong words back: nothing is written, and they can be typed again
+        let wrong: Vec<String> = chosen.ask.iter().map(|_| "zebra".to_string()).collect();
+        let refused = protect_now(&door, &wrong, None, &mut |_| true).unwrap_err();
+        assert!(
+            refused.to_string().contains("Nothing was changed"),
+            "{refused}"
+        );
+        let right: Vec<String> = chosen
+            .ask
+            .iter()
+            .map(|n| chosen.words[*n].clone())
+            .collect();
+        assert!(protect_now(&door, &right[..2], None, &mut |_| true).is_err());
+        assert!(files(&lib.root) == everything);
+        assert!(!lib.is_protected());
+
+        // the right ones, typed as people type: every file is locked
+        let typed: Vec<String> = right
+            .iter()
+            .map(|w| format!(" {} ", w.to_uppercase()))
+            .collect();
+        let mut steps = Vec::new();
+        let report = protect_now(&door, &typed, None, &mut |step| {
+            steps.push((step.done, step.of));
+            true
+        })
+        .unwrap();
+        assert_eq!(report.changed, plain.len());
+        assert!(steps.last().is_some_and(|(done, of)| done == of));
+        let lock = lock_of(&door);
+        assert!(lock.protected && !lock.locked && !lock.setting_up && !lock.can_protect);
+        assert!(lib.vault().unwrap().unwrap().state.is_none());
+        for (path, bytes) in files(&lib.root.join("memories")) {
+            assert!(lake_core::vault::is_sealed(&bytes), "{}", path.display());
+        }
+        // and the library is open, with what it held
+        let (state, _jobs) = open_state(&lib).unwrap();
+        assert_eq!(state.index.lock().unwrap().list(10).unwrap().len(), 1);
+        for (path, bytes) in &plain {
+            assert!(
+                lake_core::library::read(path).unwrap() == *bytes,
+                "{}",
+                path.display()
+            );
+        }
+        drop(state);
+
+        // a later start opens it with that passphrase, or with the words shown
+        lib.lock();
+        assert!(unlock(&lib, "correct horse battery!".into()).is_err());
+        unlock(&lib, "correct horse battery".into()).unwrap();
+        lib.lock();
+        unlock(&lib, chosen.words.join(" ").into()).unwrap();
+        let key = lib
+            .vault()
+            .unwrap()
+            .unwrap()
+            .unlock_with(&chosen.words.join(" ").into())
+            .unwrap();
+        assert_eq!(key.recovery_words().expose_secret(), chosen.words.join(" "));
+        // it is not set up a second time
+        assert!(!setup_asked(&lib, Some("protect")));
+    }
+
+    #[test]
+    fn protecting_can_be_called_off_until_the_files_are_being_locked() {
+        let tmp = tempfile::tempdir().unwrap();
+        let lib = Library::open_or_create(tmp.path().join("Lake")).unwrap();
+        let before = files(&lib.root);
+        let asked = door(&lib, Some(Setup::Asked));
+        prepare_protecting_with(&asked, "correct horse battery".into(), 4).unwrap();
+        cancel_setup(&asked).unwrap();
+        assert!(!lock_of(&asked).setting_up);
+        // the key that was made is gone with it
+        assert!(prepare_protecting_with(&asked, "correct horse battery".into(), 4).is_err());
+        assert!(files(&lib.root) == before);
+        assert!(!lib.is_protected());
+
+        let locking = door(&lib, Some(Setup::Locking));
+        assert!(cancel_setup(&locking).is_err());
+        assert!(lock_of(&locking).setting_up);
+    }
+
+    #[test]
+    fn lake_does_not_restart_to_protect_while_it_is_busy() {
+        let tmp = tempfile::tempdir().unwrap();
+        let lib = Library::open_or_create(tmp.path().join("Lake")).unwrap();
+        let (state, _jobs) = open_state(&lib).unwrap();
+        assert_eq!(cannot_protect_now(&state), None);
+        *state.queued.lock().unwrap() = 1;
+        assert!(cannot_protect_now(&state)
+            .unwrap()
+            .contains("still working"));
+        *state.queued.lock().unwrap() = 0;
+        *state.recording.lock().unwrap() = RecSlot::Starting;
+        assert!(cannot_protect_now(&state).unwrap().contains("recording"));
+        drop(state);
+
+        let (lib, _key) = protected(&tmp.path().join("other"), "correct horse battery");
+        unlock(&lib, "correct horse battery".into()).unwrap();
+        let (state, _jobs) = open_state(&lib).unwrap();
+        assert!(cannot_protect_now(&state).unwrap().contains("already"));
     }
 
     #[test]

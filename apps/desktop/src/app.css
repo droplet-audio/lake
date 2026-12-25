@@ -1605,6 +1605,52 @@ p {
   overflow-wrap: anywhere;
 }
 
+/* ---------- protect (turning protection on, before the library opens) ---------- */
+
+.protect {
+  overflow-y: auto;
+}
+
+.protect__points {
+  max-width: 420px;
+  margin: var(--sp-2) 0 0;
+  padding-left: var(--sp-4);
+  text-align: left;
+  color: var(--text-2);
+}
+
+.protect__fields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin-top: var(--sp-3);
+}
+
+.protect__words {
+  display: grid;
+  grid-template-columns: repeat(4, auto);
+  gap: var(--sp-1) var(--sp-5);
+  margin: var(--sp-3) 0 0;
+  padding: var(--sp-3) var(--sp-4);
+  list-style: none;
+  text-align: left;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  user-select: text;
+}
+
+.protect__n {
+  display: inline-block;
+  min-width: 2ch;
+  margin-right: var(--sp-1);
+  text-align: right;
+  color: var(--text-3);
+}
+
+.protect__bar {
+  width: 260px;
+}
+
 /* ---------- card (model download) ---------- */
 
 .card {
@@ -2689,7 +2735,7 @@ button.why__row:hover {
   width: min(380px, calc(100vw - 2 * var(--sp-4)));
   margin: auto;
   padding: var(--sp-4);
-  border: 1px solid var(--border);
+  border: 1px solid var(--hairline);
   border-radius: var(--radius);
   background: var(--bg-raised);
   color: var(--text);
