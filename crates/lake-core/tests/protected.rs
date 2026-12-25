@@ -564,3 +564,448 @@ fn a_plain_library_is_written_as_it_always_was() -> Result<()> {
     assert!(std::fs::read_to_string(lib.root.join("searches.jsonl"))?.contains("\"milk\""));
     Ok(())
 }
+
+// Turning protection on and off (`vault::switch`).
+
+/// A plain library that has been lived in: two memories (one in the trash),
+/// a named speaker, searches, notes, a Droplet's copy and a recording that
+/// was never imported.
+fn plain_library(tmp: &Path) -> Result<Library> {
+    let lib = Library::open_or_create(tmp.join("Lake"))?;
+    let index = Index::open(&lib)?;
+    let wav = tmp.join("memo.wav");
+    std::fs::write(&wav, wav_bytes())?;
+    let m = import(&lib, &index, &wav)?;
+    let dir = lib.find_dir(&m.id).expect("memory dir");
+    lived_in(&lib, &index, &m.id, &dir)?;
+    let other = tmp.join("second.wav");
+    let mut second = wav_bytes();
+    let last = second.len() - 1;
+    second[last] ^= 1;
+    std::fs::write(&other, second)?;
+    let gone = import(&lib, &index, &other)?;
+    lake_core::edit::delete(&lib, &index, &gone.id)?;
+    let droplet = lib.root.join("droplet").join("D1");
+    std::fs::create_dir_all(&droplet)?;
+    // longer than one of the pieces a file is locked in
+    let long: Vec<u8> = (0..150_000u32)
+        .map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8)
+        .collect();
+    std::fs::write(droplet.join("Droplet 2026-12-20 11.44.34.flac"), long)?;
+    std::fs::write(droplet.join("synced.txt"), "")?;
+    std::fs::create_dir_all(lib.root.join("inbox"))?;
+    std::fs::write(lib.root.join("inbox").join("recording.wav"), wav_bytes())?;
+    Ok(lib)
+}
+
+/// The files where a protected library keeps locked ones, by their path in
+/// the library, each with its bytes as they are on the disk.
+fn on_disk(lib: &Library) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+    let mut all = std::collections::BTreeMap::new();
+    for path in files_under(&lib.root) {
+        let inside = path.strip_prefix(&lib.root).unwrap().to_path_buf();
+        let first = inside.components().next().unwrap().as_os_str().to_owned();
+        let top = inside.to_string_lossy().into_owned();
+        if ["memories", "trash", "notes", "learned", "droplet", "inbox"]
+            .iter()
+            .any(|f| first == *f)
+            || ["voices.json", "searches.jsonl", "state.json", "about-me.md"]
+                .iter()
+                .any(|f| top == *f)
+        {
+            all.insert(inside, std::fs::read(&path).unwrap());
+        }
+    }
+    all
+}
+
+/// The same files as Lake reads them: a locked one unlocked.
+fn as_read(lib: &Library) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+    on_disk(lib)
+        .into_keys()
+        .map(|inside| {
+            let bytes = lake_core::library::read(&lib.root.join(&inside)).unwrap();
+            (inside, bytes)
+        })
+        .collect()
+}
+
+fn changed_at(lib: &Library) -> std::collections::BTreeMap<PathBuf, std::time::SystemTime> {
+    on_disk(lib)
+        .into_keys()
+        .map(|inside| {
+            let at = std::fs::metadata(lib.root.join(&inside))
+                .and_then(|m| m.modified())
+                .unwrap();
+            (inside, at)
+        })
+        .collect()
+}
+
+fn test_vault(key: &Key) -> Result<Vault> {
+    let mut vault = Vault::new(key);
+    vault.set_passphrase_at(key, SecretString::from("a test passphrase"), 4)?;
+    Ok(vault)
+}
+
+/// A program that starts now and finds the library as it is on the disk.
+fn start_again(lib: &Library) -> Result<Library> {
+    vault::open::forget(&lib.root);
+    Library::open_or_create(&lib.root)
+}
+
+#[test]
+fn a_library_is_protected_and_made_plain_again_with_every_file_as_it_was() -> Result<()> {
+    use lake_core::vault::switch;
+    let tmp = tempfile::tempdir()?;
+    let lib = plain_library(tmp.path())?;
+    #[cfg(unix)]
+    {
+        // a link is nobody's file to lock
+        std::fs::write(tmp.path().join("elsewhere.md"), "kept elsewhere")?;
+        std::os::unix::fs::symlink(
+            tmp.path().join("elsewhere.md"),
+            lib.root.join("notes").join("link.md"),
+        )?;
+    }
+    let before = on_disk(&lib);
+    let times = changed_at(&lib);
+    assert!(before.len() >= 15, "{:?}", before.keys());
+    let index_before = {
+        let index = Index::open(&lib)?;
+        (index.events_after(0, 1000)?, index.list(10)?.len())
+    };
+
+    let key = Key::generate();
+    let mut seen = Vec::new();
+    let report = switch::turn_on(&lib, &key, test_vault(&key)?, &mut |step| {
+        seen.push((step.done, step.of));
+        true
+    })?;
+    assert_eq!(report.changed, before.len());
+    assert_eq!(report.already, 0);
+    assert_eq!(
+        report.bytes,
+        before.values().map(|b| b.len() as u64).sum::<u64>()
+    );
+    assert_eq!(seen.len(), before.len());
+    assert_eq!(seen.last(), Some(&(before.len(), before.len())));
+    if cfg!(unix) {
+        assert_eq!(report.left, [lib.root.join("notes").join("link.md")]);
+    }
+
+    // what a Lake that starts now finds
+    let lib = start_again(&lib)?;
+    assert!(lib.is_protected() && !lib.is_unlocked());
+    let vault = lib.vault()?.expect("vault.json");
+    assert_eq!(vault.state, None);
+    assert_eq!(lib.config()?.library.format, 2);
+    lib.unlock(vault.unlock_with_passphrase(SecretString::from("a test passphrase"))?)?;
+    assert_eq!(as_read(&lib), before, "every file holds what it held");
+    assert_eq!(
+        changed_at(&lib),
+        times,
+        "and says it was last changed when it was"
+    );
+    {
+        let index = Index::open(&lib)?;
+        assert_nothing_plain(&lib);
+        assert_eq!(index.events_after(0, 1000)?, index_before.0);
+        assert_eq!(index.list(10)?.len(), index_before.1);
+        assert_eq!(index.search("Santiago", 10)?.len(), 1);
+    }
+    assert!(!lib.root.join("lake.sqlite.new").exists());
+    assert!(files_under(&lib.root)
+        .iter()
+        .all(|p| p.extension().is_none_or(|e| e != "tmp")));
+    #[cfg(unix)]
+    assert!(lib.root.join("notes").join("link.md").is_symlink());
+    assert_eq!(
+        std::fs::read_to_string(tmp.path().join("elsewhere.md"))?,
+        "kept elsewhere"
+    );
+
+    // every locked file reads to its end, and asking again changes nothing
+    let checked = switch::check(&lib, &key, &mut |_| true)?;
+    assert_eq!((checked.changed, checked.already), (0, before.len()));
+    let locked = on_disk(&lib);
+    let again = switch::turn_on(&lib, &key, Vault::new(&key), &mut |_| true)?;
+    assert_eq!((again.changed, again.already), (0, before.len()));
+    assert_eq!(on_disk(&lib), locked);
+    assert_eq!(lib.vault()?.expect("vault.json").id, vault.id);
+
+    // and back
+    let report = switch::turn_off(&lib, &key, &mut |_| true)?;
+    assert_eq!((report.changed, report.already), (before.len(), 0));
+    let lib = start_again(&lib)?;
+    assert!(!lib.is_protected());
+    assert!(lib.vault()?.is_none());
+    assert_eq!(lib.config()?.library.format, 1);
+    assert_eq!(on_disk(&lib), before, "byte for byte what it was");
+    assert_eq!(changed_at(&lib), times);
+    let index = Index::open(&lib)?;
+    assert!(std::fs::read(lib.index_path())?.starts_with(PLAIN_INDEX));
+    assert_eq!(index.events_after(0, 1000)?, index_before.0);
+    assert_eq!(index.search("Santiago", 10)?.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn stopped_halfway_a_library_still_reads_and_goes_on_or_back() -> Result<()> {
+    use lake_core::vault::switch::{self, Stopped};
+    let tmp = tempfile::tempdir()?;
+    let lib = plain_library(tmp.path())?;
+    let before = on_disk(&lib);
+    let locked_now = |lib: &Library| {
+        on_disk(lib)
+            .values()
+            .filter(|b| vault::is_sealed(b))
+            .count()
+    };
+
+    // the plug is pulled after the third file
+    let key = Key::generate();
+    let vault = test_vault(&key)?;
+    let stopped =
+        switch::turn_on(&lib, &key, vault.clone(), &mut |step| step.done < 3).unwrap_err();
+    assert!(stopped.is::<Stopped>(), "{stopped:#}");
+    assert_eq!(locked_now(&lib), 3);
+    let lib = start_again(&lib)?;
+    assert!(lib.is_protected());
+    let found = lib.vault()?.expect("vault.json");
+    assert_eq!(found.state.as_deref(), Some(switch::TURNING_ON));
+    assert_eq!(lib.config()?.library.format, 2);
+    lib.unlock(found.unlock_with_passphrase(SecretString::from("a test passphrase"))?)?;
+    assert_eq!(as_read(&lib), before, "locked or not yet, every file reads");
+    let refused = Index::open(&lib).err().expect("the index is plain still");
+    assert!(
+        format!("{refused:#}").contains("is not locked"),
+        "{refused:#}"
+    );
+
+    // going on
+    let report = switch::turn_on(&lib, &key, Vault::new(&key), &mut |_| true)?;
+    assert_eq!((report.changed, report.already), (before.len() - 3, 3));
+    let lib = start_again(&lib)?;
+    let found = lib.vault()?.expect("vault.json");
+    assert_eq!((found.state, found.id), (None, vault.id.clone()));
+    lib.unlock(key.clone())?;
+    assert_eq!(locked_now(&lib), before.len());
+    assert_eq!(as_read(&lib), before);
+    drop(Index::open(&lib)?);
+
+    // the same on the way back, and no turning on in the middle of it
+    let stopped = switch::turn_off(&lib, &key, &mut |step| step.done < 2).unwrap_err();
+    assert!(stopped.is::<Stopped>(), "{stopped:#}");
+    assert_eq!(locked_now(&lib), before.len() - 2);
+    let lib = start_again(&lib)?;
+    assert_eq!(
+        lib.vault()?.expect("vault.json").state.as_deref(),
+        Some(switch::TURNING_OFF)
+    );
+    lib.unlock(key.clone())?;
+    assert_eq!(as_read(&lib), before);
+    let refused = switch::turn_on(&lib, &key, Vault::new(&key), &mut |_| true).unwrap_err();
+    assert!(
+        format!("{refused:#}").contains("being turned off"),
+        "{refused:#}"
+    );
+    let report = switch::turn_off(&lib, &key, &mut |_| true)?;
+    assert_eq!((report.changed, report.already), (before.len() - 2, 2));
+    let lib = start_again(&lib)?;
+    assert!(!lib.is_protected());
+    assert_eq!(on_disk(&lib), before);
+    assert_eq!(Index::open(&lib)?.search("Santiago", 10)?.len(), 1);
+
+    // and a turning on that was stopped can be taken back instead
+    let key = Key::generate();
+    let stopped = switch::turn_on(&lib, &key, test_vault(&key)?, &mut |step| step.done < 5);
+    assert!(stopped.unwrap_err().is::<Stopped>());
+    assert_eq!(locked_now(&lib), 5);
+    let report = switch::turn_off(&lib, &key, &mut |_| true)?;
+    assert_eq!(report.changed, 5);
+    let lib = start_again(&lib)?;
+    assert!(!lib.is_protected() && lib.vault()?.is_none());
+    assert_eq!(lib.config()?.library.format, 1);
+    assert_eq!(on_disk(&lib), before);
+    assert_eq!(Index::open(&lib)?.search("Santiago", 10)?.len(), 1);
+    Ok(())
+}
+
+/// A Lake that is killed while it locks or unlocks a file leaves the copy it
+/// was making beside the file, half made. The run that goes on, or takes it
+/// back, finds that copy as a file of its own.
+#[test]
+fn a_half_made_copy_left_beside_a_file_stops_neither_way() -> Result<()> {
+    use lake_core::vault::switch::{self, Stopped};
+    let tmp = tempfile::tempdir()?;
+    let lib = plain_library(tmp.path())?;
+    let before = on_disk(&lib);
+    let flac = lib
+        .root
+        .join("droplet")
+        .join("D1")
+        .join("Droplet 2026-12-20 11.44.34.flac");
+    let copy = flac.with_extension("flac.tmp");
+    let whole = std::fs::read(&flac)?;
+    let key = Key::generate();
+    // as far as the lock got: the first of the file's pieces and some more
+    let half_locked = key.lock().seal(&whole)?[..70_000].to_vec();
+
+    // killed while it locked the recording; then it goes on
+    std::fs::write(&copy, &half_locked)?;
+    let report = switch::turn_on(&lib, &key, test_vault(&key)?, &mut |_| true)?;
+    assert_eq!(report.changed, before.len());
+    assert!(!copy.exists());
+    switch::check(&lib, &key, &mut |_| true)?;
+    assert_eq!(as_read(&lib), before);
+
+    // killed while it unlocked the recording; then it goes on
+    std::fs::write(&copy, &whole[..70_000])?;
+    let report = switch::turn_off(&lib, &key, &mut |_| true)?;
+    assert_eq!(report.changed, before.len());
+    let lib = start_again(&lib)?;
+    assert!(!lib.is_protected() && !copy.exists());
+    assert_eq!(on_disk(&lib), before);
+
+    // killed while it locked the recording, which is plain still; then it
+    // is taken back: the copy is a locked file that cannot be read to its
+    // end, and it is the only thing that goes
+    let key = Key::generate();
+    let half_locked = key.lock().seal(&whole)?[..70_000].to_vec();
+    let stopped = switch::turn_on(&lib, &key, test_vault(&key)?, &mut |step| step.done < 1);
+    assert!(stopped.unwrap_err().is::<Stopped>());
+    assert_eq!(std::fs::read(&flac)?, whole, "not locked yet");
+    std::fs::write(&copy, &half_locked)?;
+    switch::turn_off(&lib, &key, &mut |_| true)?;
+    let lib = start_again(&lib)?;
+    assert!(!lib.is_protected() && !copy.exists());
+    assert_eq!(on_disk(&lib), before);
+    Ok(())
+}
+
+#[test]
+fn a_locked_file_that_is_damaged_keeps_the_library_protected() -> Result<()> {
+    use lake_core::vault::switch::{self, Damaged};
+    let tmp = tempfile::tempdir()?;
+    let lib = plain_library(tmp.path())?;
+    let before = on_disk(&lib);
+    let key = Key::generate();
+    switch::turn_on(&lib, &key, test_vault(&key)?, &mut |_| true)?;
+    let locked = on_disk(&lib);
+
+    // only the library's own key turns it off, and no second key locks it
+    let other = Key::generate();
+    assert!(switch::turn_off(&lib, &other, &mut |_| true).is_err());
+    assert!(switch::turn_on(&lib, &other, Vault::new(&other), &mut |_| true).is_err());
+    assert_eq!(on_disk(&lib), locked);
+    assert_eq!(lib.vault()?.expect("vault.json").state, None);
+
+    // a disk error: one bit of one file, and another file cut short
+    let flac = lib
+        .root
+        .join("droplet")
+        .join("D1")
+        .join("Droplet 2026-12-20 11.44.34.flac");
+    let note = lib.root.join("notes").join("Ideas.md");
+    let (whole_flac, whole_note) = (std::fs::read(&flac)?, std::fs::read(&note)?);
+    let mut bad = whole_flac.clone();
+    let at = bad.len() - 70_000;
+    bad[at] ^= 1;
+    std::fs::write(&flac, &bad)?;
+    std::fs::write(&note, &whole_note[..whole_note.len() - 5])?;
+    assert!(switch::check(&lib, &key, &mut |_| true).is_err());
+
+    let refused = switch::turn_off(&lib, &key, &mut |_| true).unwrap_err();
+    let damaged = refused.downcast_ref::<Damaged>().expect("the reason");
+    assert_eq!(damaged.0, [flac.clone(), note.clone()]);
+    // those two are as they were found, nothing else is lost, and the
+    // library is still one that the key opens
+    assert_eq!(std::fs::read(&flac)?, bad);
+    assert_eq!(std::fs::read(&note)?.len(), whole_note.len() - 5);
+    let lib = start_again(&lib)?;
+    assert_eq!(
+        lib.vault()?.expect("vault.json").state.as_deref(),
+        Some(switch::TURNING_OFF)
+    );
+    lib.unlock(key.clone())?;
+    assert!(lake_core::library::read(&flac).is_err());
+    for inside in before.keys() {
+        let path = lib.root.join(inside);
+        if path != flac && path != note {
+            let bytes = lake_core::library::read(&path)?;
+            assert!(bytes == before[inside], "{}", inside.display());
+        }
+    }
+    assert!(files_under(&lib.root)
+        .iter()
+        .all(|p| p.extension().is_none_or(|e| e != "tmp")));
+
+    // the two files come back from a backup, and it finishes
+    std::fs::write(&flac, &whole_flac)?;
+    std::fs::write(&note, &whole_note)?;
+    switch::turn_off(&lib, &key, &mut |_| true)?;
+    let lib = start_again(&lib)?;
+    assert!(!lib.is_protected());
+    assert_eq!(on_disk(&lib), before);
+    Ok(())
+}
+
+/// The app's player keeps a plain copy of a recording it played, outside
+/// the library. Protecting the library removes its copies and no others.
+#[test]
+fn the_players_plain_copies_go_when_a_library_is_protected() -> Result<()> {
+    use lake_core::vault::switch;
+    let tmp = tempfile::tempdir()?;
+    let lib = plain_library(tmp.path())?;
+    let (kept, deleted) = {
+        let index = Index::open(&lib)?;
+        (
+            index.list(10)?[0].id.clone(),
+            lake_core::trash::list(&lib)?[0].id.clone(),
+        )
+    };
+    let cache = tmp.path().join("cache").join("playback");
+    std::fs::create_dir_all(&cache)?;
+    let copy = |id: &str| cache.join(format!("{id}.wav"));
+    for id in [kept.as_str(), deleted.as_str(), "01ANOTHERLIBRARYSMEMORY"] {
+        std::fs::write(copy(id), wav_bytes())?;
+    }
+
+    let key = Key::generate();
+    let report = switch::turn_on_from(&lib, &key, test_vault(&key)?, Some(&cache), &mut |_| true)?;
+    assert_eq!(report.copies, 2);
+    assert!(!copy(&kept).exists() && !copy(&deleted).exists());
+    assert!(copy("01ANOTHERLIBRARYSMEMORY").exists());
+    assert_eq!(lib.vault()?.expect("vault.json").state, None);
+    // asked again there are none left, and no cache folder is no trouble
+    let again = switch::turn_on_from(&lib, &key, Vault::new(&key), Some(&cache), &mut |_| true)?;
+    assert_eq!(again.copies, 0);
+    let nowhere = tmp.path().join("no-such-folder");
+    switch::turn_on_from(&lib, &key, Vault::new(&key), Some(&nowhere), &mut |_| true)?;
+    switch::turn_on_from(&lib, &key, Vault::new(&key), None, &mut |_| true)?;
+    Ok(())
+}
+
+#[test]
+fn a_file_locked_with_somebody_elses_key_is_left_alone() -> Result<()> {
+    use lake_core::vault::switch;
+    let tmp = tempfile::tempdir()?;
+    let lib = plain_library(tmp.path())?;
+    let theirs = lib.root.join("notes").join("from-a-friend.age");
+    let sealed = Key::generate().lock().seal(b"not for this library")?;
+    std::fs::write(&theirs, &sealed)?;
+    let n = on_disk(&lib).len();
+
+    let key = Key::generate();
+    let report = switch::turn_on(&lib, &key, test_vault(&key)?, &mut |_| true)?;
+    assert_eq!((report.changed, report.already), (n - 1, 0));
+    assert_eq!(report.left, std::slice::from_ref(&theirs));
+    assert_eq!(std::fs::read(&theirs)?, sealed);
+    let report = switch::turn_off(&lib, &key, &mut |_| true)?;
+    assert_eq!(report.changed, n - 1);
+    assert_eq!(report.left, std::slice::from_ref(&theirs));
+    assert_eq!(std::fs::read(&theirs)?, sealed);
+    assert!(!start_again(&lib)?.is_protected());
+    Ok(())
+}

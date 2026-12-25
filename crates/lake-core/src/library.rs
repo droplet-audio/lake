@@ -17,8 +17,12 @@ pub const MEMORY_MD: &str = "memory.md";
 pub const PEAKS_JSON: &str = "peaks.json";
 pub const HOOK_EVENTS: &[&str] = &["on-import", "on-transcript", "on-memory", "on-export"];
 /// The newest library format this Lake reads and writes (`[library] format`
-/// in `lake.toml`).
-pub const FORMAT: u32 = 1;
+/// in `lake.toml`): that of a protected library (docs/VAULT.md), which a
+/// Lake that knows only format 1 must not open.
+pub const FORMAT: u32 = 2;
+/// The format of a library that is not protected. A new library is one, and
+/// stays readable by every Lake that read it before.
+pub const FORMAT_PLAIN: u32 = 1;
 
 /// Why a library was not opened: a newer Lake wrote it in a format this one
 /// does not read. Nothing in the library was touched.
@@ -42,6 +46,28 @@ impl std::fmt::Display for NewerLibrary {
 }
 
 impl std::error::Error for NewerLibrary {}
+
+/// Why a library was not opened: its settings say it is a protected one, and
+/// the file that says how it is locked is not there. Nothing was touched.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MissingVault {
+    pub root: PathBuf,
+}
+
+impl std::fmt::Display for MissingVault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "The library at {} is a protected one, but its {} is missing. Put the file back \
+             (from a backup of the library folder) to open it. Nothing in the library was \
+             changed.",
+            self.root.display(),
+            crate::vault::VAULT_FILE
+        )
+    }
+}
+
+impl std::error::Error for MissingVault {}
 
 /// The format the library at `root` says it is in, if it says. Read on its
 /// own, not as a whole `Config`: a `lake.toml` from a newer Lake may hold
@@ -74,8 +100,17 @@ impl Library {
         let root = absolute_path(&root.into())?;
         // before anything is made or written: a library this Lake cannot
         // read is left exactly as it is
-        if let Some(format) = written_format(&root).filter(|f| *f > FORMAT as i64) {
+        let format = written_format(&root);
+        if let Some(format) = format.filter(|f| *f > FORMAT as i64) {
             return Err(NewerLibrary { root, format }.into());
+        }
+        // a protected library without the file that says how it is locked:
+        // opened as a plain one, its locked files would read as rubbish and
+        // new ones would be written plain among them
+        if format.is_some_and(|f| f > FORMAT_PLAIN as i64)
+            && !root.join(crate::vault::VAULT_FILE).exists()
+        {
+            return Err(MissingVault { root }.into());
         }
         create_private(&root)?;
         for sub in ["memories", "learned", "models", "hooks"] {
@@ -300,7 +335,7 @@ pub fn create_private(dir: &Path) -> Result<()> {
 }
 
 /// Where a file is written before it takes the place of `path`.
-fn beside(path: &Path) -> PathBuf {
+pub(crate) fn beside(path: &Path) -> PathBuf {
     path.with_extension(format!(
         "{}.tmp",
         path.extension().and_then(|e| e.to_str()).unwrap_or("new")
@@ -693,20 +728,33 @@ mod tests {
         // a format this Lake does not know, with settings it cannot read
         std::fs::write(
             root.join(CONFIG_FILE),
-            "[library]\nformat = 2\nvault = \"on\"\n\n[models]\nthreads = \"all\"\n",
+            "[library]\nformat = 3\nvault = \"on\"\n\n[models]\nthreads = \"all\"\n",
         )
         .unwrap();
         let before = snapshot(&root);
         let e = Library::open_or_create(&root).unwrap_err();
         let newer = e.downcast_ref::<NewerLibrary>().expect("the reason");
-        assert_eq!(newer.format, 2);
+        assert_eq!(newer.format, 3);
         let said = e.to_string();
         assert!(said.contains("newer Lake"), "{said}");
         assert!(
-            said.contains("format 2") && said.contains("format 1"),
+            said.contains("format 3") && said.contains("format 2"),
             "{said}"
         );
         assert!(said.contains("Update Lake"), "{said}");
+        assert_eq!(snapshot(&root), before, "nothing made, nothing rewritten");
+    }
+
+    #[test]
+    fn a_protected_library_without_its_vault_json_is_refused_and_left_untouched() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("Lake");
+        std::fs::create_dir_all(root.join("memories")).unwrap();
+        std::fs::write(root.join(CONFIG_FILE), "[library]\nformat = 2\n").unwrap();
+        let before = snapshot(&root);
+        let e = Library::open_or_create(&root).unwrap_err();
+        assert!(e.is::<MissingVault>(), "{e:#}");
+        assert!(e.to_string().contains("vault.json is missing"), "{e}");
         assert_eq!(snapshot(&root), before, "nothing made, nothing rewritten");
     }
 
@@ -715,7 +763,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         // made by this Lake
         let made = Library::open_or_create(tmp.path().join("made")).unwrap();
-        assert_eq!(made.config().unwrap().library.format, FORMAT);
+        assert_eq!(made.config().unwrap().library.format, FORMAT_PLAIN);
         Library::open_or_create(&made.root).unwrap();
         // a lake.toml from before the format was written down
         let old = tmp.path().join("old");

@@ -4,13 +4,15 @@ A library can be locked with a key of its own, so that its files are unreadable 
 This file is the format. It only grows.
 
 What exists today: the key, its recovery words and a passphrase (`lake-core/src/vault/`),
-Lake's own reading and writing of a protected library's files, and its locked index (below). No command and no
-screen turns a library into a protected one yet, so the only protected libraries are the ones
-the tests make. A library without `vault.json` is read and written exactly as before.
+Lake's own reading and writing of a protected library's files, its locked index, and turning
+a library into a protected one and back (`vault::switch`, below). No command and no screen
+calls that yet, so the only protected libraries are the ones the tests make. A library
+without `vault.json` is read and written exactly as before.
 
-Not locked yet, and so not safe to rely on: the copies a Droplet sync keeps under `droplet/`,
-a recording in progress under `inbox/`, and the player's copy in the app's cache. A hook or a plugin's program is still handed the paths
-of a memory's files, which in a protected library are locked files it cannot read.
+Not locked yet, and so not safe to rely on: the copies a Droplet sync keeps under `droplet/`
+as it writes them, a recording in progress under `inbox/`, and the player's copy in the app's
+cache. A hook or a plugin's program is still handed the paths of a memory's files, which in a
+protected library are locked files it cannot read.
 
 ## The key
 
@@ -53,6 +55,7 @@ Its presence is what makes a library a protected one. Nothing in it is secret.
 | `lock` | the public half of the key, as age writes a recipient |
 | `made` | when the key was made |
 | `ways_in` | the locked copies of the key. `kind` says how each opens |
+| `state` | absent once every file is locked. `turning-on` or `turning-off` while the library is on its way from plain to protected or back, and holds files of both kinds |
 
 A field or a kind of way in that this Lake does not know is kept as it is when the file is
 written again.
@@ -152,6 +155,54 @@ SQLCipher as 32 raw bytes (`PRAGMA key = "x'…'"`), not as a passphrase.
 
 The index is still a cache: `lake reindex` rebuilds what was found in the recordings from
 the locked files. Only the event log lives nowhere else (docs/EVENTS.md).
+
+## Turning it on and off
+
+`vault::switch::turn_on` makes a plain library a protected one and `turn_off` makes it plain
+again. Nothing else may be using the library meanwhile.
+
+Both go file by file through the places where locked files live, and a file is never changed
+where it lies:
+
+1. its other form is written beside it (`<name>.<ext>.tmp`) and synced to the disk;
+2. that copy is read back from the disk (a locked one opened with the key) and its SHA-256
+   and length are compared with the original's;
+3. only then does it take the original's place, in one rename, with the original's rights
+   and time of last change. A file that was written to since step 1 is left as it is and the
+   call fails.
+
+The index follows last (`index::lock_file`, `unlock_file`), and then a look that nothing is
+left in the wrong form. `turn_on` ends by removing the plain copies the app's player made of
+this library's recordings (`<cache>/audio.droplet.lake/playback/<memory>.wav`), deleted
+memories' too; a copy it cannot remove is an error that names it.
+
+What is written, in this order, so that a library always says truthfully what it is:
+
+| | Turning on | Turning off |
+|---|---|---|
+| first | `vault.json` with `state: "turning-on"`, then `[library] format = 2` in `lake.toml` | `state: "turning-off"` |
+| then | every file, then the index | every file, then the index |
+| last | `state` removed | `format = 1`, then `vault.json` removed |
+
+Stopped anywhere (a crash, the plug, a full disk, or `progress` answering `false`), the
+library holds locked files and plain ones, each whole, and reads as before, because a file
+is told apart by how it begins. The same call goes on from where it stopped; `turn_off` also
+takes a stopped `turn_on` back. `turn_on` is refused while `state` is `turning-off`. Until a
+stopped `turn_on` is finished the index is a plain one, which `Index::open` refuses.
+
+Left as they are, and named in the answer: links, and age files that are not this library's
+(locked with somebody else's key). A locked file of the library's own that cannot be read to
+its end (a damaged disk) stops `turn_off` from finishing after everything else is unlocked:
+`vault.json` stays, so what can still be read of the file can be read.
+
+`switch::check` reads every locked file to its end and changes nothing.
+
+`[library] format = 2` is what keeps a Lake that knows only plain libraries away
+(`library::NewerLibrary`). A plain library stays `format = 1`, and so does a new one. A
+library that says `format = 2` and has no `vault.json` is not opened
+(`library::MissingVault`): read as a plain one, its locked files would be rubbish and new
+ones would be written plain among them. A Lake from before the format was looked at (0.3.0
+and older) knows nothing of all this and must not be pointed at a protected library.
 
 ## Without Lake
 

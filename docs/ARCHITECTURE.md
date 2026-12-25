@@ -141,11 +141,13 @@ with an index of its own. Contract: docs/CONNECTIONS.md.
 <library>/lake.toml, lake.sqlite, state.json, searches.jsonl, memories/YYYY/MM/DD/<stamp>-<ulid>/, learned/, models/, hooks/<event>/, rules/*.toml, rules/lists/*.txt, plugins/<folder>/plugin.toml, notes/<note>.md, scripts/, trash/, inbox/
 ```
 
-`lake.toml` names the format the library is written in (`[library] format`, now 1, which is
-`library::FORMAT`). `Library::open_or_create` reads it before it makes or writes anything and
+`lake.toml` names the format the library is written in (`[library] format`: 1 for a plain
+library, `library::FORMAT_PLAIN`, and 2 for a protected one, `library::FORMAT`, the newest
+this Lake reads). `Library::open_or_create` reads it before it makes or writes anything and
 refuses a higher one with `library::NewerLibrary`, whose words say to update Lake: `lake`
 prints them and the app shows them in a message box and quits. A library a newer Lake wrote is
-therefore never read wrongly or written into by an older one.
+therefore never read wrongly or written into by an older one. A library that says 2 and has
+lost its `vault.json` is refused the same way (`library::MissingVault`).
 
 `trash/` holds deleted memories (`lake-core/src/trash.rs`). `edit::delete` moves a memory's
 folder there, writes `deleted.json` (`{"at": …}`) into it, and removes the other copies Lake
@@ -181,8 +183,10 @@ which libraries are unlocked). For any other library they are the plain file cal
 Its index is a SQLCipher file locked with a key made from the library's
 (`Index::open`, `index::lock_file`); SQLCipher is the SQLite every library's index is read
 with on a Mac and on Linux, and without a key it reads and writes plain SQLite files. A
-Windows build keeps plain SQLite and cannot open a protected library yet. Nothing turns a library into
-a protected one yet. Format and what is still missing: docs/VAULT.md.
+Windows build keeps plain SQLite and cannot open a protected library yet. `vault::switch`
+turns a library into a protected one and back, file by file, each copy read back and
+compared before it takes the original's place; no command or screen calls it yet. Format and
+what is still missing: docs/VAULT.md.
 
 ## Labels and learning
 

@@ -16,6 +16,7 @@ use age::secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 
 pub mod open;
+pub mod switch;
 mod words;
 pub use words::WordsError;
 
@@ -227,6 +228,11 @@ pub struct Vault {
     pub made: String,
     #[serde(default)]
     pub ways_in: Vec<WayIn>,
+    /// Absent once every file is locked. [`switch::TURNING_ON`] or
+    /// [`switch::TURNING_OFF`] while the library is on its way from plain to
+    /// protected or back, and holds files of both kinds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
     #[serde(flatten)]
     pub more: BTreeMap<String, serde_json::Value>,
 }
@@ -241,6 +247,7 @@ impl Vault {
             lock: key.lock().to_string(),
             made: crate::now_rfc3339(),
             ways_in: Vec::new(),
+            state: None,
             more: BTreeMap::new(),
         }
     }
