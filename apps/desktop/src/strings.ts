@@ -488,8 +488,6 @@ export const strings = {
     failedTitle: "This memory could not be processed.",
     failedRetry: "Try again",
     audioUnavailable: "The audio file is not available.",
-    /** In a protected library, where the recording is kept and the app cannot play it yet. */
-    audioLocked: "No playback in a protected library yet.",
     play: "Play",
     pause: "Pause",
     waveformLabel: "Waveform, click to seek",

@@ -42,6 +42,9 @@ const AUDIO_EXTENSIONS = [
   "wav", "mp3", "m4a", "aac", "flac", "ogg", "opus", "oga", "wma", "aiff", "aif", "caf", "amr", "webm", "mp4", "mov", "mkv",
 ];
 
+/** How `audio_path` and `playback_audio` name the audio of a memory in a protected library. */
+const FROM_MEMORY = "memory:";
+
 export const tauriApi: LakeApi = {
   libraryLock: () => invoke<LibraryLock>("library_lock"),
   unlockLibrary: (secret) => invoke<void>("unlock_library", { secret }),
@@ -137,8 +140,10 @@ export const tauriApi: LakeApi = {
       cb(ev);
     }),
 
+  // a protected library's audio has no file to load: it is asked of the backend by the memory's id.
   // Linux: the backend names its media server here before the page starts (docs/UI-API.md)
   audioUrl: (path) => {
+    if (path.startsWith(FROM_MEMORY)) return convertFileSrc(path.slice(FROM_MEMORY.length), "lake-audio");
     const base = (window as { __LAKE_MEDIA__?: string }).__LAKE_MEDIA__;
     return base ? mediaUrl(base, path) : convertFileSrc(path);
   },

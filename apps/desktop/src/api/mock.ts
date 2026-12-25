@@ -1156,9 +1156,8 @@ export function createMockApi(): LakeApi {
     },
     libraryInfo: async () => info(),
     listMemories: async (limit) => sorted().slice(0, limit ?? 500),
-    // a protected library hands the window no audio yet
-    getMemory: async (id) => (protectedLibrary ? { ...detailOf(get(id)), audio_path: null } : detailOf(get(id))),
-    playbackAudio: async (id) => (protectedLibrary ? null : detailOf(get(id)).audio_path),
+    getMemory: async (id) => detailOf(get(id)),
+    playbackAudio: async (id) => detailOf(get(id)).audio_path,
     importPaths: async (paths) => {
       if (!installed.has(config.models.transcriber)) throw "The speech model is not installed yet.";
       for (const p of paths) {

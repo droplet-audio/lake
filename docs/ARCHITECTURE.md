@@ -188,7 +188,8 @@ compared before it takes the original's place: `lake protect` and `lake unprotec
 other `lake` command asks for the passphrase of a protected library first. Such a library
 runs no hooks and starts no plugin's program. The app asks for its passphrase before it
 reads anything (`library_lock`, `unlock_library`: its state, worker and watchers start once
-it is unlocked), and does not play or record there yet. A Droplet
+it is unlocked), plays its recordings from memory through a protocol of its own (no plain
+copy on the disk: docs/UI-API.md), and does not record there yet. A Droplet
 sync writes its copies through the same door (`library::write_durable`: flushed, then read
 back through the key), so they are locked files there. Format and what is still missing:
 docs/VAULT.md.

@@ -21,8 +21,6 @@ interface Props {
   models: ModelStatus[];
   audioUrl: (path: string) => string;
   playbackAudio: (id: string) => Promise<string | null>;
-  /** The library is a protected one, whose recordings the app does not play yet. */
-  protectedLibrary?: boolean;
   player: RefObject<PlayerHandle | null>;
   onSetTitle: (id: string, title: string) => Promise<void>;
   onSetLabel: (id: string, label: string, on: boolean | null) => Promise<void>;
@@ -293,7 +291,7 @@ function Details({ memory, transcript, dir }: { memory: Memory; transcript: Memo
   );
 }
 
-export function Detail({ detail, summary, labels, models, audioUrl, playbackAudio, protectedLibrary = false, player, onSetTitle, onSetLabel, voices, onNameSpeaker, onRenameVoice, onDelete, onTag, onResume, onReveal, onDone, ran, onUndoRule, found = null, onPlayed }: Props) {
+export function Detail({ detail, summary, labels, models, audioUrl, playbackAudio, player, onSetTitle, onSetLabel, voices, onNameSpeaker, onRenameVoice, onDelete, onTag, onResume, onReveal, onDone, ran, onUndoRule, found = null, onPlayed }: Props) {
   const { memory, transcript, peaks, audio_path, dir } = detail;
   const todos = todosOf(memory);
   const speakers = detail.speakers ?? [];
@@ -418,7 +416,7 @@ export function Detail({ detail, summary, labels, models, audioUrl, playbackAudi
         <SpeakerChips speakers={speakers} colors={colors} active={naming?.speaker.id ?? null} onOpen={openSpeaker} />
       </header>
 
-      <Player ref={player} strip={strip} ticks={found?.ticks} pressMs={pressMs} src={src} unavailable={protectedLibrary ? strings.detail.audioLocked : undefined} peaks={peaks} durationMs={durationMs} onTime={onTime} onPlayed={onPlayed} />
+      <Player ref={player} strip={strip} ticks={found?.ticks} pressMs={pressMs} src={src} peaks={peaks} durationMs={durationMs} onTime={onTime} onPlayed={onPlayed} />
 
       {status === "failed" ? (
         <div className="state state--failed">
