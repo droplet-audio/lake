@@ -7,6 +7,10 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+## 0.4.2 (2026-12-25)
+
+- A long message at the top right, such as the one for a file Lake cannot read, no longer stretches the app wider than its window.
+
 - The model that sorts memories and searches them by meaning is a 392 MB download instead of 573 MB, and sorts and finds as before. If you already have it, nothing changes and nothing is downloaded again.
 
 - On Linux, Lake plays a recording straight from disk using a local loopback server to workaround the unsupported `asset://` URl scheme in Tauri. It replaces the workaround that used to load entire audio files into memory.
