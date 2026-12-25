@@ -8,13 +8,21 @@ without Tauri) the UI runs against a mock that implements the same contract.
 
 | Command | Arguments | Returns |
 |---|---|---|
+| `library_lock` | – | `{ path, protected, locked, setting_up, can_protect, touch_id, touch_id_why }`. The window asks this before anything else. `setting_up`: a plain library that was asked to be protected just before this start (`begin_protecting`), so the window shows only the screens that do it and nothing else works until `protect_library` or `cancel_protecting`. `can_protect`: a plain library that this build can protect. `touch_id`: `unavailable` (a plain library, or no fingerprint check Lake can use: today anything but a Mac with Touch ID), `off`, or `on` (this computer's key store holds the library's key and `unlock_with_touch_id` opens it). `touch_id_why`: for a protected library on a Mac whose Touch ID cannot be used now, macOS's reason as a sentence (Settings shows the box switched off with it), otherwise `null`. While `touch_id` is `off` the window offers it once by itself (`lib/touchIdOffer.ts`, remembered in the window's own storage by library folder): after `protect_library`, or after `unlock_library` opened the library; a yes is `set_touch_id`. `protected`: the library's files are locked with a key (docs/VAULT.md). `locked`: Lake has not been given that key yet, the window shows only the screen that asks for it, and every command that reads or writes the library fails until `unlock_library` succeeds. A plain library is never `locked`. CLI twin: every `lake` command asks for the passphrase of a protected library |
+| `unlock_library` | `{ secret }` | – ; `secret` is the passphrase or the 24 recovery words. Starts everything a plain library has from launch (the index, the import worker, the Droplet watcher, rules). Rejected with a sentence when `secret` does not open the library; checking takes about a second by design. Nothing keeps `secret` |
+| `unlock_with_touch_id` | – | – ; asks for the fingerprint (the system's own prompt), then takes the library's key from the key store and starts the library as `unlock_library` does. Rejected with a sentence when the fingerprint is not given or no key is kept. No CLI twin: `lake` asks for the passphrase |
+| `set_touch_id` | `{ on }` | `touch_id` as it stands after. `on`: asks for a fingerprint, then keeps the open library's key in the key store (the Keychain). Off: removes it, without asking |
+| `begin_protecting` | – | – ; Settings > Library. Lake starts again, and the new start has `setting_up`: nothing has the library open while its files change. Rejected with a sentence while a recording runs or imports are queued, for a protected library, and in a build that cannot protect. CLI twin: `lake protect` |
+| `prepare_protecting` | `{ passphrase }` | `{ words, ask }`: the 24 recovery words of the key just made, and which of them are asked back (counted from 0). Rejected for a passphrase under 8 characters. Nothing is written; asked again, it makes another key. Takes about a second |
+| `protect_library` | `{ words }` | `{ files, bytes, left }`; `words` are the words asked back, in order. Locks every file (`lake://protecting`), then starts the library as `unlock_library` does. Wrong words are rejected with a sentence and change nothing |
+| `cancel_protecting` | – | – ; before anything was locked: the library starts as the plain one it is |
 | `library_info` | – | `{ path, count, labels: [{id, name, description, count, color, own}] (`color` 0 for Lake's three, 1 to 6 for the others; `own` for those the person made), config: Config, status: Status, version }` |
 | `list_memories` | `{ limit?: number }` | `MemorySummary[]` newest first |
-| `get_memory` | `{ id }` | `{ memory: Memory, transcript: Transcript \| null, peaks: Peaks \| null, audio_path: string \| null, note: string, dir: string }` |
-| `playback_audio` | `{ id }` | `string \| null`: the file the player plays for this memory. Its own audio when that is WAV; otherwise a 16-bit WAV copy (same rate and channels) in Lake's cache folder (`<app cache>/playback/<id>.wav`), made on first use, which can take seconds for a long recording. The folder is kept under 1 GB, oldest copies first, and only this account can open it. `null` when the memory has no audio |
+| `get_memory` | `{ id }` | `{ memory: Memory, transcript: Transcript \| null, peaks: Peaks \| null, audio_path: string \| null, note: string, dir: string }`. In a protected library `audio_path` is `memory:<id>`, not a file (see Audio playback) |
+| `playback_audio` | `{ id }` | `string \| null`: the file the player plays for this memory. Its own audio when that is WAV; otherwise a 16-bit WAV copy (same rate and channels) in Lake's cache folder (`<app cache>/playback/<id>.wav`), made on first use, which can take seconds for a long recording. The folder is kept under 1 GB, oldest copies first, and only this account can open it. `null` when the memory has no audio. In a protected library no copy is made: the answer is `memory:<id>` (see Audio playback) |
 | `import_paths` | `{ paths: string[] }` | number of audio files found (folders are expanded); files already waiting are not queued twice but still count, so 0 means "no audio files here". A file whose audio is already in the library (same bytes, any name) makes no second memory: `lake://import-duplicate` names the one that exists |
 | `prime_recording` | – | – (looks the microphone up ahead of a click; silent, nothing opens) |
-| `start_recording` | – | `RecordingStatus` `starting` at once; `lake://recording` says when audio flows (into `<library>/inbox`) |
+| `start_recording` | – | `RecordingStatus` `starting` at once; `lake://recording` says when audio flows (into `<library>/inbox`, as a locked file in a protected library) |
 | `stop_recording` | – | `{ duration_ms, imported }`; the take is queued like an import, or dropped when under 500 ms; during `starting` it cancels; when nothing is recording it returns `{ duration_ms: 0, imported: false }` (a second click is not an error) |
 | `recording_state` | – | `RecordingStatus` |
 | `resume_memory` | `{ id }` | – |
@@ -78,6 +86,7 @@ without Tauri) the UI runs against a mock that implements the same contract.
 | `lake://status` | `Status` |
 | `lake://progress` | `{ memory_id, stage, fraction, message }` |
 | `lake://recording` | `RecordingStatus`: `starting` on the click, then every 100 ms while recording (`level` is the loudest RMS since the last event, for a waveform), `idle` on stop, `failed` when the microphone cannot open |
+| `lake://protecting` | `[done, of]`: files locked so far by `protect_library`, at most every 100 ms and once at the end |
 | `lake://memory-updated` | `id` (string; empty = refresh the list) |
 | `lake://model-progress` | `{ id, step?, done, total, finished?, error? }`: `step` is `download` (bytes of the model so far), then `check` (the download is read back and compared with its SHA-256) and, for an archive, `unpack`; `done` and `total` are bytes of that step, so each step counts from 0 to its end. A model made of several files checks each file after its download. The card and Settings name the step, because the unpack of the speech model takes tens of seconds |
 | `lake://models-changed` | – |
@@ -172,7 +181,9 @@ as it was imported.
 On Linux the webview's `<audio>` cannot load the asset protocol at all: WebKitGTK before 2.54
 gives media to GStreamer, which has no way to read it
 ([WebKit bug 146351](https://bugs.webkit.org/show_bug.cgi?id=146351)). So on Linux the
-backend runs a server for the player (`media_server.rs`). It listens on `127.0.0.1` only, on
+backend runs a server for the player (`media_server.rs`), started when Lake opens: a start
+that fails is tried again a few times, and if none succeeds nothing plays until Lake is opened
+again. It listens on `127.0.0.1` only, on
 a port the system picks, and sends a file only to a request that carries a secret made at
 each start and names a file inside the folders `allow_assets` is given, links followed.
 Before the page's scripts run, the backend puts the server's address and secret in
@@ -190,3 +201,20 @@ for WAV). The AppImage carries its own copy of the GStreamer library, which look
 plugins only inside the AppImage, so `tauri.linux.conf.json` sets
 `bundle.linux.appimage.bundleMediaFramework` to put the build machine's plugins there;
 without them the player in an AppImage is silent on every computer.
+
+A protected library's audio has no file the window could load: its recordings are locked,
+and a plain copy is what protection is there to avoid. There `audio_path` and
+`playback_audio` are `memory:<id>`, and the player's URL is
+`convertFileSrc(id, "lake-audio")`, the `lake-audio` protocol (`lake-audio://localhost/<id>`,
+on Windows `http://lake-audio.localhost/<id>`; `media-src` in `tauri.conf.json` allows only
+these besides the asset protocol, and `tauri.linux.conf.json` repeats them). The backend answers it with the recording as WAV from
+its memory (a WAV file as it is, any other decoded as the player's copy would be), whole or
+in the byte ranges the player asks for, at most 1000 KiB an answer. It holds one recording
+at a time, answers only for an unlocked protected library, and writes nothing.
+
+On Linux the player cannot load this protocol either (see above), so there the media server
+sends a protected library's recording too: `audioUrl` gives `<server and secret>.memory/<id>`,
+an address no file has (a file's goes on with `/`), and the server asks the backend for the
+same WAV it holds for the `lake-audio` protocol and sends it from memory, whole or in the
+byte ranges asked for. The server can ask only once an unlocked protected library has
+started, and it refuses such an address like any other without the secret.

@@ -155,7 +155,7 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             library: LibraryConfig {
-                format: crate::library::FORMAT,
+                format: crate::library::FORMAT_PLAIN,
             },
             models: ModelsConfig::default(),
             export: ExportConfig::default(),
@@ -173,7 +173,7 @@ impl Default for Config {
 impl Default for LibraryConfig {
     fn default() -> Self {
         LibraryConfig {
-            format: crate::library::FORMAT,
+            format: crate::library::FORMAT_PLAIN,
         }
     }
 }

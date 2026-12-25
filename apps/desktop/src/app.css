@@ -1578,6 +1578,106 @@ p {
   margin-top: var(--sp-3);
 }
 
+/* ---------- a protected library, before it is unlocked ---------- */
+
+.unlock {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  padding: var(--sp-6);
+  text-align: center;
+}
+
+.unlock__glyph {
+  width: 40px;
+  height: 40px;
+  stroke-width: 1;
+  color: var(--text-3);
+  margin-bottom: var(--sp-2);
+}
+
+.unlock__title {
+  font-size: var(--fs-lg);
+  font-weight: 600;
+}
+
+.unlock__body {
+  max-width: 380px;
+  color: var(--text-2);
+}
+
+.unlock__row {
+  display: flex;
+  gap: var(--sp-2);
+  margin-top: var(--sp-3);
+}
+
+.unlock__input {
+  width: 260px;
+}
+
+.unlock__error {
+  min-height: calc(var(--fs) * var(--lh));
+  max-width: 380px;
+  color: var(--danger);
+}
+
+.unlock__where {
+  max-width: 100%;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
+}
+
+/* ---------- protect (turning protection on, before the library opens) ---------- */
+
+.protect {
+  overflow-y: auto;
+}
+
+.protect__points {
+  max-width: 420px;
+  margin: var(--sp-2) 0 0;
+  padding-left: var(--sp-4);
+  text-align: left;
+  color: var(--text-2);
+}
+
+.protect__fields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin-top: var(--sp-3);
+}
+
+.protect__words {
+  display: grid;
+  grid-template-columns: repeat(4, auto);
+  gap: var(--sp-1) var(--sp-5);
+  margin: var(--sp-3) 0 0;
+  padding: var(--sp-3) var(--sp-4);
+  list-style: none;
+  text-align: left;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  user-select: text;
+}
+
+.protect__n {
+  display: inline-block;
+  min-width: 2ch;
+  margin-right: var(--sp-1);
+  text-align: right;
+  color: var(--text-3);
+}
+
+.protect__bar {
+  width: 260px;
+}
+
 /* ---------- card (model download) ---------- */
 
 .card {
@@ -2663,7 +2763,7 @@ button.why__row:hover {
   width: min(380px, calc(100vw - 2 * var(--sp-4)));
   margin: auto;
   padding: var(--sp-4);
-  border: 1px solid var(--border);
+  border: 1px solid var(--hairline);
   border-radius: var(--radius);
   background: var(--bg-raised);
   color: var(--text);

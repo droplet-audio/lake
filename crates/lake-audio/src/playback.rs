@@ -20,15 +20,14 @@ pub fn needs_copy(source: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("wav"))
 }
 
-/// Writes `source` as 16-bit PCM WAV at `dest`, same rate and channels,
-/// sample for sample. `source` is only read.
-pub fn write_copy(source: &Path, dest: &Path) -> Result<()> {
-    let audio = crate::decode_file(source)?;
+/// `audio` as a 16-bit PCM WAV file, same rate and channels, sample for
+/// sample: what the player is given to play.
+pub fn wav_bytes(audio: &crate::Audio) -> Result<Vec<u8>> {
     let channels = audio.channels.len();
     let frames = audio.frames();
     let data = frames as u64 * channels as u64 * 2;
     if channels == 0 || channels > u16::MAX as usize || data > (u32::MAX - 36) as u64 {
-        bail!("{} does not fit in a WAV file", source.display());
+        bail!("the audio does not fit in a WAV file");
     }
     let align = channels as u16 * 2;
     let mut bytes = Vec::with_capacity(44 + data as usize);
@@ -50,6 +49,14 @@ pub fn write_copy(source: &Path, dest: &Path) -> Result<()> {
             bytes.extend_from_slice(&v.to_le_bytes());
         }
     }
+    Ok(bytes)
+}
+
+/// Writes `source` as 16-bit PCM WAV at `dest`, same rate and channels,
+/// sample for sample. `source` is only read.
+pub fn write_copy(source: &Path, dest: &Path) -> Result<()> {
+    let bytes =
+        wav_bytes(&crate::decode_file(source)?).with_context(|| format!("{}", source.display()))?;
     // written beside it, then renamed: the player never opens half a file
     let tmp = dest.with_extension("wav.tmp");
     std::fs::File::create(&tmp)

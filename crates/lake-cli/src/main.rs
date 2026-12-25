@@ -6,6 +6,7 @@ use clap::{Parser, Subcommand};
 use lake_core::engines::Engines;
 use lake_core::engines::{Embedder, Router};
 use lake_core::transcript::duration_text;
+use lake_core::vault::{switch, ExposeSecret, Key, SecretString, Vault};
 use lake_core::{Index, Library};
 use lake_ml::{E5Router, ModelManager, TitlingEnricher};
 
@@ -227,6 +228,18 @@ enum Cmd {
     },
     /// Rebuild the index from the files in the library
     Reindex,
+    /// Lock this library with a key of its own: every recording, transcript
+    /// and note in it becomes a file that only your passphrase or your 24
+    /// recovery words open. Asks for both on the terminal. Run it again to
+    /// go on after it was stopped (docs/VAULT.md)
+    Protect {
+        /// Change nothing: read every locked file to its end
+        #[arg(long)]
+        check: bool,
+    },
+    /// Make a protected library a plain one again: every file unlocked, as
+    /// it was before `lake protect`
+    Unprotect,
     /// Check the library, the models and the machine
     Doctor,
     /// Models: list, pull <id>, remove <id>
@@ -441,8 +454,232 @@ fn dataset_row(
 fn open(cli: &Cli) -> Result<(Library, Index)> {
     let root = cli.library.clone().unwrap_or_else(Library::default_root);
     let lib = Library::open_or_create(&root)?;
+    // a protected library is opened by the person, each time
+    if let Some(vault) = lib.vault()? {
+        match vault.state.as_deref() {
+            None => {}
+            Some(lake_core::vault::switch::TURNING_OFF) => bail!(
+                "Unprotecting this library was started and not finished. \
+                 `lake unprotect` finishes it."
+            ),
+            Some(_) => bail!(
+                "Protecting this library was started and not finished. `lake protect` \
+                 finishes it, `lake unprotect` takes it back."
+            ),
+        }
+        unlock(&lib, &vault)?;
+    }
     let index = Index::open(&lib)?;
     Ok((lib, index))
+}
+
+/// One line typed without being shown, or the next line of what is piped
+/// in. The words asking for it go to the terminal either way.
+fn read_secret(prompt: &str) -> Result<SecretString> {
+    use std::io::IsTerminal;
+    if !std::io::stdin().is_terminal() {
+        eprint!("{prompt}");
+        eprintln!();
+    }
+    read_key(prompt)
+        .map(SecretString::from)
+        .map_err(|_| anyhow!("nothing was typed"))
+}
+
+/// One line typed and shown.
+fn read_line(prompt: &str) -> Result<String> {
+    use std::io::Write;
+    eprint!("{prompt}");
+    std::io::stderr().flush()?;
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line)?;
+    Ok(line.trim().to_string())
+}
+
+/// Asks for the passphrase of a protected library, or its 24 recovery
+/// words, and unlocks it for this run of `lake`. Three tries at a terminal.
+fn unlock(lib: &Library, vault: &Vault) -> Result<Key> {
+    use std::io::IsTerminal;
+    let tries = if std::io::stdin().is_terminal() { 3 } else { 1 };
+    eprintln!("This library is protected.");
+    for left in (0..tries).rev() {
+        let typed = read_secret("Passphrase (or the 24 recovery words): ")?;
+        match vault.unlock_with(&typed) {
+            Ok(key) => {
+                lib.unlock(key.clone())?;
+                return Ok(key);
+            }
+            Err(e) if left > 0 => eprintln!("{e}. Try again."),
+            Err(e) => return Err(e.into()),
+        }
+    }
+    unreachable!("the last try returns")
+}
+
+/// A line of progress for `lake protect` and `lake unprotect`.
+fn switch_progress(what: &'static str) -> impl FnMut(&switch::Step) -> bool {
+    use std::io::IsTerminal;
+    let shown = std::io::stderr().is_terminal();
+    move |step| {
+        if shown {
+            eprint!("\r  {what} {} of {} files", step.done, step.of);
+            if step.done == step.of {
+                eprintln!();
+            }
+        }
+        true
+    }
+}
+
+fn megabytes(bytes: u64) -> String {
+    format!("{:.1} MB", bytes as f64 / 1_000_000.0)
+}
+
+/// What was left as it is, if anything, and the player's copies that went.
+fn say_left(report: &switch::Report) {
+    if report.copies > 0 {
+        eprintln!(
+            "Removed {} plain cop{} of recordings that the app's player kept outside the library.",
+            report.copies,
+            if report.copies == 1 { "y" } else { "ies" }
+        );
+    }
+    if report.left.is_empty() {
+        return;
+    }
+    eprintln!("Left as they are (links, and files locked with another key):");
+    for path in &report.left {
+        eprintln!("  {}", path.display());
+    }
+}
+
+/// `lake protect`.
+fn protect(cli: &Cli, check: bool) -> Result<()> {
+    let root = cli.library.clone().unwrap_or_else(Library::default_root);
+    let lib = Library::open_or_create(&root)?;
+    if !lake_core::index::can_lock() {
+        bail!("This build of Lake cannot protect a library.");
+    }
+    if let Some(vault) = lib.vault()? {
+        if vault.state.as_deref() == Some(switch::TURNING_OFF) {
+            bail!(
+                "Unprotecting this library was started and not finished. \
+                 `lake unprotect` finishes it."
+            );
+        }
+        let key = unlock(&lib, &vault)?;
+        if check {
+            if vault.state.is_some() {
+                bail!("Protecting this library was not finished. `lake protect` finishes it.");
+            }
+            let report = switch::check(&lib, &key, &mut switch_progress("read"))?;
+            drop(Index::open(&lib)?);
+            println!(
+                "{} locked files read to their end ({}), and the index opens.",
+                report.already,
+                megabytes(report.bytes)
+            );
+            say_left(&report);
+            return Ok(());
+        }
+        // going on where it stopped, or locking what arrived plain since
+        let report = switch::turn_on(&lib, &key, vault, &mut switch_progress("locked"))?;
+        println!(
+            "{} files locked now, {} were locked already. This library is protected.",
+            report.changed, report.already
+        );
+        say_left(&report);
+        return Ok(());
+    }
+    if check {
+        bail!("This library is not a protected one.");
+    }
+
+    eprintln!(
+        "This locks every recording, transcript and note in {} with a key of its own.\n\
+         \n\
+         - Close the Lake app first, and leave the library alone until this is done.\n\
+         - You will choose a passphrase and be shown 24 recovery words. Whoever has either\n\
+         \x20 can open the library. Without both of them nobody can: not you, and not us.\n\
+         - The Lake app and `lake` ask for the passphrase each time they start. In a\n\
+         \x20 protected library hooks and plugins do not run.\n\
+         - `lake unprotect` makes it a plain library again, every file as it was.\n\
+         - If this is stopped halfway, nothing is lost: run it again to go on.\n",
+        lib.root.display()
+    );
+    if read_line("Type yes to go on: ")? != "yes" {
+        bail!("Nothing was changed.");
+    }
+    let passphrase = read_secret("Choose a passphrase: ")?;
+    if passphrase.expose_secret().chars().count() < lake_core::vault::SHORTEST_PASSPHRASE {
+        bail!(
+            "A passphrase needs at least {} characters. Nothing was changed.",
+            lake_core::vault::SHORTEST_PASSPHRASE
+        );
+    }
+    let again = read_secret("The same passphrase again: ")?;
+    if again.expose_secret() != passphrase.expose_secret() {
+        bail!("The two were not the same. Nothing was changed.");
+    }
+    let key = Key::generate();
+    let mut vault = Vault::new(&key);
+    vault.set_passphrase(&key, passphrase)?;
+
+    let words = key.recovery_words();
+    let words: Vec<&str> = words.expose_secret().split_whitespace().collect();
+    eprintln!("\nYour 24 recovery words. Write them on paper, in this order, and keep the paper");
+    eprintln!("somewhere safe. They open the library if the passphrase is ever forgotten.\n");
+    for row in 0..6 {
+        let line: Vec<String> = (0..4)
+            .map(|col| {
+                let n = row + col * 6;
+                format!("{:>2}. {:<10}", n + 1, words[n])
+            })
+            .collect();
+        eprintln!("  {}", line.join(" "));
+    }
+    eprintln!();
+    for n in lake_core::vault::asked_back(words.len()) {
+        let typed = read_line(&format!("Word {}: ", n + 1))?;
+        if !typed.eq_ignore_ascii_case(words[n]) {
+            bail!("That is not word {}. Nothing was changed.", n + 1);
+        }
+    }
+
+    let report = switch::turn_on(&lib, &key, vault, &mut switch_progress("locked"))?;
+    println!(
+        "{} files locked ({}). This library is protected.",
+        report.changed,
+        megabytes(report.bytes)
+    );
+    say_left(&report);
+    Ok(())
+}
+
+/// `lake unprotect`.
+fn unprotect(cli: &Cli) -> Result<()> {
+    let root = cli.library.clone().unwrap_or_else(Library::default_root);
+    let lib = Library::open_or_create(&root)?;
+    let Some(vault) = lib.vault()? else {
+        bail!("This library is not a protected one.");
+    };
+    let key = unlock(&lib, &vault)?;
+    eprintln!(
+        "This unlocks every file in {}: anything that can read the folder can read them \
+         again. Close the Lake app first.",
+        lib.root.display()
+    );
+    if read_line("Type yes to go on: ")? != "yes" {
+        bail!("Nothing was changed.");
+    }
+    let report = switch::turn_off(&lib, &key, &mut switch_progress("unlocked"))?;
+    println!(
+        "{} files unlocked ({}). This library is a plain one again.",
+        report.changed,
+        megabytes(report.bytes)
+    );
+    say_left(&report);
+    Ok(())
 }
 
 fn load_transcriber(
@@ -680,7 +917,7 @@ fn read_key(prompt: &str) -> Result<String> {
         }
         #[cfg(not(unix))]
         {
-            eprintln!("(the key shows as you type on this system; clear the window after)");
+            eprintln!("(what you type shows on this system; clear the window after)");
             stdin.read_line(&mut key)?;
         }
     } else {
@@ -843,7 +1080,20 @@ fn connect(
     Ok(())
 }
 
+/// The stack `lake` runs on. The first thread of a program gets 1 MB on
+/// Windows, and in a build without optimisation the table of commands alone
+/// needs more than that, so `lake` does its work on a thread of its own.
+const STACK: usize = 8 * 1024 * 1024;
+
 fn main() -> Result<()> {
+    std::thread::Builder::new()
+        .stack_size(STACK)
+        .spawn(run)?
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
+fn run() -> Result<()> {
     #[cfg(unix)]
     unsafe {
         libc::signal(libc::SIGPIPE, libc::SIG_DFL);
@@ -1442,7 +1692,9 @@ fn main() -> Result<()> {
                 "Recording {}.wav",
                 now.strftime("%Y-%m-%d %H.%M.%S")
             ));
-            let recorder = lake_audio::capture::Recorder::start(&path, device.as_deref())?;
+            // in a protected library the take is locked as it is written
+            let input = lake_audio::capture::PreparedInput::open(device.as_deref())?;
+            let recorder = lake_core::library::start_take(input, &path)?;
             match seconds {
                 Some(n) => {
                     eprintln!("recording from {} for {n} s", recorder.device());
@@ -1455,6 +1707,7 @@ fn main() -> Result<()> {
                 }
             }
             let rec = recorder.stop()?;
+            lake_core::library::finish_take(&rec.path)?;
             eprintln!(
                 "{} · {} at {} Hz",
                 rec.path.display(),
@@ -1707,7 +1960,7 @@ fn main() -> Result<()> {
                 let Some(src) = Library::source_file(dir, &m) else {
                     continue;
                 };
-                let a = lake_audio::decode_file(&src)?;
+                let a = lake_core::library::decode(&src)?;
                 let before = lake_core::pipeline::asr_input(&a, &m, &off_cfg);
                 let after = lake_core::pipeline::asr_input(&a, &m, &cfg);
                 let mut quiet = |_f: f32| {};
@@ -1788,7 +2041,7 @@ fn main() -> Result<()> {
             } else {
                 print!(
                     "{}",
-                    std::fs::read_to_string(dir.join(lake_core::library::MEMORY_MD))
+                    lake_core::library::read_to_string(&dir.join(lake_core::library::MEMORY_MD))
                         .unwrap_or_else(|_| "(no note yet)\n".into())
                 );
             }
@@ -1974,6 +2227,8 @@ fn main() -> Result<()> {
             }
             eprintln!("{n} notes written");
         }
+        Cmd::Protect { check } => protect(&cli, *check)?,
+        Cmd::Unprotect => unprotect(&cli)?,
         Cmd::Reindex => {
             let (lib, index) = open(&cli)?;
             let n = index.rebuild(&lib)?;

@@ -389,7 +389,7 @@ fn note_files(lib: &Library, note: &str) -> Vec<PathBuf> {
 /// Add `line` to the end of a note unless it is there, starting the note
 /// with its name as the heading. What else is in the file is left alone.
 fn append_line(file: &Path, note: &str, line: &str) -> Result<(), String> {
-    let old = std::fs::read_to_string(file).unwrap_or_default();
+    let old = crate::library::read_to_string(file).unwrap_or_default();
     if old.lines().any(|l| l == line) {
         return Ok(());
     }
@@ -414,7 +414,7 @@ fn append_line(file: &Path, note: &str, line: &str) -> Result<(), String> {
 pub(crate) fn remove_lines(lib: &Library, lines: &[NoteLine]) {
     for l in lines {
         for file in note_files(lib, &l.note) {
-            let Ok(old) = std::fs::read_to_string(&file) else {
+            let Ok(old) = crate::library::read_to_string(&file) else {
                 continue;
             };
             let kept: String = old
@@ -536,6 +536,10 @@ pub(crate) fn built_in(
     })
 }
 
+/// Why a plugin's program or a script of the person's was not started.
+pub const NOT_IN_A_PROTECTED_LIBRARY: &str =
+    "programs are not started in a protected library: its files are locked";
+
 /// Run a plugin's program for a memory and merge what it answers, the way a
 /// hook's answer is merged: it can add, never take away.
 pub(crate) fn run_program(
@@ -547,6 +551,11 @@ pub(crate) fn run_program(
     m: &mut Memory,
     timeout: Duration,
 ) -> Result<Outcome, String> {
+    // as with hooks: a program cannot read a locked file, and one that wrote
+    // into it would damage it (docs/VAULT.md)
+    if lib.is_protected() {
+        return Err(NOT_IN_A_PROTECTED_LIBRARY.into());
+    }
     let event = if Some(program) == action.undo.as_deref() {
         "undo"
     } else {
@@ -604,6 +613,50 @@ pub(crate) fn run_program(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_program_is_started_in_a_protected_library() {
+        use crate::memory::Source;
+        let tmp = tempfile::tempdir().unwrap();
+        let program = tmp.path().join("no-such-program");
+        let action = Action {
+            plugin: "scripts".into(),
+            id: "script.run".into(),
+            title: "Run a script".into(),
+            run: Some(program.clone()),
+            undo: None,
+        };
+        let run = |lib: &Library| {
+            let dir = lib.root.join("memories").join("a");
+            std::fs::create_dir_all(&dir).unwrap();
+            let mut m = Memory::new("01TEST".into(), Source::default());
+            run_program(
+                lib,
+                &action,
+                &program,
+                Value::Null,
+                &dir,
+                &mut m,
+                Duration::from_secs(5),
+            )
+            .map(|_| ())
+        };
+        // a plain library tries, and says what went wrong with the program
+        let plain = Library::open_or_create(tmp.path().join("Plain")).unwrap();
+        let tried = run(&plain).unwrap_err();
+        assert_ne!(tried, NOT_IN_A_PROTECTED_LIBRARY);
+        assert!(tried.contains("no-such-program"), "{tried}");
+
+        // a protected one does not try, unlocked or locked
+        let root = tmp.path().join("Protected");
+        Library::open_or_create(&root).unwrap();
+        let key = crate::vault::Key::generate();
+        crate::vault::Vault::new(&key).save(&root).unwrap();
+        let lib = Library::open_or_create(&root).unwrap();
+        assert_eq!(run(&lib).unwrap_err(), NOT_IN_A_PROTECTED_LIBRARY);
+        lib.unlock(key).unwrap();
+        assert_eq!(run(&lib).unwrap_err(), NOT_IN_A_PROTECTED_LIBRARY);
+    }
 
     #[test]
     fn a_plugin_is_only_loaded_on_a_system_it_names() {

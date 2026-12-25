@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mediaUrl } from "../src/lib/mediaUrl.ts";
+import { mediaUrl, memoryUrl } from "../src/lib/mediaUrl.ts";
 
 const base = "http://127.0.0.1:4321/secret";
 
@@ -15,4 +15,12 @@ test("characters that mean something in a URL are escaped", () => {
 test("the server reads back the path it was given", () => {
   const path = "/tmp/lk 2#é%/a?b&c=d.wav";
   assert.equal(decodeURIComponent(new URL(mediaUrl(base, path)).pathname), `/secret${path}`);
+});
+
+test("a protected recording has an address no file has", () => {
+  const url = memoryUrl(base, "01JFZX3T9Q");
+  assert.equal(url, `${base}.memory/01JFZX3T9Q`);
+  // a file's address goes on with "/" after the server's own part
+  assert.ok(!url.startsWith(mediaUrl(base, "/")));
+  assert.equal(memoryUrl(base, "a/b?c"), `${base}.memory/a%2Fb%3Fc`);
 });

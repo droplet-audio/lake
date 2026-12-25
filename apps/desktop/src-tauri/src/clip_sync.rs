@@ -15,11 +15,11 @@
 //! is "clip 1" again; a clip is therefore told apart by its stamp (boot count
 //! and boot clock, which only move forward), not by its number.
 use std::collections::HashSet;
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use lake_core::clip_note::ClipNote;
-use lake_core::library::sha256_bytes;
+use lake_core::library::{self, sha256_bytes};
 use lake_device::clips::{parse_meta, FLAG_DAMAGED, META_MAX};
 use lake_device::{ClipInfo, ClipMeta, DeviceStatus};
 
@@ -85,7 +85,7 @@ pub fn clip_dir(root: &Path, serial: Option<&str>) -> PathBuf {
 }
 
 pub fn read_lines(path: &Path) -> HashSet<String> {
-    std::fs::read_to_string(path)
+    library::read_to_string(path)
         .map(|t| {
             t.lines()
                 .map(|l| l.trim().to_string())
@@ -97,16 +97,8 @@ pub fn read_lines(path: &Path) -> HashSet<String> {
 
 /// Adds a line and flushes it to the disk.
 pub fn append_line(path: &Path, line: &str) -> std::io::Result<()> {
-    let mut f = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)?;
-    writeln!(f, "{line}")?;
-    f.sync_all()?;
-    if let Some(dir) = path.parent() {
-        lake_audio::droplet::sync_dir(dir)?;
-    }
-    Ok(())
+    library::append_durable(path, format!("{line}\n").as_bytes())
+        .map_err(|e| std::io::Error::other(format!("{e:#}")))
 }
 
 /// The clips Lake already holds, from `synced.txt` in the Droplet's folder
@@ -152,15 +144,21 @@ impl Ledger {
         }
         self.raw_dirs.iter().any(|d| {
             let p = d.join(format!("{}_{}.drp", c.start, c.id));
-            let Ok(len) = std::fs::metadata(&p).map(|m| m.len()) else {
+            // through the library's door: in a protected library the copy
+            // is a locked file, longer than the clip and not readable as it is
+            let Ok(mut f) = library::open(&p) else {
+                return false;
+            };
+            let Ok(len) = f.seek(SeekFrom::End(0)) else {
                 return false;
             };
             if len != c.bytes as u64 {
                 return false;
             }
             let mut head = vec![0u8; META_MAX.min(len as usize)];
-            let read = std::fs::File::open(&p)
-                .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head))
+            let read = f
+                .seek(SeekFrom::Start(0))
+                .and_then(|_| f.read_exact(&mut head))
                 .is_ok();
             read && stamp_key(parse_meta(&head).as_ref()) == stamp_key(stamp)
         })
@@ -206,26 +204,11 @@ pub fn clip_name(start: u32, estimated: bool, id: u32) -> String {
 }
 
 /// Writes `data` to `path` through a temporary file, flushed to the disk,
-/// then reads it back from the disk and checks it is what was written.
+/// then reads it back from the disk and checks it is what was written. In a
+/// protected library (docs/VAULT.md) the file is locked as it is written and
+/// read back through the library's key.
 fn write_durable(path: &Path, data: &[u8]) -> Result<(), String> {
-    let tmp = path.with_extension("tmp");
-    let io = |e: std::io::Error| format!("{}: {e}", path.display());
-    {
-        let mut f = std::fs::File::create(&tmp).map_err(io)?;
-        f.write_all(data).and_then(|_| f.sync_all()).map_err(io)?;
-    }
-    std::fs::rename(&tmp, path).map_err(io)?;
-    if let Some(dir) = path.parent() {
-        lake_audio::droplet::sync_dir(dir).map_err(io)?;
-    }
-    let back = std::fs::read(path).map_err(io)?;
-    if back != data {
-        return Err(format!(
-            "{}: what the disk holds differs from what was written",
-            path.display()
-        ));
-    }
-    Ok(())
+    library::write_durable(path, data).map_err(|e| format!("{e:#}"))
 }
 
 /// Stores the device's bytes under `raw/`. A file of that name with other
@@ -234,7 +217,7 @@ fn store_raw(raw_dir: &Path, stem: &str, data: &[u8], sha: &str) -> Result<PathB
     std::fs::create_dir_all(raw_dir).map_err(|e| format!("{}: {e}", raw_dir.display()))?;
     for name in [format!("{stem}.drp"), format!("{stem}_{}.drp", &sha[..12])] {
         let p = raw_dir.join(&name);
-        match std::fs::read(&p) {
+        match library::read(&p) {
             Ok(have) if have == data => return Ok(p),
             Ok(_) => continue,
             Err(_) => {
@@ -265,6 +248,18 @@ fn free_flac(dir: &Path, name: &str, sha: &str) -> PathBuf {
         }
     }
     unreachable!()
+}
+
+/// Both microphones to `flac` as `lake_audio::droplet::write_clip` makes
+/// the file, written like every other copy of a clip (so locked in a
+/// protected library), then decoded from the disk and checked sample for
+/// sample.
+fn write_flac(flac: &Path, left: &[Vec<u8>], right: &[Vec<u8>]) -> anyhow::Result<()> {
+    use lake_audio::droplet::{clip_samples, flac_bytes, same_clip, RATE};
+    let pcm = clip_samples(left, right)?;
+    library::write_durable(flac, &flac_bytes(RATE, &pcm)?)?;
+    let back = library::decode(flac).map_err(|e| e.context("read back the written clip"))?;
+    same_clip(flac, &back, &pcm)
 }
 
 struct Copied {
@@ -310,8 +305,7 @@ fn copy_clip(
         ));
     }
     let flac = free_flac(dir, &name, &sha);
-    lake_audio::droplet::write_clip(&flac, &audio.left, &audio.right)
-        .map_err(|e| format!("{name}: {e:#}"))?;
+    write_flac(&flac, &audio.left, &audio.right).map_err(|e| format!("{name}: {e:#}"))?;
     let note = ClipNote {
         serial: serial.map(str::to_string),
         clip_id: c.id,
@@ -901,5 +895,175 @@ mod tests {
         assert_eq!(s3.errors.len(), 1);
         let left = lake_device::Client::clips(&mut bad).unwrap();
         assert!(left.iter().any(|k| k.id == listed[1].id));
+    }
+
+    /// The same in a protected library (docs/VAULT.md).
+    mod protected {
+        use super::*;
+        use lake_core::vault::{self, switch, Key, Vault};
+        use lake_core::Library;
+
+        /// A library protected with a key of its own, unlocked, and the key.
+        fn library(tmp: &Path) -> (Library, Key) {
+            let lib = Library::open_or_create(tmp.join("Lake")).unwrap();
+            let key = Key::generate();
+            switch::turn_on_from(&lib, &key, Vault::new(&key), None, &mut |_| true).unwrap();
+            (lib, key)
+        }
+
+        /// Every file under `dir`, by its path from there.
+        fn files(dir: &Path) -> Vec<(String, Vec<u8>)> {
+            let mut out = Vec::new();
+            let mut todo = vec![dir.to_path_buf()];
+            while let Some(d) = todo.pop() {
+                for e in std::fs::read_dir(&d).unwrap().filter_map(|e| e.ok()) {
+                    let p = e.path();
+                    if p.is_dir() {
+                        todo.push(p);
+                    } else {
+                        let name = p.strip_prefix(dir).unwrap().to_string_lossy().into_owned();
+                        out.push((name, std::fs::read(&p).unwrap()));
+                    }
+                }
+            }
+            out.sort();
+            out
+        }
+
+        /// Two clips, the second longer than one locked piece (64 KiB).
+        fn droplet() -> Fake {
+            let mut f = Fake::new();
+            f.record(50, 3000.0);
+            f.unix += 100;
+            f.record(1500, 3000.0);
+            assert!(f.clips[1].1.len() > 64 * 1024);
+            f
+        }
+
+        #[test]
+        fn every_copy_of_a_clip_is_locked_and_holds_what_a_plain_library_holds() {
+            let tmp = tempfile::tempdir().unwrap();
+            let plain = tmp.path().join("plain");
+            let (s, _) = run(&mut droplet(), &plain, true);
+            assert_eq!((s.imported, s.deleted), (2, 2), "{:?}", s.errors);
+
+            let (lib, _key) = library(tmp.path());
+            let mut f = droplet();
+            let (s, queued) = run(&mut f, &lib.root, true);
+            assert_eq!((s.imported, s.deleted, s.kept), (2, 2, 0), "{:?}", s.errors);
+            assert!(s.errors.is_empty() && f.clips.is_empty());
+            assert_eq!(queued.len(), 2);
+
+            // on the disk: the same files by name, every one a locked file
+            let (want, have) = (files(&droplet_dir(&plain)), files(&droplet_dir(&lib.root)));
+            assert_eq!(
+                have.iter().map(|f| &f.0).collect::<Vec<_>>(),
+                want.iter().map(|f| &f.0).collect::<Vec<_>>()
+            );
+            assert_eq!(
+                have.len(),
+                7,
+                "a ledger, and a FLAC, a note and the raw bytes per clip"
+            );
+            for ((name, bytes), (_, plain)) in have.iter().zip(&want) {
+                assert!(vault::is_sealed(bytes), "{name} is not locked");
+                // through the key: byte for byte what a plain library holds
+                let read = library::read(&droplet_dir(&lib.root).join(name)).unwrap();
+                assert_eq!(&read, plain, "{name}");
+            }
+            // and the recording decodes from its locked file
+            for q in &queued {
+                let note = ClipNote::read(q).unwrap();
+                assert_eq!(
+                    library::decode(q).unwrap().frames() as u32 / 16,
+                    note.duration_ms - 80
+                );
+            }
+            // the ledger is read through the key too: nothing left to do
+            let mut again = droplet();
+            let (s, q) = run(&mut again, &lib.root, false);
+            assert_eq!((s.imported, q.len()), (0, 0), "{:?}", s.errors);
+            let listed: Vec<ClipInfo> = again.clips.iter().map(|c| c.0.clone()).collect();
+            assert_eq!(
+                held(&mut again, &lib.root, Some("AB12"), &listed),
+                [true, true]
+            );
+        }
+
+        #[test]
+        fn while_the_library_is_locked_no_clip_is_copied_and_none_leaves_the_droplet() {
+            let tmp = tempfile::tempdir().unwrap();
+            let (lib, key) = library(tmp.path());
+            let mut f = Fake::new();
+            f.record(50, 3000.0);
+            let (s, _) = run(&mut f, &lib.root, true);
+            assert_eq!((s.imported, s.deleted), (1, 1), "{:?}", s.errors);
+            let before = files(&droplet_dir(&lib.root));
+
+            lib.lock();
+            f.unix += 100;
+            f.record(60, 3000.0);
+            let (s, queued) = run(&mut f, &lib.root, true);
+            assert_eq!((s.imported, s.deleted, s.kept), (0, 0, 0));
+            assert_eq!(s.errors.len(), 1, "{:?}", s.errors);
+            assert!(queued.is_empty());
+            assert_eq!(f.clips.len(), 1, "the clip is still on the Droplet");
+            assert_eq!(
+                files(&droplet_dir(&lib.root)),
+                before,
+                "nothing was written"
+            );
+
+            lib.unlock(key).unwrap();
+            let (s, queued) = run(&mut f, &lib.root, true);
+            assert_eq!((s.imported, s.deleted), (1, 1), "{:?}", s.errors);
+            assert_eq!(queued.len(), 1);
+            assert!(f.clips.is_empty());
+            for (name, bytes) in files(&droplet_dir(&lib.root)) {
+                assert!(vault::is_sealed(&bytes), "{name} is not locked");
+            }
+        }
+
+        /// A copy made before the library was protected is found again
+        /// after: by the new ledger line, and by a line from before clips
+        /// were told apart by their stamp, which counts only with its raw copy.
+        #[test]
+        fn clips_copied_before_the_library_was_protected_are_still_held() {
+            let tmp = tempfile::tempdir().unwrap();
+            let lib = Library::open_or_create(tmp.path().join("Lake")).unwrap();
+            let mut f = Fake::new();
+            f.record(50, 3000.0);
+            let (s, _) = run(&mut f, &lib.root, false);
+            assert_eq!((s.imported, s.kept), (1, 1), "{:?}", s.errors);
+            f.unix += 100;
+            let old = f.record(60, 3000.0);
+            let dir = clip_dir(&lib.root, Some("AB12"));
+            append_line(
+                &dir.join("synced.txt"),
+                &format!("{} {}", old.start, old.id),
+            )
+            .unwrap();
+            std::fs::write(
+                dir.join("raw")
+                    .join(format!("{}_{}.drp", old.start, old.id)),
+                &f.clips[1].1,
+            )
+            .unwrap();
+
+            let key = Key::generate();
+            switch::turn_on_from(&lib, &key, Vault::new(&key), None, &mut |_| true).unwrap();
+            for (name, bytes) in files(&droplet_dir(&lib.root)) {
+                assert!(vault::is_sealed(&bytes), "{name} is not locked");
+            }
+            let listed: Vec<ClipInfo> = f.clips.iter().map(|c| c.0.clone()).collect();
+            assert_eq!(held(&mut f, &lib.root, Some("AB12"), &listed), [true, true]);
+            let (s, q) = run(&mut f, &lib.root, true);
+            assert_eq!(
+                (s.imported, s.deleted, q.len()),
+                (0, 0, 0),
+                "{:?}",
+                s.errors
+            );
+        }
     }
 }

@@ -67,7 +67,7 @@ pub fn mark(dir: &Path) -> Result<()> {
 }
 
 fn deleted_at(dir: &Path) -> Option<jiff::Timestamp> {
-    let text = std::fs::read_to_string(dir.join(DELETED_JSON)).ok()?;
+    let text = crate::library::read_to_string(&dir.join(DELETED_JSON)).ok()?;
     serde_json::from_str::<Deleted>(&text).ok()?.at.parse().ok()
 }
 

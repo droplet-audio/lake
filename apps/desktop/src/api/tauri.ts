@@ -3,7 +3,7 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
-import { mediaUrl } from "../lib/mediaUrl";
+import { mediaUrl, memoryUrl } from "../lib/mediaUrl";
 import { strings } from "../strings";
 import type {
   Config,
@@ -23,6 +23,10 @@ import type {
   DragDropEvent,
   LakeApi,
   LibraryInfo,
+  LibraryLock,
+  Protected,
+  RecoveryWords,
+  TouchId,
   Memory,
   MemoryDetail,
   MemorySummary,
@@ -41,7 +45,18 @@ const AUDIO_EXTENSIONS = [
   "wav", "mp3", "m4a", "aac", "flac", "ogg", "opus", "oga", "wma", "aiff", "aif", "caf", "amr", "webm", "mp4", "mov", "mkv",
 ];
 
+/** How `audio_path` and `playback_audio` name the audio of a memory in a protected library. */
+const FROM_MEMORY = "memory:";
+
 export const tauriApi: LakeApi = {
+  libraryLock: () => invoke<LibraryLock>("library_lock"),
+  unlockLibrary: (secret) => invoke<void>("unlock_library", { secret }),
+  unlockWithTouchId: () => invoke<void>("unlock_with_touch_id"),
+  setTouchId: (on) => invoke<TouchId>("set_touch_id", { on }),
+  beginProtecting: () => invoke<void>("begin_protecting"),
+  prepareProtecting: (passphrase) => invoke<RecoveryWords>("prepare_protecting", { passphrase }),
+  protectLibrary: (words) => invoke<Protected>("protect_library", { words }),
+  cancelProtecting: () => invoke<void>("cancel_protecting"),
   libraryInfo: () => invoke<LibraryInfo>("library_info"),
   listMemories: (limit) => invoke<MemorySummary[]>("list_memories", { limit }),
   getMemory: (id) => invoke<MemoryDetail>("get_memory", { id }),
@@ -116,6 +131,7 @@ export const tauriApi: LakeApi = {
   onStatus: (cb) => listen<Status>("lake://status", (e) => cb(e.payload)),
   onProgress: (cb) => listen<ProgressEvent>("lake://progress", (e) => cb(e.payload)),
   onRecording: (cb) => listen<RecordingStatus>("lake://recording", (e) => cb(e.payload)),
+  onProtecting: (cb) => listen<[number, number]>("lake://protecting", (e) => cb(e.payload[0], e.payload[1])),
   onMemoryUpdated: (cb) => listen<string>("lake://memory-updated", (e) => cb(e.payload ?? "")),
   onImportDuplicate: (cb) => listen<{ id: string; name: string }>("lake://import-duplicate", (e) => cb(e.payload)),
   onDeviceSync: (cb) => listen<SyncEvent>("lake://device-sync", (e) => cb(e.payload)),
@@ -134,9 +150,14 @@ export const tauriApi: LakeApi = {
       cb(ev);
     }),
 
+  // a protected library's audio has no file to load: it is asked of the backend by the memory's id.
   // Linux: the backend names its media server here before the page starts (docs/UI-API.md)
   audioUrl: (path) => {
     const base = (window as { __LAKE_MEDIA__?: string }).__LAKE_MEDIA__;
+    if (path.startsWith(FROM_MEMORY)) {
+      const id = path.slice(FROM_MEMORY.length);
+      return base ? memoryUrl(base, id) : convertFileSrc(id, "lake-audio");
+    }
     return base ? mediaUrl(base, path) : convertFileSrc(path);
   },
   pickAudioFiles: async () => {

@@ -85,7 +85,7 @@ pub fn export_memory(
             let name = format!("{} {}.{ext}", m.when().get(..10).unwrap_or("undated"), m.id);
             let dst = attachments.join(&name);
             if !dst.exists() {
-                std::fs::copy(&src, &dst)
+                crate::library::copy(&src, &dst)
                     .with_context(|| format!("copy audio to {}", dst.display()))?;
             }
             audio_ref = Some(match flavor {

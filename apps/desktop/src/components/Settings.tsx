@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import type { Config, ExportTemplate, KnownVoice, LabelInfo, LoginItem, ModelProgressEvent, ModelStatus, UpdateChannel, UpdateInfo } from "../api/types";
+import type { Config, ExportTemplate, KnownVoice, LabelInfo, LibraryLock, LoginItem, ModelProgressEvent, ModelStatus, UpdateChannel, UpdateInfo } from "../api/types";
 import { errorMessage, formatMB, formatPercent } from "../lib/format";
 import { modelStage } from "../lib/modelProgress";
 import { currentPlatform } from "../lib/platform";
@@ -58,6 +58,12 @@ interface Props {
   onUpdateDownload: () => Promise<void>;
   onUpdatePrefs: (prefs: { auto?: boolean; channel?: UpdateChannel }) => Promise<void>;
   onUpdateRestart: () => void;
+  /** Whether the library is a protected one, and whether this build can make it one. */
+  protection: Pick<LibraryLock, "protected" | "can_protect" | "touch_id" | "touch_id_why">;
+  /** Lets a fingerprint open the library, or no longer; rejects with a sentence when the fingerprint is not given. */
+  onTouchId: (on: boolean) => Promise<void>;
+  /** Lake starts again to set protection up; rejects with a sentence when it cannot right now. */
+  onProtect: () => Promise<void>;
   /** `null` until the system has answered. */
   loginItem: LoginItem | null;
   onLoginItem: (enabled: boolean) => Promise<void>;
@@ -95,6 +101,9 @@ export function Settings({
   onUpdateDownload,
   onUpdatePrefs,
   onUpdateRestart,
+  protection,
+  onProtect,
+  onTouchId,
   loginItem,
   onLoginItem,
   voices,
@@ -107,6 +116,9 @@ export function Settings({
   const [labelError, setLabelError] = useState<string | null>(null);
   const [forgetting, setForgetting] = useState<string | null>(null);
   const [emptying, setEmptying] = useState(false);
+  const [protecting, setProtecting] = useState(false);
+  const [protectError, setProtectError] = useState<string | null>(null);
+  const [touchIdError, setTouchIdError] = useState<string | null>(null);
   const [draft, setDraft] = useState<Config>(config);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -343,6 +355,75 @@ export function Settings({
                 </button>
               </div>
             </div>
+            {(protection.protected || protection.can_protect) && (
+              <div className="field">
+                <label className="field__label" htmlFor="protect-library">
+                  <span>{s.library.protect}</span>
+                  <span className="field__hint">
+                    {protectError ?? (protection.protected ? s.library.protectedHint : protecting ? s.library.protectConfirm : s.library.protectHint)}
+                  </span>
+                </label>
+                <div className="field__control">
+                  {protecting ? (
+                    <span className="confirm" role="alertdialog" aria-label={s.library.protectConfirm}>
+                      <button
+                        type="button"
+                        className="btn btn--small btn--primary"
+                        disabled={busy === "protect"}
+                        onClick={() =>
+                          void run("protect", () =>
+                            // on success Lake is starting again; a refusal is a sentence to show
+                            onProtect().catch((e: unknown) => {
+                              setProtectError(errorMessage(e));
+                              setProtecting(false);
+                            }),
+                          )
+                        }
+                      >
+                        {s.library.protectYes}
+                      </button>
+                      <button type="button" className="btn btn--quiet btn--small" autoFocus onClick={() => setProtecting(false)}>
+                        {s.library.protectNo}
+                      </button>
+                    </span>
+                  ) : (
+                    <input
+                      id="protect-library"
+                      type="checkbox"
+                      className="switch"
+                      checked={protection.protected}
+                      disabled={protection.protected}
+                      onChange={() => {
+                        setProtectError(null);
+                        setProtecting(true);
+                      }}
+                    />
+                  )}
+                </div>
+              </div>
+            )}
+            {(protection.touch_id !== "unavailable" || protection.touch_id_why !== null) && (
+              <label className="field">
+                <span className="field__label">
+                  <span>{s.library.touchId}</span>
+                  <span className="field__hint">
+                    {touchIdError ??
+                      (protection.touch_id_why !== null ? s.library.touchIdNotNow(protection.touch_id_why) : s.library.touchIdHint)}
+                  </span>
+                </span>
+                <input
+                  type="checkbox"
+                  className="switch"
+                  checked={protection.touch_id === "on"}
+                  disabled={busy === "touchid" || protection.touch_id === "unavailable"}
+                  onChange={(e) => {
+                    const on = e.target.checked;
+                    setTouchIdError(null);
+                    void run("touchid", () => onTouchId(on).catch((err: unknown) => setTouchIdError(errorMessage(err))));
+                  }}
+                />
+              </label>
+            )}
             {!update && (
               <div className="field">
                 <span className="field__hint">{s.library.version(version)}</span>

@@ -7,7 +7,6 @@
 //! app's Settings: it is not part of a memory, so no export, hook, rule or
 //! plugin is handed it. `[search] remember = false` in lake.toml stops the
 //! writing; `clear` empties the file.
-use std::io::Write;
 use std::path::PathBuf;
 
 use anyhow::Result;
@@ -113,17 +112,13 @@ pub fn note(
     }
     let mut line = serde_json::to_string(&entry)?;
     line.push('\n');
-    let mut f = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path(lib))?;
-    f.write_all(line.as_bytes())?;
+    crate::library::append(&path(lib), line.as_bytes())?;
     Ok(true)
 }
 
 /// Every remembered search, oldest first. A line that cannot be read is skipped.
 pub fn list(lib: &Library) -> Result<Vec<Entry>> {
-    let text = match std::fs::read_to_string(path(lib)) {
+    let text = match crate::library::read_to_string(&path(lib)) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(e.into()),
@@ -147,10 +142,7 @@ fn write_all(lib: &Library, entries: &[Entry]) -> Result<()> {
         out.push_str(&serde_json::to_string(e)?);
         out.push('\n');
     }
-    let tmp = p.with_extension("jsonl.tmp");
-    std::fs::write(&tmp, out)?;
-    std::fs::rename(tmp, p)?;
-    Ok(())
+    crate::library::write_atomic(&p, out.as_bytes())
 }
 
 /// Forgets every search. Returns how many there were.

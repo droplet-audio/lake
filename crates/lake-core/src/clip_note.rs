@@ -44,7 +44,7 @@ impl ClipNote {
 
     /// The note beside `flac`, if there is a readable one.
     pub fn read(flac: &Path) -> Option<ClipNote> {
-        serde_json::from_slice(&std::fs::read(Self::path_for(flac)).ok()?).ok()
+        serde_json::from_slice(&crate::library::read(&Self::path_for(flac)).ok()?).ok()
     }
 
     /// Marks a new memory as this clip: source, recording time, button press.

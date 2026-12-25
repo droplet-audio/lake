@@ -9,7 +9,7 @@ pub mod prep;
 pub mod resample;
 pub mod wearer;
 
-pub use decode::{decode_file, Audio};
+pub use decode::{decode_file, decode_source, Audio, Source};
 pub use prep::{prepare, PrepOptions, PrepReport, Prepared};
 
 /// Sample rate every engine in Lake works at.

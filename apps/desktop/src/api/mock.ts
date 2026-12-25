@@ -41,6 +41,7 @@ import type {
   LoginItem,
   UpdateInfo,
   UpdatePhase,
+  TouchId,
 } from "./types";
 
 // ---------- tiny event bus ----------
@@ -766,6 +767,14 @@ function mockDroplet(params: URLSearchParams, bus: Emitter) {
   return { state, set, setPreroll, sync };
 }
 
+/** What opens the mock's protected library (`?library=locked`). */
+export const MOCK_PASSPHRASE = "correct horse battery";
+/** The recovery words the mock shows (`?library=protect`); it asks back words 3, 11 and 20. */
+export const MOCK_RECOVERY_WORDS = [
+  "abandon", "ability", "able", "about", "above", "absent", "absorb", "abstract", "absurd", "abuse", "access", "accident",
+  "account", "accuse", "achieve", "acid", "acoustic", "acquire", "across", "act", "action", "actor", "actress", "actual",
+] as const;
+
 export function createMockApi(): LakeApi {
   const bus = new Emitter();
   const libraryPath = "/Users/you/Lake";
@@ -1139,7 +1148,75 @@ export function createMockApi(): LakeApi {
     return detail;
   };
 
+  // `?library=locked`: a protected library, shut until its passphrase is typed
+  // `?library=protect`: a plain one that was asked to be protected in Settings
+  let protectedLibrary = params.get("library") === "locked";
+  let locked = protectedLibrary;
+  let settingUp = params.get("library") === "protect";
+  let chosen = false;
+  // `?touchid=on` or `off`: a computer with a fingerprint reader; `notnow`: one whose reader cannot be used
+  let touchId: TouchId = params.get("touchid") === "on" ? "on" : params.get("touchid") === "off" ? "off" : "unavailable";
+  const touchIdWhy = params.get("touchid") === "notnow" ? "Biometry is not available on this device." : null;
+
   return {
+    libraryLock: async () => ({
+      path: libraryPath,
+      protected: protectedLibrary,
+      locked,
+      setting_up: settingUp,
+      can_protect: !protectedLibrary,
+      touch_id: protectedLibrary ? touchId : "unavailable",
+      touch_id_why: protectedLibrary ? touchIdWhy : null,
+    }),
+    unlockWithTouchId: async () => {
+      // the system's own prompt, and the finger
+      await new Promise((r) => setTimeout(r, 700));
+      if (touchId !== "on") throw "Touch ID is not set up for this library on this computer. Type the passphrase.";
+      locked = false;
+    },
+    setTouchId: async (on) => {
+      if (touchId === "unavailable") throw "This computer has no fingerprint check that Lake can use.";
+      await new Promise((r) => setTimeout(r, on ? 700 : 100));
+      touchId = on ? "on" : "off";
+      return touchId;
+    },
+    beginProtecting: async () => {
+      if (status.state !== "ready") throw "Lake is still working on your recordings. Try again when it is done.";
+      // the app starts again; the mock loads the page again
+      const url = new URL(window.location.href);
+      url.searchParams.set("library", "protect");
+      window.location.assign(url);
+    },
+    prepareProtecting: async (passphrase) => {
+      await new Promise((r) => setTimeout(r, 900));
+      if ([...passphrase].length < 8) throw "A passphrase needs at least 8 characters.";
+      chosen = true;
+      return { words: [...MOCK_RECOVERY_WORDS], ask: [2, 10, 19] };
+    },
+    protectLibrary: async (words) => {
+      if (!chosen) throw "Choose a passphrase first.";
+      const right = [2, 10, 19].every((n, i) => words[i]?.trim().toLowerCase() === MOCK_RECOVERY_WORDS[n]);
+      if (words.length !== 3 || !right) {
+        throw "Those are not the words Lake asked for. Nothing was changed: check the paper and type them again.";
+      }
+      const files = store.size * 6;
+      for (let done = 1; done <= files; done++) {
+        await new Promise((r) => setTimeout(r, 40));
+        bus.emit("lake://protecting", [done, files]);
+      }
+      protectedLibrary = true;
+      settingUp = false;
+      return { files, bytes: files * 400_000, left: 0 };
+    },
+    cancelProtecting: async () => {
+      settingUp = false;
+    },
+    unlockLibrary: async (secret) => {
+      // checking a passphrase takes about a second by design
+      await new Promise((r) => setTimeout(r, 900));
+      if (secret !== MOCK_PASSPHRASE) throw "That does not open this library. Check the passphrase, or type the 24 recovery words.";
+      locked = false;
+    },
     libraryInfo: async () => info(),
     listMemories: async (limit) => sorted().slice(0, limit ?? 500),
     getMemory: async (id) => detailOf(get(id)),
@@ -1551,6 +1628,7 @@ export function createMockApi(): LakeApi {
     onStatus: async (cb) => bus.on<Status>("lake://status", cb),
     onProgress: async (cb) => bus.on<ProgressEvent>("lake://progress", cb),
     onRecording: async (cb) => bus.on<RecordingStatus>("lake://recording", cb),
+    onProtecting: async (cb) => bus.on<[number, number]>("lake://protecting", ([done, of]) => cb(done, of)),
     onMemoryUpdated: async (cb) => bus.on<string>("lake://memory-updated", cb),
     onImportDuplicate: async (cb) => bus.on<{ id: string; name: string }>("lake://import-duplicate", cb),
     onDeviceSync: async (cb) => bus.on<SyncEvent>("lake://device-sync", cb),

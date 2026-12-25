@@ -5,6 +5,7 @@ import type {
   KnownVoice,
   LakeApi,
   LibraryInfo,
+  LibraryLock,
   Memory,
   MemoryDetail,
   MemorySummary,
@@ -39,10 +40,14 @@ import { noticeAfterRecording } from "./lib/recording";
 import { Rules } from "./components/Rules";
 import { Today } from "./components/Today";
 import type { StepActions } from "./components/StepCard";
+import { Protect } from "./components/Protect";
+import { TouchIdOffer } from "./components/TouchIdOffer";
+import { Unlock } from "./components/Unlock";
 import { UpdateChip } from "./components/UpdateChip";
 import { UpdateDialog } from "./components/UpdateDialog";
 import { UpdatePrompt } from "./components/UpdatePrompt";
 import { dayKey, errorMessage, weekday } from "./lib/format";
+import { markOffered, offersTouchId, wasOffered } from "./lib/touchIdOffer";
 import {
   DEFAULT_LAYOUT, LIST_MAX, LIST_MIN, RAIL_MAX, RAIL_MIN_OPEN,
   clampList, clampRail, loadLayout, railWidth, saveLayout, type Layout,
@@ -66,10 +71,75 @@ const SEARCH_PAUSE_MS = 200;
 
 export default function App() {
   const [api, setApi] = useState<LakeApi | null>(null);
+  // A protected library is shut until its passphrase is typed: nothing else is asked of it before.
+  const [lock, setLock] = useState<LibraryLock | null>(null);
   useEffect(() => {
-    apiReady.then(setApi);
+    apiReady.then((a) => {
+      setApi(a);
+      a.libraryLock()
+        .catch(
+          (): LibraryLock => ({
+            path: "",
+            protected: false,
+            locked: false,
+            setting_up: false,
+            can_protect: false,
+            touch_id: "unavailable",
+            touch_id_why: null,
+          }),
+        )
+        .then(setLock);
+    });
   }, []);
-  return api ? <Shell api={api} /> : null;
+  // Touch ID is offered once by Lake itself: after protecting, or after the passphrase (lib/touchIdOffer).
+  const [offering, setOffering] = useState(false);
+  if (!api || !lock) return null;
+  if (lock.locked) {
+    const opened = (by: "passphrase" | "touch_id") => {
+      setOffering(offersTouchId(lock.touch_id, by, wasOffered(lock.path)));
+      setLock({ ...lock, locked: false });
+    };
+    return (
+      <Unlock
+        path={lock.path}
+        onUnlock={(secret) => api.unlockLibrary(secret).then(() => opened("passphrase"))}
+        onTouchId={lock.touch_id === "on" ? () => api.unlockWithTouchId().then(() => opened("touch_id")) : undefined}
+      />
+    );
+  }
+  // Ticked in Settings just before this start: the library opens once it is protected, or once that is called off.
+  if (lock.setting_up) {
+    return (
+      <Protect
+        path={lock.path}
+        api={api}
+        // whether a fingerprint can open it from now on is the backend's to say
+        onDone={() =>
+          api
+            .libraryLock()
+            .catch((): LibraryLock => ({ ...lock, protected: true, locked: false, setting_up: false, can_protect: false }))
+            .then((now) => {
+              setOffering(offersTouchId(now.touch_id, "setup", wasOffered(now.path)));
+              setLock(now);
+            })
+        }
+        onCancel={() => setLock({ ...lock, setting_up: false })}
+      />
+    );
+  }
+  if (offering) {
+    return (
+      <TouchIdOffer
+        path={lock.path}
+        onUse={() => api.setTouchId(true).then((touch_id) => setLock({ ...lock, touch_id }))}
+        onDone={() => {
+          markOffered(lock.path);
+          setOffering(false);
+        }}
+      />
+    );
+  }
+  return <Shell api={api} lock={lock} onTouchId={(on) => api.setTouchId(on).then((touch_id) => setLock({ ...lock, touch_id }))} />;
 }
 
 function isEditable(target: EventTarget | null): boolean {
@@ -81,7 +151,7 @@ function isEditable(target: EventTarget | null): boolean {
 /** Opening a memory from a view that has no list lands on the timeline. */
 const withList = (v: View): View => (v.kind === "timeline" || v.kind === "label" ? v : { kind: "timeline" });
 
-function Shell({ api }: { api: LakeApi }) {
+function Shell({ api, lock, onTouchId }: { api: LakeApi; lock: LibraryLock; onTouchId: (on: boolean) => Promise<void> }) {
   const platform = useMemo(() => currentPlatform(), []);
   const [info, setInfo] = useState<LibraryInfo | null>(null);
   const [status, setStatus] = useState<Status>({ state: "ready" });
@@ -1146,6 +1216,9 @@ function Shell({ api }: { api: LakeApi }) {
           onUpdateRestart={updateRestart}
           loginItem={loginItem}
           onLoginItem={changeLoginItem}
+          protection={lock}
+          onProtect={() => api.beginProtecting()}
+          onTouchId={onTouchId}
           voices={voices}
           onForgetVoice={forgetVoice}
         />

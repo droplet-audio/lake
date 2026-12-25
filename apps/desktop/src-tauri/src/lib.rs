@@ -5,7 +5,7 @@ mod device;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
-use std::sync::mpsc::{channel, Sender};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
 use lake_core::config::Config;
@@ -23,6 +23,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 mod login_item;
 #[cfg(target_os = "linux")]
 mod media_server;
+mod presence;
 mod updates;
 use updates::Updates;
 
@@ -184,6 +185,9 @@ pub struct AppState {
     /// click on Retry).
     inflight: Inflight,
     router: RouterSlot,
+    /// The recording the player plays in a protected library, as WAV: held
+    /// here and nowhere on the disk, one at a time.
+    playing: Mutex<Option<(String, Arc<Vec<u8>>)>>,
 }
 
 type Inflight = Arc<Mutex<std::collections::HashSet<PathBuf>>>;
@@ -301,6 +305,160 @@ pub struct LabelCount {
 /// 16 kHz stereo); the oldest go first.
 const PLAYBACK_CACHE_BYTES: u64 = 1 << 30;
 
+/// The scheme the window plays a protected library's recordings through:
+/// `lake-audio://localhost/<memory id>` (docs/UI-API.md).
+const AUDIO_SCHEME: &str = "lake-audio";
+
+/// What the window is given in place of a file for a memory's audio in a
+/// protected library: `memory:<id>`, which it plays through [`AUDIO_SCHEME`].
+const FROM_MEMORY: &str = "memory:";
+
+/// The most bytes one answer of the audio protocol carries, as in Tauri's
+/// own asset protocol: the player asks for the next part.
+const AUDIO_PART: u64 = 1000 * 1024;
+
+/// A memory's audio as the window is given it: the file, or for a protected
+/// library `memory:<id>`. A recording is a locked file there, and a copy
+/// the player could open would be a plain one, so it is played from Lake's
+/// memory. `None` when the memory has no audio.
+fn audio_for_window(lib: &Library, dir: &Path, memory: &Memory) -> Option<String> {
+    let source = Library::source_file(dir, memory)?;
+    Some(if lib.is_protected() {
+        format!("{FROM_MEMORY}{}", memory.id)
+    } else {
+        source.to_string_lossy().into_owned()
+    })
+}
+
+/// A recording as the WAV the player plays, read through the library's door
+/// (a locked file is unlocked into memory): a WAV file as it is, any other
+/// as the 16-bit WAV the player's copy is in a plain library.
+fn wav_of(source: &Path) -> anyhow::Result<Vec<u8>> {
+    if lake_audio::playback::needs_copy(source) {
+        lake_audio::playback::wav_bytes(&lake_core::library::decode(source)?)
+    } else {
+        Ok(lake_core::library::read(source)?)
+    }
+}
+
+/// The audio of the memory `id` for the player, in memory. The one held is
+/// let go when another is asked for; a second request for the same one
+/// (the player asks in parts) waits for the first and shares its bytes.
+fn playing(state: &AppState, id: &str) -> anyhow::Result<Arc<Vec<u8>>> {
+    let mut slot = state.playing.lock().unwrap();
+    if let Some((held, wav)) = slot.as_ref() {
+        if held == id {
+            return Ok(wav.clone());
+        }
+    }
+    *slot = None;
+    anyhow::ensure!(
+        !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric()),
+        "not the id of a memory"
+    );
+    let dir = locate(state, id).map_err(anyhow::Error::msg)?;
+    let memory = Library::read_memory(&dir)?;
+    let source = Library::source_file(&dir, &memory)
+        .ok_or_else(|| anyhow::anyhow!("memory {id} has no audio"))?;
+    let wav = Arc::new(wav_of(&source)?);
+    *slot = Some((id.to_string(), wav.clone()));
+    Ok(wav)
+}
+
+/// The first range of a `Range` header (`bytes=a-b`, `bytes=a-`,
+/// `bytes=-n`) as first and last byte within `len` bytes. `None` when it
+/// asks for none of them, or is not such a header.
+fn byte_range(header: &str, len: u64) -> Option<(u64, u64)> {
+    let last = len.checked_sub(1)?;
+    let spec = header.trim().strip_prefix("bytes=")?.split(',').next()?;
+    let (from, to) = spec.trim().split_once('-')?;
+    let (start, end) = match (from.trim(), to.trim()) {
+        ("", n) => (
+            len.saturating_sub(n.parse::<u64>().ok().filter(|n| *n > 0)?),
+            last,
+        ),
+        (from, "") => (from.parse().ok()?, last),
+        (from, to) => (from.parse().ok()?, to.parse::<u64>().ok()?.min(last)),
+    };
+    (start <= end).then_some((start, end))
+}
+
+/// One answer of the audio protocol: all of `wav`, or the part a `Range`
+/// header asks for, at most [`AUDIO_PART`] bytes of it.
+fn audio_response(wav: &[u8], range: Option<&str>) -> tauri::http::Response<Vec<u8>> {
+    use tauri::http::{header, Response, StatusCode};
+    let len = wav.len() as u64;
+    let answer = Response::builder()
+        .header(header::CONTENT_TYPE, "audio/wav")
+        .header(header::ACCEPT_RANGES, "bytes");
+    let Some(range) = range else {
+        return answer
+            .header(header::CONTENT_LENGTH, len)
+            .body(wav.to_vec())
+            .expect("a response");
+    };
+    let Some((start, end)) = byte_range(range, len) else {
+        return answer
+            .status(StatusCode::RANGE_NOT_SATISFIABLE)
+            .header(header::CONTENT_RANGE, format!("bytes */{len}"))
+            .body(Vec::new())
+            .expect("a response");
+    };
+    let end = end.min(start + AUDIO_PART - 1);
+    answer
+        .status(StatusCode::PARTIAL_CONTENT)
+        .header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{len}"))
+        .header(header::CONTENT_LENGTH, end + 1 - start)
+        .body(wav[start as usize..=end as usize].to_vec())
+        .expect("a response")
+}
+
+/// The audio of the memory `id` for the Linux player, which the media
+/// server sends. As `answer_audio`: of an unlocked protected library only.
+#[cfg(target_os = "linux")]
+fn held_audio(app: &AppHandle, id: &str) -> Option<Arc<Vec<u8>>> {
+    let state = app.try_state::<AppState>()?;
+    if !state.lib.is_protected() {
+        return None;
+    }
+    playing(&state, id)
+        .inspect_err(|e| tracing::warn!("audio of {id}: {e:#}"))
+        .ok()
+}
+
+/// Answers the window's request for a memory's audio. Only an unlocked
+/// protected library is played this way; a plain one plays its files.
+fn answer_audio(
+    app: &AppHandle,
+    request: &tauri::http::Request<Vec<u8>>,
+) -> tauri::http::Response<Vec<u8>> {
+    use tauri::http::{Response, StatusCode};
+    let refuse = |status: StatusCode| {
+        Response::builder()
+            .status(status)
+            .body(Vec::new())
+            .expect("a response")
+    };
+    let Some(state) = app.try_state::<AppState>() else {
+        return refuse(StatusCode::FORBIDDEN);
+    };
+    if !state.lib.is_protected() {
+        return refuse(StatusCode::NOT_FOUND);
+    }
+    let id = request.uri().path().trim_start_matches('/');
+    let range = request
+        .headers()
+        .get(tauri::http::header::RANGE)
+        .and_then(|r| r.to_str().ok());
+    match playing(&state, id) {
+        Ok(wav) => audio_response(&wav, range),
+        Err(e) => {
+            tracing::warn!("audio of {id}: {e:#}");
+            refuse(StatusCode::NOT_FOUND)
+        }
+    }
+}
+
 /// The file the player plays for a memory: its audio when that is WAV,
 /// otherwise a WAV copy in Lake's cache folder, where every time is at an
 /// exact byte (see `lake_audio::playback`). Decoding a long recording takes
@@ -316,6 +474,10 @@ async fn playback_audio(
     let Some(source) = Library::source_file(&dir, &memory) else {
         return Ok(None);
     };
+    if state.lib.is_protected() {
+        // no copy on the disk: the window plays it from Lake's memory
+        return Ok(audio_for_window(&state.lib, &dir, &memory));
+    }
     let cache = app.path().app_cache_dir().map_err(err)?.join("playback");
     // the copies are recordings: as closed to other accounts as the library
     lake_core::library::create_private(&cache).map_err(err)?;
@@ -454,11 +616,11 @@ fn get_memory(state: State<AppState>, id: String) -> CmdResult<MemoryDetail> {
     let dir = locate(&state, &id)?;
     let memory = Library::read_memory(&dir).map_err(err)?;
     let transcript = Library::read_transcript(&dir).map_err(err)?;
-    let peaks = std::fs::read_to_string(dir.join(PEAKS_JSON))
+    let peaks = lake_core::library::read_to_string(&dir.join(PEAKS_JSON))
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok());
-    let audio_path = Library::source_file(&dir, &memory).map(|p| p.to_string_lossy().into_owned());
-    let note = std::fs::read_to_string(dir.join(MEMORY_MD)).unwrap_or_default();
+    let audio_path = audio_for_window(&state.lib, &dir, &memory);
+    let note = lake_core::library::read_to_string(&dir.join(MEMORY_MD)).unwrap_or_default();
     Ok(MemoryDetail {
         memory,
         transcript,
@@ -566,8 +728,8 @@ fn start_recording(app: AppHandle, state: State<AppState>) -> CmdResult<Recordin
             Some(p) => Ok(p),
             None => lake_audio::capture::PreparedInput::open(None),
         };
-        let started = match input.and_then(|p| lake_audio::capture::Recorder::start_with(p, &path))
-        {
+        // in a protected library the take is locked as it is written
+        let started = match input.and_then(|p| lake_core::library::start_take(p, &path)) {
             Ok(r) => r,
             Err(e) => {
                 *shared.lock().unwrap() = RecSlot::Idle;
@@ -640,6 +802,8 @@ fn stop_recording(app: AppHandle, state: State<AppState>) -> CmdResult<Recording
         }
     };
     let rec = active.recorder.stop().map_err(err)?;
+    // a locked take gets the sizes its header could not have while it was written
+    lake_core::library::finish_take(&rec.path).map_err(err)?;
     if rec.duration_ms < MIN_RECORDING_MS {
         let _ = std::fs::remove_file(&rec.path);
         return Ok(RecordingResult {
@@ -1983,6 +2147,56 @@ fn labelled_by_this_lake(_dir: &std::path::Path) -> bool {
     true
 }
 
+/// How long a take in the inbox must have lain unwritten before Lake takes
+/// it for one that a crash left. A take that is being recorded, by `lake
+/// record` or by a second Lake window, is written to more than once a second.
+const TAKE_AT_REST: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Whether nothing wrote to `take` for `rest`. A file whose time cannot be
+/// read, or lies in the future, is not at rest.
+fn at_rest(take: &Path, rest: std::time::Duration) -> bool {
+    std::fs::metadata(take)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|at| at.elapsed().ok())
+        .is_some_and(|age| age >= rest)
+}
+
+/// Takes that a crash or a power cut left in a protected library's inbox.
+/// Each is ended (`library::finish_take` keeps every whole piece that was
+/// recorded) and then comes in like any other take. A take written to
+/// within `rest` is looked at once more after `rest`, and left alone if it
+/// is still being written. One with nothing in it, or that cannot be read,
+/// stays where it is. So does a take left in a plain library, as before:
+/// it is a WAV file a person can open.
+fn leftover_takes(lib: &Library, rest: std::time::Duration) -> Vec<PathBuf> {
+    if !lib.is_protected() {
+        return Vec::new();
+    }
+    let Ok(inbox) = std::fs::read_dir(lib.root.join("inbox")) else {
+        return Vec::new();
+    };
+    let mut takes: Vec<PathBuf> = inbox
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("wav")))
+        .collect();
+    takes.sort();
+    if takes.iter().any(|take| !at_rest(take, rest)) {
+        std::thread::sleep(rest);
+    }
+    takes.retain(|take| at_rest(take, rest));
+    takes.retain(|take| match lake_core::library::finish_take(take) {
+        Ok(Some(frames)) => frames > 0,
+        Ok(None) => false,
+        Err(e) => {
+            tracing::warn!("a take left in the inbox: {e:#}");
+            false
+        }
+    });
+    takes
+}
+
 fn startup_jobs(lib: &Library, index: &Index) -> Vec<Job> {
     let mut jobs: Vec<Job> = index
         .list(100_000)
@@ -2042,6 +2256,621 @@ fn seek_tables(lib: &Library) {
     }
 }
 
+/// The library Lake was started on. A plain one is open from the start. A
+/// protected one (docs/VAULT.md) stays shut until `unlock_library` is given
+/// its passphrase: until then nothing in it is read, there is no
+/// [`AppState`], and the window shows only the screen that asks.
+struct Door {
+    lib: Library,
+    /// Held while a passphrase is tried, so two tries cannot open it twice.
+    trying: Mutex<()>,
+    /// The library is a plain one that the person asked to protect: nothing
+    /// of it is started until that is done or called off.
+    setup: Mutex<Option<Setup>>,
+}
+
+/// How far protecting the library from the app has got.
+enum Setup {
+    /// Asked for in Settings. Nothing is chosen yet.
+    Asked,
+    /// A passphrase is chosen and the library's key is made. Nothing is
+    /// written yet: the key lives here until the recovery words were typed
+    /// back.
+    Ready(Box<Prepared>),
+    /// The files are being locked, or that stopped with an error.
+    Locking,
+}
+
+/// The key made for a library that is about to be protected.
+struct Prepared {
+    key: lake_core::vault::Key,
+    vault: lake_core::vault::Vault,
+    /// Which of the 24 words are asked back, counted from 0.
+    ask: Vec<usize>,
+}
+
+/// Lake starts itself again to protect the library, so that nothing has the
+/// library open while its files change. This variable tells the new start
+/// what the person asked for; it is read once and removed.
+const SETUP_ENV: &str = "LAKE_LIBRARY_SETUP";
+const SETUP_PROTECT: &str = "protect";
+
+/// Whether this start is the one that protects the library: asked for, and
+/// the library is a plain one this build can protect.
+fn setup_asked(lib: &Library, asked: Option<&str>) -> bool {
+    asked == Some(SETUP_PROTECT) && !lib.is_protected() && lake_core::index::can_lock()
+}
+
+/// What the window asks before anything else.
+#[derive(Serialize, Debug, PartialEq)]
+pub struct LibraryLock {
+    path: String,
+    /// The library's files are locked with a key.
+    protected: bool,
+    /// Lake has not been given that key yet.
+    locked: bool,
+    /// The library is a plain one waiting to be protected (`prepare_protecting`,
+    /// `protect_library`, `cancel_protecting`): nothing else works until then.
+    setting_up: bool,
+    /// A plain library that this build of Lake can protect.
+    can_protect: bool,
+    /// Whether a fingerprint opens this library on this computer.
+    touch_id: TouchId,
+    /// For a protected library on a computer whose fingerprint check cannot
+    /// be used now: the system's reason, for Settings to show.
+    touch_id_why: Option<String>,
+}
+
+/// Opening a protected library with a fingerprint (Touch ID on a Mac): the
+/// library's key is kept in the system's key store, and Lake asks for the
+/// fingerprint before it opens the library with it.
+#[derive(Serialize, Debug, Clone, Copy, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum TouchId {
+    /// A plain library, or a computer with no fingerprint check Lake can use.
+    Unavailable,
+    Off,
+    /// The key store holds this library's key.
+    On,
+}
+
+fn touch_id_of(
+    lib: &Library,
+    available: bool,
+    store: &dyn lake_core::connections::keys::KeyStore,
+) -> TouchId {
+    use lake_core::vault::kept;
+    if !available || !lib.is_protected() {
+        return TouchId::Unavailable;
+    }
+    match lib.vault().ok().flatten().map(|v| kept::kept_in(store, &v)) {
+        Some(Ok(Some(_))) => TouchId::On,
+        _ => TouchId::Off,
+    }
+}
+
+/// Why a fingerprint cannot be asked for to open this protected library,
+/// where the system has such a check and it cannot be used now.
+fn touch_id_why_of(lib: &Library, reader: &Result<(), Option<String>>) -> Option<String> {
+    match reader {
+        Err(Some(why)) if lib.is_protected() => Some(why.clone()),
+        _ => None,
+    }
+}
+
+/// Opens the protected library with the key the key store holds, once
+/// `present` has let the person through (their fingerprint). The key is not
+/// read before that.
+fn unlock_with_kept_key(
+    lib: &Library,
+    store: &dyn lake_core::connections::keys::KeyStore,
+    present: &mut dyn FnMut(&str) -> Result<(), String>,
+) -> anyhow::Result<()> {
+    use anyhow::Context as _;
+    let vault = lib
+        .vault()?
+        .context("This library is not a protected one.")?;
+    present("open your library").map_err(anyhow::Error::msg)?;
+    let key = lake_core::vault::kept::kept_in(store, &vault)?.context(
+        "Touch ID is not set up for this library on this computer. Type the passphrase.",
+    )?;
+    lib.unlock(key)
+}
+
+/// Settings: lets a fingerprint open the library from now on (the key goes
+/// into the key store, after one fingerprint), or no longer.
+fn set_touch_id_in(
+    lib: &Library,
+    store: &dyn lake_core::connections::keys::KeyStore,
+    on: bool,
+    present: &mut dyn FnMut(&str) -> Result<(), String>,
+) -> anyhow::Result<()> {
+    use anyhow::Context as _;
+    use lake_core::vault::kept;
+    let vault = lib
+        .vault()?
+        .context("This library is not a protected one.")?;
+    if on {
+        present("let Touch ID open your library").map_err(anyhow::Error::msg)?;
+        kept::keep_in(store, lib)
+    } else {
+        kept::forget_in(store, &vault)
+    }
+}
+
+/// Opens the protected library after a fingerprint, as `unlock_library`
+/// does after a passphrase.
+#[tauri::command]
+async fn unlock_with_touch_id(app: AppHandle) -> CmdResult<()> {
+    on_a_thread(move || {
+        let door = app.state::<Door>();
+        let _one = door.trying.lock().unwrap();
+        if app.try_state::<AppState>().is_some() {
+            return Ok(());
+        }
+        let store = lake_core::connections::keys::store();
+        unlock_with_kept_key(&door.lib, store, &mut presence::check).map_err(err)?;
+        start(&app, &door.lib).map_err(|e| {
+            door.lib.lock();
+            err(e)
+        })
+    })
+    .await
+}
+
+/// Settings > Library > Open with Touch ID. Answers with how it stands now.
+#[tauri::command]
+async fn set_touch_id(app: AppHandle, on: bool) -> CmdResult<TouchId> {
+    on_a_thread(move || {
+        let state = app
+            .try_state::<AppState>()
+            .ok_or("The library is not open.")?;
+        let store = lake_core::connections::keys::store();
+        set_touch_id_in(&state.lib, store, on, &mut presence::check).map_err(err)?;
+        Ok(touch_id_of(&state.lib, presence::reader().is_ok(), store))
+    })
+    .await
+}
+
+fn lock_of(door: &Door) -> LibraryLock {
+    let lib = &door.lib;
+    let reader = presence::reader();
+    LibraryLock {
+        path: lib.root.to_string_lossy().into_owned(),
+        protected: lib.is_protected(),
+        locked: !lib.is_unlocked(),
+        setting_up: door.setup.lock().unwrap().is_some(),
+        can_protect: !lib.is_protected() && lake_core::index::can_lock(),
+        // the key store is asked only where a fingerprint can be
+        touch_id: touch_id_of(lib, reader.is_ok(), lake_core::connections::keys::store()),
+        touch_id_why: touch_id_why_of(lib, &reader),
+    }
+}
+
+#[tauri::command]
+fn library_lock(door: State<Door>) -> LibraryLock {
+    lock_of(&door)
+}
+
+/// Why the library cannot be protected right now, as a sentence: it is
+/// protected, this build cannot, or Lake is in the middle of something that
+/// a restart would cut off.
+fn cannot_protect_now(state: &AppState) -> Option<String> {
+    if state.lib.is_protected() {
+        return Some("This library is protected already.".into());
+    }
+    if !lake_core::index::can_lock() {
+        return Some("This build of Lake cannot protect a library.".into());
+    }
+    if !matches!(*state.recording.lock().unwrap(), RecSlot::Idle) {
+        return Some("Stop the recording first.".into());
+    }
+    if *state.queued.lock().unwrap() > 0 {
+        return Some("Lake is still working on your recordings. Try again when it is done.".into());
+    }
+    None
+}
+
+/// Settings > Library > Protect: Lake starts again, and the new start asks
+/// for a passphrase before it opens the library (`LibraryLock.setting_up`).
+#[tauri::command]
+fn begin_protecting(app: AppHandle, state: State<AppState>) -> CmdResult<()> {
+    if let Some(why) = cannot_protect_now(&state) {
+        return Err(why);
+    }
+    std::env::set_var(SETUP_ENV, SETUP_PROTECT);
+    app.restart()
+}
+
+/// The 24 recovery words of the key just made, and which of them are asked
+/// back (counted from 0).
+#[derive(Serialize, Debug)]
+pub struct RecoveryWords {
+    words: Vec<String>,
+    ask: Vec<usize>,
+}
+
+/// Takes the passphrase the person chose and makes the library's key.
+/// Nothing is written: the key waits in the door for `protect_now`. `work`
+/// is how hard the passphrase is made to guess (`vault::PASSPHRASE_WORK`). Asked
+/// again, it makes another key with other words.
+fn prepare_protecting_with(
+    door: &Door,
+    passphrase: lake_core::vault::SecretString,
+    work: u8,
+) -> anyhow::Result<RecoveryWords> {
+    use lake_core::vault::{ExposeSecret, Key, Vault, SHORTEST_PASSPHRASE};
+    let mut setup = door.setup.lock().unwrap();
+    if !matches!(*setup, Some(Setup::Asked | Setup::Ready(_))) {
+        anyhow::bail!("Lake was not asked to protect this library.");
+    }
+    if passphrase.expose_secret().chars().count() < SHORTEST_PASSPHRASE {
+        anyhow::bail!("A passphrase needs at least {SHORTEST_PASSPHRASE} characters.");
+    }
+    let key = Key::generate();
+    let mut vault = Vault::new(&key);
+    vault.set_passphrase_at(&key, passphrase, work)?;
+    let words: Vec<String> = key
+        .recovery_words()
+        .expose_secret()
+        .split_whitespace()
+        .map(str::to_string)
+        .collect();
+    let ask = lake_core::vault::asked_back(words.len());
+    *setup = Some(Setup::Ready(Box::new(Prepared {
+        key,
+        vault,
+        ask: ask.clone(),
+    })));
+    Ok(RecoveryWords { words, ask })
+}
+
+/// Locks the library with the key `prepare_protecting` made, once `typed`
+/// are the words that were asked back, in their order. With other words
+/// nothing is written and they can be typed again. The library is unlocked
+/// when this returns. `playback` is the folder of the player's copies,
+/// which go.
+fn protect_now(
+    door: &Door,
+    typed: &[String],
+    playback: Option<&Path>,
+    progress: &mut dyn FnMut(&lake_core::vault::switch::Step) -> bool,
+) -> anyhow::Result<lake_core::vault::switch::Report> {
+    use anyhow::Context as _;
+    use lake_core::vault::ExposeSecret;
+    let (key, vault) = {
+        let mut setup = door.setup.lock().unwrap();
+        let Some(Setup::Ready(prepared)) = &*setup else {
+            anyhow::bail!("Choose a passphrase first.");
+        };
+        let words = prepared.key.recovery_words();
+        let words: Vec<&str> = words.expose_secret().split_whitespace().collect();
+        let right = typed.len() == prepared.ask.len()
+            && prepared
+                .ask
+                .iter()
+                .zip(typed)
+                .all(|(n, word)| word.trim().eq_ignore_ascii_case(words[*n]));
+        if !right {
+            anyhow::bail!(
+                "Those are not the words Lake asked for. Nothing was changed: check the \
+                 paper and type them again."
+            );
+        }
+        let Some(Setup::Ready(prepared)) = setup.replace(Setup::Locking) else {
+            unreachable!("it was ready a moment ago, under the same lock");
+        };
+        let Prepared { key, vault, .. } = *prepared;
+        (key, vault)
+    };
+    let report = lake_core::vault::switch::turn_on_from(&door.lib, &key, vault, playback, progress)
+        .context(
+            "Protecting stopped. Nothing is lost: quit Lake, and `lake protect` in a terminal \
+             goes on where it stopped",
+        )?;
+    door.lib.unlock(key)?;
+    *door.setup.lock().unwrap() = None;
+    Ok(report)
+}
+
+/// Runs `work` on a thread of its own and waits for it without holding up
+/// the async runtime. What `start` starts must not be started from inside
+/// that runtime (see `unlock_library`).
+async fn on_a_thread<T: Send + 'static>(
+    work: impl FnOnce() -> CmdResult<T> + Send + 'static,
+) -> CmdResult<T> {
+    let (done, result) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = done.send(work());
+    });
+    // the thread ended without an answer: it panicked
+    result
+        .await
+        .unwrap_or_else(|_| Err("Lake could not finish that.".into()))
+}
+
+/// The passphrase for the library that is about to be protected. Answers
+/// with the recovery words to show; making the key's passphrase entry
+/// takes about a second.
+#[tauri::command]
+async fn prepare_protecting(app: AppHandle, passphrase: String) -> CmdResult<RecoveryWords> {
+    let passphrase = lake_core::vault::SecretString::from(passphrase);
+    on_a_thread(move || {
+        let work = lake_core::vault::PASSPHRASE_WORK;
+        prepare_protecting_with(&app.state::<Door>(), passphrase, work).map_err(err)
+    })
+    .await
+}
+
+/// What `protect_library` answers with when the library is protected.
+#[derive(Serialize, Debug)]
+pub struct Protected {
+    /// Files locked.
+    files: usize,
+    bytes: u64,
+    /// Files left as they are (links, files locked with another key).
+    left: usize,
+}
+
+/// How often the window hears how far the locking is, at most.
+const PROTECTING_TICK: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// `words` are the recovery words that were asked back. Locks every file
+/// (`lake://protecting` says how far it is), then opens the library as
+/// `unlock_library` does.
+#[tauri::command]
+async fn protect_library(app: AppHandle, words: Vec<String>) -> CmdResult<Protected> {
+    on_a_thread(move || {
+        let door = app.state::<Door>();
+        let playback = lake_core::trash::playback_cache();
+        let mut told = std::time::Instant::now() - PROTECTING_TICK;
+        let report = protect_now(&door, &words, playback.as_deref(), &mut |step| {
+            if step.done == step.of || told.elapsed() >= PROTECTING_TICK {
+                told = std::time::Instant::now();
+                let _ = app.emit("lake://protecting", (step.done, step.of));
+            }
+            true
+        })
+        .map_err(err)?;
+        start(&app, &door.lib).map_err(err)?;
+        Ok(Protected {
+            files: report.changed,
+            bytes: report.bytes,
+            left: report.left.len(),
+        })
+    })
+    .await
+}
+
+/// Calls protecting off before anything was written.
+fn cancel_setup(door: &Door) -> anyhow::Result<()> {
+    let mut setup = door.setup.lock().unwrap();
+    match *setup {
+        Some(Setup::Locking) => anyhow::bail!("The library is being protected."),
+        _ => *setup = None,
+    }
+    Ok(())
+}
+
+/// The person changed their mind before anything was locked: the library
+/// opens as the plain one it is.
+#[tauri::command]
+async fn cancel_protecting(app: AppHandle) -> CmdResult<()> {
+    on_a_thread(move || {
+        let door = app.state::<Door>();
+        let _one = door.trying.lock().unwrap();
+        if app.try_state::<AppState>().is_some() {
+            return Ok(());
+        }
+        cancel_setup(&door).map_err(err)?;
+        start(&app, &door.lib).map_err(err)
+    })
+    .await
+}
+
+/// Unlocks a protected library with what was typed: its passphrase, or its
+/// 24 recovery words.
+fn unlock(lib: &Library, typed: lake_core::vault::SecretString) -> anyhow::Result<()> {
+    let vault = lib
+        .vault()?
+        .ok_or_else(|| anyhow::anyhow!("This library is not a protected one."))?;
+    lib.unlock(vault.unlock_with(&typed)?)
+}
+
+/// Opens the protected library with what was typed, and starts everything a
+/// plain library has from the start.
+fn unlock_and_start(app: &AppHandle, secret: lake_core::vault::SecretString) -> CmdResult<()> {
+    let door = app.state::<Door>();
+    let _one = door.trying.lock().unwrap();
+    if app.try_state::<AppState>().is_some() {
+        return Ok(());
+    }
+    unlock(&door.lib, secret).map_err(|e| {
+        use lake_core::vault::VaultError;
+        match e.downcast_ref::<VaultError>() {
+            Some(VaultError::WrongPassphrase) => {
+                "That does not open this library. Check the passphrase, or type the 24 \
+                 recovery words."
+                    .into()
+            }
+            Some(VaultError::NoPassphrase) => {
+                "This library has no passphrase. Its 24 recovery words open it.".into()
+            }
+            _ => err(e),
+        }
+    })?;
+    start(app, &door.lib).map_err(|e| {
+        door.lib.lock();
+        err(e)
+    })
+}
+
+/// `secret` is the passphrase of the protected library, or its 24 recovery
+/// words. The work is done on a thread of its own: checking a passphrase
+/// takes about a second by design, and what `start` starts must not be
+/// started from inside the async runtime (the connections' network client
+/// is a blocking one, which panics there).
+#[tauri::command]
+async fn unlock_library(app: AppHandle, secret: String) -> CmdResult<()> {
+    let secret = lake_core::vault::SecretString::from(secret);
+    let (done, result) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = done.send(unlock_and_start(&app, secret));
+    });
+    // the thread ended without an answer: it panicked
+    result
+        .await
+        .unwrap_or_else(|_| Err("Lake could not open the library.".into()))
+}
+
+/// A library whose protection was being turned on or off when that stopped
+/// is neither plain nor protected until a terminal finishes it. What the
+/// app says instead of opening one; `None` for any other library.
+fn half_switched(lib: &Library) -> anyhow::Result<Option<String>> {
+    use lake_core::vault::switch::TURNING_OFF;
+    let Some(state) = lib.vault()?.and_then(|v| v.state) else {
+        return Ok(None);
+    };
+    let how = if state == TURNING_OFF {
+        "Unprotecting this library was started and not finished. `lake unprotect` in a \
+         terminal finishes it."
+    } else {
+        "Protecting this library was started and not finished. In a terminal, `lake protect` \
+         finishes it and `lake unprotect` takes it back."
+    };
+    Ok(Some(format!(
+        "{how} Then open Lake again. The library is at {}.",
+        lib.root.display()
+    )))
+}
+
+/// What the app keeps of a library while it runs, and the work its last run
+/// left: memories not finished, Droplet clips copied but not yet in the
+/// library. A protected library gets here only unlocked: its index does not
+/// open without the key.
+fn open_state(lib: &Library) -> anyhow::Result<(AppState, Receiver<Job>)> {
+    let index = Index::open(lib)?;
+    let (tx, rx) = channel::<Job>();
+    let leftover = startup_jobs(lib, &index);
+    let queued = Arc::new(Mutex::new(leftover.len()));
+    for j in leftover {
+        let _ = tx.send(j);
+    }
+    let state = AppState {
+        lib: lib.clone(),
+        last_search: Mutex::new(None),
+        searches: std::sync::atomic::AtomicU64::new(0),
+        index: Mutex::new(index),
+        jobs: tx,
+        queued,
+        status: Arc::new(Mutex::new(Status::Ready)),
+        recording: Arc::new(Mutex::new(RecSlot::Idle)),
+        primed: Arc::new(Mutex::new(None)),
+        pulling: Arc::new(Mutex::new(std::collections::HashSet::new())),
+        inflight: Inflight::default(),
+        router: RouterSlot::default(),
+        playing: Mutex::new(None),
+    };
+    Ok((state, rx))
+}
+
+/// Starts everything that reads or writes the library: at launch for a
+/// plain one, once it is unlocked for a protected one.
+fn start(app: &AppHandle, lib: &Library) -> anyhow::Result<()> {
+    let (state, rx) = open_state(lib)?;
+    let (queued, status) = (state.queued.clone(), state.status.clone());
+    let (inflight, router) = (state.inflight.clone(), state.router.clone());
+    {
+        // takes a crash left in a protected library's inbox come in
+        let (lib, jobs, queued) = (lib.clone(), state.jobs.clone(), state.queued.clone());
+        std::thread::spawn(move || {
+            for take in leftover_takes(&lib, TAKE_AT_REST) {
+                *queued.lock().unwrap() += 1;
+                let _ = jobs.send(Job::ImportOwned(take));
+            }
+        });
+    }
+    {
+        let slot = state.router.clone();
+        std::thread::spawn(move || router_idler(slot));
+    }
+    prime_input(&state.primed);
+    app.manage(state);
+    {
+        let (handle, lib) = (app.clone(), lib.clone());
+        std::thread::spawn(move || worker(handle, lib, rx, queued, status, inflight, router));
+    }
+    device::watch(app.clone());
+    // the window plays audio from the library and from the player's
+    // copies, and can load no other file
+    let played = [
+        lib.root.clone(),
+        app.path().app_cache_dir()?.join("playback"),
+    ];
+    allow_assets(app, &played)?;
+    #[cfg(target_os = "linux")]
+    if let Some(media) = app.try_state::<media_server::MediaServer>() {
+        media.allow(&played);
+        // a protected library's recordings are no files: the server asks
+        // for them here, as the audio protocol does elsewhere
+        if lib.is_protected() {
+            let app = app.clone();
+            media.serve_memories(move |id| held_audio(&app, id));
+        }
+    }
+    let lib2 = lib.clone();
+    std::thread::spawn(move || seek_tables(&lib2));
+    // memories deleted thirty days ago or more go for good
+    let lib3 = lib.clone();
+    std::thread::spawn(move || {
+        if let Err(e) = lake_core::trash::sweep(&lib3) {
+            tracing::warn!("emptying the trash: {e:#}");
+        }
+    });
+    // connections reach the network through one client, and steps
+    // that take minutes (asking Claude) run on a thread of their
+    // own with their own index, so nothing in the app waits on them
+    lake_ml::net::carry_connections();
+    let (wake, woken) = std::sync::mpsc::channel::<()>();
+    let waker = std::sync::Mutex::new(wake.clone());
+    lake_core::rules::queue::put_off(move || {
+        let _ = waker.lock().map(|w| w.send(()));
+    });
+    let app3 = app.clone();
+    std::thread::spawn(move || {
+        let lib = app3.state::<AppState>().lib.clone();
+        while woken.recv().is_ok() {
+            while woken.try_recv().is_ok() {}
+            let worked = lake_core::Index::open(&lib)
+                .and_then(|index| lake_core::rules::work(&lib, &index))
+                .inspect_err(|e| tracing::warn!("rules: {e:#}"))
+                .unwrap_or_default();
+            for id in worked {
+                let _ = app3.emit("lake://memory-updated", &id);
+            }
+        }
+    });
+    // what the last quit left queued
+    let _ = wake.send(());
+    // events the rules have not heard yet, from `lake` or a run cut short
+    let app2 = app.clone();
+    std::thread::spawn(move || {
+        let state = app2.state::<AppState>();
+        let fired = state.index.lock().is_ok_and(|i| {
+            let fired = lake_core::rules::settle(&state.lib, &i);
+            // and runs of rules with steps that the last quit cut short
+            let resumed = lake_core::rules::resume(&state.lib, &i)
+                .inspect_err(|e| tracing::warn!("rules: {e:#}"))
+                .unwrap_or(0);
+            fired || resumed > 0
+        });
+        if fired {
+            let _ = app2.emit("lake://memory-updated", "");
+        }
+    });
+    Ok(())
+}
+
 /// Lake cannot start and there is no window to say so in: the reason goes
 /// into a message box of its own, and Lake quits when it is closed.
 fn say_and_quit(mut context: tauri::Context, message: String) {
@@ -2081,21 +2910,22 @@ pub fn run() {
     let root = Library::default_root();
     let lib = match Library::open_or_create(&root) {
         Ok(lib) => lib,
-        Err(e) if e.is::<lake_core::library::NewerLibrary>() => {
+        Err(e)
+            if e.is::<lake_core::library::NewerLibrary>()
+                || e.is::<lake_core::library::MissingVault>() =>
+        {
             return say_and_quit(context, e.to_string())
         }
         Err(e) => panic!("create the library folder: {e:#}"),
     };
-    let index = Index::open(&lib).expect("open the library index");
-    let (tx, rx) = channel::<Job>();
-    // left over from the last run: memories not finished, Droplet clips copied
-    // but not yet in the library
-    let leftover = startup_jobs(&lib, &index);
-    let queued = Arc::new(Mutex::new(leftover.len()));
-    for j in leftover {
-        let _ = tx.send(j);
+    match half_switched(&lib) {
+        Ok(None) => {}
+        Ok(Some(why)) => return say_and_quit(context, why),
+        Err(e) => return say_and_quit(context, format!("{e:#}")),
     }
-    let status = Arc::new(Mutex::new(Status::Ready));
+    // asked for in Settings just before this start; no later start inherits it
+    let setting_up = setup_asked(&lib, std::env::var(SETUP_ENV).ok().as_deref());
+    std::env::remove_var(SETUP_ENV);
     // partial model downloads left by a quit or a crash (on a thread: it walks the disk)
     {
         let models_dir = lib.models_dir();
@@ -2105,31 +2935,10 @@ pub fn run() {
             }
         });
     }
-    let state = AppState {
-        lib: lib.clone(),
-        last_search: Mutex::new(None),
-        searches: std::sync::atomic::AtomicU64::new(0),
-        index: Mutex::new(index),
-        jobs: tx,
-        queued: queued.clone(),
-        status: status.clone(),
-        recording: Arc::new(Mutex::new(RecSlot::Idle)),
-        primed: Arc::new(Mutex::new(None)),
-        pulling: Arc::new(Mutex::new(std::collections::HashSet::new())),
-        inflight: Inflight::default(),
-        router: RouterSlot::default(),
-    };
-    let inflight = state.inflight.clone();
-    let router = state.router.clone();
-    {
-        let slot = state.router.clone();
-        std::thread::spawn(move || router_idler(slot));
-    }
-    prime_input(&state.primed);
     let builder = tauri::Builder::default();
     // Linux: the player's audio comes from a server of Lake's own
     #[cfg(target_os = "linux")]
-    let media = media_server::MediaServer::start()
+    let media = media_server::MediaServer::start_retrying()
         .inspect_err(|e| tracing::warn!("audio will not play: {e}"))
         .ok();
     #[cfg(target_os = "linux")]
@@ -2146,83 +2955,48 @@ pub fn run() {
                 .pubkey(updates::PUBKEY)
                 .build(),
         )
-        .manage(state)
+        // a protected library's audio, from memory; on a thread, because a
+        // long recording takes seconds to unlock and decode
+        .register_asynchronous_uri_scheme_protocol(AUDIO_SCHEME, |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            std::thread::spawn(move || responder.respond(answer_audio(&app, &request)));
+        })
+        .manage(Door {
+            lib: lib.clone(),
+            trying: Mutex::new(()),
+            setup: Mutex::new(setting_up.then_some(Setup::Asked)),
+        })
         .manage(device::DeviceSlot::default())
         .manage(device::SyncState::default())
         .setup(move |app| {
-            let handle = app.handle().clone();
-            std::thread::spawn(move || worker(handle, lib, rx, queued, status, inflight, router));
             let version = app.package_info().version.clone();
             let updates = Updates::new(app.path().app_config_dir()?, version);
             updates.spawn_scheduler(app.handle().clone());
             app.manage(updates);
-            device::watch(app.handle().clone());
             std::thread::spawn(login_item::refresh);
-            let lib2 = app.state::<AppState>().lib.clone();
-            // the window plays audio from the library and from the player's
-            // copies, and can load no other file
-            let played = [
-                lib2.root.clone(),
-                app.path().app_cache_dir()?.join("playback"),
-            ];
-            allow_assets(app.handle(), &played)?;
+            // Linux: the web view asks the audio server directly, and the
+            // server sends what a started library allows it (`start`)
             #[cfg(target_os = "linux")]
-            if let Some(media) = &media {
-                media.allow(&played);
+            if let Some(media) = media {
                 media_server::bypass_proxy_in(app);
+                app.manage(media);
             }
-            std::thread::spawn(move || seek_tables(&lib2));
-            // memories deleted thirty days ago or more go for good
-            let lib3 = app.state::<AppState>().lib.clone();
-            std::thread::spawn(move || {
-                if let Err(e) = lake_core::trash::sweep(&lib3) {
-                    tracing::warn!("emptying the trash: {e:#}");
-                }
-            });
-            // connections reach the network through one client, and steps
-            // that take minutes (asking Claude) run on a thread of their
-            // own with their own index, so nothing in the app waits on them
-            lake_ml::net::carry_connections();
-            let (wake, woken) = std::sync::mpsc::channel::<()>();
-            let waker = std::sync::Mutex::new(wake.clone());
-            lake_core::rules::queue::put_off(move || {
-                let _ = waker.lock().map(|w| w.send(()));
-            });
-            let app3 = app.handle().clone();
-            std::thread::spawn(move || {
-                let lib = app3.state::<AppState>().lib.clone();
-                while woken.recv().is_ok() {
-                    while woken.try_recv().is_ok() {}
-                    let worked = lake_core::Index::open(&lib)
-                        .and_then(|index| lake_core::rules::work(&lib, &index))
-                        .inspect_err(|e| tracing::warn!("rules: {e:#}"))
-                        .unwrap_or_default();
-                    for id in worked {
-                        let _ = app3.emit("lake://memory-updated", &id);
-                    }
-                }
-            });
-            // what the last quit left queued
-            let _ = wake.send(());
-            // events the rules have not heard yet, from `lake` or a run cut short
-            let app2 = app.handle().clone();
-            std::thread::spawn(move || {
-                let state = app2.state::<AppState>();
-                let fired = state.index.lock().is_ok_and(|i| {
-                    let fired = lake_core::rules::settle(&state.lib, &i);
-                    // and runs of rules with steps that the last quit cut short
-                    let resumed = lake_core::rules::resume(&state.lib, &i)
-                        .inspect_err(|e| tracing::warn!("rules: {e:#}"))
-                        .unwrap_or(0);
-                    fired || resumed > 0
-                });
-                if fired {
-                    let _ = app2.emit("lake://memory-updated", "");
-                }
-            });
+            // a protected library starts when it is unlocked (`unlock_library`),
+            // one that is to be protected when that is done or called off
+            if lib.is_unlocked() && !setting_up {
+                start(app.handle(), &lib)?;
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            library_lock,
+            unlock_library,
+            unlock_with_touch_id,
+            set_touch_id,
+            begin_protecting,
+            prepare_protecting,
+            protect_library,
+            cancel_protecting,
             library_info,
             list_memories,
             get_memory,
@@ -2399,6 +3173,577 @@ mod tests {
         {
             std::os::unix::fs::symlink(&other, lib.join("out")).unwrap();
             assert!(!scope.is_allowed(lib.join("out").join("taxes.pdf")));
+        }
+    }
+
+    /// 1.5 s of a tone, as a WAV file.
+    fn wav() -> Vec<u8> {
+        let pcm: Vec<u8> = (0..24_000)
+            .flat_map(|i| (((i as f32 * 0.17).sin() * 9000.0) as i16).to_le_bytes())
+            .collect();
+        let mut out = Vec::new();
+        out.extend_from_slice(b"RIFF");
+        out.extend_from_slice(&(36 + pcm.len() as u32).to_le_bytes());
+        out.extend_from_slice(b"WAVEfmt ");
+        out.extend_from_slice(&16u32.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&16_000u32.to_le_bytes());
+        out.extend_from_slice(&32_000u32.to_le_bytes());
+        out.extend_from_slice(&2u16.to_le_bytes());
+        out.extend_from_slice(&16u16.to_le_bytes());
+        out.extend_from_slice(b"data");
+        out.extend_from_slice(&(pcm.len() as u32).to_le_bytes());
+        out.extend_from_slice(&pcm);
+        out
+    }
+
+    /// Every file under `dir` with what it holds.
+    fn files(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+        let mut out = Vec::new();
+        let mut todo = vec![dir.to_path_buf()];
+        while let Some(d) = todo.pop() {
+            for e in std::fs::read_dir(&d).unwrap().filter_map(|e| e.ok()) {
+                let p = e.path();
+                if p.is_dir() {
+                    todo.push(p);
+                } else {
+                    out.push((p.clone(), std::fs::read(&p).unwrap()));
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    fn door(lib: &Library, setup: Option<Setup>) -> Door {
+        Door {
+            lib: lib.clone(),
+            trying: Mutex::new(()),
+            setup: Mutex::new(setup),
+        }
+    }
+
+    /// A library holding one recording that is not transcribed yet, then
+    /// protected with a passphrase, as a new start of Lake finds it: locked.
+    fn protected(tmp: &Path, passphrase: &str) -> (Library, lake_core::vault::Key) {
+        use lake_core::vault::{switch, Key, Vault};
+        let lib = Library::open_or_create(tmp.join("Lake")).unwrap();
+        let take = tmp.join("take.wav");
+        std::fs::write(&take, wav()).unwrap();
+        {
+            let index = Index::open(&lib).unwrap();
+            lake_core::pipeline::ingest(&lib, &index, &take, &mut |_| {}).unwrap();
+        }
+        let key = Key::generate();
+        let mut vault = Vault::new(&key);
+        // quick to check, for a test; Lake's own costs a second a try
+        vault.set_passphrase_at(&key, passphrase.into(), 4).unwrap();
+        switch::turn_on_from(&lib, &key, vault, None, &mut |_| true).unwrap();
+        lib.lock();
+        (lib, key)
+    }
+
+    #[test]
+    fn a_plain_library_is_open_from_the_start() {
+        let tmp = tempfile::tempdir().unwrap();
+        let lib = Library::open_or_create(tmp.path().join("Lake")).unwrap();
+        let lock = lock_of(&door(&lib, None));
+        assert!(!lock.protected && !lock.locked, "{lock:?}");
+        assert_eq!(half_switched(&lib).unwrap(), None);
+        let (state, _jobs) = open_state(&lib).unwrap();
+        assert_eq!(state.index.lock().unwrap().count().unwrap(), 0);
+        // and it has nothing to unlock
+        assert!(unlock(&lib, "anything".into()).is_err());
+        // the player is given the recording
+        let take = tmp.path().join("take.wav");
+        std::fs::write(&take, wav()).unwrap();
+        let index = state.index.lock().unwrap();
+        let dir = lake_core::pipeline::ingest(&lib, &index, &take, &mut |_| {})
+            .unwrap()
+            .dir;
+        let memory = Library::read_memory(&dir).unwrap();
+        let file = audio_for_window(&lib, &dir, &memory).expect("audio");
+        assert!(Path::new(&file).starts_with(&dir), "{file}");
+    }
+
+    #[test]
+    fn a_protected_library_opens_in_the_app_with_its_passphrase_and_not_without() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (lib, _key) = protected(tmp.path(), "correct horse battery");
+        let lock = lock_of(&door(&lib, None));
+        assert!(lock.protected && lock.locked, "{lock:?}");
+        assert_eq!(half_switched(&lib).unwrap(), None);
+
+        // locked, and after a wrong passphrase: nothing opens, nothing changes
+        let before = files(&lib.root);
+        assert!(open_state(&lib).is_err());
+        let wrong = unlock(&lib, "correct horse batterx".into()).unwrap_err();
+        assert!(wrong.to_string().contains("does not open"), "{wrong}");
+        assert!(lock_of(&door(&lib, None)).locked);
+        assert!(open_state(&lib).is_err());
+        assert_eq!(files(&lib.root), before);
+
+        unlock(&lib, "correct horse battery".into()).unwrap();
+        assert!(!lock_of(&door(&lib, None)).locked && lock_of(&door(&lib, None)).protected);
+        let (state, jobs) = open_state(&lib).unwrap();
+        assert_eq!(state.index.lock().unwrap().count().unwrap(), 1);
+        // the recording waiting for its transcript is picked up, as at any start
+        assert!(matches!(jobs.try_recv(), Ok(Job::Resume(_))));
+        assert!(jobs.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_protected_library_opens_in_the_app_with_its_recovery_words() {
+        use lake_core::vault::ExposeSecret;
+        let tmp = tempfile::tempdir().unwrap();
+        let (lib, key) = protected(tmp.path(), "correct horse battery");
+        let other = lake_core::vault::Key::generate().recovery_words();
+        assert!(unlock(&lib, other.expose_secret().into()).is_err());
+        assert!(lock_of(&door(&lib, None)).locked);
+        unlock(&lib, key.recovery_words().expose_secret().into()).unwrap();
+        let (state, _jobs) = open_state(&lib).unwrap();
+        assert_eq!(state.index.lock().unwrap().count().unwrap(), 1);
+    }
+
+    #[test]
+    fn a_protected_recording_is_played_from_memory_and_no_copy_is_written() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (lib, _key) = protected(tmp.path(), "correct horse battery");
+        // a second recording, compressed: a Droplet clip is FLAC
+        unlock(&lib, "correct horse battery".into()).unwrap();
+        let (state, _jobs) = open_state(&lib).unwrap();
+        let tone: Vec<i16> = (0..8000).map(|i| ((i % 100) * 200) as i16).collect();
+        let clip = tmp.path().join("clip.flac");
+        let flac = lake_audio::droplet::flac_bytes(16_000, &[tone.clone(), tone]).unwrap();
+        std::fs::write(&clip, &flac).unwrap();
+        let clip_dir = {
+            let index = state.index.lock().unwrap();
+            lake_core::pipeline::ingest(&lib, &index, &clip, &mut |_| {})
+                .unwrap()
+                .dir
+        };
+        let ids: Vec<(String, PathBuf)> = {
+            let index = state.index.lock().unwrap();
+            let list = index.list(10).unwrap();
+            list.iter()
+                .map(|m| (m.id.clone(), lib.find_dir(&m.id).unwrap()))
+                .collect()
+        };
+        assert_eq!(ids.len(), 2);
+        let (take_id, take_dir) = ids.iter().find(|(_, d)| *d != clip_dir).unwrap();
+        let (clip_id, _) = ids.iter().find(|(_, d)| *d == clip_dir).unwrap();
+
+        // the window is given a name to ask by, not a file
+        let memory = Library::read_memory(take_dir).unwrap();
+        assert_eq!(
+            audio_for_window(&lib, take_dir, &memory),
+            Some(format!("memory:{take_id}"))
+        );
+
+        let before = files(tmp.path());
+        // a WAV recording is played as it was imported, byte for byte
+        let take = playing(&state, take_id).unwrap();
+        assert!(*take == wav());
+        // asked again (the player asks in parts): the same bytes, not a second copy
+        assert!(Arc::ptr_eq(&take, &playing(&state, take_id).unwrap()));
+        // a compressed one is played as the WAV a plain library's player gets
+        let played = playing(&state, clip_id).unwrap();
+        let plain = lake_audio::playback::wav_bytes(
+            &lake_audio::decode_source(Box::new(std::io::Cursor::new(flac)), &clip).unwrap(),
+        )
+        .unwrap();
+        assert!(*played == plain && played.starts_with(b"RIFF"));
+        // only one recording is held
+        assert!(!Arc::ptr_eq(&take, &playing(&state, take_id).unwrap()));
+        // nothing was written for any of it, in the library or beside it
+        assert_eq!(files(tmp.path()), before);
+
+        // what is not a memory's id is not looked for
+        for id in ["", "nope", "../take", "a/b"] {
+            assert!(playing(&state, id).is_err(), "{id:?}");
+        }
+        // and while the library is locked nothing is played
+        lib.lock();
+        *state.playing.lock().unwrap() = None;
+        assert!(playing(&state, take_id).is_err());
+    }
+
+    #[test]
+    fn the_player_is_answered_in_the_parts_it_asks_for() {
+        use tauri::http::{header, StatusCode};
+        let wav: Vec<u8> = (0..3_000_000u32).map(|i| (i % 251) as u8).collect();
+        let head = |r: &tauri::http::Response<Vec<u8>>, name: header::HeaderName| {
+            r.headers()
+                .get(name)
+                .map(|v| v.to_str().unwrap().to_string())
+        };
+
+        // no range: all of it
+        let all = audio_response(&wav, None);
+        assert_eq!(all.status(), StatusCode::OK);
+        assert!(*all.body() == wav);
+        assert_eq!(
+            head(&all, header::CONTENT_TYPE).as_deref(),
+            Some("audio/wav")
+        );
+        assert_eq!(head(&all, header::ACCEPT_RANGES).as_deref(), Some("bytes"));
+
+        // a part, first and last byte included
+        let part = audio_response(&wav, Some("bytes=100-299"));
+        assert_eq!(part.status(), StatusCode::PARTIAL_CONTENT);
+        assert!(part.body()[..] == wav[100..300]);
+        assert_eq!(
+            head(&part, header::CONTENT_RANGE).as_deref(),
+            Some("bytes 100-299/3000000")
+        );
+        assert_eq!(head(&part, header::CONTENT_LENGTH).as_deref(), Some("200"));
+
+        // "from here on" is answered with one part, and says where it ends
+        let open = audio_response(&wav, Some("bytes=2000-"));
+        assert_eq!(open.body().len() as u64, AUDIO_PART);
+        assert_eq!(
+            head(&open, header::CONTENT_RANGE),
+            Some(format!("bytes 2000-{}/3000000", 2000 + AUDIO_PART - 1))
+        );
+        // the end of the file, asked for three ways
+        for range in ["bytes=2999990-", "bytes=-10", "bytes=2999990-9999999"] {
+            let tail = audio_response(&wav, Some(range));
+            assert!(tail.body()[..] == wav[2_999_990..], "{range}");
+            assert_eq!(
+                head(&tail, header::CONTENT_RANGE).as_deref(),
+                Some("bytes 2999990-2999999/3000000"),
+                "{range}"
+            );
+        }
+
+        // past the end, backwards, or not a range of bytes
+        for range in [
+            "bytes=3000000-",
+            "bytes=5-2",
+            "bytes=-0",
+            "seconds=1-2",
+            "bytes=a-b",
+            "",
+        ] {
+            let none = audio_response(&wav, Some(range));
+            assert_eq!(none.status(), StatusCode::RANGE_NOT_SATISFIABLE, "{range}");
+            assert!(none.body().is_empty());
+            assert_eq!(
+                head(&none, header::CONTENT_RANGE).as_deref(),
+                Some("bytes */3000000")
+            );
+        }
+        assert_eq!(
+            audio_response(&[], Some("bytes=0-")).status(),
+            StatusCode::RANGE_NOT_SATISFIABLE
+        );
+    }
+
+    #[test]
+    fn a_take_a_crash_left_in_a_protected_library_comes_in_at_the_next_start() {
+        use lake_audio::capture::WavWriter;
+        let tmp = tempfile::tempdir().unwrap();
+        let (lib, _key) = protected(tmp.path(), "correct horse battery");
+        unlock(&lib, "correct horse battery".into()).unwrap();
+        let inbox = lib.root.join("inbox");
+        let samples: Vec<i16> = (0..200_000u32)
+            .map(|i| (i.wrapping_mul(2_654_435_761) >> 16) as i16)
+            .collect();
+        // one take the program died on, and one that only just began
+        let crashed = inbox.join("Recording 2026-12-24 09.00.00.wav");
+        let sink = lake_core::library::take_sink(&crashed).unwrap().unwrap();
+        let mut take = WavWriter::into_sink(sink, 48_000).unwrap();
+        take.write(&samples).unwrap();
+        std::mem::forget(take);
+        let begun = inbox.join("Recording 2026-12-24 09.05.00.wav");
+        let sink = lake_core::library::take_sink(&begun).unwrap().unwrap();
+        std::mem::forget(WavWriter::into_sink(sink, 48_000).unwrap());
+        // and a file that is no take of Lake's
+        std::fs::write(inbox.join("notes.txt"), "not audio").unwrap();
+
+        // a take somebody may still be recording is not at rest, and one
+        // that lay unwritten for an hour is
+        let hour = std::time::Duration::from_secs(3600);
+        assert!(!at_rest(&crashed, hour));
+        assert!(!at_rest(
+            &inbox.join("no such take.wav"),
+            std::time::Duration::ZERO
+        ));
+        let long_ago = std::time::SystemTime::now() - 2 * hour;
+        let file = std::fs::File::options().write(true).open(&begun).unwrap();
+        file.set_modified(long_ago).unwrap();
+        drop(file);
+        assert!(at_rest(&begun, hour));
+
+        // Lake waits for the takes to be at rest, then ends them
+        let before = std::fs::read(&crashed).unwrap();
+        let rest = std::time::Duration::from_millis(300);
+        let began = std::time::Instant::now();
+        let takes = leftover_takes(&lib, rest);
+        assert!(began.elapsed() >= rest);
+        assert_eq!(takes, vec![crashed.clone()]);
+        assert!(std::fs::read(&crashed).unwrap() != before);
+        // and finds the same again, having nothing left to write
+        let ended = std::fs::read(&crashed).unwrap();
+        assert_eq!(leftover_takes(&lib, rest), vec![crashed.clone()]);
+        assert!(std::fs::read(&crashed).unwrap() == ended);
+        let (state, _jobs) = open_state(&lib).unwrap();
+        // it is a whole WAV file now, still locked, with all but its last piece
+        let frames = lake_core::library::decode(&crashed).unwrap().frames();
+        assert!(frames > 200_000 - 40_000 && frames < 200_000, "{frames}");
+        assert!(lake_core::vault::is_sealed(
+            &std::fs::read(&crashed).unwrap()
+        ));
+        // and comes into the library like any take
+        let index = state.index.lock().unwrap();
+        let dir = lake_core::pipeline::ingest(&lib, &index, &crashed, &mut |_| {})
+            .unwrap()
+            .dir;
+        let memory = Library::read_memory(&dir).unwrap();
+        let source = Library::source_file(&dir, &memory).unwrap();
+        assert_eq!(
+            lake_core::library::decode(&source).unwrap().frames(),
+            frames
+        );
+        // the one with nothing in it stays where it is
+        assert!(begun.exists());
+
+        // a plain library's inbox is left alone
+        let plain = Library::open_or_create(tmp.path().join("Plain")).unwrap();
+        std::fs::create_dir_all(plain.root.join("inbox")).unwrap();
+        std::fs::write(plain.root.join("inbox").join("Recording.wav"), wav()).unwrap();
+        assert!(leftover_takes(&plain, std::time::Duration::ZERO).is_empty());
+    }
+
+    #[test]
+    fn a_plain_library_is_protected_from_the_app_and_opens_after() {
+        use lake_core::vault::ExposeSecret;
+        let tmp = tempfile::tempdir().unwrap();
+        let lib = Library::open_or_create(tmp.path().join("Lake")).unwrap();
+        let take = tmp.path().join("take.wav");
+        std::fs::write(&take, wav()).unwrap();
+        {
+            let index = Index::open(&lib).unwrap();
+            lake_core::pipeline::ingest(&lib, &index, &take, &mut |_| {}).unwrap();
+        }
+        let plain = files(&lib.root.join("memories"));
+        let everything = files(&lib.root);
+
+        // only a start that was asked to, on a plain library, sets it up
+        assert!(setup_asked(&lib, Some("protect")));
+        assert!(!setup_asked(&lib, None) && !setup_asked(&lib, Some("something else")));
+        let door = door(&lib, Some(Setup::Asked));
+        let lock = lock_of(&door);
+        assert!(lock.setting_up && lock.can_protect && !lock.protected && !lock.locked);
+
+        // nothing happens before a passphrase is chosen, and not with a short one
+        assert!(protect_now(&door, &[], None, &mut |_| true).is_err());
+        let short = prepare_protecting_with(&door, "seven77".into(), 4).unwrap_err();
+        assert!(short.to_string().contains("at least 8"), "{short}");
+        let first = prepare_protecting_with(&door, "correct horse battery".into(), 4).unwrap();
+        assert_eq!((first.words.len(), first.ask.len()), (24, 3));
+        // choosing again makes another key
+        let chosen = prepare_protecting_with(&door, "correct horse battery".into(), 4).unwrap();
+        assert_ne!(chosen.words, first.words);
+
+        // the wrong words back: nothing is written, and they can be typed again
+        let wrong: Vec<String> = chosen.ask.iter().map(|_| "zebra".to_string()).collect();
+        let refused = protect_now(&door, &wrong, None, &mut |_| true).unwrap_err();
+        assert!(
+            refused.to_string().contains("Nothing was changed"),
+            "{refused}"
+        );
+        let right: Vec<String> = chosen
+            .ask
+            .iter()
+            .map(|n| chosen.words[*n].clone())
+            .collect();
+        assert!(protect_now(&door, &right[..2], None, &mut |_| true).is_err());
+        assert!(files(&lib.root) == everything);
+        assert!(!lib.is_protected());
+
+        // the right ones, typed as people type: every file is locked
+        let typed: Vec<String> = right
+            .iter()
+            .map(|w| format!(" {} ", w.to_uppercase()))
+            .collect();
+        let mut steps = Vec::new();
+        let report = protect_now(&door, &typed, None, &mut |step| {
+            steps.push((step.done, step.of));
+            true
+        })
+        .unwrap();
+        assert_eq!(report.changed, plain.len());
+        assert!(steps.last().is_some_and(|(done, of)| done == of));
+        let lock = lock_of(&door);
+        assert!(lock.protected && !lock.locked && !lock.setting_up && !lock.can_protect);
+        assert!(lib.vault().unwrap().unwrap().state.is_none());
+        for (path, bytes) in files(&lib.root.join("memories")) {
+            assert!(lake_core::vault::is_sealed(&bytes), "{}", path.display());
+        }
+        // and the library is open, with what it held
+        let (state, _jobs) = open_state(&lib).unwrap();
+        assert_eq!(state.index.lock().unwrap().list(10).unwrap().len(), 1);
+        for (path, bytes) in &plain {
+            assert!(
+                lake_core::library::read(path).unwrap() == *bytes,
+                "{}",
+                path.display()
+            );
+        }
+        drop(state);
+
+        // a later start opens it with that passphrase, or with the words shown
+        lib.lock();
+        assert!(unlock(&lib, "correct horse battery!".into()).is_err());
+        unlock(&lib, "correct horse battery".into()).unwrap();
+        lib.lock();
+        unlock(&lib, chosen.words.join(" ").into()).unwrap();
+        let key = lib
+            .vault()
+            .unwrap()
+            .unwrap()
+            .unlock_with(&chosen.words.join(" ").into())
+            .unwrap();
+        assert_eq!(key.recovery_words().expose_secret(), chosen.words.join(" "));
+        // it is not set up a second time
+        assert!(!setup_asked(&lib, Some("protect")));
+    }
+
+    #[test]
+    fn protecting_can_be_called_off_until_the_files_are_being_locked() {
+        let tmp = tempfile::tempdir().unwrap();
+        let lib = Library::open_or_create(tmp.path().join("Lake")).unwrap();
+        let before = files(&lib.root);
+        let asked = door(&lib, Some(Setup::Asked));
+        prepare_protecting_with(&asked, "correct horse battery".into(), 4).unwrap();
+        cancel_setup(&asked).unwrap();
+        assert!(!lock_of(&asked).setting_up);
+        // the key that was made is gone with it
+        assert!(prepare_protecting_with(&asked, "correct horse battery".into(), 4).is_err());
+        assert!(files(&lib.root) == before);
+        assert!(!lib.is_protected());
+
+        let locking = door(&lib, Some(Setup::Locking));
+        assert!(cancel_setup(&locking).is_err());
+        assert!(lock_of(&locking).setting_up);
+    }
+
+    #[test]
+    fn lake_does_not_restart_to_protect_while_it_is_busy() {
+        let tmp = tempfile::tempdir().unwrap();
+        let lib = Library::open_or_create(tmp.path().join("Lake")).unwrap();
+        let (state, _jobs) = open_state(&lib).unwrap();
+        assert_eq!(cannot_protect_now(&state), None);
+        *state.queued.lock().unwrap() = 1;
+        assert!(cannot_protect_now(&state)
+            .unwrap()
+            .contains("still working"));
+        *state.queued.lock().unwrap() = 0;
+        *state.recording.lock().unwrap() = RecSlot::Starting;
+        assert!(cannot_protect_now(&state).unwrap().contains("recording"));
+        drop(state);
+
+        let (lib, _key) = protected(&tmp.path().join("other"), "correct horse battery");
+        unlock(&lib, "correct horse battery".into()).unwrap();
+        let (state, _jobs) = open_state(&lib).unwrap();
+        assert!(cannot_protect_now(&state).unwrap().contains("already"));
+    }
+
+    #[test]
+    fn a_fingerprint_opens_a_protected_library_once_that_is_turned_on() {
+        use lake_core::connections::keys::InMemory;
+        let tmp = tempfile::tempdir().unwrap();
+        let (lib, _key) = protected(tmp.path(), "correct horse battery");
+        let store = InMemory::default();
+        let asked = std::cell::RefCell::new(Vec::<String>::new());
+        let mut yes = |why: &str| {
+            asked.borrow_mut().push(why.to_string());
+            Ok(())
+        };
+        let mut no = |_: &str| Err("The fingerprint was not accepted.".to_string());
+
+        // not offered without a reader, and off until it is turned on
+        assert_eq!(touch_id_of(&lib, false, &store), TouchId::Unavailable);
+        assert_eq!(touch_id_of(&lib, true, &store), TouchId::Off);
+        let not_set_up = unlock_with_kept_key(&lib, &store, &mut yes).unwrap_err();
+        assert!(
+            not_set_up.to_string().contains("not set up"),
+            "{not_set_up}"
+        );
+        assert!(!lib.is_unlocked());
+        // a locked library has no key to keep
+        assert!(set_touch_id_in(&lib, &store, true, &mut yes).is_err());
+
+        // turned on from the open library, after a fingerprint
+        unlock(&lib, "correct horse battery".into()).unwrap();
+        assert!(set_touch_id_in(&lib, &store, true, &mut no).is_err());
+        assert_eq!(touch_id_of(&lib, true, &store), TouchId::Off);
+        set_touch_id_in(&lib, &store, true, &mut yes).unwrap();
+        assert_eq!(touch_id_of(&lib, true, &store), TouchId::On);
+
+        // the next start: no fingerprint, no key; with it, the library opens
+        lib.lock();
+        let refused = unlock_with_kept_key(&lib, &store, &mut no).unwrap_err();
+        assert!(refused.to_string().contains("not accepted"), "{refused}");
+        assert!(!lib.is_unlocked());
+        unlock_with_kept_key(&lib, &store, &mut yes).unwrap();
+        assert!(lib.is_unlocked());
+        let (state, _jobs) = open_state(&lib).unwrap();
+        assert_eq!(state.index.lock().unwrap().list(10).unwrap().len(), 1);
+        drop(state);
+        // the passphrase opens it as before
+        lib.lock();
+        unlock(&lib, "correct horse battery".into()).unwrap();
+
+        // turned off: the key leaves the store, and asks for no fingerprint
+        let before = asked.borrow().len();
+        set_touch_id_in(&lib, &store, false, &mut yes).unwrap();
+        assert_eq!(asked.borrow().len(), before);
+        assert_eq!(touch_id_of(&lib, true, &store), TouchId::Off);
+        lib.lock();
+        assert!(unlock_with_kept_key(&lib, &store, &mut yes).is_err());
+        assert!(!lib.is_unlocked());
+
+        // a plain library is never offered it
+        let plain = Library::open_or_create(tmp.path().join("Plain")).unwrap();
+        assert_eq!(touch_id_of(&plain, true, &store), TouchId::Unavailable);
+
+        // a reader that cannot be used now: Settings is told why, for a
+        // protected library only, and never where Lake has no such check
+        let shut = Err(Some("The lid is closed.".to_string()));
+        assert_eq!(
+            touch_id_why_of(&lib, &shut).as_deref(),
+            Some("The lid is closed.")
+        );
+        assert_eq!(touch_id_why_of(&lib, &Ok(())), None);
+        assert_eq!(touch_id_why_of(&lib, &Err(None)), None);
+        assert_eq!(touch_id_why_of(&plain, &shut), None);
+        assert!(set_touch_id_in(&plain, &store, true, &mut yes).is_err());
+    }
+
+    #[test]
+    fn a_library_left_half_protected_is_not_opened_by_the_app() {
+        use lake_core::vault::{switch, Key, Vault};
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("Lake");
+        Library::open_or_create(&root).unwrap();
+        for (state, says) in [
+            (switch::TURNING_ON, "`lake protect`"),
+            (
+                switch::TURNING_OFF,
+                "`lake unprotect` in a terminal finishes it",
+            ),
+        ] {
+            let key = Key::generate();
+            let mut vault = Vault::new(&key);
+            vault.state = Some(state.into());
+            vault.save(&root).unwrap();
+            let lib = Library::open_or_create(&root).unwrap();
+            let why = half_switched(&lib).unwrap().expect("a reason");
+            assert!(why.contains(says), "{why}");
+            assert!(why.contains(&root.display().to_string()), "{why}");
         }
     }
 

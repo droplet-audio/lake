@@ -141,11 +141,13 @@ with an index of its own. Contract: docs/CONNECTIONS.md.
 <library>/lake.toml, lake.sqlite, state.json, searches.jsonl, memories/YYYY/MM/DD/<stamp>-<ulid>/, learned/, models/, hooks/<event>/, rules/*.toml, rules/lists/*.txt, plugins/<folder>/plugin.toml, notes/<note>.md, scripts/, trash/, inbox/
 ```
 
-`lake.toml` names the format the library is written in (`[library] format`, now 1, which is
-`library::FORMAT`). `Library::open_or_create` reads it before it makes or writes anything and
+`lake.toml` names the format the library is written in (`[library] format`: 1 for a plain
+library, `library::FORMAT_PLAIN`, and 2 for a protected one, `library::FORMAT`, the newest
+this Lake reads). `Library::open_or_create` reads it before it makes or writes anything and
 refuses a higher one with `library::NewerLibrary`, whose words say to update Lake: `lake`
 prints them and the app shows them in a message box and quits. A library a newer Lake wrote is
-therefore never read wrongly or written into by an older one.
+therefore never read wrongly or written into by an older one. A library that says 2 and has
+lost its `vault.json` is refused the same way (`library::MissingVault`).
 
 `trash/` holds deleted memories (`lake-core/src/trash.rs`). `edit::delete` moves a memory's
 folder there, writes `deleted.json` (`{"at": …}`) into it, and removes the other copies Lake
@@ -163,7 +165,9 @@ then a memory comes back by moving its folder under `memories/` and running `lak
 a Droplet clip's copies under `droplet/` do not come back with it.
 
 `inbox/` holds a recording from the moment Record is pressed until its import succeeds
-(then the copy inside the memory is the only one). A crash leaves the WAV there.
+(then the copy inside the memory is the only one). A crash leaves the WAV there. In a
+protected library the take is a locked file as it is written, and the app brings in what a
+crash left the next time it opens the library (docs/VAULT.md).
 
 The library folder belongs to one account: on macOS and Linux `Library::open_or_create` makes
 it with rights for its owner only (`0700`) and takes the group's and everyone else's rights
@@ -171,6 +175,29 @@ away from one that is already there (`library::create_private`), each time it is
 rights of what is inside are left as they are, since nobody else can get that far, and a hook
 stays runnable. The app keeps its playback copies in a folder closed the same way. On Windows
 the folder keeps the rights of the place it is in; a home folder there is its account's alone.
+
+`lake-core/src/vault/`: the key a library can be locked with, its 24 recovery words, a
+passphrase that opens it (`vault.json`), and locking and opening a file as an age file. A
+library with a `vault.json` is a protected one: `library::read`, `open`, `write_atomic`,
+`append`, `copy`, `decode` and `sha256_file` are the door every file of a memory goes through,
+and for such a library they lock on the way in and unlock on the way out (`vault::open` keeps
+which libraries are unlocked). For any other library they are the plain file calls they were.
+Its index is a SQLCipher file locked with a key made from the library's
+(`Index::open`, `index::lock_file`); SQLCipher is the SQLite every library's index is read
+with, and without a key it reads and writes plain SQLite files. `vault::switch`
+turns a library into a protected one and back, file by file, each copy read back and
+compared before it takes the original's place: `lake protect` and `lake unprotect`. Every
+other `lake` command asks for the passphrase of a protected library first. Such a library
+runs no hooks and starts no plugin's program. The app turns protection on from a box in
+Settings, after starting again so that nothing has the library open (`begin_protecting`,
+`protect_library`). It asks for a protected library's passphrase before it reads anything
+(`library_lock`, `unlock_library`: its state, worker and watchers start once it is unlocked),
+or on a Mac for a fingerprint, when the person turned that on (`vault::kept`, `presence.rs`), plays its recordings from memory through a protocol of its own (no plain
+copy on the disk: docs/UI-API.md), and records there into a take that is locked as the
+sound comes in (`library::start_take`, `library::finish_take`). A Droplet
+sync writes its copies through the same door (`library::write_durable`: flushed, then read
+back through the key), so they are locked files there. Format and what is still missing:
+docs/VAULT.md.
 
 ## Labels and learning
 
