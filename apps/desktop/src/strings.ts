@@ -769,6 +769,11 @@ export const strings = {
   settings: {
     title: "Settings",
     saved: "Saved",
+    nav: {
+      label: "Settings pages",
+      search: "Search settings",
+      none: (query: string) => `No setting says “${query}”.`,
+    },
     general: {
       title: "General",
       openAtLogin: {
