@@ -223,6 +223,7 @@ export function Protect({
             {t.backToWords}
           </button>
           <button type="submit" className="btn btn--primary" disabled={typed.some((w) => !w.trim())}>
+            <LockIcon />
             {t.protect}
           </button>
         </div>

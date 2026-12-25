@@ -3,6 +3,7 @@ import type { KnownVoice, SpeakerInfo } from "../api/types";
 import { formatDuration } from "../lib/format";
 import { suggestions } from "../lib/speakers";
 import { strings } from "../strings";
+import { PencilIcon } from "./Icons";
 
 const s = strings.speakers;
 
@@ -173,6 +174,7 @@ export function SpeakerPopover({ speaker, anchor, all, voices, onName, onRename,
         <div className="speaker-pop__actions">
           {known && (
             <button type="button" className="btn btn--quiet btn--small" disabled={busy} onClick={() => { setDraft(known.name); setMode("rename"); }}>
+              <PencilIcon />
               {s.renameEverywhere(known.name)}
             </button>
           )}

@@ -26,7 +26,7 @@ import {
   splitEffects,
 } from "../lib/gestures";
 import { strings } from "../strings";
-import { PlusIcon, RefreshIcon, TrashIcon, UndoIcon } from "./Icons";
+import { CheckIcon, ImportIcon, PlusIcon, RefreshIcon, TrashIcon, UndoIcon } from "./Icons";
 
 const POLL_MS = 3000;
 const s = strings.droplet;
@@ -236,6 +236,7 @@ function ClipsPanel({ api, clips, onChanged }: { api: LakeApi; clips: DeviceClip
           </span>
         )}
         <button type="button" className="btn btn--small btn--primary" disabled={running || fresh.length === 0} onClick={() => void start()}>
+          <ImportIcon />
           {running ? c.syncing : c.sync(fresh.length)}
         </button>
       </div>
@@ -532,6 +533,7 @@ function ButtonPanel({ api, map, unsupported, prerollS, onSaved }: ButtonPanelPr
           {b.reset}
         </button>
         <button type="button" className="btn btn--small btn--primary" disabled={!dirty || !valid || saving} onClick={() => void save()}>
+          <CheckIcon />
           {saving ? b.saving : b.save}
         </button>
       </div>

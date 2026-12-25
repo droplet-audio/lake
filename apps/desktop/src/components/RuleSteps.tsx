@@ -4,6 +4,7 @@ import { errorMessage } from "../lib/format";
 import { MEMORY_CHIPS } from "../lib/rules";
 import { PromptEditor } from "./PromptEditor";
 import { strings } from "../strings";
+import { CheckIcon, PencilIcon } from "./Icons";
 
 /** A step of the builder that a connection does: what it needs beyond the one row. */
 export interface StepProps {
@@ -96,6 +97,7 @@ export function PromptStep({ api, value, flags, above, who, onChange }: StepProp
       )}
       <div className="builder__step-foot">
         <button type="button" className="btn btn--small" onClick={() => setEditing(true)}>
+          <PencilIcon />
           {t.openEditor}
         </button>
         <select className="select select--small" aria-label={t.insert} value="" onChange={(e) => e.target.value && insert(e.target.value)}>
@@ -137,6 +139,7 @@ export function PromptStep({ api, value, flags, above, who, onChange }: StepProp
           <>
             <input className="input builder__prompt-name" autoFocus aria-label={t.promptName} placeholder={t.promptName} value={naming} onChange={(e) => setNaming(e.target.value)} />
             <button type="button" className="btn btn--small" disabled={!naming.trim()} onClick={keep}>
+              <CheckIcon />
               {t.save}
             </button>
           </>

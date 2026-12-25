@@ -6,7 +6,7 @@ import type { Landing } from "../lib/moments";
 import { keptOf, lengthText, pressOf } from "../lib/press";
 import { speakerColors } from "../lib/speakers";
 import { strings } from "../strings";
-import { FolderIcon, RefreshIcon, TrashIcon, WarningIcon } from "./Icons";
+import { FolderIcon, RefreshIcon, TrashIcon, UndoIcon, WarningIcon } from "./Icons";
 import { Markdown } from "./Markdown";
 import { todosOf } from "../lib/today";
 import { RanItem } from "./Today";
@@ -166,6 +166,7 @@ function LabelBar({
           title={d.letLakeDecideHint}
           onClick={() => overridden.forEach((id) => onSet(id, null))}
         >
+          <UndoIcon />
           {d.letLakeDecide}
         </button>
       ) : unsorted ? (
@@ -425,7 +426,7 @@ export function Detail({ detail, summary, labels, models, audioUrl, playbackAudi
             {strings.detail.failedTitle}
           </span>
           {failureOf(memory) && <span>{failureOf(memory)}</span>}
-          <button type="button" className="btn" disabled={busy} onClick={() => void run(() => onResume(memory.id))}>
+          <button type="button" className="btn btn--small" disabled={busy} onClick={() => void run(() => onResume(memory.id))}>
             <RefreshIcon />
             {strings.detail.failedRetry}
           </button>

@@ -4,6 +4,7 @@ import { errorMessage } from "../lib/format";
 import { insert, lead, wrap, type Edit } from "../lib/prompt";
 import { MEMORY_CHIPS } from "../lib/rules";
 import { strings } from "../strings";
+import { CheckIcon } from "./Icons";
 
 interface Props {
   api: Pick<LakeApi, "listPrompts" | "savePrompt" | "removePrompt">;
@@ -149,6 +150,7 @@ export function PromptEditor({ api, value, above, who, onClose }: Props) {
           {t.cancel}
         </button>
         <button type="button" className="btn btn--primary btn--small" onClick={() => onClose(text)}>
+          <CheckIcon />
           {t.use}
         </button>
       </div>

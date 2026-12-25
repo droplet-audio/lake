@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { errorMessage } from "../lib/format";
 import { strings } from "../strings";
-import { LockIcon } from "./Icons";
+import { FingerprintIcon, LockIcon } from "./Icons";
 
 /**
  * All the window shows of a protected library until it is unlocked: one
@@ -91,6 +91,7 @@ export function Unlock({
       </div>
       {onTouchId && (
         <button type="button" className="btn btn--quiet" disabled={busy} onClick={touch}>
+          <FingerprintIcon />
           {t.touchId}
         </button>
       )}

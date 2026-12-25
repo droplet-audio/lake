@@ -934,7 +934,7 @@ p {
 .need__actions {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--sp-2);
+  gap: var(--sp-1);
   padding-top: 2px;
 }
 

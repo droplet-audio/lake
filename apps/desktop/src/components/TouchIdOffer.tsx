@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { errorMessage } from "../lib/format";
 import { strings } from "../strings";
-import { LockIcon } from "./Icons";
+import { FingerprintIcon, LockIcon } from "./Icons";
 
 /**
  * Asked once for a protected library that a fingerprint could open: as the last step of
@@ -29,6 +29,7 @@ export function TouchIdOffer({ path, onUse, onDone }: { path: string; onUse: () 
       <p className="unlock__body">{t.body}</p>
       <div className="unlock__row">
         <button type="button" className="btn btn--primary" autoFocus disabled={busy} onClick={use}>
+          <FingerprintIcon />
           {busy ? t.asking : t.use}
         </button>
         <button type="button" className="btn" disabled={busy} onClick={onDone}>

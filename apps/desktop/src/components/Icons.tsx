@@ -229,6 +229,31 @@ export function UndoIcon({ className }: IconProps) {
   );
 }
 
+/** Opens something outside Lake, in the browser. */
+export function ExternalIcon({ className }: IconProps) {
+  return (
+    <svg {...base(className)}>
+      <path d="M9.5 2.5h4v4M13.5 2.5 8 8M11.5 9.5v3a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h3" />
+    </svg>
+  );
+}
+
+export function SendIcon({ className }: IconProps) {
+  return (
+    <svg {...base(className)}>
+      <path d="M13.8 2.2 2.2 6.6l4.6 2 2 4.8 5-11.2ZM6.8 8.6l3-3" />
+    </svg>
+  );
+}
+
+export function FingerprintIcon({ className }: IconProps) {
+  return (
+    <svg {...base(className)}>
+      <path d="M2.8 9.2a5.2 5.2 0 0 1 10.4 0M4.6 12.6c.5-1.1.7-2.2.7-3.4a2.7 2.7 0 0 1 5.4 0c0 1.5-.2 2.9-.7 4.2M8 9.2c0 1.8-.3 3.4-1 4.9" />
+    </svg>
+  );
+}
+
 export function TodayIcon({ className }: IconProps) {
   return (
     <svg {...base(className)}>
