@@ -6,7 +6,7 @@ import type { Landing } from "../lib/moments";
 import { keptOf, lengthText, pressOf } from "../lib/press";
 import { speakerColors } from "../lib/speakers";
 import { strings } from "../strings";
-import { WarningIcon } from "./Icons";
+import { FolderIcon, RefreshIcon, TrashIcon, WarningIcon } from "./Icons";
 import { Markdown } from "./Markdown";
 import { todosOf } from "../lib/today";
 import { RanItem } from "./Today";
@@ -426,6 +426,7 @@ export function Detail({ detail, summary, labels, models, audioUrl, playbackAudi
           </span>
           {failureOf(memory) && <span>{failureOf(memory)}</span>}
           <button type="button" className="btn" disabled={busy} onClick={() => void run(() => onResume(memory.id))}>
+            <RefreshIcon />
             {strings.detail.failedRetry}
           </button>
         </div>
@@ -549,6 +550,7 @@ export function Detail({ detail, summary, labels, models, audioUrl, playbackAudi
           {showDetails ? strings.detail.hideDetails : strings.detail.seeDetails}
         </button>
         <button type="button" className="btn btn--quiet btn--small" onClick={() => onReveal(dir)}>
+          <FolderIcon />
           {strings.detail.showFiles}
         </button>
         {confirming ? (
@@ -568,6 +570,7 @@ export function Detail({ detail, summary, labels, models, audioUrl, playbackAudi
           </span>
         ) : (
           <button type="button" className="btn btn--quiet btn--small btn--danger" onClick={() => setConfirming(true)}>
+            <TrashIcon />
             {strings.detail.delete}
           </button>
         )}

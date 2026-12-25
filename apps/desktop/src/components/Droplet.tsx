@@ -26,6 +26,7 @@ import {
   splitEffects,
 } from "../lib/gestures";
 import { strings } from "../strings";
+import { PlusIcon, RefreshIcon, TrashIcon, UndoIcon } from "./Icons";
 
 const POLL_MS = 3000;
 const s = strings.droplet;
@@ -86,6 +87,7 @@ export function Droplet({ api, onConnected }: { api: LakeApi; onConnected?: (con
           <p className="field__hint">{s.plugInHint}</p>
           <div>
             <button type="button" className="btn btn--small" disabled={checking} onClick={() => void check()}>
+              <RefreshIcon />
               {s.checkAgain}
             </button>
           </div>
@@ -482,6 +484,7 @@ function ButtonPanel({ api, map, unsupported, prerollS, onSaved }: ButtonPanelPr
 
       <div className="panel__footer droplet__footer">
         <button type="button" className="btn btn--small" disabled={full} title={full ? b.full(limits.max_rules) : undefined} onClick={addRule}>
+          <PlusIcon />
           {b.addRule}
         </button>
         <label className="droplet__preset">
@@ -525,6 +528,7 @@ function ButtonPanel({ api, map, unsupported, prerollS, onSaved }: ButtonPanelPr
             setOpen(null);
           }}
         >
+          <UndoIcon />
           {b.reset}
         </button>
         <button type="button" className="btn btn--small btn--primary" disabled={!dirty || !valid || saving} onClick={() => void save()}>
@@ -792,6 +796,7 @@ function RuleRow({ rule, open, limits, holdMax: hMax, problem, prerollS, onToggl
           <div className="gmap__editor-foot">
             <p className={`gmap__say${problem ? " gmap__say--bad" : ""}`}>{problem ?? describeRule(rule, prerollS)}</p>
             <button type="button" className="btn btn--small btn--quiet btn--danger" onClick={onRemove}>
+              <TrashIcon />
               {b.removeRule}
             </button>
             <button type="button" className="btn btn--small" onClick={onToggle}>

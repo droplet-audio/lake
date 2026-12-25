@@ -7,6 +7,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+- More buttons carry an icon beside their name: a plus on New rule, a folder on Show folder and Show files, a bin on Delete, and others for trying, editing, undoing and downloading.
+
 ## 0.4.2 (2026-12-25)
 
 - A long message at the top right, such as the one for a file Lake cannot read, no longer stretches the app wider than its window.

@@ -2,6 +2,7 @@ import type { ModelProgressEvent, ModelSpec } from "../api/types";
 import { formatMB, formatPercent } from "../lib/format";
 import { modelStage } from "../lib/modelProgress";
 import { strings } from "../strings";
+import { ImportIcon } from "./Icons";
 
 interface Props {
   spec: ModelSpec | undefined;
@@ -52,6 +53,7 @@ export function ModelCard({ spec, routerSpec, progress, busy, onDownload }: Prop
         <div className="card__row">
           <span />
           <button type="button" className="btn btn--primary" disabled={busy} onClick={onDownload}>
+            <ImportIcon />
             {strings.modelCard.button}
           </button>
         </div>
