@@ -3508,7 +3508,7 @@ dependencies = [
 
 [[package]]
 name = "lake-audio"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "cpal",
@@ -3525,7 +3525,7 @@ dependencies = [
 
 [[package]]
 name = "lake-cli"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -3542,7 +3542,7 @@ dependencies = [
 
 [[package]]
 name = "lake-core"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "age",
  "aho-corasick",
@@ -3570,11 +3570,12 @@ dependencies = [
 
 [[package]]
 name = "lake-desktop"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "auto-launch",
  "base64 0.23.1",
+ "gtk",
  "jiff",
  "lake-audio",
  "lake-core",
@@ -3595,11 +3596,12 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "webkit2gtk",
 ]
 
 [[package]]
 name = "lake-device"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "crc32fast",
  "nusb",
@@ -3610,7 +3612,7 @@ dependencies = [
 
 [[package]]
 name = "lake-ml"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "bzip2 0.6.1",

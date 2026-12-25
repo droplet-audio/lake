@@ -183,16 +183,16 @@ what is still missing: docs/VAULT.md.
 
 ## Labels and learning
 
-Four fixed labels (`lake-core/src/labels.rs`), at least one per memory: conversation, reminder
-and research where they fit, memory for everything else (`Memory::settle_labels`). TV and film
+Three fixed labels (`lake-core/src/labels.rs`), at least one per memory: conversation and
+reminder where they fit, memory for everything else (`Memory::settle_labels`). TV and film
 are not a label: the router sets those parts aside (`media_parts`). The router (`lake-ml/src/router.rs`) embeds each sentence span with
 multilingual-e5-base and scores them with logistic heads from `models/router/heads.json`; how
 they were trained and how well they do is in docs/ROUTER.md. `memory.json` keeps every score
 (`routing`, with the passage behind each label that is on), the user's `label_overrides` (they
 always win) and `hook_labels`; `labels` is what the three settle to.
 
-Beside the four there are labels the router does not sort into: `notes-to-self`, which ships
-with Lake, and the person's own (`[[labels]]` in `lake.toml`, `labels::add`, `lake labels`).
+Beside the three there are labels the router does not sort into: the person's own
+(`[[labels]]` in `lake.toml`, `labels::add`, `lake labels`).
 A rule's `label.add` or the person puts them on a memory, and they sit beside whatever the
 router decided. Removing one from the list does not rewrite memories that carry it.
 
@@ -211,9 +211,14 @@ server, a tray agent, firmware updates from the Droplet tab.
 A title is the clip's first sentence that says something (`lake-ml/src/enrich.rs`), unless the
 library has a title model: a folder in its `models` directory, named by `[models] titler` in
 `lake.toml` (default `flan-t5-title`), holding a fine-tuned flan-t5 as `model.gguf` (the weights,
-quantized or not), `config.json` and `tokenizer.json` (as transformers saved them). Lake has no
-download for such a model and none is published; the folder is put there by hand. The name is a
+quantized or not), `config.json` and `tokenizer.json` (as transformers saved them). The name is a
 folder name, never a path.
+
+`models/manifest.toml` has a download for the default name: TinySummary 1.0 (0.7B), a flan-t5-large
+fine-tuned to write a few words on what was said around the button press, 494 MB, published at
+`github.com/droplet-audio/tinysummary`. `lake models pull flan-t5-title` or its Download button in
+Settings fetches it; Lake does not fetch it on its own. A folder with another name, or one put under
+the default name by hand, is used the same way; a download replaces what is under the default name.
 
 With the folder there, `lake-ml/src/title.rs` asks the model for clips in English with at least
 40 of the wearer's own words. Where the recogniser names no language the words decide: under a
@@ -243,15 +248,17 @@ own: `input.json` in its folder (`title::Reading`). Every field may be left out:
 | `press` | `null` | what stands where the button was pressed, such as `"^"`; a voice is named again after it |
 | `sep` | `" "` | what joins the voice turns and the press mark |
 | `window`, `before` | `170`, `60` | how many words are read, and how many of them from before the press in a clip that went on |
+| `banned` | `[]` | what the model may never write into a title, such as its own marks `"A:"` and `"^"`: a candidate title is not grown with the token that would complete one |
 
 A folder without the file is read the default way, as the first title models were taught: tidied
 words, no marks. A file with a field Lake does not know, or values it cannot follow, means Lake
 cannot hand a clip over as the model expects: the folder is not used and titles stay first
 sentences. The voices are the speaker stage's (`speaker_id`); which of them is the wearer is not
-marked. Nothing stops a model from writing one of its marks into a title; that is still to do
-once the marks are settled. No title keeps the first sentence. A check that refused a title
-holding a word nobody said, or one word twice, was measured on real speech and left out: of 140
-titles a fine-tuned flan-t5-large wrote it refused twelve, eight of them good and one bad.
+marked. A model writes none of the marks its `banned` list names; a list entry the tokenizer
+makes nothing of is refused like an unknown field. No title keeps the first sentence. A check
+that refused a title holding a word nobody said, or one word twice, was measured on real speech
+and left out: of 140 titles a fine-tuned flan-t5-large wrote it refused twelve, eight of them
+good and one bad.
 
 `provenance.enricher` says which wrote the title: `heuristic-v2`, or `heuristic-v2+<folder>`.
 Memories made before the folder was there keep their titles; a title typed by hand is never
