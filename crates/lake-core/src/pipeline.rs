@@ -414,7 +414,7 @@ pub fn process(
         }
     }
 
-    // route: what the memory is (memory, conversation, reminder, research)
+    // route: what the memory is (memory, conversation, reminder)
     let mut rerouted = false;
     if let Some(router) = engines.router {
         if m.stage_done("route") && !sorted_by(&m, router.id()) {

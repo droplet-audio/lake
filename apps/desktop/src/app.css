@@ -262,6 +262,8 @@ p {
    whichever view is open. The dividers between the parts drag. */
 .app {
   display: grid;
+  /* never wider than the window, however long a line inside it is */
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
   height: 100%;
   position: relative;
@@ -426,10 +428,13 @@ p {
   align-items: center;
   gap: var(--sp-2);
   min-width: 0;
+  /* a long message gives way before the page name does */
+  flex: 0 1000 auto;
 }
 
 .statusbar .pill {
   min-width: 0;
+  max-width: 560px;
   flex: 0 1 auto;
 }
 
@@ -2382,7 +2387,6 @@ button.seg__speaker:hover {
 .label-dot--conversation, .label-toggle--conversation { --label: var(--label-conversation); }
 .label-dot--reminder, .label-toggle--reminder { --label: var(--label-reminder); }
 .label-dot--memory, .label-toggle--memory { --label: var(--label-memory); }
-.label-dot--research, .label-toggle--research { --label: var(--label-research); }
 
 .labels {
   display: flex;

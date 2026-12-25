@@ -6,7 +6,7 @@
 |---|---|---|
 | Rust | stable, 1.89 or newer | `rustup` |
 | Node + pnpm | Node 22, pnpm 10 | the UI and the Tauri CLI |
-| Tauri prerequisites | per OS | https://v2.tauri.app/start/prerequisites/ (Linux: `libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf`) |
+| Tauri prerequisites | per OS | https://v2.tauri.app/start/prerequisites/ (Linux: `libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf`; `xvfb` to run the tests) |
 | C compiler, `perl`, `make` | Linux | the index's SQLite is SQLCipher (docs/VAULT.md), which there needs OpenSSL; it is built from source on the first build (a minute or two), nothing to install beyond these. A Mac uses the system's crypto |
 | Perl, NASM | Windows | the same OpenSSL build. It needs a full Perl such as [Strawberry Perl](https://strawberryperl.com); the Perl that comes with Git for Windows lacks modules it uses, and `scripts/release/build.sh` picks a full one when it runs in Git Bash. In another shell, put it first on the path or name it in `OPENSSL_SRC_PERL`. [NASM](https://www.nasm.us) is optional: without it OpenSSL is built without its assembly code and a locked index is slower |
 | `just` | optional | the recipes in `justfile` |
@@ -19,7 +19,8 @@ build at it: `SHERPA_ONNX_ARCHIVE_DIR=/path/with/sherpa-onnx-v<ver>-<os>-<arch>-
 
 ```sh
 cargo build -p lake-cli                     # the CLI at target/debug/lake
-cargo test --workspace                      # unit tests (no models needed)
+cargo test --workspace                      # unit tests (no models needed); on Linux one opens a
+                                            # webview, so: xvfb-run -a cargo test --workspace
 cd apps/desktop && pnpm install && pnpm tauri dev   # the desktop app
 cd apps/desktop && pnpm dev                 # the UI alone in a browser, against a mock backend
 cd apps/desktop && pnpm test                # the UI's own tests (Node's test runner, no browser)

@@ -15,7 +15,7 @@ If a rule blocks the task, stop and say so. Do not work around it.
 - A behaviour change comes with a test that fails without it. A bug fix starts with the test
   that reproduces the bug.
 - Before every push, both must pass: `just check` (fmt, clippy with warnings as errors, UI
-  lint) and `just test` (all Rust tests, UI build).
+  lint) and `just test` (all Rust tests, UI tests, UI build; on Linux it needs `xvfb`).
 - Never get to green by weakening, skipping or deleting a test, silencing a lint, or
   swallowing an error.
 - Say what you ran and what you could not run. Never describe untested code as working.
