@@ -7,6 +7,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+## 0.5.0 (2026-12-25)
+
 - The rest of the app's action buttons have icons too (Send, Done, Save, Sync, Rebuild index, Forget, Set up, Check now and more), and three buttons that were larger than their neighbours (Try again on a failed memory, Export all now, the key page link in a connection's setup) are now the same size as them.
 
 - New on a Mac with Touch ID: your fingerprint can open a protected library in place of the passphrase. Lake offers it when you protect a library, or the next time you type the passphrase, and "Open with Touch ID" in Settings turns it on or off.
