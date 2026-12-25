@@ -413,6 +413,19 @@ fn audio_response(wav: &[u8], range: Option<&str>) -> tauri::http::Response<Vec<
         .expect("a response")
 }
 
+/// The audio of the memory `id` for the Linux player, which the media
+/// server sends. As `answer_audio`: of an unlocked protected library only.
+#[cfg(target_os = "linux")]
+fn held_audio(app: &AppHandle, id: &str) -> Option<Arc<Vec<u8>>> {
+    let state = app.try_state::<AppState>()?;
+    if !state.lib.is_protected() {
+        return None;
+    }
+    playing(&state, id)
+        .inspect_err(|e| tracing::warn!("audio of {id}: {e:#}"))
+        .ok()
+}
+
 /// Answers the window's request for a memory's audio. Only an unlocked
 /// protected library is played this way; a plain one plays its files.
 fn answer_audio(
@@ -2798,6 +2811,12 @@ fn start(app: &AppHandle, lib: &Library) -> anyhow::Result<()> {
     #[cfg(target_os = "linux")]
     if let Some(media) = app.try_state::<media_server::MediaServer>() {
         media.allow(&played);
+        // a protected library's recordings are no files: the server asks
+        // for them here, as the audio protocol does elsewhere
+        if lib.is_protected() {
+            let app = app.clone();
+            media.serve_memories(move |id| held_audio(&app, id));
+        }
     }
     let lib2 = lib.clone();
     std::thread::spawn(move || seek_tables(&lib2));

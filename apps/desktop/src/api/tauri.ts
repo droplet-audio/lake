@@ -3,7 +3,7 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
-import { mediaUrl } from "../lib/mediaUrl";
+import { mediaUrl, memoryUrl } from "../lib/mediaUrl";
 import { strings } from "../strings";
 import type {
   Config,
@@ -153,8 +153,11 @@ export const tauriApi: LakeApi = {
   // a protected library's audio has no file to load: it is asked of the backend by the memory's id.
   // Linux: the backend names its media server here before the page starts (docs/UI-API.md)
   audioUrl: (path) => {
-    if (path.startsWith(FROM_MEMORY)) return convertFileSrc(path.slice(FROM_MEMORY.length), "lake-audio");
     const base = (window as { __LAKE_MEDIA__?: string }).__LAKE_MEDIA__;
+    if (path.startsWith(FROM_MEMORY)) {
+      const id = path.slice(FROM_MEMORY.length);
+      return base ? memoryUrl(base, id) : convertFileSrc(id, "lake-audio");
+    }
     return base ? mediaUrl(base, path) : convertFileSrc(path);
   },
   pickAudioFiles: async () => {

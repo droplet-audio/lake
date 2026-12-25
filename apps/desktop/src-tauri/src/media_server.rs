@@ -6,6 +6,11 @@
 //! computer only, on a port the system picks, and answers only a request
 //! that carries the secret made at start and names a file inside the
 //! folders it was allowed: the ones the asset protocol is allowed.
+//!
+//! A protected library (docs/VAULT.md) has no file the server could send:
+//! its recordings are locked. Once such a library is unlocked the server is
+//! given a way to ask Lake for a memory's audio (`serve_memories`), and
+//! sends it from Lake's memory under an address of its own.
 
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
@@ -28,11 +33,24 @@ const MAX_AT_ONCE: usize = 32;
 /// Lake's start is held up by at most four waits, and only when a try fails.
 const START_TRIES: usize = 5;
 const START_WAIT: Duration = Duration::from_millis(200);
+/// What follows the secret in the URL of a memory's audio, before its id.
+/// A file's URL goes on with `/`, so the two cannot be taken for each other.
+const MEMORY: &str = ".memory/";
+
+/// Gives a memory's audio as a WAV file's bytes, by the memory's id.
+type Memories = dyn Fn(&str) -> Option<Arc<Vec<u8>>> + Send + Sync;
 
 pub struct MediaServer {
     /// `http://127.0.0.1:<port>/<secret>`; a file's URL is this and its path.
     base: String,
     roots: Arc<RwLock<Vec<PathBuf>>>,
+    memories: Arc<RwLock<Option<Box<Memories>>>>,
+}
+
+/// What a request asks for.
+enum Asked {
+    File(PathBuf, std::fs::File, u64),
+    Memory(Arc<Vec<u8>>),
 }
 
 impl MediaServer {
@@ -51,9 +69,11 @@ impl MediaServer {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let host = format!("127.0.0.1:{}", listener.local_addr()?.port());
         let roots = Arc::new(RwLock::new(Vec::new()));
+        let memories = Arc::new(RwLock::new(None));
         let server = MediaServer {
             base: format!("http://{host}/{secret}"),
             roots: roots.clone(),
+            memories: memories.clone(),
         };
         let prefix = format!("/{secret}");
         let busy = Arc::new(AtomicUsize::new(0));
@@ -69,9 +89,9 @@ impl MediaServer {
                     continue;
                 }
                 let (host, prefix, roots) = (host.clone(), prefix.clone(), roots.clone());
-                let busy = busy.clone();
+                let (busy, memories) = (busy.clone(), memories.clone());
                 std::thread::spawn(move || {
-                    let _ = answer(stream, &host, &prefix, &roots);
+                    let _ = answer(stream, &host, &prefix, &roots, &memories);
                     busy.fetch_sub(1, Ordering::SeqCst);
                 });
             }
@@ -84,6 +104,17 @@ impl MediaServer {
     pub fn allow(&self, dirs: &[PathBuf]) {
         let mut roots = self.roots.write().unwrap_or_else(|e| e.into_inner());
         roots.extend(dirs.iter().cloned());
+    }
+
+    /// Lets the server send the audio `memories` gives for a memory's id,
+    /// at `<base>.memory/<id>`. For a protected library, whose recordings
+    /// are no files the server could send.
+    pub fn serve_memories(
+        &self,
+        memories: impl Fn(&str) -> Option<Arc<Vec<u8>>> + Send + Sync + 'static,
+    ) {
+        let mut slot = self.memories.write().unwrap_or_else(|e| e.into_inner());
+        *slot = Some(Box::new(memories));
     }
 
     /// Tells every page of the app where the server is, before the page's
@@ -124,6 +155,7 @@ fn answer(
     host: &str,
     prefix: &str,
     roots: &RwLock<Vec<PathBuf>>,
+    memories: &RwLock<Option<Box<Memories>>>,
 ) -> io::Result<()> {
     let Some(head) = request_head(&stream)? else {
         return Ok(());
@@ -145,11 +177,17 @@ fn answer(
     let head = method == "HEAD";
     // a page elsewhere that points a name of its own at this computer sends
     // that name as the host
-    let file = (asked_host.as_deref() == Some(host) && (head || method == "GET"))
-        .then(|| asked_file(target, prefix, roots))
+    let asked = (asked_host.as_deref() == Some(host) && (head || method == "GET"))
+        .then(|| {
+            asked_memory(target, prefix, memories).or_else(|| asked_file(target, prefix, roots))
+        })
         .flatten();
-    let Some((path, mut file, len)) = file else {
+    let Some(asked) = asked else {
         return refuse(stream, "404 Not Found", "");
+    };
+    let (len, kind) = match &asked {
+        Asked::File(path, _, len) => (*len, content_type(path)),
+        Asked::Memory(wav) => (wav.len() as u64, "audio/wav"),
     };
     let (status, start, count) = match range.as_deref().map(|r| byte_range(r, len)) {
         Some(Some(Some((start, end)))) => ("206 Partial Content", start, end - start + 1),
@@ -174,12 +212,19 @@ fn answer(
     // no-store: the webview keeps no copy of a recording
     write!(
         stream,
-        "HTTP/1.1 {status}\r\nContent-Type: {}\r\nContent-Length: {count}\r\nAccept-Ranges: bytes\r\n{content_range}Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
-        content_type(&path)
+        "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {count}\r\nAccept-Ranges: bytes\r\n{content_range}Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n"
     )?;
-    if !head {
-        file.seek(SeekFrom::Start(start))?;
-        io::copy(&mut file.take(count), &mut stream)?;
+    if head {
+        return Ok(());
+    }
+    match asked {
+        Asked::File(_, mut file, _) => {
+            file.seek(SeekFrom::Start(start))?;
+            io::copy(&mut file.take(count), &mut stream)?;
+        }
+        Asked::Memory(wav) => {
+            stream.write_all(&wav[start as usize..(start + count) as usize])?;
+        }
     }
     Ok(())
 }
@@ -241,11 +286,7 @@ fn refuse(mut stream: TcpStream, status: &str, headers: &str) -> io::Result<()> 
 
 /// The file a request target names, when it carries the secret and the file
 /// is inside an allowed folder once its links are followed.
-fn asked_file(
-    target: &str,
-    prefix: &str,
-    roots: &RwLock<Vec<PathBuf>>,
-) -> Option<(PathBuf, std::fs::File, u64)> {
+fn asked_file(target: &str, prefix: &str, roots: &RwLock<Vec<PathBuf>>) -> Option<Asked> {
     let target = target.split(['?', '#']).next()?;
     let (secret, path) = target.split_at_checked(prefix.len())?;
     if !same(secret.as_bytes(), prefix.as_bytes()) || !path.starts_with('/') {
@@ -260,7 +301,24 @@ fn asked_file(
     }
     let file = std::fs::File::open(&path).ok()?;
     let meta = file.metadata().ok()?;
-    meta.is_file().then_some((path, file, meta.len()))
+    meta.is_file().then(|| Asked::File(path, file, meta.len()))
+}
+
+/// The audio of the memory a request target names, when it carries the
+/// secret and the server was given memories to ask (`serve_memories`).
+fn asked_memory(
+    target: &str,
+    prefix: &str,
+    memories: &RwLock<Option<Box<Memories>>>,
+) -> Option<Asked> {
+    let target = target.split(['?', '#']).next()?;
+    let (secret, rest) = target.split_at_checked(prefix.len())?;
+    if !same(secret.as_bytes(), prefix.as_bytes()) {
+        return None;
+    }
+    let id = rest.strip_prefix(MEMORY)?;
+    let memories = memories.read().unwrap_or_else(|e| e.into_inner());
+    memories.as_ref()?(id).map(Asked::Memory)
 }
 
 /// Whether two byte strings are equal, in a time that does not tell how
@@ -471,6 +529,58 @@ mod tests {
         );
         server.allow(&[tmp.path().to_path_buf()]);
         assert_eq!(ask("GET", &url(&server, &clip), "").2, b"x");
+    }
+
+    #[test]
+    fn the_audio_of_a_memory_is_sent_from_memory_once_the_server_may_ask_for_it() {
+        let f = fixture(b"a file");
+        let held = format!("{}{MEMORY}m1", f.server.base);
+        // nothing before the server is given memories to ask
+        assert_eq!(ask("GET", &held, "").0, "HTTP/1.1 404 Not Found");
+        let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = asked.clone();
+        f.server.serve_memories(move |id| {
+            seen.lock().unwrap().push(id.to_string());
+            (id == "m1").then(|| Arc::new(b"0123456789".to_vec()))
+        });
+        let (status, headers, body) = ask("GET", &held, "");
+        assert_eq!(status, "HTTP/1.1 200 OK");
+        assert_eq!(body, b"0123456789");
+        assert!(headers.contains("Content-Type: audio/wav"), "{headers}");
+        assert!(headers.contains("Content-Length: 10"), "{headers}");
+        assert!(headers.contains("Cache-Control: no-store"), "{headers}");
+        // in parts, as the webview asks
+        let (status, headers, body) = ask("GET", &held, "Range: bytes=2-5\r\n");
+        assert_eq!(status, "HTTP/1.1 206 Partial Content");
+        assert_eq!(body, b"2345");
+        assert!(headers.contains("Content-Range: bytes 2-5/10"), "{headers}");
+        assert_eq!(ask("GET", &held, "Range: bytes=7-\r\n").2, b"789");
+        assert_eq!(ask("GET", &held, "Range: bytes=-3\r\n").2, b"789");
+        let (status, headers, _) = ask("GET", &held, "Range: bytes=10-\r\n");
+        assert_eq!(status, "HTTP/1.1 416 Range Not Satisfiable");
+        assert!(headers.contains("Content-Range: bytes */10"), "{headers}");
+        let (status, headers, body) = ask("HEAD", &held, "");
+        assert_eq!(status, "HTTP/1.1 200 OK");
+        assert!(headers.contains("Content-Length: 10"), "{headers}");
+        assert!(body.is_empty());
+
+        // a memory Lake does not give, and the same without the secret,
+        // with another, or from a page that reached the server by a name
+        // of its own: none of the last three is even asked of Lake
+        let refused = |at: &str, headers: &str| {
+            let (status, _, body) = ask("GET", at, headers);
+            assert_eq!(status, "HTTP/1.1 404 Not Found", "{at} {headers}");
+            assert!(body.is_empty());
+        };
+        refused(&format!("{}{MEMORY}m2", f.server.base), "");
+        asked.lock().unwrap().clear();
+        let port = &f.server.base[..f.server.base.rfind('/').unwrap()];
+        refused(&format!("{port}/{MEMORY}m1"), "");
+        refused(&format!("{port}/{}{MEMORY}m1", "0".repeat(32)), "");
+        refused(&held, "Host: evil.example\r\n");
+        assert!(asked.lock().unwrap().is_empty());
+        // files are sent as before
+        assert_eq!(ask("GET", &url(&f.server, &f.clip), "").2, b"a file");
     }
 
     #[test]
@@ -770,6 +880,14 @@ mod tests {
         assert_eq!(built_app_outcome(&outside), "error 4", "outside");
         let on_disk = format!("file://{}", escaped(&f.clip));
         assert_eq!(built_app_outcome(&on_disk), "error 4", "a file URL");
+
+        // a protected library's recording, which Lake holds in memory
+        f.server
+            .serve_memories(move |id| (id == "m1").then(|| Arc::new(recording.clone())));
+        let held = format!("{}{MEMORY}m1", f.server.base);
+        assert_eq!(built_app_outcome(&held), "loaded 2.0, at 1.5", "held");
+        let not_held = format!("{}{MEMORY}m2", f.server.base);
+        assert_eq!(built_app_outcome(&not_held), "error 4", "not held");
 
         assert_eq!(
             dev_app_outcome(&f.server, &f.clip),
