@@ -21,6 +21,8 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 mod login_item;
+#[cfg(target_os = "linux")]
+mod media_server;
 mod updates;
 use updates::Updates;
 
@@ -1601,6 +1603,12 @@ fn worker(
             *queued.lock().unwrap() += n;
         }
     };
+    // memories an older Lake gave a label this one no longer has lose it
+    match lake_core::edit::settle_all(&lib, &index) {
+        Ok(0) => {}
+        Ok(n) => tracing::info!("settled the labels of {n} memories"),
+        Err(e) => tracing::warn!("settling labels: {e:#}"),
+    }
     catch_up(&mut backlog);
     // ... and those whose speakers an older Lake labelled are labelled again
     // (not counted: it only queues the memories it finds)
@@ -2137,7 +2145,18 @@ pub fn run() {
         std::thread::spawn(move || router_idler(slot));
     }
     prime_input(&state.primed);
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Linux: the player's audio comes from a server of Lake's own
+    #[cfg(target_os = "linux")]
+    let media = media_server::MediaServer::start()
+        .inspect_err(|e| tracing::warn!("audio will not play: {e}"))
+        .ok();
+    #[cfg(target_os = "linux")]
+    let builder = match &media {
+        Some(media) => builder.plugin(media.plugin()),
+        None => builder,
+    };
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         // the key compiled in (LAKE_UPDATER_PUBKEY) is the one every update must match
@@ -2161,13 +2180,16 @@ pub fn run() {
             let lib2 = app.state::<AppState>().lib.clone();
             // the window plays audio from the library and from the player's
             // copies, and can load no other file
-            allow_assets(
-                app.handle(),
-                &[
-                    lib2.root.clone(),
-                    app.path().app_cache_dir()?.join("playback"),
-                ],
-            )?;
+            let played = [
+                lib2.root.clone(),
+                app.path().app_cache_dir()?.join("playback"),
+            ];
+            allow_assets(app.handle(), &played)?;
+            #[cfg(target_os = "linux")]
+            if let Some(media) = &media {
+                media.allow(&played);
+                media_server::bypass_proxy_in(app);
+            }
             std::thread::spawn(move || seek_tables(&lib2));
             // memories deleted thirty days ago or more go for good
             let lib3 = app.state::<AppState>().lib.clone();
@@ -2328,11 +2350,11 @@ mod tests {
         );
     }
 
-    /// On Linux the player has to fetch a recording and play it from memory
+    /// On Linux the player's audio comes from Lake's own server
     /// (docs/UI-API.md). The Linux rules replace the common ones whole, so
     /// they must stay the common ones plus exactly that.
     #[test]
-    fn linux_content_rules_add_only_what_playing_from_memory_needs() {
+    fn linux_content_rules_add_only_what_playing_from_the_media_server_needs() {
         fn rules(conf: &str) -> std::collections::BTreeMap<String, Vec<String>> {
             let conf: serde_json::Value = serde_json::from_str(conf).unwrap();
             let csp = conf
@@ -2350,12 +2372,7 @@ mod tests {
         expected
             .get_mut("media-src")
             .expect("media-src")
-            .push("blob:".into());
-        let fetched = ["'self'", "asset:", "http://asset.localhost"];
-        expected.insert(
-            "connect-src".into(),
-            fetched.iter().map(|s| s.to_string()).collect(),
-        );
+            .push("http://127.0.0.1:*".into());
         assert_eq!(rules(include_str!("../tauri.linux.conf.json")), expected);
     }
 

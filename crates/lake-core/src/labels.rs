@@ -1,5 +1,5 @@
 //! What a memory is: the labels Lake's router puts on it. Every memory has at
-//! least one. Conversation, reminder and research are found by the router and
+//! least one. Conversation and reminder are found by the router and
 //! can come together (a chat that ends with "remind me to bring wine" is a
 //! conversation and a reminder); memory is everything else: a thought, a note,
 //! a mic test, a film in the room. The definitions here are the ones the
@@ -39,16 +39,11 @@ pub const LABELS: &[LabelDef] = &[
         name: "Reminder",
         description: "Something you told yourself to do: a to-do, an appointment, a deadline, something for a list.",
     },
-    LabelDef {
-        id: "research",
-        name: "Research",
-        description: "Something you want looked up or found out later.",
-    },
 ];
 
 /// A label that is not the router's: rules and the person put it on a
-/// memory, beside whatever the router found. Lake ships one, and the person
-/// adds their own (kept in `lake.toml`).
+/// memory, beside whatever the router found. The person makes them (kept in
+/// `lake.toml`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OwnLabel {
     pub id: String,
@@ -59,9 +54,6 @@ pub struct OwnLabel {
 
 /// How many colours the app has for these labels.
 pub const COLORS: u8 = 6;
-
-/// The label of what you told yourself to keep (`default.ideas`).
-pub const NOTES_TO_SELF: &str = "notes-to-self";
 
 /// A label as it is listed: where it comes from decides what may be done to it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -75,8 +67,8 @@ pub struct Label {
     pub own: bool,
 }
 
-/// Every label there is, in the order they are shown: the router's, the one
-/// Lake ships for rules, the person's own.
+/// Every label there is, in the order they are shown: the router's, then the
+/// person's own.
 pub fn all(own: &[OwnLabel]) -> Vec<Label> {
     let routed = LABELS.iter().map(|l| Label {
         id: l.id.into(),
@@ -85,13 +77,6 @@ pub fn all(own: &[OwnLabel]) -> Vec<Label> {
         color: 0,
         own: false,
     });
-    let shipped = Label {
-        id: NOTES_TO_SELF.into(),
-        name: "Notes to self".into(),
-        description: "What you said after \"note to self\". A rule puts it here.".into(),
-        color: 1,
-        own: false,
-    };
     let own = own.iter().map(|l| Label {
         id: l.id.clone(),
         name: l.name.clone(),
@@ -99,7 +84,7 @@ pub fn all(own: &[OwnLabel]) -> Vec<Label> {
         color: l.color,
         own: true,
     });
-    routed.chain([shipped]).chain(own).collect()
+    routed.chain(own).collect()
 }
 
 /// The id of the label called this, by id or by name, whatever the case.
@@ -179,13 +164,14 @@ mod tests {
 
     #[test]
     fn normalize_orders_and_filters() {
-        // "idea" was a label once: memories that still name it lose it
+        // "idea" and "research" were labels once: memories that still name them lose them
         let v = normalize(&[
-            "research".into(),
+            "reminder".into(),
             "idea".into(),
-            "conversation".into(),
             "research".into(),
+            "conversation".into(),
+            "reminder".into(),
         ]);
-        assert_eq!(v, ["conversation", "research"]);
+        assert_eq!(v, ["conversation", "reminder"]);
     }
 }
