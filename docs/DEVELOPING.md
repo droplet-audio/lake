@@ -7,6 +7,7 @@
 | Rust | stable, 1.89 or newer | `rustup` |
 | Node + pnpm | Node 22, pnpm 10 | the UI and the Tauri CLI |
 | Tauri prerequisites | per OS | https://v2.tauri.app/start/prerequisites/ (Linux: `libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf`; `xvfb` to run the tests) |
+| C compiler, `perl`, `make` | Linux | the index's SQLite is SQLCipher, which there needs OpenSSL; it is built from source on the first build (a minute or two), nothing to install beyond these. A Mac uses the system's crypto, and Windows keeps plain SQLite for now (docs/VAULT.md) |
 | `just` | optional | the recipes in `justfile` |
 
 The speech engine (`sherpa-onnx`) downloads a prebuilt static library at build time from

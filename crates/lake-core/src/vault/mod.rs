@@ -160,6 +160,21 @@ impl Key {
         self.0.to_string()
     }
 
+    /// 32 bytes made from the key for one purpose, such as locking the index
+    /// (HKDF-SHA256, no salt, `purpose` as the info). The same key and
+    /// purpose always give the same bytes, and they say nothing about the key
+    /// or about the bytes of another purpose.
+    pub fn derived(&self, purpose: &str) -> Zeroizing<[u8; 32]> {
+        let text = self.0.to_string();
+        let (_, bytes) = bech32::decode(text.expose_secret()).expect("age wrote it");
+        let bytes = Zeroizing::new(bytes);
+        let mut out = Zeroizing::new([0u8; 32]);
+        hkdf::Hkdf::<sha2::Sha256>::new(None, &bytes)
+            .expand(purpose.as_bytes(), &mut out[..])
+            .expect("32 bytes is a length HKDF gives");
+        out
+    }
+
     /// Opens what [`Lock::seal`] locked.
     pub fn open(&self, sealed: &[u8]) -> Result<Vec<u8>, VaultError> {
         let mut out = Vec::with_capacity(sealed.len());
@@ -385,6 +400,24 @@ mod tests {
     const TEST_WORDS: &str = "hamster diagram private dutch cause delay private meat slide \
         toddler razor book happy fancy gospel tennis maple dilemma loan word shrug inflict \
         delay length";
+
+    #[test]
+    fn a_key_made_for_a_purpose_is_always_the_same_and_only_for_it() {
+        let key = Key::from_recovery_words(TEST_WORDS).unwrap();
+        // HKDF-SHA256 of the key's 32 bytes, worked out with another tool
+        assert_eq!(
+            hex::encode(&key.derived("lake index 1")[..]),
+            "b654ddc675814a25bb8dee5122e6b846722204c0fd91e4baf4f09a0d6ff67fce"
+        );
+        assert_eq!(
+            hex::encode(&key.derived("lake index 2")[..]),
+            "1fa751268af9d4d247d5586d230d1744522512916a037a3a07b3522e26af34ff"
+        );
+        assert_ne!(
+            Key::generate().derived("lake index 1")[..],
+            key.derived("lake index 1")[..]
+        );
+    }
 
     #[test]
     fn files_locked_long_ago_and_by_the_age_tool_still_open() {

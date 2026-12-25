@@ -1,6 +1,11 @@
 //! A protected library (docs/VAULT.md) through the same code as a plain one:
 //! import, edits, speakers, searches, trash, export and a rebuilt index, with
 //! nothing made from the recording left readable in the library's files.
+// A Windows build cannot lock an index yet (`index::can_lock`), so it has no
+// protected library to test here. What it does have is tested in
+// `library.rs` and `index.rs`: the files of one, and that it refuses the rest.
+#![cfg(not(windows))]
+
 use std::path::{Path, PathBuf};
 
 use age::secrecy::SecretString;
@@ -191,16 +196,25 @@ fn holds(bytes: &[u8], word: &str) -> bool {
     bytes.windows(word.len()).any(|w| w == word.as_bytes())
 }
 
-/// Every file of the library that is not the index (which is locked another
-/// way, by a later step) and not a model: what stays plain holds nothing
-/// that was said, and what is made from a recording is a locked file.
+/// How a plain SQLite file starts.
+const PLAIN_INDEX: &[u8] = b"SQLite format 3\0";
+
+/// Every file of the library that is not a model: what stays plain holds
+/// nothing that was said, what is made from a recording is a locked file,
+/// and the index (with what SQLite keeps beside it while it is open) is
+/// locked its own way.
 fn assert_nothing_plain(lib: &Library) {
     let mut sealed = 0;
+    let index = std::fs::read(lib.index_path()).unwrap();
+    assert!(!index.is_empty());
+    assert!(!index.starts_with(PLAIN_INDEX), "the index is a plain one");
     for path in files_under(&lib.root) {
         let inside = path.strip_prefix(&lib.root).unwrap();
         let first = inside.components().next().unwrap().as_os_str();
         let name = inside.to_string_lossy();
-        if name.starts_with("lake.sqlite") || first == "models" {
+        // `-shm` is SQLite's table of which page is where while the index is
+        // open: nothing of a page is in it, and Windows may not let it be read
+        if first == "models" || name == "lake.sqlite-shm" {
             continue;
         }
         let bytes = std::fs::read(&path).unwrap();
@@ -313,6 +327,11 @@ fn a_protected_library_works_like_a_plain_one_and_keeps_nothing_plain() -> Resul
     assert_eq!(index.search("Santiago", 10)?.len(), 1);
     assert_eq!(index.search("remember", 10)?.len(), 1);
     assert_eq!(index.list(10)?[0].title, "Lunch with Santiago");
+
+    // closed, the index is one file with all of it inside
+    drop(index);
+    assert!(std::fs::metadata(lib.index_path())?.len() > 100_000);
+    assert_nothing_plain(&lib);
     Ok(())
 }
 
@@ -363,6 +382,13 @@ fn a_locked_library_gives_nothing_and_loses_nothing() -> Result<()> {
 
     lib.lock();
     assert!(lib.is_protected() && !lib.is_unlocked());
+    let refused = Index::open(&lib)
+        .err()
+        .expect("no index of a locked library");
+    assert!(
+        format!("{refused:#}").contains("this library is locked"),
+        "{refused:#}"
+    );
     let refused = Library::read_memory(&dir).unwrap_err();
     assert!(
         format!("{refused:#}").contains("this library is locked"),
@@ -396,8 +422,107 @@ fn a_locked_library_gives_nothing_and_loses_nothing() -> Result<()> {
     let lib = Library::open_or_create(&root)?;
     assert!(lib.is_protected() && !lib.is_unlocked());
     assert!(Library::read_memory(&dir).is_err());
+    assert!(Index::open(&lib).is_err());
     lib.unlock(key)?;
     assert_eq!(Library::read_memory(&dir)?.title, m.title);
+    assert_eq!(Index::open(&lib)?.search("remember", 10)?.len(), 1);
+    Ok(())
+}
+
+/// The index of a library that was plain until now: locked with everything
+/// it held (what was found in recordings, the event log, what the person
+/// corrected), and made plain again the same way.
+#[test]
+fn a_plain_index_is_locked_and_unlocked_with_all_it_held() -> Result<()> {
+    use lake_core::index::{lock_file, unlock_file};
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path().join("Lake");
+    let lib = Library::open_or_create(&root)?;
+    let wav = tmp.path().join("memo.wav");
+    std::fs::write(&wav, wav_bytes())?;
+    let (id, events, last) = {
+        let index = Index::open(&lib)?;
+        let m = import(&lib, &index, &wav)?;
+        lake_core::edit::set_title(&lib, &index, &m.id, "Lunch with Santiago")?;
+        index.set_cursor("a-plugin", 3)?;
+        assert!(index.has_correction(&m.id, "title")?);
+        let events = index.events_after(0, 1000)?;
+        assert!(events.len() >= 3, "{events:?}");
+        (m.id, events, index.last_event_seq()?)
+    };
+    let path = lib.index_path();
+    let plain = std::fs::read(&path)?;
+    assert!(plain.starts_with(PLAIN_INDEX));
+    assert!(holds(&plain, "Santiago"));
+
+    // the library becomes a protected one; its index is not yet
+    let key = Key::generate();
+    Vault::new(&key).save(&root)?;
+    let lib = Library::open_or_create(&root)?;
+    lib.unlock(key.clone())?;
+    let refused = Index::open(&lib).err().expect("a plain index is not read");
+    assert!(
+        format!("{refused:#}").contains("is not locked"),
+        "{refused:#}"
+    );
+    assert!(std::fs::read(&path)? == plain, "and not touched");
+
+    lock_file(&path, &key)?;
+    for beside in ["lake.sqlite.new", "lake.sqlite-wal", "lake.sqlite-shm"] {
+        assert!(!root.join(beside).exists(), "{beside} left behind");
+    }
+    let locked = std::fs::read(&path)?;
+    assert!(!locked.starts_with(PLAIN_INDEX));
+    for word in TELLTALES {
+        assert!(!holds(&locked, word), "the locked index holds \"{word}\"");
+    }
+    {
+        let index = Index::open(&lib)?;
+        assert_eq!(index.list(10)?[0].title, "Lunch with Santiago");
+        assert_eq!(index.search("Santiago", 10)?.len(), 1);
+        assert_eq!(index.search("remember", 10)?.len(), 1);
+        assert!(index.has_correction(&id, "title")?);
+        assert_eq!(index.cursor("a-plugin")?, 3);
+        assert_eq!(index.events_after(0, 1000)?, events);
+        assert_eq!(index.last_event_seq()?, last);
+        // and it goes on working: a second recording is found too
+        let other = tmp.path().join("second.wav");
+        let mut second = wav_bytes();
+        let end = second.len() - 1;
+        second[end] ^= 1;
+        std::fs::write(&other, second)?;
+        import(&lib, &index, &other)?;
+        assert_eq!(index.search("remember", 10)?.len(), 2);
+        assert!(
+            index.last_event_seq()? > last,
+            "event numbers go on from where they were"
+        );
+    }
+    // asked again, there is nothing to do; with another key it says so
+    let again = std::fs::read(&path)?;
+    lock_file(&path, &key)?;
+    assert!(std::fs::read(&path)? == again);
+    assert!(lock_file(&path, &Key::generate()).is_err());
+    assert!(unlock_file(&path, &Key::generate()).is_err());
+    assert!(
+        std::fs::read(&path)? == again,
+        "a wrong key changes nothing"
+    );
+    assert!(
+        Index::open_path(&path).is_err(),
+        "a locked index is not taken for a plain one"
+    );
+
+    // and back
+    unlock_file(&path, &key)?;
+    assert!(std::fs::read(&path)?.starts_with(PLAIN_INDEX));
+    unlock_file(&path, &key)?;
+    let index = Index::open_path(&path)?;
+    assert_eq!(index.search("Santiago", 10)?.len(), 1);
+    assert_eq!(index.search("remember", 10)?.len(), 2);
+    assert!(index.has_correction(&id, "title")?);
+    assert_eq!(index.cursor("a-plugin")?, 3);
+    assert_eq!(index.events_after(0, 1000)?[..events.len()], events[..]);
     Ok(())
 }
 
@@ -419,7 +544,9 @@ fn a_plain_library_is_written_as_it_always_was() -> Result<()> {
     for path in files_under(&lib.root) {
         let bytes = std::fs::read(&path)?;
         assert!(!vault::is_sealed(&bytes), "{}", path.display());
-        if path.starts_with(lib.index_path()) {
+        // the index repeats what the files say; the files are what is asked
+        let name = path.file_name().unwrap().to_string_lossy();
+        if name.starts_with("lake.sqlite") {
             continue;
         }
         for (word, found) in TELLTALES.iter().zip(&mut found) {
@@ -429,6 +556,7 @@ fn a_plain_library_is_written_as_it_always_was() -> Result<()> {
     for (word, found) in TELLTALES.iter().zip(&found) {
         assert!(found, "\"{word}\" is in no file of a plain library");
     }
+    assert!(std::fs::read(lib.index_path())?.starts_with(PLAIN_INDEX));
     assert!(std::fs::read(dir.join("source.wav"))? == wav_bytes());
     let json: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("memory.json"))?)?;
     assert_eq!(json["title"], "Lunch with Santiago");

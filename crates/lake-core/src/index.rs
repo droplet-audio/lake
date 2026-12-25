@@ -1,7 +1,8 @@
 //! SQLite index over the library: a cache that `reindex` can rebuild.
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use age::secrecy::zeroize::Zeroizing;
+use anyhow::{bail, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
@@ -10,6 +11,7 @@ use crate::library::Library;
 use crate::memory::Memory;
 use crate::search::{self, Moment};
 use crate::transcript::Transcript;
+use crate::vault::Key;
 
 pub struct Index {
     pub(crate) conn: Connection,
@@ -96,13 +98,249 @@ CREATE TABLE IF NOT EXISTS corrections (
 /// How many results the app lists for a search.
 pub const LISTED: usize = 50;
 
+/// How a plain SQLite file starts. A locked one starts with 16 random bytes.
+const PLAIN_START: &[u8; 16] = b"SQLite format 3\0";
+/// What the key of a locked index is made for (`Key::derived`). Another text
+/// here is another key: an index locked under this one would not open.
+const INDEX_KEY: &str = "lake index 1";
+/// How much of a locked index one connection may keep unlocked in memory, in
+/// KiB. A plain index is kept in memory by the system for free; a locked one
+/// has to be unlocked page by page, and searching one with SQLite's usual
+/// 2 MB took about twice as long as searching a plain index. Memory is taken
+/// only as pages are read, so a small index stays small.
+const LOCKED_CACHE_KIB: u32 = 256 * 1024;
+
+/// `Some(true)` for a plain SQLite file, `Some(false)` for any other file
+/// with something in it, `None` when there is nothing to tell from.
+fn starts_plain(path: &Path) -> Result<Option<bool>> {
+    use std::io::Read;
+    let mut start = Vec::with_capacity(PLAIN_START.len());
+    match std::fs::File::open(path) {
+        Ok(f) => f.take(PLAIN_START.len() as u64).read_to_end(&mut start)?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e).with_context(|| format!("open {}", path.display())),
+    };
+    Ok((!start.is_empty()).then(|| start == PLAIN_START))
+}
+
+/// Whether this build of Lake can keep an index locked: whether its SQLite
+/// is SQLCipher. Plain SQLite takes a key without a word and goes on
+/// writing a plain file, so everything that locks asks this first.
+pub fn can_lock() -> bool {
+    Connection::open_in_memory()
+        .and_then(|conn| {
+            conn.query_row("PRAGMA cipher_version", [], |r| r.get::<_, String>(0))
+                .optional()
+        })
+        .is_ok_and(|version| version.is_some())
+}
+
+fn must_lock() -> Result<()> {
+    if !can_lock() {
+        bail!(
+            "this build of Lake cannot keep an index locked, so it cannot open or make a \
+             protected library (not yet on Windows)"
+        );
+    }
+    Ok(())
+}
+
+/// Gives `conn` the key its file is, or is to be, locked with. Must come
+/// before anything else is asked of the connection.
+fn give_key(conn: &Connection, key: &Key) -> Result<()> {
+    must_lock()?;
+    // a key that does not fit is told to the caller, as an error; SQLCipher
+    // would also write its own lines about it to the terminal
+    conn.execute_batch("PRAGMA cipher_log_level = NONE;")?;
+    conn.execute_batch(&format!("PRAGMA key = {};", key_text(key).as_str()))?;
+    Ok(())
+}
+
+/// The index key as SQL: 32 bytes used as they are, not a passphrase.
+fn key_text(key: &Key) -> Zeroizing<String> {
+    let bytes = key.derived(INDEX_KEY);
+    Zeroizing::new(format!("\"x'{}'\"", hex::encode(&bytes[..])))
+}
+
+/// The files SQLite keeps beside `path` while it is open.
+fn beside(path: &Path) -> [PathBuf; 2] {
+    ["-wal", "-shm"].map(|end| {
+        let mut name = path.as_os_str().to_owned();
+        name.push(end);
+        PathBuf::from(name)
+    })
+}
+
+/// Rewrites the plain index at `path` as one locked with the library's key,
+/// with every row it had. Nothing to do when it is locked already or not
+/// there. No other program may have the index open.
+pub fn lock_file(path: &Path, key: &Key) -> Result<()> {
+    rewrite(path, key, true)
+}
+
+/// The other way: the locked index at `path` as a plain one.
+pub fn unlock_file(path: &Path, key: &Key) -> Result<()> {
+    rewrite(path, key, false)
+}
+
+fn rewrite(path: &Path, key: &Key, lock: bool) -> Result<()> {
+    must_lock()?;
+    match starts_plain(path)? {
+        None => return Ok(()),
+        Some(plain) if plain != lock => {
+            // already as asked; say so only if it opens
+            let conn = Connection::open(path)?;
+            if lock {
+                give_key(&conn, key)?;
+            }
+            return readable(&conn, path);
+        }
+        Some(_) => {}
+    }
+    let new = {
+        let mut name = path.as_os_str().to_owned();
+        name.push(".new");
+        PathBuf::from(name)
+    };
+    for old in std::iter::once(new.clone()).chain(beside(&new)) {
+        match std::fs::remove_file(&old) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(e).with_context(|| format!("remove {}", old.display()))
+            }
+            _ => {}
+        }
+    }
+    let from = Connection::open(path).with_context(|| format!("open {}", path.display()))?;
+    if !lock {
+        give_key(&from, key)?;
+    }
+    from.execute_batch("PRAGMA busy_timeout=5000;")?;
+    readable(&from, path)?;
+    // everything into the one file, and nobody else in it from here on
+    from.execute_batch("PRAGMA locking_mode=EXCLUSIVE;")?;
+    let busy: i64 = from
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))
+        .with_context(|| format!("{} is in use by another program", path.display()))?;
+    if busy != 0 {
+        bail!("{} is in use by another program", path.display());
+    }
+    let to_key = if lock {
+        key_text(key)
+    } else {
+        Zeroizing::new("''".to_string())
+    };
+    from.execute(
+        &format!("ATTACH DATABASE ?1 AS other KEY {}", to_key.as_str()),
+        params![new.to_string_lossy()],
+    )?;
+    from.query_row("SELECT sqlcipher_export('other')", [], |_| Ok(()))
+        .context("copy the index")?;
+    let version: i64 = from.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    from.execute_batch(&format!("PRAGMA other.user_version = {version};"))?;
+    from.execute_batch("DETACH DATABASE other;")?;
+
+    // the copy is taken only if it opens on its own and holds as much
+    {
+        let to = Connection::open(&new)?;
+        if lock {
+            give_key(&to, key)?;
+        }
+        readable(&to, &new)?;
+        let ok: String = to.query_row("PRAGMA quick_check", [], |r| r.get(0))?;
+        if ok != "ok" {
+            bail!(
+                "the copy of the index is damaged ({ok}); {} is kept",
+                path.display()
+            );
+        }
+        let tables: Vec<String> = from
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        for table in tables {
+            let count = format!("SELECT count(*) FROM \"{}\"", table.replace('"', "\"\""));
+            let had: i64 = from.query_row(&count, [], |r| r.get(0))?;
+            let has: i64 = to
+                .query_row(&count, [], |r| r.get(0))
+                .with_context(|| format!("the copy of the index lacks {table}"))?;
+            if had != has {
+                bail!(
+                    "the copy of the index has {has} rows in {table}, not {had}; {} is kept",
+                    path.display()
+                );
+            }
+        }
+    }
+    std::fs::File::open(&new)?.sync_all()?;
+    drop(from);
+    // what SQLite kept beside the old file must not be read into the new one
+    for old in beside(path) {
+        match std::fs::remove_file(&old) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                let _ = std::fs::remove_file(&new);
+                return Err(e).with_context(|| format!("remove {}", old.display()));
+            }
+            _ => {}
+        }
+    }
+    std::fs::rename(&new, path).with_context(|| format!("replace {}", path.display()))?;
+    Ok(())
+}
+
+/// Whether `conn` can read its file: a locked file without its key, or with
+/// another, reads as "not a database".
+fn readable(conn: &Connection, path: &Path) -> Result<()> {
+    conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| {
+        r.get::<_, i64>(0)
+    })
+    .map(|_| ())
+    .with_context(|| format!("{} cannot be read", path.display()))
+}
+
 impl Index {
+    /// The index of `lib`: a plain SQLite file for a plain library, one
+    /// locked with the library's key for a protected one (docs/VAULT.md),
+    /// which has to be unlocked.
     pub fn open(lib: &Library) -> Result<Index> {
-        Self::open_path(&lib.index_path())
+        let path = lib.index_path();
+        match crate::vault::open::key_of(&lib.root) {
+            Ok(None) => Self::open_path(&path),
+            Ok(Some(key)) => Self::open_locked(&path, &key),
+            Err(e) => Err(e).with_context(|| format!("open {}", path.display())),
+        }
     }
 
+    /// A plain index.
     pub fn open_path(path: &Path) -> Result<Index> {
+        if starts_plain(path)? == Some(false) {
+            bail!(
+                "{} is locked or not an index: a plain library's index is a plain SQLite file",
+                path.display()
+            );
+        }
         let conn = Connection::open(path).with_context(|| format!("open {}", path.display()))?;
+        Self::set_up(conn)
+    }
+
+    /// An index locked with `key`, made if it is not there. A plain index is
+    /// refused rather than read: in a protected library it would go on
+    /// holding every transcript in the open (`lock_file` rewrites it).
+    pub fn open_locked(path: &Path, key: &Key) -> Result<Index> {
+        must_lock()?;
+        if starts_plain(path)? == Some(true) {
+            bail!(
+                "{} is not locked, though its library is protected",
+                path.display()
+            );
+        }
+        let conn = Connection::open(path).with_context(|| format!("open {}", path.display()))?;
+        give_key(&conn, key)?;
+        readable(&conn, path).context("this library's key does not open its index")?;
+        conn.execute_batch(&format!("PRAGMA cache_size = -{LOCKED_CACHE_KIB};"))?;
+        Self::set_up(conn)
+    }
+
+    fn set_up(conn: Connection) -> Result<Index> {
         conn.execute_batch(
             "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;",
         )?;
@@ -453,5 +691,87 @@ impl Index {
             }
         }
         Ok(n)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Not a secret: the key the files in `vault/testdata` are locked with.
+    #[cfg(not(windows))]
+    const TEST_WORDS: &str = "hamster diagram private dutch cause delay private meat slide \
+        toddler razor book happy fancy gospel tennis maple dilemma loan word shrug inflict \
+        delay length";
+
+    /// Where this build cannot lock an index it says so, before anything is
+    /// read or written, and never leaves a plain file where a locked one
+    /// was asked for.
+    #[test]
+    fn a_build_that_cannot_lock_says_so_and_writes_nothing() {
+        assert_eq!(can_lock(), !cfg!(windows));
+        if can_lock() {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("lake.sqlite");
+        let key = Key::generate();
+        let refused = Index::open_locked(&path, &key).err().unwrap();
+        assert!(format!("{refused:#}").contains("cannot keep an index locked"));
+        assert!(!path.exists());
+        drop(Index::open_path(&path).unwrap());
+        let plain = std::fs::read(&path).unwrap();
+        assert!(lock_file(&path, &key).is_err());
+        assert!(unlock_file(&path, &key).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), plain);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn an_index_locked_long_ago_still_opens() {
+        // written by SQLCipher 4.19 with the settings it comes with; the
+        // `sqlcipher` tool (4.5.6) reads it with the same key
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("lake.sqlite");
+        std::fs::write(
+            &path,
+            include_bytes!("vault/testdata/locked-index-sqlcipher-4.19.sqlite"),
+        )
+        .unwrap();
+        assert_eq!(starts_plain(&path).unwrap(), Some(false));
+        let key = Key::from_recovery_words(TEST_WORDS).unwrap();
+        let said = |index: &Index| -> rusqlite::Result<String> {
+            index
+                .conn
+                .query_row("SELECT text FROM said", [], |r| r.get(0))
+        };
+        let index = Index::open_locked(&path, &key).unwrap();
+        assert_eq!(said(&index).unwrap(), "Locked long ago, opened today.");
+        drop(index);
+        let refused = Index::open_locked(&path, &Key::generate()).err().unwrap();
+        assert!(
+            format!("{refused:#}").contains("key does not open its index"),
+            "{refused:#}"
+        );
+        // and plain again it is an index like any other
+        unlock_file(&path, &key).unwrap();
+        assert_eq!(starts_plain(&path).unwrap(), Some(true));
+        let index = Index::open_path(&path).unwrap();
+        assert_eq!(said(&index).unwrap(), "Locked long ago, opened today.");
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn there_is_nothing_to_lock_where_there_is_no_index() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("lake.sqlite");
+        let key = Key::generate();
+        lock_file(&path, &key).unwrap();
+        unlock_file(&path, &key).unwrap();
+        assert!(!path.exists());
+        assert_eq!(starts_plain(&path).unwrap(), None);
+        // a new locked index is made where there is none
+        drop(Index::open_locked(&path, &key).unwrap());
+        assert_eq!(starts_plain(&path).unwrap(), Some(false));
     }
 }

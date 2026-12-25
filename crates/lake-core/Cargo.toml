@@ -16,7 +16,6 @@ serde_json = "1"
 toml = "1"
 jiff = { version = "0.2", features = ["serde"] }
 ulid = "3"
-rusqlite = { version = "0.41", features = ["bundled"] }
 directories = "6"
 walkdir = "2"
 tracing = "0.1"
@@ -28,9 +27,26 @@ regex-syntax = "0.8"
 keyring = "4.2.0"
 age = { version = "0.13", default-features = false, features = ["armor"] }
 bech32 = "0.12"
+hkdf = "0.13"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+# SQLCipher is SQLite that can keep a file locked with a key, which is how the
+# index of a protected library is kept (docs/VAULT.md). Given no key it reads
+# and writes plain SQLite files. On a Mac it uses the system's own crypto. On
+# Linux it needs OpenSSL, built from source so that nothing has to be
+# installed. Windows keeps plain SQLite for now: building OpenSSL there needs
+# a Perl the release build does not have on its path, so a Windows build
+# cannot open a protected library yet (`index::can_lock`).
+[target.'cfg(target_vendor = "apple")'.dependencies]
+rusqlite = { version = "0.41", features = ["bundled-sqlcipher"] }
+
+[target.'cfg(not(any(target_vendor = "apple", windows)))'.dependencies]
+rusqlite = { version = "0.41", features = ["bundled-sqlcipher-vendored-openssl"] }
+
+[target.'cfg(windows)'.dependencies]
+rusqlite = { version = "0.41", features = ["bundled"] }
 
 [dev-dependencies]
 tempfile = "3"
