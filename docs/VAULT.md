@@ -32,6 +32,13 @@ next time the library is unlocked there, once nothing has written to it for ten 
 take that cannot be read at a place before its last piece is not cut there: it stays in
 `inbox/` as it is.
 
+Wherever the app asks for the passphrase or sets it, the field hides what is typed and has
+a button that shows it, and it is marked up as a sign-in form (a user name nobody sees, which
+is the library's folder, and `current-password` or `new-password`), so that a password
+manager that fills other apps' fields knows what belongs in it. The app itself offers no
+saved passphrase and does not ask to save one: the web view it is drawn in does that only
+for an app tied to a website (macOS) or not unless it is switched on (Windows).
+
 Protection is turned on in the app with a box in Settings > Library, off unless it is
 ticked. Lake then starts again, so that nothing has the library open, and before it opens
 the library it asks for a passphrase (8 characters or more), shows the 24 recovery words
