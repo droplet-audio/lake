@@ -24,6 +24,10 @@ const HEAD_TIME: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 10 })
 /// Requests answered at once; a player holds one or two. More are dropped,
 /// so nobody on this computer can use up Lake's threads or open files.
 const MAX_AT_ONCE: usize = 32;
+/// How often `start_retrying` tries, and how long it waits between tries.
+/// Lake's start is held up by at most four waits, and only when a try fails.
+const START_TRIES: usize = 5;
+const START_WAIT: Duration = Duration::from_millis(200);
 
 pub struct MediaServer {
     /// `http://127.0.0.1:<port>/<secret>`; a file's URL is this and its path.
@@ -32,6 +36,13 @@ pub struct MediaServer {
 }
 
 impl MediaServer {
+    /// `start`, tried again a few times when it fails: without the server
+    /// nothing plays until Lake is opened again, and what a start needs (a
+    /// free port, an open file) can be short for a moment.
+    pub fn start_retrying() -> io::Result<Self> {
+        retrying(START_TRIES, START_WAIT, Self::start)
+    }
+
     /// Starts listening. Nothing is served until `allow` names a folder.
     pub fn start() -> io::Result<Self> {
         let mut secret = [0u8; 16];
@@ -84,6 +95,26 @@ impl MediaServer {
                 "Object.defineProperty(window, '{GLOBAL}', {{ value: {base} }});"
             ))
             .build()
+    }
+}
+
+/// What `start` gives, asked up to `tries` times with `wait` between; the
+/// last failure when none succeeds.
+fn retrying<T>(
+    tries: usize,
+    wait: Duration,
+    mut start: impl FnMut() -> io::Result<T>,
+) -> io::Result<T> {
+    let mut tried = 1;
+    loop {
+        match start() {
+            Err(e) if tried < tries => {
+                tracing::warn!("the audio server did not start (try {tried} of {tries}): {e}");
+                tried += 1;
+                std::thread::sleep(wait);
+            }
+            result => return result,
+        }
     }
 }
 
@@ -512,6 +543,32 @@ mod tests {
             assert!(Instant::now() < deadline, "the server stopped answering");
             std::thread::sleep(Duration::from_millis(50));
         }
+    }
+
+    #[test]
+    fn a_start_that_fails_is_tried_again_a_few_times() {
+        let wait = Duration::from_millis(1);
+        // the third try succeeds: no more are made
+        let mut asked = 0;
+        let started = retrying(5, wait, || {
+            asked += 1;
+            if asked < 3 {
+                Err(io::Error::other(format!("no port, try {asked}")))
+            } else {
+                Ok(asked)
+            }
+        });
+        assert_eq!((started.unwrap(), asked), (3, 3));
+        // none succeeds: it stops at the limit and gives the last failure
+        let mut asked = 0;
+        let failed: io::Result<()> = retrying(5, wait, || {
+            asked += 1;
+            Err(io::Error::other(format!("no port, try {asked}")))
+        });
+        assert_eq!(failed.unwrap_err().to_string(), "no port, try 5");
+        assert_eq!(asked, 5);
+        // and the real server starts through it
+        assert!(MediaServer::start_retrying().is_ok());
     }
 
     #[test]
