@@ -65,7 +65,7 @@ The JSON a hook may print, every field optional:
 ```
 
 - `tags` are added to the memory's tags.
-- `labels` are added by id (`memory`, `conversation`, `reminder`, `research`). Ids Lake does
+- `labels` are added by id (`memory`, `conversation`, `reminder`). Ids Lake does
   not know are dropped. `category` (one name, older hooks) is read the same way.
 - `properties` land in the memory and in the note's properties. A later hook overwrites an
   earlier one's key.
