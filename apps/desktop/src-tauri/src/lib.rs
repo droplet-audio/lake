@@ -21,6 +21,8 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 mod login_item;
+#[cfg(target_os = "linux")]
+mod media_server;
 mod presence;
 mod updates;
 use updates::Updates;
@@ -409,39 +411,6 @@ fn audio_response(wav: &[u8], range: Option<&str>) -> tauri::http::Response<Vec<
         .header(header::CONTENT_LENGTH, end + 1 - start)
         .body(wav[start as usize..=end as usize].to_vec())
         .expect("a response")
-}
-
-/// The origin of the page at `url` as the webview names it in a request:
-/// `tauri://localhost`, on Windows `http://tauri.localhost`, in a
-/// development build the address of the dev server. `None` for a page
-/// without a host.
-fn origin_of(url: &tauri::Url) -> Option<String> {
-    let host = url.host_str()?;
-    Some(match url.port() {
-        Some(port) => format!("{}://{host}:{port}", url.scheme()),
-        None => format!("{}://{host}", url.scheme()),
-    })
-}
-
-/// `answer` of the audio protocol, readable by a script of the page at
-/// `page` and of no other. The player needs no such leave. A page that
-/// fetches the recording does (where the player cannot load it itself, see
-/// docs/UI-API.md): the protocol is another origin than the page, and the
-/// webview hands a script only what names the script's own origin.
-fn for_page(
-    mut answer: tauri::http::Response<Vec<u8>>,
-    page: Option<&tauri::Url>,
-) -> tauri::http::Response<Vec<u8>> {
-    use tauri::http::{header, HeaderValue};
-    let origin = page
-        .and_then(origin_of)
-        .and_then(|o| HeaderValue::from_str(&o).ok());
-    if let Some(origin) = origin {
-        answer
-            .headers_mut()
-            .insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
-    }
-    answer
 }
 
 /// Answers the window's request for a memory's audio. Only an unlocked
@@ -1785,6 +1754,12 @@ fn worker(
             *queued.lock().unwrap() += n;
         }
     };
+    // memories an older Lake gave a label this one no longer has lose it
+    match lake_core::edit::settle_all(&lib, &index) {
+        Ok(0) => {}
+        Ok(n) => tracing::info!("settled the labels of {n} memories"),
+        Err(e) => tracing::warn!("settling labels: {e:#}"),
+    }
     catch_up(&mut backlog);
     // ... and those whose speakers an older Lake labelled are labelled again
     // (not counted: it only queues the memories it finds)
@@ -2815,13 +2790,15 @@ fn start(app: &AppHandle, lib: &Library) -> anyhow::Result<()> {
     device::watch(app.clone());
     // the window plays audio from the library and from the player's
     // copies, and can load no other file
-    allow_assets(
-        app,
-        &[
-            lib.root.clone(),
-            app.path().app_cache_dir()?.join("playback"),
-        ],
-    )?;
+    let played = [
+        lib.root.clone(),
+        app.path().app_cache_dir()?.join("playback"),
+    ];
+    allow_assets(app, &played)?;
+    #[cfg(target_os = "linux")]
+    if let Some(media) = app.try_state::<media_server::MediaServer>() {
+        media.allow(&played);
+    }
     let lib2 = lib.clone();
     std::thread::spawn(move || seek_tables(&lib2));
     // memories deleted thirty days ago or more go for good
@@ -2939,7 +2916,18 @@ pub fn run() {
             }
         });
     }
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Linux: the player's audio comes from a server of Lake's own
+    #[cfg(target_os = "linux")]
+    let media = media_server::MediaServer::start()
+        .inspect_err(|e| tracing::warn!("audio will not play: {e}"))
+        .ok();
+    #[cfg(target_os = "linux")]
+    let builder = match &media {
+        Some(media) => builder.plugin(media.plugin()),
+        None => builder,
+    };
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         // the key compiled in (LAKE_UPDATER_PUBKEY) is the one every update must match
@@ -2952,11 +2940,7 @@ pub fn run() {
         // long recording takes seconds to unlock and decode
         .register_asynchronous_uri_scheme_protocol(AUDIO_SCHEME, |ctx, request, responder| {
             let app = ctx.app_handle().clone();
-            let window = ctx.webview_label().to_string();
-            std::thread::spawn(move || {
-                let page = app.get_webview_window(&window).and_then(|w| w.url().ok());
-                responder.respond(for_page(answer_audio(&app, &request), page.as_ref()))
-            });
+            std::thread::spawn(move || responder.respond(answer_audio(&app, &request)));
         })
         .manage(Door {
             lib: lib.clone(),
@@ -2971,6 +2955,13 @@ pub fn run() {
             updates.spawn_scheduler(app.handle().clone());
             app.manage(updates);
             std::thread::spawn(login_item::refresh);
+            // Linux: the web view asks the audio server directly, and the
+            // server sends what a started library allows it (`start`)
+            #[cfg(target_os = "linux")]
+            if let Some(media) = media {
+                media_server::bypass_proxy_in(app);
+                app.manage(media);
+            }
             // a protected library starts when it is unlocked (`unlock_library`),
             // one that is to be protected when that is done or called off
             if lib.is_unlocked() && !setting_up {
@@ -3095,11 +3086,11 @@ mod tests {
         );
     }
 
-    /// On Linux the player has to fetch a recording and play it from memory
+    /// On Linux the player's audio comes from Lake's own server
     /// (docs/UI-API.md). The Linux rules replace the common ones whole, so
     /// they must stay the common ones plus exactly that.
     #[test]
-    fn linux_content_rules_add_only_what_playing_from_memory_needs() {
+    fn linux_content_rules_add_only_what_playing_from_the_media_server_needs() {
         fn rules(conf: &str) -> std::collections::BTreeMap<String, Vec<String>> {
             let conf: serde_json::Value = serde_json::from_str(conf).unwrap();
             let csp = conf
@@ -3117,12 +3108,7 @@ mod tests {
         expected
             .get_mut("media-src")
             .expect("media-src")
-            .push("blob:".into());
-        let fetched = ["'self'", "asset:", "http://asset.localhost", "lake-audio:"];
-        expected.insert(
-            "connect-src".into(),
-            fetched.iter().map(|s| s.to_string()).collect(),
-        );
+            .push("http://127.0.0.1:*".into());
         assert_eq!(rules(include_str!("../tauri.linux.conf.json")), expected);
     }
 
@@ -3362,40 +3348,6 @@ mod tests {
         lib.lock();
         *state.playing.lock().unwrap() = None;
         assert!(playing(&state, take_id).is_err());
-    }
-
-    #[test]
-    fn only_the_page_of_the_window_that_asked_may_fetch_a_recording() {
-        use tauri::http::header::ACCESS_CONTROL_ALLOW_ORIGIN;
-        let wav = vec![7u8; 4096];
-        let allowed = |page: Option<&str>| {
-            let page = page.map(|p| tauri::Url::parse(p).unwrap());
-            let answer = for_page(audio_response(&wav, None), page.as_ref());
-            assert_eq!(answer.body(), &wav, "the recording itself is untouched");
-            let named: Vec<String> = answer
-                .headers()
-                .get_all(ACCESS_CONTROL_ALLOW_ORIGIN)
-                .iter()
-                .map(|v| v.to_str().unwrap().to_string())
-                .collect();
-            named
-        };
-        // Lake's page as a packaged build has it, on Windows, and in a development build
-        assert_eq!(
-            allowed(Some("tauri://localhost/index.html")),
-            ["tauri://localhost"]
-        );
-        assert_eq!(
-            allowed(Some("http://tauri.localhost/")),
-            ["http://tauri.localhost"]
-        );
-        assert_eq!(
-            allowed(Some("http://localhost:1420/?library=locked")),
-            ["http://localhost:1420"]
-        );
-        // never every page, and none when the window or its page is not known
-        assert!(allowed(None).is_empty());
-        assert!(allowed(Some("data:text/html,hello")).is_empty());
     }
 
     #[test]

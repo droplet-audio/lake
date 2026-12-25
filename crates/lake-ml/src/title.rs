@@ -74,6 +74,10 @@ pub struct Reading {
     /// Whether sentences that are only "Yeah." or "Mm-hmm." and hesitations
     /// are taken out first.
     pub tidy: bool,
+    /// What the model may never write into a title: its own marks, such as
+    /// "A:" or "^". A candidate title is not grown with the token that would
+    /// complete one of these.
+    pub banned: Vec<String>,
 }
 
 /// How a title model is told that another voice speaks.
@@ -101,6 +105,7 @@ impl Default for Reading {
             window: 170,
             before: 60,
             tidy: true,
+            banned: vec![],
         }
     }
 }
@@ -395,6 +400,29 @@ mod tests {
     use lake_core::engines::TimeRange;
     use lake_core::transcript::{Segment, Transcript, Word};
 
+    /// The folder `[models] titler` names by default can be downloaded: the
+    /// manifest has it, with the files a title model's folder is known by
+    /// and the file that says how this model reads a clip.
+    #[test]
+    fn the_default_title_model_is_in_the_manifest() {
+        let mm = crate::ModelManager::new("unused").unwrap();
+        let id = lake_core::config::ModelsConfig::default().titler;
+        let spec = mm
+            .spec(&id)
+            .unwrap_or_else(|| panic!("{id} is not in models/manifest.toml"));
+        assert_eq!(spec.kind, "title");
+        for file in ["model.gguf", "config.json", "tokenizer.json", "input.json"] {
+            assert!(
+                spec.parts.iter().any(|p| p.file == file),
+                "{file} is not downloaded"
+            );
+            assert!(
+                spec.files.values().any(|f| f == file),
+                "{file} is not checked for"
+            );
+        }
+    }
+
     /// A model with one title, that counts how often it is asked and keeps
     /// what it was last shown.
     struct Fake(&'static str, std::sync::Mutex<(usize, String)>, Reading);
@@ -683,6 +711,15 @@ mod tests {
             Reading::of_folder(dir.path()).unwrap(),
             Reading {
                 tidy: false,
+                ..Reading::default()
+            }
+        );
+        // marks the model may never write
+        write(r#"{"banned": ["A:", "^"]}"#);
+        assert_eq!(
+            Reading::of_folder(dir.path()).unwrap(),
+            Reading {
+                banned: vec!["A:".into(), "^".into()],
                 ..Reading::default()
             }
         );

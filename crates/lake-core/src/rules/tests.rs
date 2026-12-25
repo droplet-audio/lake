@@ -119,9 +119,9 @@ fn every_operator_says_what_it_should() {
         (r#"source.is = "file""#, true),
         // lists
         (r#"labels.has = "Reminder""#, true),
-        (r#"labels.has = "research""#, false),
-        (r#"labels.has_any = ["research", "reminder"]"#, true),
-        (r#"labels.has_all = ["research", "reminder"]"#, false),
+        (r#"labels.has = "memory""#, false),
+        (r#"labels.has_any = ["memory", "reminder"]"#, true),
+        (r#"labels.has_all = ["memory", "reminder"]"#, false),
         (r#"tags.has = "work""#, true),
         (r#"tags.has_all = ["idea", "work"]"#, true),
         // numbers, lengths and times of day
