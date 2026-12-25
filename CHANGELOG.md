@@ -7,6 +7,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+- Hooks, plugins and your own scripts now run in a protected library too, whenever it is unlocked, and do there what they do in a plain one. Lake hands them a readable copy of the memory's files in a private folder for as long as they run, keeps what they wrote, locked, and removes the copy.
+
 ## 0.5.0 (2026-12-25)
 
 - The rest of the app's action buttons have icons too (Send, Done, Save, Sync, Rebuild index, Forget, Set up, Check now and more), and three buttons that were larger than their neighbours (Try again on a failed memory, Export all now, the key page link in a connection's setup) are now the same size as them.

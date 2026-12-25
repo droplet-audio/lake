@@ -46,7 +46,6 @@ export const strings = {
       "Lake asks for the passphrase each time it opens.",
       "Next you get 24 recovery words. They open the library if the passphrase is forgotten.",
       "Without the passphrase and without the words, nobody can open the library: not you, and not us.",
-      "Hooks and plugins do not run in a protected library.",
     ],
     passphrase: "Passphrase",
     again: "The same passphrase again",

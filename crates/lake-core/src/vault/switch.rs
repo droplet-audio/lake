@@ -310,6 +310,7 @@ pub fn turn_off(
     std::fs::remove_file(&vault_json)
         .with_context(|| format!("remove {}", vault_json.display()))?;
     open::forget(&lib.root);
+    crate::working::sweep(&vault.id);
     Ok(report)
 }
 

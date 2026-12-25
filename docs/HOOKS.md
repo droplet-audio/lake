@@ -23,9 +23,21 @@ run and everything else in the folder is left alone.
 `[hooks]` in `lake.toml` holds `enabled` (default true) and `timeout_seconds` (default 60);
 `lake config set hooks.enabled false` turns every hook off.
 
-Hooks do not run in a protected library (docs/VAULT.md): the files of a memory are locked
-files there, which a script cannot read and would damage by writing into. Nothing is noted in
-the memory or the event log for a hook that did not run.
+In a protected library (docs/VAULT.md) hooks run as they do in a plain one, whenever the
+library is unlocked. The files of a memory are locked files there, which a script cannot
+read, so Lake gives the event's hooks a plain copy of the memory's folder:
+
+- The copy is in a folder of Lake's own outside the library, under the memory folder's name.
+  `memory_dir`, every path in `files`, the working directory and `LAKE_MEMORY_DIR` name the
+  copy. `library` names the library, where everything but `lake.toml`, `hooks/`, `plugins/`,
+  `scripts/`, `rules/`, `prompts/` and `models/` is locked files.
+- When the event's last hook has ended, every file a hook made or changed in the copy is
+  written into the memory's folder, locked, and the copy is removed. A file a hook removed
+  from the copy stays in the library, and a change to the recording is not taken: source
+  audio is never modified.
+- A hook that runs `lake` itself is asked for the passphrase by it.
+
+Where the copy is, and what is on the disk while a hook runs: docs/VAULT.md.
 
 `lake hooks` lists the installed hooks and how each last went. A hook that failed for a memory
 is tried again by `lake resume <id>` (Try again in the app); hooks that worked are not run

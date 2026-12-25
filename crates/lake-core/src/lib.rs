@@ -24,6 +24,7 @@ pub mod speakers;
 pub mod transcript;
 pub mod trash;
 pub mod vault;
+pub mod working;
 
 pub use config::Config;
 pub use index::Index;

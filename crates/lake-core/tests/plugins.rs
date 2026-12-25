@@ -501,6 +501,57 @@ fn a_rule_can_run_one_of_the_persons_scripts() {
     assert!(l.read(&id).tags.is_empty());
 }
 
+/// In a protected library a script gets what it gets in a plain one: the
+/// memory's files as plain files (in a folder of Lake's own), its answer is
+/// merged, a file it writes is kept in the library locked, and undo works.
+#[cfg(unix)]
+#[test]
+fn a_rule_runs_a_script_in_a_protected_library_too() {
+    use lake_core::vault::{is_sealed, switch, Key, Vault};
+    let tmp = tempfile::tempdir().unwrap();
+    let lib = Library::open_or_create(tmp.path().join("Lake")).unwrap();
+    std::fs::create_dir_all(lib.rules_dir()).unwrap();
+    std::fs::write(
+        lib.rules_dir().join("mine.toml"),
+        r#"
+        [[rule]]
+        id = "mine"
+        then = [{ action = "script.run", script = "tag.sh", colour = "green" }]
+    "#,
+    )
+    .unwrap();
+    let key = Key::generate();
+    switch::turn_on(&lib, &key, Vault::new(&key), &mut |_| true).unwrap();
+    lib.unlock(key).unwrap();
+    let l = Lake {
+        index: Index::open(&lib).unwrap(),
+        lib,
+        _tmp: tmp,
+    };
+    let seen = l.lib.root.join("seen.json");
+    let body = format!(
+        "cat > '{}'\ngrep -q Anything transcript.json || exit 3\necho kept > by-script.txt\n\
+         printf '%s' '{{\"tags\":[\"scripted\"]}}'",
+        seen.display()
+    );
+    program(&l.lib.scripts_dir(), "tag.sh", &body);
+    let id = l.memory("Anything", |_| {});
+    let m = l.read(&id);
+    assert_eq!(m.tags, ["scripted"], "{:?}", m.runs);
+    let told: serde_json::Value = serde_json::from_slice(&std::fs::read(&seen).unwrap()).unwrap();
+    assert_eq!(told["action"], "script.run");
+    assert_eq!(told["args"]["colour"], "green");
+    // it ran outside the library, and what it wrote there came in locked
+    let dir = l.lib.find_dir(&id).unwrap();
+    let ran_in = std::path::PathBuf::from(told["memory_dir"].as_str().unwrap());
+    assert!(!ran_in.starts_with(&l.lib.root) && !ran_in.exists());
+    let kept = dir.join("by-script.txt");
+    assert!(is_sealed(&std::fs::read(&kept).unwrap()));
+    assert_eq!(lake_core::library::read_to_string(&kept).unwrap(), "kept\n");
+    rules::undo(&l.lib, &l.index, &id, "mine").unwrap();
+    assert!(l.read(&id).tags.is_empty());
+}
+
 /// What the Rules screen and its "Rule runs" are drawn from.
 #[test]
 fn the_rule_list_and_what_rules_did_can_be_shown() {

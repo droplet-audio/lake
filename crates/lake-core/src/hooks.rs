@@ -169,8 +169,10 @@ pub fn run(
     run_scripts(lib, event, dir, m, timeout, &scripts(lib, event))
 }
 
-/// Run these scripts of `event`, in the order given. None of them in a
-/// protected library.
+/// Run these scripts of `event`, in the order given. In a protected library
+/// they run on a plain copy of the memory's folder (`crate::working`), which
+/// is what `memory_dir` and `files` then name, and what they wrote there is
+/// taken into the library when the last of them has ended.
 pub fn run_scripts(
     lib: &Library,
     event: &str,
@@ -182,17 +184,39 @@ pub fn run_scripts(
     if scripts.is_empty() {
         return Vec::new();
     }
-    // a memory's files are locked files there, which a script cannot read
-    // and must not write into (docs/VAULT.md)
-    if lib.is_protected() {
-        tracing::info!("{event}: hooks do not run in a protected library");
-        return Vec::new();
-    }
-    let payload = serde_json::to_vec(&event_for(lib, event, dir, m)).unwrap_or_default();
-    scripts
+    let working = match crate::working::for_programs(lib, dir) {
+        Ok(working) => working,
+        // a failure of each, so that `lake resume` tries them again
+        Err(e) => {
+            return scripts
+                .iter()
+                .map(|script| HookResult {
+                    script: name_of(script),
+                    exit: -1,
+                    seconds: 0.0,
+                    stderr: format!("could not start: {e:#}"),
+                    vetoed: false,
+                    output: None,
+                })
+                .collect()
+        }
+    };
+    let at = working.as_ref().map_or(dir, |copy| copy.dir());
+    let payload = serde_json::to_vec(&event_for(lib, event, at, m)).unwrap_or_default();
+    let results = scripts
         .iter()
-        .map(|script| run_one(script, &payload, dir, &m.id, event, timeout, &[]))
-        .collect()
+        .map(|script| run_one(script, &payload, at, &m.id, event, timeout, &[]))
+        .collect();
+    crate::working::finish(working, dir, m.source.file.as_deref());
+    results
+}
+
+fn name_of(script: &Path) -> String {
+    script
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("?")
+        .to_string()
 }
 
 /// What a hook or a plugin's program is told on stdin.
@@ -284,11 +308,7 @@ pub(crate) fn run_one(
     timeout: Duration,
     env: &[(&str, String)],
 ) -> HookResult {
-    let name = script
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("?")
-        .to_string();
+    let name = name_of(script);
     let started = Instant::now();
     let fail = |msg: String| HookResult {
         script: name.clone(),
