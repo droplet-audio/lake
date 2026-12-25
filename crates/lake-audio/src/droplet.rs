@@ -126,6 +126,27 @@ pub fn sync_dir(dir: &Path) -> std::io::Result<()> {
 
 /// Writes interleaved 16-bit FLAC; channels must be the same length.
 pub fn write_flac(path: &Path, rate: u32, channels: &[Vec<i16>]) -> Result<()> {
+    let bytes = flac_bytes(rate, channels)?;
+    // written beside it, flushed to the disk, then renamed: a crash or power
+    // cut leaves the old file or the new one, never half of either
+    let tmp = path.with_extension("flac.tmp");
+    {
+        use std::io::Write;
+        let mut f =
+            std::fs::File::create(&tmp).with_context(|| format!("write {}", tmp.display()))?;
+        f.write_all(&bytes)
+            .and_then(|_| f.sync_all())
+            .with_context(|| format!("write {}", tmp.display()))?;
+    }
+    std::fs::rename(&tmp, path).with_context(|| format!("rename to {}", path.display()))?;
+    if let Some(dir) = path.parent() {
+        sync_dir(dir).with_context(|| format!("flush {}", dir.display()))?;
+    }
+    Ok(())
+}
+
+/// A 16-bit FLAC file's bytes; channels must be the same length.
+pub fn flac_bytes(rate: u32, channels: &[Vec<i16>]) -> Result<Vec<u8>> {
     use flacenc::component::BitRepr;
     use flacenc::error::Verify;
     let n = channels.first().map(|c| c.len()).unwrap_or(0);
@@ -158,29 +179,13 @@ pub fn write_flac(path: &Path, rate: u32, channels: &[Vec<i16>]) -> Result<()> {
         .filter_map(|i| stream.frame(i))
         .map(|f| f.count_bits() / 8)
         .collect();
-    let bytes = with_seek_table(
+    with_seek_table(
         bytes,
         &frames,
         config.block_size as u64,
         n as u64,
         rate as u64,
-    )?;
-    // written beside it, flushed to the disk, then renamed: a crash or power
-    // cut leaves the old file or the new one, never half of either
-    let tmp = path.with_extension("flac.tmp");
-    {
-        use std::io::Write;
-        let mut f =
-            std::fs::File::create(&tmp).with_context(|| format!("write {}", tmp.display()))?;
-        f.write_all(&bytes)
-            .and_then(|_| f.sync_all())
-            .with_context(|| format!("write {}", tmp.display()))?;
-    }
-    std::fs::rename(&tmp, path).with_context(|| format!("rename to {}", path.display()))?;
-    if let Some(dir) = path.parent() {
-        sync_dir(dir).with_context(|| format!("flush {}", dir.display()))?;
-    }
-    Ok(())
+    )
 }
 
 /// Adds a SEEKTABLE (a point about every second) after the last metadata
@@ -302,12 +307,27 @@ pub fn add_seek_table(path: &Path) -> Result<bool> {
 /// the frames written, after reading the file back from the disk and checking
 /// that every sample of both channels is the one that was encoded.
 pub fn write_clip(path: &Path, left: &[Vec<u8>], right: &[Vec<u8>]) -> Result<usize> {
+    let pcm = clip_samples(left, right)?;
+    write_flac(path, RATE, &pcm)?;
+    let back = crate::decode::decode_file(path).context("read back the written clip")?;
+    same_clip(path, &back, &pcm)?;
+    Ok(pcm[0].len())
+}
+
+/// The two channels [`write_clip`] writes, for a caller that writes the
+/// file its own way: [`flac_bytes`] at [`RATE`] makes the file of them, and
+/// [`same_clip`] checks what was read back.
+pub fn clip_samples(left: &[Vec<u8>], right: &[Vec<u8>]) -> Result<Vec<Vec<i16>>> {
     let l = decode_packets(left)?;
     let r = decode_packets(right)?;
     let n = l.len().min(r.len());
-    let pcm = gain_limited(&[l[..n].to_vec(), r[..n].to_vec()], GAIN_DB);
-    write_flac(path, RATE, &pcm)?;
-    let back = crate::decode::decode_file(path).context("read back the written clip")?;
+    Ok(gain_limited(&[l[..n].to_vec(), r[..n].to_vec()], GAIN_DB))
+}
+
+/// Checks that `back`, decoded from the clip written at `path`, holds every
+/// sample of both channels of `pcm` and nothing else.
+pub fn same_clip(path: &Path, back: &crate::Audio, pcm: &[Vec<i16>]) -> Result<()> {
+    let n = pcm.first().map(|c| c.len()).unwrap_or(0);
     if back.channels.len() != 2 || back.frames() != n || back.sample_rate != RATE {
         bail!(
             "{}: read back {} ch x {} frames at {} Hz, wrote 2 x {} at {}",
@@ -331,7 +351,7 @@ pub fn write_clip(path: &Path, left: &[Vec<u8>], right: &[Vec<u8>]) -> Result<us
             );
         }
     }
-    Ok(n)
+    Ok(())
 }
 
 #[cfg(test)]

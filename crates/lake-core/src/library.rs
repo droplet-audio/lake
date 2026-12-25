@@ -364,6 +364,77 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// [`write_atomic`] for what must not be lost, such as the copy of a clip
+/// that is then removed from a Droplet: the file is flushed to the disk
+/// before it gets its name, the folder after, and then it is read back from
+/// the disk and compared with `data`. A locked file is read back through its
+/// key, so what is proven is that the content can be had again.
+pub fn write_durable(path: &Path, data: &[u8]) -> Result<()> {
+    use std::io::Write;
+    let lock =
+        crate::vault::open::lock_for(path).with_context(|| format!("write {}", path.display()))?;
+    let locked;
+    let bytes = match &lock {
+        Some(lock) => {
+            locked = lock
+                .seal(data)
+                .with_context(|| format!("lock {}", path.display()))?;
+            &locked[..]
+        }
+        None => data,
+    };
+    let tmp = beside(path);
+    {
+        let mut f =
+            std::fs::File::create(&tmp).with_context(|| format!("write {}", tmp.display()))?;
+        f.write_all(bytes)
+            .and_then(|_| f.sync_all())
+            .with_context(|| format!("write {}", tmp.display()))?;
+    }
+    std::fs::rename(&tmp, path).with_context(|| format!("rename to {}", path.display()))?;
+    if let Some(dir) = path.parent() {
+        lake_audio::droplet::sync_dir(dir).with_context(|| format!("flush {}", dir.display()))?;
+    }
+    let back = read(path).with_context(|| format!("read back {}", path.display()))?;
+    if back != data {
+        anyhow::bail!(
+            "{}: what the disk holds differs from what was written",
+            path.display()
+        );
+    }
+    Ok(())
+}
+
+/// [`append`], flushed to the disk before it returns. A locked file is
+/// written again whole with [`write_durable`].
+pub fn append_durable(path: &Path, data: &[u8]) -> Result<()> {
+    use std::io::Write;
+    let lock =
+        crate::vault::open::lock_for(path).with_context(|| format!("write {}", path.display()))?;
+    if lock.is_none() {
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .with_context(|| format!("open {}", path.display()))?;
+        f.write_all(data)
+            .and_then(|_| f.sync_all())
+            .with_context(|| format!("write {}", path.display()))?;
+        if let Some(dir) = path.parent() {
+            lake_audio::droplet::sync_dir(dir)
+                .with_context(|| format!("flush {}", dir.display()))?;
+        }
+        return Ok(());
+    }
+    let mut all = match read(path) {
+        Ok(all) => all,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(e).with_context(|| format!("read {}", path.display())),
+    };
+    all.extend_from_slice(data);
+    write_durable(path, &all)
+}
+
 fn refused(path: &Path, e: VaultError) -> std::io::Error {
     let kind = match e {
         VaultError::Locked => std::io::ErrorKind::PermissionDenied,
@@ -524,6 +595,23 @@ pub fn sha256_bytes(data: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_durable_write_is_the_bytes_given_and_a_durable_append_adds_to_them() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("1_1.drp");
+        write_durable(&path, b"a clip").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"a clip");
+        write_durable(&path, b"another").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"another");
+        let ledger = tmp.path().join("synced.txt");
+        append_durable(&ledger, b"1 1\n").unwrap();
+        append_durable(&ledger, b"2 2\n").unwrap();
+        assert_eq!(std::fs::read(&ledger).unwrap(), b"1 1\n2 2\n");
+        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 2);
+        // a folder that is not there is an error, not a file somewhere else
+        assert!(write_durable(&tmp.path().join("none").join("x.drp"), b"x").is_err());
+    }
 
     #[test]
     fn library_root_is_absolute_whatever_was_given() {
