@@ -41,13 +41,14 @@ import { Rules } from "./components/Rules";
 import { Today } from "./components/Today";
 import type { StepActions } from "./components/StepCard";
 import { Protect } from "./components/Protect";
+import { Unprotect } from "./components/Unprotect";
 import { TouchIdOffer } from "./components/TouchIdOffer";
 import { Unlock } from "./components/Unlock";
 import { UpdateChip } from "./components/UpdateChip";
 import { UpdateDialog } from "./components/UpdateDialog";
 import { UpdatePrompt } from "./components/UpdatePrompt";
 import { dayKey, errorMessage, weekday } from "./lib/format";
-import { markOffered, offersTouchId, wasOffered } from "./lib/touchIdOffer";
+import { forgetOffered, markOffered, offersTouchId, wasOffered } from "./lib/touchIdOffer";
 import {
   DEFAULT_LAYOUT, LIST_MAX, LIST_MIN, RAIL_MAX, RAIL_MIN_OPEN,
   clampList, clampRail, loadLayout, railWidth, saveLayout, type Layout,
@@ -83,6 +84,7 @@ export default function App() {
             protected: false,
             locked: false,
             setting_up: false,
+            turning_off: null,
             can_protect: false,
             touch_id: "unavailable",
             touch_id_why: null,
@@ -94,6 +96,25 @@ export default function App() {
   // Touch ID is offered once by Lake itself: after protecting, or after the passphrase (lib/touchIdOffer).
   const [offering, setOffering] = useState(false);
   if (!api || !lock) return null;
+  // Switched off in Settings just before this start (or cut off in an earlier one): the passphrase is asked for that, not to open the library.
+  if (lock.turning_off) {
+    return (
+      <Unprotect
+        path={lock.path}
+        unfinished={lock.turning_off === "unfinished"}
+        touchId={lock.touch_id === "on"}
+        api={api}
+        onDone={() => {
+          forgetOffered(lock.path);
+          return api
+            .libraryLock()
+            .catch((): LibraryLock => ({ ...lock, protected: false, locked: false, turning_off: null, can_protect: true, touch_id: "unavailable" }))
+            .then(setLock);
+        }}
+        onCancel={() => setLock({ ...lock, turning_off: null })}
+      />
+    );
+  }
   if (lock.locked) {
     const opened = (by: "passphrase" | "touch_id") => {
       setOffering(offersTouchId(lock.touch_id, by, wasOffered(lock.path)));
@@ -1218,6 +1239,7 @@ function Shell({ api, lock, onTouchId }: { api: LakeApi; lock: LibraryLock; onTo
           onLoginItem={changeLoginItem}
           protection={lock}
           onProtect={() => api.beginProtecting()}
+          onUnprotect={() => api.beginUnprotecting()}
           onTouchId={onTouchId}
           voices={voices}
           onForgetVoice={forgetVoice}

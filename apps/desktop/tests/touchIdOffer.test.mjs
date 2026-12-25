@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { markOffered, offersTouchId, wasOffered } from "../src/lib/touchIdOffer.ts";
+import { forgetOffered, markOffered, offersTouchId, wasOffered } from "../src/lib/touchIdOffer.ts";
 
 function storage(start = {}) {
   const kept = new Map(Object.entries(start));
@@ -29,6 +29,10 @@ test("that Touch ID was offered is remembered for that library only", () => {
   assert.equal(store.getItem("lake.touch-id-offered"), '["/Users/a/Lake"]');
   markOffered("/Users/a/Other", store);
   assert.equal(wasOffered("/Users/a/Lake", store), true);
+  assert.equal(wasOffered("/Users/a/Other", store), true);
+  // protection turned off: protecting that library again offers it again
+  forgetOffered("/Users/a/Lake", store);
+  assert.equal(wasOffered("/Users/a/Lake", store), false);
   assert.equal(wasOffered("/Users/a/Other", store), true);
 });
 

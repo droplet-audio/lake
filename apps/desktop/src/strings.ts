@@ -70,6 +70,20 @@ export const strings = {
     stoppedTitle: "Protecting stopped",
   },
 
+  /** The screen that turns protection off, after the switch in Settings was turned off and Lake started again. */
+  unprotect: {
+    title: "Turn off protection",
+    body: "Type your passphrase and Lake removes the encryption from every recording, transcript and note. They are ordinary files again, and Lake no longer asks for a passphrase. Your 24 recovery words work too.",
+    /** In place of `body` when this was started before and cut off. */
+    unfinished: "Turning off protection was started and did not finish. Type your passphrase to finish it. Your 24 recovery words work too.",
+    turnOff: "Turn off protection",
+    checking: "Checking…",
+    keep: "Keep it protected",
+    unlockingTitle: "Removing the encryption",
+    unlockingStart: "Starting…",
+    unlocking: (done: number, of: number) => `${done} of ${of} files`,
+  },
+
   rail: {
     today: "Today",
     rules: "Rules",
@@ -795,9 +809,9 @@ export const strings = {
       version: (v: string) => `Lake ${v}`,
       protect: "Protect this library with a passphrase",
       protectHint:
-        "Recordings, transcripts and notes are kept encrypted on the disk, and Lake asks for the passphrase each time it opens.",
+        "Encrypts your recordings, transcripts and notes, so that only your passphrase opens them. Lake asks for it each time it starts.",
       protectedHint:
-        "On. Recordings, transcripts and notes are kept encrypted on the disk. To turn it off, run \"lake unprotect\" in a terminal.",
+        "On. Your recordings, transcripts and notes are encrypted, and Lake asks for your passphrase each time it starts. Switch this off to store them without encryption again.",
       touchId: "Open with Touch ID",
       touchIdHint:
         "Your fingerprint opens the library in place of the passphrase. The library's key is kept in this Mac's Keychain. The passphrase and the 24 recovery words still open it.",
@@ -806,6 +820,8 @@ export const strings = {
       protectConfirm: "Lake starts again to set this up. Nothing changes until you have chosen a passphrase.",
       protectYes: "Restart and set up",
       protectNo: "Not now",
+      unprotectConfirm: "Lake starts again and asks for your passphrase. Then it removes the encryption from every file.",
+      unprotectYes: "Restart and turn off",
     },
     export: {
       title: "Export",

@@ -7,6 +7,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+- "Protect this library with a passphrase" in Settings can be switched off again: Lake restarts, asks for your passphrase (your 24 recovery words or Touch ID work too) and removes the encryption from every file. No terminal is needed any more, and the text under the switch says in plain words what it does. If that is ever cut off, Lake finishes it the next time it starts.
+
 ## 0.5.0 (2026-12-25)
 
 - The rest of the app's action buttons have icons too (Send, Done, Save, Sync, Rebuild index, Forget, Set up, Check now and more), and three buttons that were larger than their neighbours (Try again on a failed memory, Export all now, the key page link in a connection's setup) are now the same size as them.

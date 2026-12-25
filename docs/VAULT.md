@@ -4,14 +4,14 @@ A library can be locked with a key of its own, so that its files are unreadable 
 This file is the format. It only grows.
 
 What exists today: `lake protect` turns a library into a protected one and `lake unprotect`
-turns it back (below). A library without `vault.json` is read and written exactly as
+turns it back (below), and so does a switch in the app's Settings. A library without `vault.json` is read and written exactly as
 before.
 
 The Lake app opens a protected library after asking for its passphrase (or its 24 recovery
 words) on a screen of its own. Until then it reads nothing of the library, and every part
 of the app that does starts only once it is unlocked. Quitting Lake locks it again. A library
-whose protection was being turned on or off when that stopped is not opened: the app says
-which `lake` command finishes it.
+whose protecting stopped half way is not opened: the app says which `lake` command finishes
+it.
 
 The app plays a protected library's recordings from its own memory: the recording is
 unlocked there (a compressed one decoded to the WAV the player needs), handed to the window
@@ -40,6 +40,15 @@ protect`. Until that moment nothing is written and "Not now" opens the library a
 Lake does not restart for this while it is recording or working on an import. If the locking
 is cut off, `lake protect` in a terminal goes on where it stopped.
 
+Protection is turned off with the same box. Lake starts again, so that nothing has the
+library open, and asks for the passphrase (the 24 recovery words and, where it is on, a
+fingerprint do as well) for that and not to open the library: "Keep it protected" leaves
+everything as it is. With it, every file is unlocked with the same steps as `lake
+unprotect`, the key a fingerprint opened leaves the Keychain, and the library opens as a
+plain one. Lake does not restart for this while it is recording or working on an import. If
+the unlocking is cut off, the next start of Lake asks for the passphrase again and goes on
+where it stopped; the library opens when it is done.
+
 On a Mac with Touch ID a fingerprint can open the library in place of the passphrase. It is
 off until the person says yes, and Lake asks by itself, once: "Open Lake with Touch ID?" is
 the last step of protecting a library in the app, and for a library protected without it
@@ -60,13 +69,13 @@ and is not:
   provisioning profile in the signed app, which Lake does not have.)
 - A copy of Lake built from source is signed differently at each build, so macOS asks for
   the login password when a new build reads the entry.
-- Unticking the box removes the entry. `lake unprotect` does not: untick the box first.
+- Unticking the box removes the entry, and so does turning protection off in the app.
+  `lake unprotect` does not: untick the box first.
 - `lake` in a terminal does not use it and asks for the passphrase.
 
 What a protected library does not do yet:
 
-- get unprotected or checked from the app: that is `lake unprotect` and `lake protect
-  --check` in a terminal;
+- get checked from the app: that is `lake protect --check` in a terminal;
 - run hooks, plugins' programs or your own scripts (they are handed the paths of a memory's
   files, which are locked files there, so Lake does not start them: docs/HOOKS.md,
   docs/PLUGINS.md).
