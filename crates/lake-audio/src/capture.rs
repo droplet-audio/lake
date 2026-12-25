@@ -102,6 +102,25 @@ impl Recorder {
 
     /// Start recording from an input prepared earlier.
     pub fn start_with(input: PreparedInput, path: &Path) -> Result<Recorder> {
+        Self::start_to(input, path, None)
+    }
+
+    /// Start recording into the caller's own writer, not a file the
+    /// recorder makes: `path` is only the name the take goes by. Its WAV
+    /// header says zero for the sizes until [`close_streamed`] sets them.
+    pub fn start_into(
+        input: PreparedInput,
+        path: &Path,
+        sink: Box<dyn TakeSink>,
+    ) -> Result<Recorder> {
+        Self::start_to(input, path, Some(sink))
+    }
+
+    fn start_to(
+        input: PreparedInput,
+        path: &Path,
+        sink: Option<Box<dyn TakeSink>>,
+    ) -> Result<Recorder> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)
                 .with_context(|| format!("create {}", parent.display()))?;
@@ -121,7 +140,7 @@ impl Recorder {
         std::thread::Builder::new()
             .name("lake-record".into())
             .spawn(move || {
-                let r = run(&path, input, shared2, ready_tx, stop_rx);
+                let r = run(&path, sink, input, shared2, ready_tx, stop_rx);
                 let _ = done_tx.send(r);
             })
             .context("start the recording thread")?;
@@ -203,6 +222,7 @@ fn open_device(name: Option<&str>) -> Result<(cpal::Device, String)> {
 
 fn run(
     path: &Path,
+    sink: Option<Box<dyn TakeSink>>,
     input: PreparedInput,
     shared: Arc<Shared>,
     ready: Sender<Result<String>>,
@@ -236,7 +256,11 @@ fn run(
         let _ = ready.send(Err(anyhow!("{label}: {e}")));
         bail!("cannot start");
     }
-    let mut wav = match WavWriter::create(path, rate) {
+    let made = match sink {
+        Some(sink) => WavWriter::into_sink(sink, rate),
+        None => WavWriter::create(path, rate),
+    };
+    let mut wav = match made {
         Ok(w) => w,
         Err(e) => {
             let _ = ready.send(Err(e));
@@ -343,10 +367,27 @@ fn push<T: Copy>(
     let _ = tx.send(out);
 }
 
+/// Where a take goes when not straight into a file: the caller's own
+/// writer (a protected library locks the bytes on their way to the disk).
+/// It is written in order and never gone back in, so the WAV header's sizes
+/// stay zero until the caller sets them with [`close_streamed`].
+pub trait TakeSink: Write + Send {
+    /// Everything was written: close what is behind the writer.
+    fn finish(self: Box<Self>) -> std::io::Result<()>;
+}
+
+enum Out {
+    File(BufWriter<File>),
+    Sink(Box<dyn TakeSink>),
+}
+
+/// The length of the header [`WavWriter`] writes.
+const HEADER: usize = 44;
+
 /// A streaming 16-bit mono WAV writer. The header's sizes are patched by
 /// `finish`; until then they read as zero.
 pub struct WavWriter {
-    w: BufWriter<File>,
+    w: Out,
     frames: u64,
 }
 
@@ -354,6 +395,24 @@ impl WavWriter {
     pub fn create(path: &Path, sample_rate: u32) -> Result<WavWriter> {
         let file = File::create(path).with_context(|| format!("create {}", path.display()))?;
         let mut w = BufWriter::new(file);
+        Self::header(&mut w, sample_rate)?;
+        Ok(WavWriter {
+            w: Out::File(w),
+            frames: 0,
+        })
+    }
+
+    /// Writes into `sink`, which cannot be gone back in: `finish` leaves
+    /// the header's sizes at zero, for [`close_streamed`] to set.
+    pub fn into_sink(mut sink: Box<dyn TakeSink>, sample_rate: u32) -> Result<WavWriter> {
+        Self::header(&mut sink, sample_rate)?;
+        Ok(WavWriter {
+            w: Out::Sink(sink),
+            frames: 0,
+        })
+    }
+
+    fn header(w: &mut dyn Write, sample_rate: u32) -> Result<()> {
         let block_align = 2u16;
         let byte_rate = sample_rate * block_align as u32;
         w.write_all(b"RIFF")?;
@@ -369,7 +428,7 @@ impl WavWriter {
         w.write_all(&16u16.to_le_bytes())?;
         w.write_all(b"data")?;
         w.write_all(&0u32.to_le_bytes())?;
-        Ok(WavWriter { w, frames: 0 })
+        Ok(())
     }
 
     pub fn write(&mut self, samples: &[i16]) -> Result<()> {
@@ -377,27 +436,128 @@ impl WavWriter {
         for s in samples {
             bytes.extend_from_slice(&s.to_le_bytes());
         }
-        self.w.write_all(&bytes)?;
+        match &mut self.w {
+            Out::File(w) => w.write_all(&bytes)?,
+            Out::Sink(w) => w.write_all(&bytes)?,
+        }
         self.frames += samples.len() as u64;
         Ok(())
     }
 
-    /// Patch the sizes and flush. Returns the number of frames written.
-    pub fn finish(mut self) -> Result<u64> {
-        let data = (self.frames * 2).min(u32::MAX as u64) as u32;
-        self.w.flush()?;
-        self.w.seek(SeekFrom::Start(4))?;
-        self.w.write_all(&(36 + data).to_le_bytes())?;
-        self.w.seek(SeekFrom::Start(40))?;
-        self.w.write_all(&data.to_le_bytes())?;
-        self.w.flush()?;
+    /// Patch the sizes (in a file) and flush. Returns the number of frames
+    /// written.
+    pub fn finish(self) -> Result<u64> {
+        match self.w {
+            Out::File(mut w) => {
+                let data = wav_data_size(self.frames * 2);
+                w.flush()?;
+                w.seek(SeekFrom::Start(4))?;
+                w.write_all(&(36 + data).to_le_bytes())?;
+                w.seek(SeekFrom::Start(40))?;
+                w.write_all(&data.to_le_bytes())?;
+                w.flush()?;
+            }
+            Out::Sink(w) => w.finish()?,
+        }
         Ok(self.frames)
     }
 }
 
+/// The size a WAV header gives for `bytes` of samples: it has 32 bits.
+fn wav_data_size(bytes: u64) -> u32 {
+    bytes.min(u32::MAX as u64) as u32
+}
+
+/// Ends a take that went through a [`TakeSink`]: `wav` is what was written
+/// (all of it, or after a crash as much as could be read back). Half a
+/// frame at the end is cut off and the header's sizes are set, which makes
+/// it the file [`WavWriter::create`] would have written. Returns the frames
+/// it holds and whether `wav` was changed. Fails for bytes [`WavWriter`]
+/// did not write.
+pub fn close_streamed(wav: &mut Vec<u8>) -> Result<(u64, bool)> {
+    if wav.len() < HEADER || &wav[..4] != b"RIFF" || &wav[8..16] != b"WAVEfmt " {
+        bail!("not a take of Lake's recorder");
+    }
+    let before = (wav.len(), wav[4..8].to_vec(), wav[40..44].to_vec());
+    let samples = (wav.len() - HEADER) / 2 * 2;
+    wav.truncate(HEADER + samples);
+    let data = wav_data_size(samples as u64);
+    wav[4..8].copy_from_slice(&(36 + data).to_le_bytes());
+    wav[40..44].copy_from_slice(&data.to_le_bytes());
+    let changed = before != (wav.len(), wav[4..8].to_vec(), wav[40..44].to_vec());
+    Ok((samples as u64 / 2, changed))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::WavWriter;
+    use super::{close_streamed, TakeSink, WavWriter};
+    use std::sync::{Arc, Mutex};
+
+    /// A sink that keeps what it is given, and whether it was finished.
+    #[derive(Clone, Default)]
+    struct Kept(Arc<Mutex<(Vec<u8>, bool)>>);
+    impl std::io::Write for Kept {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().0.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    impl TakeSink for Kept {
+        fn finish(self: Box<Self>) -> std::io::Result<()> {
+            self.0.lock().unwrap().1 = true;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_take_written_into_a_sink_is_closed_into_the_file_the_recorder_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("take.wav");
+        let samples: Vec<i16> = (0..30_000).map(|i| (i % 2000 - 1000) as i16).collect();
+        let mut file = WavWriter::create(&path, 48_000).unwrap();
+        let kept = Kept::default();
+        let mut sink = WavWriter::into_sink(Box::new(kept.clone()), 48_000).unwrap();
+        for part in samples.chunks(7000) {
+            file.write(part).unwrap();
+            sink.write(part).unwrap();
+        }
+        assert_eq!(file.finish().unwrap(), 30_000);
+        assert_eq!(sink.finish().unwrap(), 30_000);
+        let (mut streamed, finished) = kept.0.lock().unwrap().clone();
+        assert!(finished);
+        let written = std::fs::read(&path).unwrap();
+        // the sizes are not known while it is written
+        assert_ne!(streamed, written);
+        assert_eq!(streamed[4..8], [0; 4]);
+        assert_eq!(close_streamed(&mut streamed).unwrap(), (30_000, true));
+        assert!(streamed == written);
+        // closing it again changes nothing
+        assert_eq!(close_streamed(&mut streamed).unwrap(), (30_000, false));
+
+        // cut off in the middle of a frame, as a crash leaves it: whole frames stay
+        let mut cut = written[..44 + 1001].to_vec();
+        assert_eq!(close_streamed(&mut cut).unwrap(), (500, true));
+        assert_eq!(cut.len(), 44 + 1000);
+        assert_eq!(cut[44..], written[44..1044]);
+        std::fs::write(&path, &cut).unwrap();
+        assert_eq!(crate::decode_file(&path).unwrap().frames(), 500);
+        // the header alone is a take with nothing in it
+        let mut empty = written[..44].to_vec();
+        assert_eq!(close_streamed(&mut empty).unwrap().0, 0);
+        // and other bytes are not touched
+        for not in [
+            &b"RIFF"[..],
+            &[0u8; 64][..],
+            &b"fLaC and then some more bytes to make it longer than a header"[..],
+        ] {
+            let mut bytes = not.to_vec();
+            assert!(close_streamed(&mut bytes).is_err());
+            assert_eq!(bytes, not);
+        }
+    }
 
     #[test]
     fn wav_round_trips_through_the_decoder() {

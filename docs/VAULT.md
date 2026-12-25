@@ -18,15 +18,24 @@ unlocked there (a compressed one decoded to the WAV the player needs), handed to
 in parts through the `lake-audio` protocol, and let go when another is played. No copy is
 written to the disk, in the library or in the app's cache.
 
+A recording made in a protected library (the app's Record button, `lake record`) is locked
+as the sound comes in: the take in `inbox/` is a locked file from its first piece, and no
+plain sound is written to the disk at any time. When the recording stops, Lake sets the
+sizes at the head of the take, which it could not know while it was written
+(`library::finish_take`), and the take comes in like any other. A take that a crash or a
+power cut ended keeps every whole piece that reached the disk (at most the last 64 KiB of
+sound is lost, under a second from most microphones): the app ends it and brings it in the
+next time the library is unlocked there, once nothing has written to it for ten seconds. A
+take that cannot be read at a place before its last piece is not cut there: it stays in
+`inbox/` as it is.
+
 What a protected library does not do yet:
 
 - get protected, unprotected or checked from the app: that is `lake protect` and
   `lake unprotect` in a terminal;
 - run hooks, plugins' programs or your own scripts (they are handed the paths of a memory's
   files, which are locked files there, so Lake does not start them: docs/HOOKS.md,
-  docs/PLUGINS.md);
-- record (a take is written as a plain file as the sound comes in, so `lake record` and
-  the app's Record button refuse).
+  docs/PLUGINS.md).
 
 `lake protect` removes the copies the app's player made before the library was protected
 and, run again, locks any plain file it finds where locked files live.

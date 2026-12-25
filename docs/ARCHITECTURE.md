@@ -165,7 +165,9 @@ then a memory comes back by moving its folder under `memories/` and running `lak
 a Droplet clip's copies under `droplet/` do not come back with it.
 
 `inbox/` holds a recording from the moment Record is pressed until its import succeeds
-(then the copy inside the memory is the only one). A crash leaves the WAV there.
+(then the copy inside the memory is the only one). A crash leaves the WAV there. In a
+protected library the take is a locked file as it is written, and the app brings in what a
+crash left the next time it opens the library (docs/VAULT.md).
 
 The library folder belongs to one account: on macOS and Linux `Library::open_or_create` makes
 it with rights for its owner only (`0700`) and takes the group's and everyone else's rights
@@ -189,7 +191,8 @@ other `lake` command asks for the passphrase of a protected library first. Such 
 runs no hooks and starts no plugin's program. The app asks for its passphrase before it
 reads anything (`library_lock`, `unlock_library`: its state, worker and watchers start once
 it is unlocked), plays its recordings from memory through a protocol of its own (no plain
-copy on the disk: docs/UI-API.md), and does not record there yet. A Droplet
+copy on the disk: docs/UI-API.md), and records there into a take that is locked as the
+sound comes in (`library::start_take`, `library::finish_take`). A Droplet
 sync writes its copies through the same door (`library::write_durable`: flushed, then read
 back through the key), so they are locked files there. Format and what is still missing:
 docs/VAULT.md.

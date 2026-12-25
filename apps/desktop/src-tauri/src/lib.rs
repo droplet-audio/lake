@@ -698,9 +698,6 @@ fn import_paths(app: AppHandle, state: State<AppState>, paths: Vec<String>) -> C
 /// `lake://recording` event says when audio is flowing (or why it is not).
 #[tauri::command]
 fn start_recording(app: AppHandle, state: State<AppState>) -> CmdResult<RecordingStatus> {
-    if let Some(why) = cannot_record(&state.lib) {
-        return Err(why.into());
-    }
     {
         let mut slot = state.recording.lock().unwrap();
         if !matches!(*slot, RecSlot::Idle) {
@@ -717,8 +714,8 @@ fn start_recording(app: AppHandle, state: State<AppState>) -> CmdResult<Recordin
             Some(p) => Ok(p),
             None => lake_audio::capture::PreparedInput::open(None),
         };
-        let started = match input.and_then(|p| lake_audio::capture::Recorder::start_with(p, &path))
-        {
+        // in a protected library the take is locked as it is written
+        let started = match input.and_then(|p| lake_core::library::start_take(p, &path)) {
             Ok(r) => r,
             Err(e) => {
                 *shared.lock().unwrap() = RecSlot::Idle;
@@ -791,6 +788,8 @@ fn stop_recording(app: AppHandle, state: State<AppState>) -> CmdResult<Recording
         }
     };
     let rec = active.recorder.stop().map_err(err)?;
+    // a locked take gets the sizes its header could not have while it was written
+    lake_core::library::finish_take(&rec.path).map_err(err)?;
     if rec.duration_ms < MIN_RECORDING_MS {
         let _ = std::fs::remove_file(&rec.path);
         return Ok(RecordingResult {
@@ -2134,6 +2133,56 @@ fn labelled_by_this_lake(_dir: &std::path::Path) -> bool {
     true
 }
 
+/// How long a take in the inbox must have lain unwritten before Lake takes
+/// it for one that a crash left. A take that is being recorded, by `lake
+/// record` or by a second Lake window, is written to more than once a second.
+const TAKE_AT_REST: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Whether nothing wrote to `take` for `rest`. A file whose time cannot be
+/// read, or lies in the future, is not at rest.
+fn at_rest(take: &Path, rest: std::time::Duration) -> bool {
+    std::fs::metadata(take)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|at| at.elapsed().ok())
+        .is_some_and(|age| age >= rest)
+}
+
+/// Takes that a crash or a power cut left in a protected library's inbox.
+/// Each is ended (`library::finish_take` keeps every whole piece that was
+/// recorded) and then comes in like any other take. A take written to
+/// within `rest` is looked at once more after `rest`, and left alone if it
+/// is still being written. One with nothing in it, or that cannot be read,
+/// stays where it is. So does a take left in a plain library, as before:
+/// it is a WAV file a person can open.
+fn leftover_takes(lib: &Library, rest: std::time::Duration) -> Vec<PathBuf> {
+    if !lib.is_protected() {
+        return Vec::new();
+    }
+    let Ok(inbox) = std::fs::read_dir(lib.root.join("inbox")) else {
+        return Vec::new();
+    };
+    let mut takes: Vec<PathBuf> = inbox
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("wav")))
+        .collect();
+    takes.sort();
+    if takes.iter().any(|take| !at_rest(take, rest)) {
+        std::thread::sleep(rest);
+    }
+    takes.retain(|take| at_rest(take, rest));
+    takes.retain(|take| match lake_core::library::finish_take(take) {
+        Ok(Some(frames)) => frames > 0,
+        Ok(None) => false,
+        Err(e) => {
+            tracing::warn!("a take left in the inbox: {e:#}");
+            false
+        }
+    });
+    takes
+}
+
 fn startup_jobs(lib: &Library, index: &Index) -> Vec<Job> {
     let mut jobs: Vec<Job> = index
         .list(100_000)
@@ -2302,16 +2351,6 @@ fn half_switched(lib: &Library) -> anyhow::Result<Option<String>> {
     )))
 }
 
-/// A take is written to the disk as the sound comes in, as a plain file, so
-/// a protected library does not record yet. The reason, or `None` for a
-/// plain library.
-fn cannot_record(lib: &Library) -> Option<&'static str> {
-    lib.is_protected().then_some(
-        "Recording does not work in a protected library yet: record with another program \
-         and import the file.",
-    )
-}
-
 /// What the app keeps of a library while it runs, and the work its last run
 /// left: memories not finished, Droplet clips copied but not yet in the
 /// library. A protected library gets here only unlocked: its index does not
@@ -2348,6 +2387,16 @@ fn start(app: &AppHandle, lib: &Library) -> anyhow::Result<()> {
     let (state, rx) = open_state(lib)?;
     let (queued, status) = (state.queued.clone(), state.status.clone());
     let (inflight, router) = (state.inflight.clone(), state.router.clone());
+    {
+        // takes a crash left in a protected library's inbox come in
+        let (lib, jobs, queued) = (lib.clone(), state.jobs.clone(), state.queued.clone());
+        std::thread::spawn(move || {
+            for take in leftover_takes(&lib, TAKE_AT_REST) {
+                *queued.lock().unwrap() += 1;
+                let _ = jobs.send(Job::ImportOwned(take));
+            }
+        });
+    }
     {
         let slot = state.router.clone();
         std::thread::spawn(move || router_idler(slot));
@@ -2784,7 +2833,6 @@ mod tests {
         let lock = lock_of(&lib);
         assert!(!lock.protected && !lock.locked, "{lock:?}");
         assert_eq!(half_switched(&lib).unwrap(), None);
-        assert_eq!(cannot_record(&lib), None);
         let (state, _jobs) = open_state(&lib).unwrap();
         assert_eq!(state.index.lock().unwrap().count().unwrap(), 0);
         // and it has nothing to unlock
@@ -2825,8 +2873,6 @@ mod tests {
         // the recording waiting for its transcript is picked up, as at any start
         assert!(matches!(jobs.try_recv(), Ok(Job::Resume(_))));
         assert!(jobs.try_recv().is_err());
-        // the app does not record into it yet
-        assert!(cannot_record(&lib).is_some());
     }
 
     #[test]
@@ -2974,6 +3020,82 @@ mod tests {
             audio_response(&[], Some("bytes=0-")).status(),
             StatusCode::RANGE_NOT_SATISFIABLE
         );
+    }
+
+    #[test]
+    fn a_take_a_crash_left_in_a_protected_library_comes_in_at_the_next_start() {
+        use lake_audio::capture::WavWriter;
+        let tmp = tempfile::tempdir().unwrap();
+        let (lib, _key) = protected(tmp.path(), "correct horse battery");
+        unlock(&lib, "correct horse battery".into()).unwrap();
+        let inbox = lib.root.join("inbox");
+        let samples: Vec<i16> = (0..200_000u32)
+            .map(|i| (i.wrapping_mul(2_654_435_761) >> 16) as i16)
+            .collect();
+        // one take the program died on, and one that only just began
+        let crashed = inbox.join("Recording 2026-12-24 09.00.00.wav");
+        let sink = lake_core::library::take_sink(&crashed).unwrap().unwrap();
+        let mut take = WavWriter::into_sink(sink, 48_000).unwrap();
+        take.write(&samples).unwrap();
+        std::mem::forget(take);
+        let begun = inbox.join("Recording 2026-12-24 09.05.00.wav");
+        let sink = lake_core::library::take_sink(&begun).unwrap().unwrap();
+        std::mem::forget(WavWriter::into_sink(sink, 48_000).unwrap());
+        // and a file that is no take of Lake's
+        std::fs::write(inbox.join("notes.txt"), "not audio").unwrap();
+
+        // a take somebody may still be recording is not at rest, and one
+        // that lay unwritten for an hour is
+        let hour = std::time::Duration::from_secs(3600);
+        assert!(!at_rest(&crashed, hour));
+        assert!(!at_rest(
+            &inbox.join("no such take.wav"),
+            std::time::Duration::ZERO
+        ));
+        let long_ago = std::time::SystemTime::now() - 2 * hour;
+        let file = std::fs::File::options().write(true).open(&begun).unwrap();
+        file.set_modified(long_ago).unwrap();
+        drop(file);
+        assert!(at_rest(&begun, hour));
+
+        // Lake waits for the takes to be at rest, then ends them
+        let before = std::fs::read(&crashed).unwrap();
+        let rest = std::time::Duration::from_millis(300);
+        let began = std::time::Instant::now();
+        let takes = leftover_takes(&lib, rest);
+        assert!(began.elapsed() >= rest);
+        assert_eq!(takes, vec![crashed.clone()]);
+        assert!(std::fs::read(&crashed).unwrap() != before);
+        // and finds the same again, having nothing left to write
+        let ended = std::fs::read(&crashed).unwrap();
+        assert_eq!(leftover_takes(&lib, rest), vec![crashed.clone()]);
+        assert!(std::fs::read(&crashed).unwrap() == ended);
+        let (state, _jobs) = open_state(&lib).unwrap();
+        // it is a whole WAV file now, still locked, with all but its last piece
+        let frames = lake_core::library::decode(&crashed).unwrap().frames();
+        assert!(frames > 200_000 - 40_000 && frames < 200_000, "{frames}");
+        assert!(lake_core::vault::is_sealed(
+            &std::fs::read(&crashed).unwrap()
+        ));
+        // and comes into the library like any take
+        let index = state.index.lock().unwrap();
+        let dir = lake_core::pipeline::ingest(&lib, &index, &crashed, &mut |_| {})
+            .unwrap()
+            .dir;
+        let memory = Library::read_memory(&dir).unwrap();
+        let source = Library::source_file(&dir, &memory).unwrap();
+        assert_eq!(
+            lake_core::library::decode(&source).unwrap().frames(),
+            frames
+        );
+        // the one with nothing in it stays where it is
+        assert!(begun.exists());
+
+        // a plain library's inbox is left alone
+        let plain = Library::open_or_create(tmp.path().join("Plain")).unwrap();
+        std::fs::create_dir_all(plain.root.join("inbox")).unwrap();
+        std::fs::write(plain.root.join("inbox").join("Recording.wav"), wav()).unwrap();
+        assert!(leftover_takes(&plain, std::time::Duration::ZERO).is_empty());
     }
 
     #[test]

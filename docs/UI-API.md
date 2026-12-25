@@ -16,7 +16,7 @@ without Tauri) the UI runs against a mock that implements the same contract.
 | `playback_audio` | `{ id }` | `string \| null`: the file the player plays for this memory. Its own audio when that is WAV; otherwise a 16-bit WAV copy (same rate and channels) in Lake's cache folder (`<app cache>/playback/<id>.wav`), made on first use, which can take seconds for a long recording. The folder is kept under 1 GB, oldest copies first, and only this account can open it. `null` when the memory has no audio. In a protected library no copy is made: the answer is `memory:<id>` (see Audio playback) |
 | `import_paths` | `{ paths: string[] }` | number of audio files found (folders are expanded); files already waiting are not queued twice but still count, so 0 means "no audio files here". A file whose audio is already in the library (same bytes, any name) makes no second memory: `lake://import-duplicate` names the one that exists |
 | `prime_recording` | – | – (looks the microphone up ahead of a click; silent, nothing opens) |
-| `start_recording` | – | Rejected with a sentence in a protected library, where a take would be a plain file. `RecordingStatus` `starting` at once; `lake://recording` says when audio flows (into `<library>/inbox`) |
+| `start_recording` | – | `RecordingStatus` `starting` at once; `lake://recording` says when audio flows (into `<library>/inbox`, as a locked file in a protected library) |
 | `stop_recording` | – | `{ duration_ms, imported }`; the take is queued like an import, or dropped when under 500 ms; during `starting` it cancels; when nothing is recording it returns `{ duration_ms: 0, imported: false }` (a second click is not an error) |
 | `recording_state` | – | `RecordingStatus` |
 | `resume_memory` | `{ id }` | – |

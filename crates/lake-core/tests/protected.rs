@@ -1116,3 +1116,150 @@ fn a_hook_runs_in_a_plain_library_and_not_in_a_protected_one() -> Result<()> {
     assert_nothing_plain(&lib);
     Ok(())
 }
+
+/// Samples that never repeat within a locked piece, so a part of them is
+/// found only where it was written.
+fn take_samples(n: usize) -> Vec<i16> {
+    (0..n)
+        .map(|i| ((i as u32).wrapping_mul(2_654_435_761) >> 16) as i16)
+        .collect()
+}
+
+/// The WAV file Lake's recorder writes for `samples` into a plain library.
+fn plain_take(tmp: &Path, samples: &[i16]) -> Vec<u8> {
+    let path = tmp.join("plain take.wav");
+    let mut w = lake_audio::capture::WavWriter::create(&path, 48_000).unwrap();
+    w.write(samples).unwrap();
+    w.finish().unwrap();
+    std::fs::read(&path).unwrap()
+}
+
+#[test]
+fn a_take_is_locked_as_it_is_recorded_and_ends_as_the_file_a_plain_library_gets() -> Result<()> {
+    use lake_audio::capture::WavWriter;
+    let tmp = tempfile::tempdir()?;
+    let (lib, _key) = protected_library(&tmp.path().join("Lake"))?;
+    let path = lib.root.join("inbox").join("Recording.wav");
+    // 6 s at 48 kHz: several locked pieces
+    let samples = take_samples(288_000);
+    let want = plain_take(tmp.path(), &samples);
+
+    let sink = lake_core::library::take_sink(&path)?.expect("a locking writer");
+    let mut take = WavWriter::into_sink(sink, 48_000)?;
+    for (i, part) in samples.chunks(4800).enumerate() {
+        take.write(part)?;
+        if i == 30 {
+            // while it is being recorded: a locked file, with no sound readable in it
+            let so_far = std::fs::read(&path)?;
+            assert!(vault::is_sealed(&so_far) && so_far.len() > 128 * 1024);
+            assert!(!holds(&so_far, "RIFF") && !holds(&so_far, "WAVEfmt"));
+            assert!(!so_far.windows(64).any(|w| w == &want[1044..1108]));
+        }
+    }
+    assert_eq!(take.finish()?, 288_000);
+    // written, its header still says zero: ending it sets the sizes
+    assert_ne!(lake_core::library::read(&path)?, want);
+    assert_eq!(lake_core::library::finish_take(&path)?, Some(288_000));
+    assert!(lake_core::library::read(&path)? == want);
+    assert!(vault::is_sealed(&std::fs::read(&path)?));
+    assert_eq!(lake_core::library::decode(&path)?.frames(), 288_000);
+    // ending it twice writes nothing
+    let written = std::fs::read(&path)?;
+    assert_eq!(lake_core::library::finish_take(&path)?, Some(288_000));
+    assert!(std::fs::read(&path)? == written);
+    assert_eq!(files_under(&lib.root.join("inbox")), vec![path.clone()]);
+
+    // while the library is locked no take is started, and none is ended
+    lib.lock();
+    assert!(lake_core::library::take_sink(&lib.root.join("inbox").join("Other.wav")).is_err());
+    assert!(lake_core::library::finish_take(&path).is_err());
+    assert!(std::fs::read(&path)? == written);
+    assert_eq!(files_under(&lib.root.join("inbox")), vec![path]);
+    Ok(())
+}
+
+#[test]
+fn a_take_cut_short_by_a_crash_keeps_every_whole_piece_recorded_before_it() -> Result<()> {
+    use lake_audio::capture::WavWriter;
+    let tmp = tempfile::tempdir()?;
+    let (lib, _key) = protected_library(&tmp.path().join("Lake"))?;
+    let samples = take_samples(288_000);
+    let want = plain_take(tmp.path(), &samples);
+    let piece = 64 * 1024;
+
+    // the program dies: the writer is never finished
+    let crashed = lib.root.join("inbox").join("Crashed.wav");
+    let sink = lake_core::library::take_sink(&crashed)?.expect("a locking writer");
+    let mut take = WavWriter::into_sink(sink, 48_000)?;
+    take.write(&samples)?;
+    std::mem::forget(take);
+    let frames = lake_core::library::finish_take(&crashed)?.expect("a locked take");
+    // at most the last piece is gone
+    let kept = 44 + frames as usize * 2;
+    assert!(kept + piece >= want.len() && kept < want.len(), "{frames}");
+    let saved = lake_core::library::read(&crashed)?;
+    assert_eq!(saved.len(), kept);
+    assert!(saved[44..] == want[44..kept]);
+    assert_eq!(
+        lake_core::library::decode(&crashed)?.frames() as u64,
+        frames
+    );
+    assert!(vault::is_sealed(&std::fs::read(&crashed)?));
+
+    // the power goes in the middle of a write: the file ends inside a piece
+    let torn = lib.root.join("inbox").join("Torn.wav");
+    let sink = lake_core::library::take_sink(&torn)?.expect("a locking writer");
+    let mut take = WavWriter::into_sink(sink, 48_000)?;
+    take.write(&samples)?;
+    std::mem::forget(take);
+    let on_disk = std::fs::read(&torn)?;
+    std::fs::write(&torn, &on_disk[..on_disk.len() - 1000])?;
+    let torn_frames = lake_core::library::finish_take(&torn)?.expect("a locked take");
+    assert!(
+        torn_frames > 0 && torn_frames < frames,
+        "{torn_frames} of {frames}"
+    );
+    let saved = lake_core::library::read(&torn)?;
+    assert!(saved[44..] == want[44..44 + torn_frames as usize * 2]);
+
+    // a take damaged in its middle is not cut there: it is left as it is
+    let damaged = lib.root.join("inbox").join("Damaged.wav");
+    let sink = lake_core::library::take_sink(&damaged)?.expect("a locking writer");
+    let mut take = WavWriter::into_sink(sink, 48_000)?;
+    take.write(&samples)?;
+    take.finish()?;
+    let mut on_disk = std::fs::read(&damaged)?;
+    let middle = on_disk.len() / 2;
+    on_disk[middle] ^= 1;
+    std::fs::write(&damaged, &on_disk)?;
+    let refused = lake_core::library::finish_take(&damaged).unwrap_err();
+    assert!(
+        format!("{refused:#}").contains("left as it is"),
+        "{refused:#}"
+    );
+    assert!(std::fs::read(&damaged)? == on_disk);
+
+    // nothing but the file's start reached the disk: no take, and the file is left
+    let empty = lib.root.join("inbox").join("Empty.wav");
+    let sink = lake_core::library::take_sink(&empty)?.expect("a locking writer");
+    std::mem::forget(WavWriter::into_sink(sink, 48_000)?);
+    let before = std::fs::read(&empty)?;
+    assert_eq!(lake_core::library::finish_take(&empty)?, Some(0));
+    assert!(std::fs::read(&empty)? == before);
+    Ok(())
+}
+
+#[test]
+fn a_plain_library_records_into_the_file_itself() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let lib = Library::open_or_create(tmp.path().join("Lake"))?;
+    let path = lib.root.join("inbox").join("Recording.wav");
+    assert!(lake_core::library::take_sink(&path)?.is_none());
+    assert!(!path.exists());
+    let want = plain_take(tmp.path(), &take_samples(4800));
+    std::fs::create_dir_all(path.parent().unwrap())?;
+    std::fs::write(&path, &want)?;
+    assert_eq!(lake_core::library::finish_take(&path)?, None);
+    assert!(std::fs::read(&path)? == want);
+    Ok(())
+}

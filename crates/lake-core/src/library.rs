@@ -405,6 +405,111 @@ pub fn write_durable(path: &Path, data: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// A take on its way into a protected library: locked 64 KiB at a time as
+/// the recorder hands it over, so that what is on the disk at any moment,
+/// and what a crash leaves there, is a locked file.
+struct LockedTake(crate::vault::Sealing<std::fs::File>);
+
+impl std::io::Write for LockedTake {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.write(buf)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
+}
+
+impl lake_audio::capture::TakeSink for LockedTake {
+    fn finish(self: Box<Self>) -> std::io::Result<()> {
+        self.0.finish()?.sync_all()
+    }
+}
+
+/// Where a recording being made into `path` is written, when that is not
+/// the file itself: in a protected library, a writer that locks it on the
+/// way (the file is made here, and the library must be unlocked). `None`
+/// everywhere else: the recorder writes the file as it always did. A take
+/// that went through the writer is ended with [`finish_take`].
+pub fn take_sink(path: &Path) -> Result<Option<Box<dyn lake_audio::capture::TakeSink>>> {
+    let Some(lock) =
+        crate::vault::open::lock_for(path).with_context(|| format!("write {}", path.display()))?
+    else {
+        return Ok(None);
+    };
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
+    }
+    let file = std::fs::File::create(path).with_context(|| format!("create {}", path.display()))?;
+    let sealing = lock
+        .sealing(file)
+        .with_context(|| format!("lock {}", path.display()))?;
+    Ok(Some(Box::new(LockedTake(sealing))))
+}
+
+/// Starts recording into `path`: into the file itself, or in a protected
+/// library through [`take_sink`]. A locked take that does not start leaves
+/// no file. Stop the recorder, then end the take with [`finish_take`].
+pub fn start_take(
+    input: lake_audio::capture::PreparedInput,
+    path: &Path,
+) -> Result<lake_audio::capture::Recorder> {
+    use lake_audio::capture::Recorder;
+    match take_sink(path)? {
+        None => Recorder::start_with(input, path),
+        Some(sink) => Recorder::start_into(input, path, sink).inspect_err(|_| {
+            let _ = std::fs::remove_file(path);
+        }),
+    }
+}
+
+/// Ends a take recorded through [`take_sink`], whose WAV header could not
+/// be given its sizes while it was written. Everything the file holds is
+/// read back (after a crash or a power cut, every locked piece that is
+/// whole: at most the last 64 KiB of sound are gone), the sizes are set and
+/// the take is written again, locked, with [`write_durable`]. Returns the
+/// frames it holds: 0 when nothing was recorded, and then the file is left
+/// as it is. A plain file is not a take of that kind: `None`, untouched.
+/// A take that cannot be read at a place before its last piece (a damaged
+/// disk, a changed file) is an error and is left as it is too: what comes
+/// after that place is not thrown away.
+pub fn finish_take(path: &Path) -> Result<Option<u64>> {
+    use std::io::Read;
+    // a locked file's pieces: 64 KiB of content, 16 bytes of seal each
+    const PIECE: u64 = 64 * 1024;
+    const SEALED_PIECE: u64 = PIECE + 16;
+    // more than the text at the head of a locked file (about 1.7 KB)
+    const HEAD: u64 = 8 * 1024;
+    let named = || format!("finish {}", path.display());
+    let on_disk = std::fs::metadata(path).with_context(named)?.len();
+    let (mut source, locked) = open_either(path).with_context(named)?;
+    if !locked {
+        return Ok(None);
+    }
+    let mut wav = Vec::new();
+    // a take cut short ends in an error: what was read before it is the take
+    let cut_short = match source.read_to_end(&mut wav) {
+        Ok(_) => false,
+        Err(e) => {
+            let whole = wav.len() as u64 / PIECE * SEALED_PIECE;
+            if on_disk > whole + SEALED_PIECE + HEAD {
+                return Err(e)
+                    .context("it cannot be read before its end, and is left as it is")
+                    .with_context(named);
+            }
+            true
+        }
+    };
+    drop(source);
+    if wav.is_empty() {
+        return Ok(Some(0));
+    }
+    let (frames, changed) = lake_audio::capture::close_streamed(&mut wav).with_context(named)?;
+    if frames > 0 && (changed || cut_short) {
+        write_durable(path, &wav).with_context(named)?;
+    }
+    Ok(Some(frames))
+}
+
 /// [`append`], flushed to the disk before it returns. A locked file is
 /// written again whole with [`write_durable`].
 pub fn append_durable(path: &Path, data: &[u8]) -> Result<()> {
