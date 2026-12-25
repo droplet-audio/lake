@@ -1,14 +1,17 @@
 //! Asking the person at the computer for their fingerprint: Touch ID on a
-//! Mac. Lake asks before it takes a protected library's key from the Keychain
-//! (docs/VAULT.md). Nothing else here: no password fallback, because Lake's
+//! Mac. Lake asks before it opens a protected library with the key in the
+//! Keychain (docs/VAULT.md). Nothing else here: no password fallback, because Lake's
 //! own passphrase screen is the other way in.
 //!
-//! Other systems have no such check in Lake yet: `available` is false there.
+//! Other systems have no such check in Lake yet: `reader` says so there.
 
-/// Whether a fingerprint can be asked for now: the computer has the reader
-/// and a finger is enrolled.
-pub fn available() -> bool {
-    imp::available()
+/// Whether a fingerprint can be asked for on this computer right now. `Ok`:
+/// it has the reader and a finger is enrolled. `Err(Some(why))`: this system
+/// has such a check and it cannot be used now, in the system's own words (no
+/// reader, no finger enrolled, the lid is shut, locked after failed tries).
+/// `Err(None)`: Lake has no fingerprint check on this system.
+pub fn reader() -> Result<(), Option<String>> {
+    imp::reader()
 }
 
 /// Asks for the fingerprint, saying "Lake is trying to `reason`." Waits
@@ -27,9 +30,10 @@ mod imp {
 
     const POLICY: LAPolicy = LAPolicy::DeviceOwnerAuthenticationWithBiometrics;
 
-    pub fn available() -> bool {
+    pub fn reader() -> Result<(), Option<String>> {
         let context = unsafe { LAContext::new() };
-        unsafe { context.canEvaluatePolicy_error(POLICY) }.is_ok()
+        unsafe { context.canEvaluatePolicy_error(POLICY) }
+            .map_err(|why| Some(why.localizedDescription().to_string()))
     }
 
     pub fn check(reason: &str) -> Result<(), String> {
@@ -63,8 +67,8 @@ mod imp {
 
 #[cfg(not(target_os = "macos"))]
 mod imp {
-    pub fn available() -> bool {
-        false
+    pub fn reader() -> Result<(), Option<String>> {
+        Err(None)
     }
 
     pub fn check(_reason: &str) -> Result<(), String> {

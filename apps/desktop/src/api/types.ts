@@ -234,6 +234,8 @@ export interface LibraryLock {
   can_protect: boolean;
   /** Whether a fingerprint (Touch ID on a Mac) opens this library on this computer. */
   touch_id: TouchId;
+  /** A protected library on a computer whose fingerprint check cannot be used now: the system's reason. */
+  touch_id_why: string | null;
 }
 
 /** `unavailable`: a plain library, or no fingerprint check Lake can use here. `on`: `unlockWithTouchId` opens the library. */

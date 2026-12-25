@@ -34,7 +34,7 @@ interface Props {
   onUpdatePrefs: (prefs: { auto?: boolean; channel?: UpdateChannel }) => Promise<void>;
   onUpdateRestart: () => void;
   /** Whether the library is a protected one, and whether this build can make it one. */
-  protection: Pick<LibraryLock, "protected" | "can_protect" | "touch_id">;
+  protection: Pick<LibraryLock, "protected" | "can_protect" | "touch_id" | "touch_id_why">;
   /** Lets a fingerprint open the library, or no longer; rejects with a sentence when the fingerprint is not given. */
   onTouchId: (on: boolean) => Promise<void>;
   /** Lake starts again to set protection up; rejects with a sentence when it cannot right now. */
@@ -213,17 +213,20 @@ export function Settings({
             </div>
           </div>
         )}
-        {protection.touch_id !== "unavailable" && (
+        {(protection.touch_id !== "unavailable" || protection.touch_id_why !== null) && (
           <label className="field">
             <span className="field__label">
               <span>{s.library.touchId}</span>
-              <span className="field__hint">{touchIdError ?? s.library.touchIdHint}</span>
+              <span className="field__hint">
+                {touchIdError ??
+                  (protection.touch_id_why !== null ? s.library.touchIdNotNow(protection.touch_id_why) : s.library.touchIdHint)}
+              </span>
             </span>
             <input
               type="checkbox"
               className="switch"
               checked={protection.touch_id === "on"}
-              disabled={busy === "touchid"}
+              disabled={busy === "touchid" || protection.touch_id === "unavailable"}
               onChange={(e) => {
                 const on = e.target.checked;
                 setTouchIdError(null);
