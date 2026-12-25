@@ -42,6 +42,7 @@ import type {
   UpdateInfo,
   UpdatePhase,
   TouchId,
+  LibraryLock,
 } from "./types";
 
 // ---------- tiny event bus ----------
@@ -1150,9 +1151,24 @@ export function createMockApi(): LakeApi {
 
   // `?library=locked`: a protected library, shut until its passphrase is typed
   // `?library=protect`: a plain one that was asked to be protected in Settings
-  let protectedLibrary = params.get("library") === "locked";
+  // `?library=unprotect`: a protected one whose protection was switched off in Settings
+  // `?library=unfinished`: a protected one whose unlocking was cut off
+  const asked = params.get("library");
+  let protectedLibrary = asked === "locked" || asked === "unprotect" || asked === "unfinished";
   let locked = protectedLibrary;
-  let settingUp = params.get("library") === "protect";
+  let settingUp = asked === "protect";
+  let turningOff: LibraryLock["turning_off"] = asked === "unprotect" ? "asked" : asked === "unfinished" ? "unfinished" : null;
+  const unprotect = async () => {
+    const files = store.size * 6;
+    for (let done = 1; done <= files; done++) {
+      await new Promise((r) => setTimeout(r, 40));
+      bus.emit("lake://unprotecting", [done, files]);
+    }
+    protectedLibrary = false;
+    locked = false;
+    turningOff = null;
+    return { files, bytes: files * 400_000, left: 0 };
+  };
   let chosen = false;
   // `?touchid=on` or `off`: a computer with a fingerprint reader; `notnow`: one whose reader cannot be used
   let touchId: TouchId = params.get("touchid") === "on" ? "on" : params.get("touchid") === "off" ? "off" : "unavailable";
@@ -1164,6 +1180,7 @@ export function createMockApi(): LakeApi {
       protected: protectedLibrary,
       locked,
       setting_up: settingUp,
+      turning_off: turningOff,
       can_protect: !protectedLibrary,
       touch_id: protectedLibrary ? touchId : "unavailable",
       touch_id_why: protectedLibrary ? touchIdWhy : null,
@@ -1210,6 +1227,27 @@ export function createMockApi(): LakeApi {
     },
     cancelProtecting: async () => {
       settingUp = false;
+    },
+    beginUnprotecting: async () => {
+      if (status.state !== "ready") throw "Lake is still working on your recordings. Try again when it is done.";
+      // the app starts again; the mock loads the page again
+      const url = new URL(window.location.href);
+      url.searchParams.set("library", "unprotect");
+      window.location.assign(url);
+    },
+    unprotectLibrary: async (secret) => {
+      await new Promise((r) => setTimeout(r, 900));
+      if (secret !== MOCK_PASSPHRASE) throw "That does not open this library. Check the passphrase, or type the 24 recovery words.";
+      return unprotect();
+    },
+    unprotectWithTouchId: async () => {
+      await new Promise((r) => setTimeout(r, 700));
+      if (touchId !== "on") throw "Touch ID is not set up for this library on this computer. Type the passphrase.";
+      return unprotect();
+    },
+    cancelUnprotecting: async () => {
+      if (turningOff === "unfinished") throw "Turning protection off was started and has to be finished before the library opens.";
+      turningOff = null;
     },
     unlockLibrary: async (secret) => {
       // checking a passphrase takes about a second by design
@@ -1629,6 +1667,7 @@ export function createMockApi(): LakeApi {
     onProgress: async (cb) => bus.on<ProgressEvent>("lake://progress", cb),
     onRecording: async (cb) => bus.on<RecordingStatus>("lake://recording", cb),
     onProtecting: async (cb) => bus.on<[number, number]>("lake://protecting", ([done, of]) => cb(done, of)),
+    onUnprotecting: async (cb) => bus.on<[number, number]>("lake://unprotecting", ([done, of]) => cb(done, of)),
     onMemoryUpdated: async (cb) => bus.on<string>("lake://memory-updated", cb),
     onImportDuplicate: async (cb) => bus.on<{ id: string; name: string }>("lake://import-duplicate", cb),
     onDeviceSync: async (cb) => bus.on<SyncEvent>("lake://device-sync", cb),
