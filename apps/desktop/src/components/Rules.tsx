@@ -7,7 +7,7 @@ import { ActionPicker } from "./ActionPicker";
 import { MakesChip, PromptStep, type Made } from "./RuleSteps";
 import { TryRule } from "./TryRule";
 import { undoLeavesScript } from "../lib/today";
-import { PlusIcon } from "./Icons";
+import { FolderIcon, PencilIcon, PlayIcon, PlusIcon, TrashIcon, UndoIcon } from "./Icons";
 import { ValueTable } from "./StepCard";
 import { strings } from "../strings";
 
@@ -358,10 +358,12 @@ function Editor({ api, rule, labels, scripts, onSave, onCancel, onDelete }: Edit
           {error ?? lacks ?? (rule ? "" : t.fromNowOn)}
         </span>
         <button type="button" className="btn btn--small" disabled={!rule} title={rule ? undefined : t.tryIt.saveFirst} aria-expanded={trying} onClick={() => setTrying((on) => !on)}>
+          <PlayIcon />
           {t.tryIt.button}
         </button>
         {onDelete && (
           <button type="button" className="btn btn--quiet btn--danger btn--small" disabled={saving} onClick={onDelete}>
+            <TrashIcon />
             {t.deleteRule}
           </button>
         )}
@@ -434,6 +436,7 @@ function Row({ rule, labels, busy, onToggle, onEdit }: { rule: RuleView; labels:
       </div>
       {onEdit && (
         <button type="button" className="btn btn--quiet btn--small" onClick={onEdit}>
+          <PencilIcon />
           {t.edit}
         </button>
       )}
@@ -540,6 +543,7 @@ export function Rules({ api, labels, onReveal, onError, onLabelsChanged, onOpen,
       <header className="rules__top">
         <p className="rules__intro">{t.intro}</p>
         <button type="button" className="btn btn--primary" disabled={editing !== null} onClick={() => setEditing("")}>
+          <PlusIcon />
           {t.newRule}
         </button>
       </header>
@@ -548,6 +552,7 @@ export function Rules({ api, labels, onReveal, onError, onLabelsChanged, onOpen,
           <h2 className="panel__title">{t.yours}</h2>
           {listing && (
             <button type="button" className="btn btn--small" title={listing.folder} onClick={() => onReveal(listing.folder)}>
+              <FolderIcon />
               {t.showFolder}
             </button>
           )}
@@ -593,9 +598,11 @@ export function Rules({ api, labels, onReveal, onError, onLabelsChanged, onOpen,
             <h2 className="panel__title">{t.plugins}</h2>
             <span className="rules__buttons">
               <button type="button" className="btn btn--small" title={plugins.scripts_folder} onClick={() => onReveal(plugins.scripts_folder)}>
+                <FolderIcon />
                 {t.showScripts}
               </button>
               <button type="button" className="btn btn--small" title={plugins.folder} onClick={() => onReveal(plugins.folder)}>
+                <FolderIcon />
                 {t.showFolder}
               </button>
             </span>
@@ -671,6 +678,7 @@ export function Rules({ api, labels, onReveal, onError, onLabelsChanged, onOpen,
                             title={undoLeavesScript(a) ? strings.today.undoKeepsScript : undefined}
                             onClick={() => undo(a.memory_id!, a.rule)}
                           >
+                            <UndoIcon />
                             {strings.today.undo}
                           </button>
                         )}

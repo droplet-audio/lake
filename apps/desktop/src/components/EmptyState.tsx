@@ -1,5 +1,5 @@
 import { strings } from "../strings";
-import { MicIcon, WaveIcon } from "./Icons";
+import { ImportIcon, MicIcon, WaveIcon } from "./Icons";
 
 interface Props {
   onRecord: () => void;
@@ -19,6 +19,7 @@ export function EmptyState({ onRecord, onPrimeRecord, onImport }: Props) {
           {strings.empty.record}
         </button>
         <button type="button" className="btn" onClick={onImport}>
+          <ImportIcon />
           {strings.empty.button}
         </button>
       </div>

@@ -67,11 +67,20 @@ p {
 
 /* ---------- controls ---------- */
 
+/* What is centred in a button is what you see: the capital letters and the
+   icon, not the text's line box, whose place around the letters differs from
+   font to font. Everything sits on one baseline, and the ::before strut, the
+   tallest thing above that baseline, pins it at half the button's height plus
+   half a capital letter (capitals are about 0.72em tall). So the space above
+   the capitals equals the space below the baseline in any font. */
 .btn {
+  --btn-h: 28px;
+  --btn-gap: var(--sp-1);
   display: inline-flex;
-  align-items: center;
-  gap: var(--sp-1);
-  height: 28px;
+  align-items: baseline;
+  gap: var(--btn-gap);
+  height: var(--btn-h);
+  line-height: 1;
   padding: 0 12px;
   border: 1px solid var(--hairline-strong);
   border-radius: var(--radius-sm);
@@ -80,6 +89,24 @@ p {
   box-shadow: var(--shadow);
   white-space: nowrap;
   transition: background-color var(--dur) var(--ease), border-color var(--dur) var(--ease), opacity var(--dur) var(--ease);
+}
+
+/* the strut: no width, and its bottom edge is the baseline; 1px is the border */
+.btn::before {
+  content: "";
+  flex: none;
+  width: 0;
+  height: calc(var(--btn-h) / 2 - 1px + 0.36em);
+  margin-right: calc(-1 * var(--btn-gap));
+}
+
+/* The icon's middle sits on the middle of a capital letter, which is the middle
+   of the button. The negative margin keeps the icon out of the line's height. */
+.btn .icon {
+  --icon: 14px;
+  position: relative;
+  top: calc(var(--icon) / 2 - 0.36em);
+  margin-top: calc(-1 * var(--icon));
 }
 
 .btn:hover {
@@ -126,7 +153,7 @@ p {
 }
 
 .btn--small {
-  height: 24px;
+  --btn-h: 24px;
   padding: 0 var(--sp-2);
   font-size: var(--fs-sm);
 }
@@ -2228,7 +2255,8 @@ button.seg__speaker:hover {
 .detail__footer {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  /* text beside buttons shares the buttons' baseline */
+  align-items: baseline;
   gap: var(--sp-2);
   padding-top: var(--sp-3);
   border-top: 1px solid var(--hairline);
@@ -2243,7 +2271,7 @@ button.seg__speaker:hover {
 
 .confirm {
   display: inline-flex;
-  align-items: center;
+  align-items: baseline;
   gap: var(--sp-2);
   color: var(--text);
 }
@@ -3572,12 +3600,11 @@ button.gmap__row:hover {
 .builder__add {
   align-self: flex-start;
   margin-left: calc(72px + var(--sp-2));
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+  --btn-gap: 6px;
 }
 
-.builder__add svg {
+.builder__add .icon {
+  --icon: 12px;
   width: 12px;
   height: 12px;
 }
@@ -3588,7 +3615,8 @@ button.gmap__row:hover {
 
 .builder__foot {
   display: flex;
-  align-items: center;
+  /* text beside buttons shares the buttons' baseline */
+  align-items: baseline;
   gap: var(--sp-2);
 }
 
@@ -3684,7 +3712,9 @@ button.gmap__row:hover {
 
 .pickbar {
   display: flex;
-  align-items: center;
+  /* text beside buttons shares the buttons' baseline */
+  align-items: baseline;
+  align-content: center;
   flex-wrap: wrap;
   gap: 2px var(--sp-1);
   min-height: 34px;
@@ -3702,9 +3732,7 @@ button.gmap__row:hover {
 }
 
 .pickbar .btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
+  --btn-gap: 4px;
 }
 
 .pickbar__chevron {
@@ -3713,6 +3741,7 @@ button.gmap__row:hover {
 
 .pickbar__clear {
   display: inline-flex;
+  align-self: center;
   align-items: center;
   justify-content: center;
   width: 26px;

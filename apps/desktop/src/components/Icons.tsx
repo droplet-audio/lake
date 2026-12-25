@@ -142,14 +142,6 @@ export function GearIcon({ className }: IconProps) {
   );
 }
 
-export function FolderIcon({ className }: IconProps) {
-  return (
-    <svg {...base(className)}>
-      <path d="M2 4.5a1 1 0 0 1 1-1h3.2l1.5 1.7H13a1 1 0 0 1 1 1v5.8a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V4.5Z" />
-    </svg>
-  );
-}
-
 export function TagIcon({ className }: IconProps) {
   return (
     <svg {...base(className)}>
@@ -200,6 +192,39 @@ export function ImportIcon({ className }: IconProps) {
   return (
     <svg {...base(className)}>
       <path d="M8 2v8M4.8 6.8 8 10l3.2-3.2M2.5 11.5v1.5a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-1.5" />
+    </svg>
+  );
+}
+
+export function FolderIcon({ className }: IconProps) {
+  return (
+    <svg {...base(className)}>
+      <path d="M2 4.1a1 1 0 0 1 1-1h3.2l1.5 1.7H13a1 1 0 0 1 1 1v5.8a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V4.1Z" />
+    </svg>
+  );
+}
+
+/** Try again, check again. */
+export function RefreshIcon({ className }: IconProps) {
+  return (
+    <svg {...base(className)}>
+      <path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v3h-3" />
+    </svg>
+  );
+}
+
+export function PencilIcon({ className }: IconProps) {
+  return (
+    <svg {...base(className)}>
+      <path d="M2.5 13.5 3 11l7.6-7.6a1.4 1.4 0 0 1 2 2L5 13l-2.5.5ZM9.6 4.4l2 2" />
+    </svg>
+  );
+}
+
+export function UndoIcon({ className }: IconProps) {
+  return (
+    <svg {...base(className)}>
+      <path d="M5.5 3 2.5 6l3 3M2.5 6h7a3.5 3.5 0 0 1 0 7H6.5" />
     </svg>
   );
 }

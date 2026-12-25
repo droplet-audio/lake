@@ -3,7 +3,7 @@ import { formatDuration, formatTime, listJoin } from "../lib/format";
 import { didLine } from "../lib/runs";
 import { groupByLabel, undoLeavesScript, type Completed, type Need } from "../lib/today";
 import { strings } from "../strings";
-import { CheckIcon } from "./Icons";
+import { CheckIcon, RefreshIcon, UndoIcon } from "./Icons";
 import { StepCard, type StepActions } from "./StepCard";
 import { AddedMarks } from "./MemoryList";
 
@@ -76,6 +76,7 @@ function NeedCard({ need, memory, ruleTitles, steps, onOpen, onDone, onResume }:
       <div className="need__actions">
         {need.kind === "failed" ? (
           <button type="button" className="btn btn--primary btn--small" onClick={() => onResume(memory.id)}>
+            <RefreshIcon />
             {strings.detail.failedRetry}
           </button>
         ) : (
@@ -136,6 +137,7 @@ export function RanItem({ ran, onUndo }: { ran: RuleActivity; onUndo: (memoryId:
           title={undoLeavesScript(ran) ? t.undoKeepsScript : undefined}
           onClick={() => onUndo(ran.memory_id!, ran.rule)}
         >
+          <UndoIcon />
           {t.undo}
         </button>
       )}
