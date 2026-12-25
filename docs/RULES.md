@@ -133,14 +133,12 @@ Plugins offer more actions (docs/PLUGINS.md): `needs-you.add`, `note.append` and
 `script.run` ship inside Lake, and `lake plugins` lists the rest. Whatever else a rule writes beside a plugin's action is handed
 to it.
 
-Lake starts every library with four rules: `default.remind-me` (a memory where you say
+Lake starts every library with two rules: `default.remind-me` (a memory where you say
 "remind me", "set a reminder" or "don't let me forget" gets the label Reminder, whatever the
-router made of it), `default.reminders` (a memory labelled
-Reminder shows in Needs you), `default.reading-list` (a memory labelled Research gets a line
-in the note "Reading list") and `default.ideas` (a memory where you say "note to self" gets
-the label Notes to self). Each can be switched off like any rule.
+router made of it) and `default.reminders` (a memory labelled
+Reminder shows in Needs you). Each can be switched off like any rule.
 
-`label.add` takes one of Lake's four labels or one of the person's own (`lake labels`,
+`label.add` takes one of Lake's three labels or one of the person's own (`lake labels`,
 kept in `lake.toml` as `[[labels]]`); a label that does not exist is an error in the rule.
 
 ## Rules made in the app
@@ -177,7 +175,7 @@ stays a straight list, done top to bottom.
 ```toml
 [[rule]]
 id = "skis"
-if = { labels.has = "research" }
+if = { text.any_of = ["look up", "find me"] }
 
 [[rule.then]]
 action = "script.run"

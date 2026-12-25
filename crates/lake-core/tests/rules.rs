@@ -268,7 +268,7 @@ fn the_person_wins_and_a_failed_action_stops_the_rest_unless_told_otherwise() {
         id = "label"
         when = ["memory.changed"]
         if = { event.field.is = "title" }
-        then = [{ action = "label.add", label = "research" }, { action = "tag.add", tag = "kept" }]
+        then = [{ action = "label.add", label = "conversation" }, { action = "tag.add", tag = "kept" }]
 
         [[rule]]
         id = "stops"
@@ -293,9 +293,9 @@ fn the_person_wins_and_a_failed_action_stops_the_rest_unless_told_otherwise() {
     assert_eq!(failed[0].data["note"], "the tag came out empty");
 
     // a label the person turned off is not put back by a rule
-    lake_core::edit::set_label(&l.lib, &l.index, None, &id, "research", Some(false)).unwrap();
+    lake_core::edit::set_label(&l.lib, &l.index, None, &id, "conversation", Some(false)).unwrap();
     let m = lake_core::edit::set_title(&l.lib, &l.index, &id, "Heat pumps").unwrap();
-    assert!(!m.labels.contains(&"research".to_string()));
+    assert!(!m.labels.contains(&"conversation".to_string()));
     assert!(m.runs["rule:label/1"].ok, "leaving it off is not a failure");
     assert_eq!(
         m.tags,
@@ -431,7 +431,7 @@ fn testing_a_rule_writes_nothing_and_explaining_says_why() {
         then = [{ action = "tag.add", tag = "long" }]
     "#,
     );
-    let id = l.quiet_memory("Note to self: learn to juggle.");
+    let id = l.quiet_memory("Note to self: remind me to learn to juggle.");
     let before = (l.read(&id).runs, l.read(&id).tags, l.log(), l.state());
     let steps = rules::test(&l.lib, &l.index, &id, "memory.ready").unwrap();
     let told: Vec<String> = steps

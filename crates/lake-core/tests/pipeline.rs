@@ -218,7 +218,7 @@ fn import_writes_note_index_export_and_learns() -> Result<()> {
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))?;
     }
 
-    let router = FixedRouter::new(&["reminder", "research"]);
+    let router = FixedRouter::new(&["conversation", "reminder"]);
     let mut stages = Vec::new();
     let m = {
         let mut engines = Engines {
@@ -233,7 +233,7 @@ fn import_writes_note_index_export_and_learns() -> Result<()> {
     };
 
     assert_eq!(m.duration_ms, 1500);
-    assert_eq!(m.labels, ["reminder", "research"]);
+    assert_eq!(m.labels, ["conversation", "reminder"]);
     assert_eq!(m.labels_by(), Some("lake"));
     assert_eq!(m.routing.len(), lake_core::labels::LABELS.len());
     assert_eq!(m.provenance.router.as_deref(), Some("fixed-router"));
@@ -273,7 +273,10 @@ fn import_writes_note_index_export_and_learns() -> Result<()> {
     assert!(note.starts_with("---\nlake_id: "));
     assert!(note.contains("- [ ] call Anna about the gasket"));
     assert!(note.contains("`00:00:00` Remember to buy milk tomorrow."));
-    assert!(note.contains("\nlabels: [reminder, research]\n"), "{note}");
+    assert!(
+        note.contains("\nlabels: [conversation, reminder]\n"),
+        "{note}"
+    );
 
     // export happened, obsidian embed present
     assert_eq!(m.exports.len(), 1, "{:?}", m.exports);
@@ -289,19 +292,25 @@ fn import_writes_note_index_export_and_learns() -> Result<()> {
     let hits = index.search("milk", 10)?;
     assert_eq!(hits.len(), 1);
     assert_eq!(index.list(10)?[0].title, m.title);
-    assert_eq!(index.list(10)?[0].labels, ["reminder", "research"]);
+    assert_eq!(index.list(10)?[0].labels, ["conversation", "reminder"]);
     let counts = index.label_counts()?;
     assert_eq!(counts.len(), lake_core::labels::LABELS.len());
-    assert!(counts.contains(&("research".into(), 1)) && counts.contains(&("memory".into(), 0)));
+    assert!(counts.contains(&("conversation".into(), 1)) && counts.contains(&("memory".into(), 0)));
 
     // a correction teaches the router and re-exports without clobbering
-    let m2 =
-        lake_core::edit::set_label(&lib, &index, Some(&router), &m.id, "research", Some(false))?;
+    let m2 = lake_core::edit::set_label(
+        &lib,
+        &index,
+        Some(&router),
+        &m.id,
+        "conversation",
+        Some(false),
+    )?;
     assert_eq!(m2.labels, ["reminder"]);
     assert_eq!(m2.labels_by(), Some("user"));
     assert_eq!(
         *router.taught.lock().unwrap(),
-        [(m.id.clone(), "research".to_string(), Some(false))]
+        [(m.id.clone(), "conversation".to_string(), Some(false))]
     );
     // confirming what Lake said is no lesson: the example is dropped, not added
     let m2b =
@@ -1216,16 +1225,16 @@ fn repeated_edits_change_nothing_the_second_time() -> Result<()> {
         "the same title again is not a correction"
     );
 
-    lake_core::edit::set_label(&lib, &index, None, &m.id, "research", Some(true))?;
-    lake_core::edit::set_label(&lib, &index, None, &m.id, "research", Some(true))?;
+    lake_core::edit::set_label(&lib, &index, None, &m.id, "conversation", Some(true))?;
+    lake_core::edit::set_label(&lib, &index, None, &m.id, "conversation", Some(true))?;
     assert_eq!(
         corrections(&index)?,
         2,
         "the same label click again is not a correction"
     );
-    let back = lake_core::edit::set_label(&lib, &index, None, &m.id, "research", None)?;
-    assert!(!back.labels.contains(&"research".to_string()));
-    lake_core::edit::set_label(&lib, &index, None, &m.id, "research", None)?;
+    let back = lake_core::edit::set_label(&lib, &index, None, &m.id, "conversation", None)?;
+    assert!(!back.labels.contains(&"conversation".to_string()));
+    lake_core::edit::set_label(&lib, &index, None, &m.id, "conversation", None)?;
     assert_eq!(corrections(&index)?, 3);
 
     lake_core::edit::delete(&lib, &index, &m.id)?;
@@ -1641,19 +1650,17 @@ fn the_event_log_tells_a_memorys_story() -> Result<()> {
     assert_eq!(log(&index), story);
 
     // the person's changes, and only real ones
-    lake_core::edit::set_label(&lib, &index, None, &m.id, "research", Some(true))?;
-    lake_core::edit::set_label(&lib, &index, None, &m.id, "research", Some(true))?;
+    lake_core::edit::set_label(&lib, &index, None, &m.id, "conversation", Some(true))?;
+    lake_core::edit::set_label(&lib, &index, None, &m.id, "conversation", Some(true))?;
     lake_core::edit::set_title(&lib, &index, &m.id, "Milk")?;
     lake_core::edit::set_title(&lib, &index, &m.id, "Milk")?;
     story.push(ev("memory.changed", "user", "label"));
-    // research now: the rule that keeps the reading list heard that
-    story.push(ev("action.ran", "rule:default.reading-list", ""));
     story.push(ev("memory.changed", "user", "title"));
     assert_eq!(log(&index), story);
     let label = &index.events_after(0, 100)?[5];
     assert_eq!(
         (&label.data["label"], &label.data["on"]),
-        (&"research".into(), &true.into())
+        (&"conversation".into(), &true.into())
     );
 
     lake_core::edit::delete(&lib, &index, &m.id)?;

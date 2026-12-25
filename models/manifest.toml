@@ -61,38 +61,87 @@ model = "silero_vad.onnx"
 id = "multilingual-e5-base"
 kind = "text-embedder"
 name = "multilingual-e5-base (intfloat)"
-# Three files, each pinned to one revision and verified (see [[model.parts]]).
+# Three files of one release, each verified (see [[model.parts]]).
 # Licence checked 2026-12-20: the model card says MIT; XLM-RoBERTa, which it is
-# fine-tuned from, is MIT as well. The weights come as 16-bit floats from
-# mlx-community's conversion (MIT): every one of the 278,043,648 values is
-# bit-identical to intfloat's 32-bit file (all of them are exact 16-bit values),
-# so scores do not change and the download halves. Lake widens them to 32 bits
-# on load.
-url = "https://huggingface.co/intfloat/multilingual-e5-base/tree/d128750597153bb5987e10b1c3493a34e5a4502a"
+# fine-tuned from, is MIT as well. config.json and tokenizer.json are
+# intfloat's own files (revision d128750597153bb5987e10b1c3493a34e5a4502a).
+# model.gguf is that revision's weights, written by
+# crates/lake-ml/examples/pack_embedder.rs: the word table (192 of the 278
+# million weights) at 8 bits a weight, every other matrix as 16-bit floats,
+# which hold the original's values exactly. 375 MB instead of 556 MB. Lake
+# expands it to 32-bit floats on load, so the model runs as before, and labels
+# and search measure the same as from the float file (docs/ROUTER.md).
+url = "https://github.com/droplet-audio/multilingual-e5-8bit-embedding/releases/tag/multilingual-e5-8bit1.0-0.3b"
 sha256 = ""
-size = 573193982
+size = 392245722
 license = "MIT"
 languages = ["multilingual"]
-notes = "Tells conversations, reminders and research apart from your other memories, and finds TV and film in a clip. About 100 languages; Lake's router was trained in English and checked in Hungarian and German. 573 MB on disk."
+notes = "Tells conversations and reminders apart from your other memories, and finds TV and film in a clip. About 100 languages; Lake's router was trained in English and checked in Hungarian and German. 392 MB on disk."
 [model.files]
 config = "config.json"
 tokenizer = "tokenizer.json"
+weights = "model.gguf"
+# Lake 0.4 and older downloaded all the weights as 16-bit floats (573 MB with
+# the other two files). Lake still reads that file, so a library that has it
+# is not asked to download the model again.
+[model.older_files]
 weights = "model.safetensors"
 [[model.parts]]
 file = "config.json"
-url = "https://huggingface.co/intfloat/multilingual-e5-base/resolve/d128750597153bb5987e10b1c3493a34e5a4502a/config.json"
+url = "https://github.com/droplet-audio/multilingual-e5-8bit-embedding/releases/download/multilingual-e5-8bit1.0-0.3b/config.json"
 sha256 = "9dab198f24c8c0879e481cf7822005d5ecbceedbacb390ffafa594e28d31bac4"
 size = 694
 [[model.parts]]
 file = "tokenizer.json"
-url = "https://huggingface.co/intfloat/multilingual-e5-base/resolve/d128750597153bb5987e10b1c3493a34e5a4502a/tokenizer.json"
+url = "https://github.com/droplet-audio/multilingual-e5-8bit-embedding/releases/download/multilingual-e5-8bit1.0-0.3b/tokenizer.json"
 sha256 = "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626"
 size = 17082660
 [[model.parts]]
-file = "model.safetensors"
-url = "https://huggingface.co/mlx-community/multilingual-e5-base-mlx/resolve/576fdf3eab52a419f6d126a0c4d7c59b3882ffde/weights.00.safetensors"
-sha256 = "458f963b0526da91fde95c0e61a3097a9a84e02a8d2f8114a53ff26bbc40d5dd"
-size = 556110628
+file = "model.gguf"
+url = "https://github.com/droplet-audio/multilingual-e5-8bit-embedding/releases/download/multilingual-e5-8bit1.0-0.3b/model.gguf"
+sha256 = "bd4c444937b9abac53bfc22aa6fe20ac92b21badfc97683d05b6ab415113f5c3"
+size = 375162368
+
+[[model]]
+id = "flan-t5-title"
+kind = "title"
+name = "TinySummary 1.0 (0.7B)"
+# Lake's title model: google/flan-t5-large (Apache-2.0) fine-tuned by Droplet
+# Audio to write a clip's short summary, its 783M weights stored at 4 to 6 bits
+# (GGUF). Four files of one release, each verified (see [[model.parts]]). The
+# id is the folder `[models] titler` names by default, so a library uses the
+# model once it is downloaded.
+url = "https://github.com/droplet-audio/tinysummary/releases/tag/tinysummary1.0-0.7b"
+sha256 = ""
+size = 494385640
+license = "Apache-2.0"
+languages = ["en"]
+notes = "Writes a memory's title: a few words on what was said around the button press. English only; without it a title is the clip's first sentence. 494 MB on disk."
+[model.files]
+weights = "model.gguf"
+config = "config.json"
+tokenizer = "tokenizer.json"
+input = "input.json"
+[[model.parts]]
+file = "model.gguf"
+url = "https://github.com/droplet-audio/tinysummary/releases/download/tinysummary1.0-0.7b/model.gguf"
+sha256 = "04b70cfcd9c3c2ec61c5e1e2a5ec64ac2d0179ce2ee775dfaf7ad494d43c4e8f"
+size = 491960640
+[[model.parts]]
+file = "config.json"
+url = "https://github.com/droplet-audio/tinysummary/releases/download/tinysummary1.0-0.7b/config.json"
+sha256 = "19eeea74fb978afe47984f6c6acd5f123a226f7ab7abbf2695da1ff2a3dbdee9"
+size = 790
+[[model.parts]]
+file = "tokenizer.json"
+url = "https://github.com/droplet-audio/tinysummary/releases/download/tinysummary1.0-0.7b/tokenizer.json"
+sha256 = "39a5a6ce989da884f93838692347372b6ca95d325d12f1ed6d575d709325c872"
+size = 2424166
+[[model.parts]]
+file = "input.json"
+url = "https://github.com/droplet-audio/tinysummary/releases/download/tinysummary1.0-0.7b/input.json"
+sha256 = "42c8ddfd8ae9107213f3427d6c179f283e9c2a04403d76221f2d0f26fc33e452"
+size = 44
 
 [[model]]
 id = "pyannote-segmentation-3.0"

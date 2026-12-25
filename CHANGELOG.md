@@ -8,6 +8,23 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 ## Unreleased
 
 - New, from a terminal only for now and not yet on Windows: `lake protect` locks a library with a key of its own, so that its recordings, transcripts and notes are files nobody can read without your passphrase or the 24 recovery words it shows you once. `lake unprotect` makes the library a plain one again, every file as it was. A protected library cannot be opened in the Lake app yet, runs no hooks or plugins, and `lake` asks for the passphrase each time.
+
+- The model that sorts memories and searches them by meaning is a 392 MB download instead of 573 MB, and sorts and finds as before. If you already have it, nothing changes and nothing is downloaded again.
+
+- On Linux, Lake plays a recording straight from disk using a local loopback server to workaround the unsupported `asset://` URl scheme in Tauri. It replaces the workaround that used to load entire audio files into memory.
+
+- Stopping a recording no longer puts a "Recording saved" bar across the top of the window: the status at the top right already shows Lake working on it.
+
+- Deleting several memories at once no longer ends with a "memory … not found" message.
+
+- Lake now sorts memories into three labels: Memory, Conversation and Reminder. Research and Notes to self are gone; a memory Lake had called Research becomes a Memory, or whatever else it is. You can make either again as a label of your own.
+
+- A new library starts with two rules: saying "remind me" labels a memory Reminder, and a Reminder shows in Needs you. The "Reading list" and "Note to self" rules no longer come with Lake. A rule of your own that names Research or Notes to self stops running and is marked on the Rules page until you change it or make that label.
+
+## 0.4.1 (2026-12-24)
+
+- Lake can write a memory's title itself: a few words on what was said around the button press, in place of the clip's first sentence. Download "TinySummary 1.0 (0.7B)" in Settings (494 MB, English only); it runs on your computer, and titles the memories made after that.
+
 - Recordings play on Linux. The player said "The audio file is not available" for every memory.
 
 ## 0.4.0 (2026-12-23)
