@@ -1,5 +1,5 @@
-//! The memory router: gives every transcript at least one label. Conversation,
-//! reminder and research are found by trained heads and can come together;
+//! The memory router: gives every transcript at least one label. Conversation
+//! and reminder are found by trained heads and can come together;
 //! memory is what a clip is when it is none of them.
 //!
 //! How: the transcript is cut into sentence-sized spans and into passages of
@@ -12,7 +12,7 @@
 //! at or over the media threshold is someone else's programme and is set
 //! aside; the labels are read from what is left. So a film in the room is not
 //! a conversation, and a line of its script is never the wearer's reminder.
-//! The span labels (reminder, research) take their best span among the
+//! The span label (reminder) takes its best span among the
 //! wearer's own, so one "remind me to bring wine" at the end of a long chat
 //! is enough. Something to add to a list is a reminder too: a list head, not
 //! a label either, counts towards it.
@@ -31,6 +31,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use anyhow::{anyhow, bail, Context, Result};
+use candle_core::quantized::gguf_file;
 use candle_core::{DType, Device, Tensor};
 use candle_nn::VarBuilder;
 use candle_transformers::models::xlm_roberta::{Config as XlmConfig, XLMRobertaModel};
@@ -577,24 +578,15 @@ pub struct Encoder {
 }
 
 impl Encoder {
-    /// `dir` holds config.json, tokenizer.json and model.safetensors.
+    /// `dir` holds config.json, tokenizer.json and the weights: `model.gguf`
+    /// or, from Lake 0.4 and older, `model.safetensors`.
     pub fn load(dir: &Path, prefix: &str, max_tokens: usize) -> Result<Encoder> {
         let device = Device::Cpu;
         let cfg_text = std::fs::read_to_string(dir.join("config.json"))
             .with_context(|| format!("read {}", dir.join("config.json").display()))?;
         let cfg: XlmConfig =
             serde_json::from_str(&cfg_text).context("parse the embedder's config.json")?;
-        // SAFETY: the file is Lake's own verified download and is not written
-        // while the app runs. The weights are stored as 16-bit floats (exact:
-        // see models/manifest.toml) and widened to 32 bits here.
-        let vb = unsafe {
-            VarBuilder::from_mmaped_safetensors(
-                &[dir.join("model.safetensors")],
-                DType::F32,
-                &device,
-            )
-        }
-        .context("open model.safetensors")?;
+        let vb = weights(dir, &device)?;
         let model = XLMRobertaModel::new(&cfg, vb).context("load multilingual-e5-base")?;
         let mut tokenizer = Tokenizer::from_file(dir.join("tokenizer.json"))
             .map_err(|e| anyhow!("tokenizer: {e}"))?;
@@ -666,6 +658,44 @@ impl Encoder {
         }
         Ok(out)
     }
+}
+
+/// The smaller weights file Lake downloads, and the file of 16-bit floats
+/// that Lake 0.4 and older downloaded. The labels and search results they give
+/// measure the same (docs/ROUTER.md), so a folder that still has the older
+/// file is used as it is.
+const WEIGHTS_GGUF: &str = "model.gguf";
+const WEIGHTS_SAFETENSORS: &str = "model.safetensors";
+
+/// The encoder's weights as 32-bit floats, from whichever file `dir` holds.
+fn weights(dir: &Path, device: &Device) -> Result<VarBuilder<'static>> {
+    let gguf = dir.join(WEIGHTS_GGUF);
+    if gguf.is_file() {
+        return gguf_weights(&gguf, device).with_context(|| format!("open {}", gguf.display()));
+    }
+    // SAFETY: the file is Lake's own verified download and is not written
+    // while the app runs. Its 16-bit floats are widened to 32 bits here.
+    unsafe {
+        VarBuilder::from_mmaped_safetensors(&[dir.join(WEIGHTS_SAFETENSORS)], DType::F32, device)
+    }
+    .with_context(|| format!("open {}", dir.join(WEIGHTS_SAFETENSORS).display()))
+}
+
+/// Every tensor of a GGUF file, expanded to 32-bit floats. The file only makes
+/// the download smaller: the model then runs as it does from floats, at the
+/// same speed.
+fn gguf_weights(path: &Path, device: &Device) -> Result<VarBuilder<'static>> {
+    let mut file = std::fs::File::open(path)?;
+    let content = gguf_file::Content::read(&mut file)?;
+    let mut tensors = HashMap::with_capacity(content.tensor_infos.len());
+    for name in content.tensor_infos.keys() {
+        let tensor = content
+            .tensor(&mut file, name, device)?
+            .dequantize(device)
+            .with_context(|| format!("expand {name}"))?;
+        tensors.insert(name.clone(), tensor);
+    }
+    Ok(VarBuilder::from_tensors(tensors, DType::F32, device))
 }
 
 // ------------------------------------------------------------------ personal examples
@@ -1463,9 +1493,96 @@ mod tests {
         assert!(onto(0.69, 0.7, 0.65) < 0.65 && onto(0.71, 0.7, 0.65) > 0.65);
     }
 
+    /// A small encoder with random weights, saved twice: as floats in
+    /// `floats`, and in `packed` the way `examples/pack_embedder.rs` writes
+    /// the file Lake downloads (the word table at 8 bits, the other matrices
+    /// as 16-bit floats).
+    fn tiny_encoder(floats: &Path, packed: &Path) -> XlmConfig {
+        use candle_core::quantized::{GgmlDType, QTensor};
+        let cfg: XlmConfig = serde_json::from_str(
+            r#"{"hidden_size": 32, "layer_norm_eps": 1e-5, "attention_probs_dropout_prob": 0.0,
+                "hidden_dropout_prob": 0.0, "num_attention_heads": 4,
+                "position_embedding_type": "absolute", "intermediate_size": 64,
+                "hidden_act": "gelu", "num_hidden_layers": 2, "vocab_size": 96,
+                "max_position_embeddings": 32, "type_vocab_size": 1, "pad_token_id": 1}"#,
+        )
+        .unwrap();
+        let made = candle_nn::VarMap::new();
+        XLMRobertaModel::new(
+            &cfg,
+            VarBuilder::from_varmap(&made, DType::F32, &Device::Cpu),
+        )
+        .unwrap();
+        made.save(floats.join(WEIGHTS_SAFETENSORS)).unwrap();
+        let vars = made.data().lock().unwrap();
+        let tensors: Vec<(String, QTensor)> = vars
+            .iter()
+            .map(|(name, var)| {
+                let kind = match var.rank() {
+                    2 if name.ends_with("word_embeddings.weight") => GgmlDType::Q8_0,
+                    2 => GgmlDType::F16,
+                    _ => GgmlDType::F32,
+                };
+                (name.clone(), QTensor::quantize(var, kind).unwrap())
+            })
+            .collect();
+        let named: Vec<(&str, &QTensor)> = tensors.iter().map(|(n, t)| (n.as_str(), t)).collect();
+        let mut out = std::fs::File::create(packed.join(WEIGHTS_GGUF)).unwrap();
+        gguf_file::write(&mut out, &[], &named).unwrap();
+        cfg
+    }
+
+    /// A folder whose weights are the GGUF file loads, every tensor comes back
+    /// as 32-bit floats, and the encoder answers as it does from the float
+    /// file: the rounding moves a vector by far less than one label or one
+    /// search result turns on.
+    #[test]
+    fn packed_weights_give_the_vectors_of_the_float_file() {
+        let floats = tempfile::tempdir().unwrap();
+        let packed = tempfile::tempdir().unwrap();
+        let cfg = tiny_encoder(floats.path(), packed.path());
+        let vector = |dir: &Path| -> Vec<f32> {
+            let model = XLMRobertaModel::new(&cfg, weights(dir, &Device::Cpu).unwrap()).unwrap();
+            let ids = Tensor::new(&[[0u32, 17, 40, 95, 63, 2]], &Device::Cpu).unwrap();
+            let mask = ids.ones_like().unwrap();
+            let types = ids.zeros_like().unwrap();
+            let out = model
+                .forward(&ids, &mask, &types, None, None, None)
+                .unwrap();
+            assert_eq!(out.dtype(), DType::F32);
+            normalized(
+                out.mean(1)
+                    .unwrap()
+                    .flatten_all()
+                    .unwrap()
+                    .to_vec1()
+                    .unwrap(),
+            )
+        };
+        let (a, b) = (vector(floats.path()), vector(packed.path()));
+        assert_eq!(a.len(), 32);
+        assert!(
+            dot(&a, &b) > 0.9995,
+            "cosine {} between the float and the packed weights",
+            dot(&a, &b)
+        );
+        assert_ne!(a, b, "the packed file was not the one read");
+    }
+
+    /// The GGUF file is the one read when a folder holds both.
+    #[test]
+    fn the_packed_file_wins_over_an_older_float_file() {
+        let dir = tempfile::tempdir().unwrap();
+        tiny_encoder(dir.path(), dir.path());
+        std::fs::write(dir.path().join(WEIGHTS_SAFETENSORS), b"not a model").unwrap();
+        assert!(weights(dir.path(), &Device::Cpu).is_ok());
+    }
+
     /// With the model installed (LAKE_ROUTER_MODEL=<dir with the three files>):
     /// the Rust scores equal train.py's on its fixtures, and the held-out
-    /// clips score as train.py reported.
+    /// clips score as train.py reported. train.py reads the float weights;
+    /// from the file Lake downloads, whose word table is at 8 bits, a score
+    /// comes out up to 0.004 away, so that folder is held to 0.01.
     #[test]
     fn scores_match_train_py() {
         let Ok(dir) = std::env::var("LAKE_ROUTER_MODEL") else {
@@ -1483,6 +1600,11 @@ mod tests {
                 .unwrap();
         let tmp = std::env::temp_dir().join(format!("lake-router-test-{}", std::process::id()));
         let r = E5Router::open(Path::new(&dir), &tmp).unwrap();
+        let tolerance = if Path::new(&dir).join(WEIGHTS_GGUF).is_file() {
+            1e-2
+        } else {
+            2e-3
+        };
         let mut worst = 0f32;
         for w in &wants {
             let (got, quiet) = r.route_inner(&w.text, None).unwrap();
@@ -1491,7 +1613,7 @@ mod tests {
                 let d = (g.score - w.scores[&g.label]).abs();
                 worst = worst.max(d);
                 assert!(
-                    d < 2e-3,
+                    d < tolerance,
                     "{}: {} vs {} on {:?}",
                     g.label,
                     g.score,

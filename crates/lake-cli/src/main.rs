@@ -159,8 +159,8 @@ enum Cmd {
         cmd: Option<LabelsCmd>,
     },
     /// Turn a label on or off on a memory (Lake learns from it), or `auto` to
-    /// hand it back to Lake. Labels: memory, conversation, reminder, research,
-    /// notes-to-self and your own (`lake labels`)
+    /// hand it back to Lake. Labels: memory, conversation, reminder and your own
+    /// (`lake labels`)
     Label {
         id: String,
         label: String,

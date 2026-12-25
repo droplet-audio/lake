@@ -1,0 +1,723 @@
+//! Linux: the player's audio comes from a server inside Lake.
+//!
+//! WebKitGTK's media player plays nothing from Tauri's asset protocol (it
+//! takes `http`, `https` and `file` only), so on Linux the `<audio>` element
+//! is given an `http://127.0.0.1` URL instead. The server listens on this
+//! computer only, on a port the system picks, and answers only a request
+//! that carries the secret made at start and names a file inside the
+//! folders it was allowed: the ones the asset protocol is allowed.
+
+use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::os::unix::ffi::OsStringExt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, RwLock};
+use std::time::{Duration, Instant};
+
+/// The name of the page's global that holds the server's address.
+const GLOBAL: &str = "__LAKE_MEDIA__";
+/// The longest request head read; ours are a few hundred bytes.
+const MAX_HEAD: usize = 8192;
+/// How long a request's head may take to arrive.
+const HEAD_TIME: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 10 });
+/// Requests answered at once; a player holds one or two. More are dropped,
+/// so nobody on this computer can use up Lake's threads or open files.
+const MAX_AT_ONCE: usize = 32;
+
+pub struct MediaServer {
+    /// `http://127.0.0.1:<port>/<secret>`; a file's URL is this and its path.
+    base: String,
+    roots: Arc<RwLock<Vec<PathBuf>>>,
+}
+
+impl MediaServer {
+    /// Starts listening. Nothing is served until `allow` names a folder.
+    pub fn start() -> io::Result<Self> {
+        let mut secret = [0u8; 16];
+        std::fs::File::open("/dev/urandom")?.read_exact(&mut secret)?;
+        let secret: String = secret.iter().map(|b| format!("{b:02x}")).collect();
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let host = format!("127.0.0.1:{}", listener.local_addr()?.port());
+        let roots = Arc::new(RwLock::new(Vec::new()));
+        let server = MediaServer {
+            base: format!("http://{host}/{secret}"),
+            roots: roots.clone(),
+        };
+        let prefix = format!("/{secret}");
+        let busy = Arc::new(AtomicUsize::new(0));
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(stream) = stream else {
+                    // out of open files, say: wait, do not spin
+                    std::thread::sleep(Duration::from_millis(100));
+                    continue;
+                };
+                if busy.fetch_add(1, Ordering::SeqCst) >= MAX_AT_ONCE {
+                    busy.fetch_sub(1, Ordering::SeqCst);
+                    continue;
+                }
+                let (host, prefix, roots) = (host.clone(), prefix.clone(), roots.clone());
+                let busy = busy.clone();
+                std::thread::spawn(move || {
+                    let _ = answer(stream, &host, &prefix, &roots);
+                    busy.fetch_sub(1, Ordering::SeqCst);
+                });
+            }
+        });
+        Ok(server)
+    }
+
+    /// Lets the server send the files inside `dirs`, links followed. A
+    /// folder may be made later: the player's copies are.
+    pub fn allow(&self, dirs: &[PathBuf]) {
+        let mut roots = self.roots.write().unwrap_or_else(|e| e.into_inner());
+        roots.extend(dirs.iter().cloned());
+    }
+
+    /// Tells every page of the app where the server is, before the page's
+    /// own scripts run.
+    pub fn plugin<R: tauri::Runtime>(&self) -> tauri::plugin::TauriPlugin<R> {
+        let base = serde_json::to_string(&self.base).expect("a string");
+        tauri::plugin::Builder::new("lake-media")
+            .js_init_script(format!(
+                "Object.defineProperty(window, '{GLOBAL}', {{ value: {base} }});"
+            ))
+            .build()
+    }
+}
+
+/// Reads one request and answers it. Every refusal looks the same.
+fn answer(
+    stream: TcpStream,
+    host: &str,
+    prefix: &str,
+    roots: &RwLock<Vec<PathBuf>>,
+) -> io::Result<()> {
+    let Some(head) = request_head(&stream)? else {
+        return Ok(());
+    };
+    let mut lines = head.split("\r\n");
+    let first = lines.next().unwrap_or_default();
+    let (mut asked_host, mut range) = (None, None);
+    for line in lines {
+        if let Some((name, value)) = line.split_once(':') {
+            match name.to_ascii_lowercase().as_str() {
+                "host" => asked_host = Some(value.trim().to_string()),
+                "range" => range = Some(value.trim().to_string()),
+                _ => {}
+            }
+        }
+    }
+    let mut parts = first.split(' ');
+    let (method, target) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+    let head = method == "HEAD";
+    // a page elsewhere that points a name of its own at this computer sends
+    // that name as the host
+    let file = (asked_host.as_deref() == Some(host) && (head || method == "GET"))
+        .then(|| asked_file(target, prefix, roots))
+        .flatten();
+    let Some((path, mut file, len)) = file else {
+        return refuse(stream, "404 Not Found", "");
+    };
+    let (status, start, count) = match range.as_deref().map(|r| byte_range(r, len)) {
+        Some(Some(Some((start, end)))) => ("206 Partial Content", start, end - start + 1),
+        Some(Some(None)) => {
+            return refuse(
+                stream,
+                "416 Range Not Satisfiable",
+                &format!("Content-Range: bytes */{len}\r\n"),
+            )
+        }
+        _ => ("200 OK", 0, len),
+    };
+    let content_range = if status.starts_with("206") {
+        format!(
+            "Content-Range: bytes {start}-{}/{len}\r\n",
+            start + count - 1
+        )
+    } else {
+        String::new()
+    };
+    let mut stream = stream;
+    // no-store: the webview keeps no copy of a recording
+    write!(
+        stream,
+        "HTTP/1.1 {status}\r\nContent-Type: {}\r\nContent-Length: {count}\r\nAccept-Ranges: bytes\r\n{content_range}Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
+        content_type(&path)
+    )?;
+    if !head {
+        file.seek(SeekFrom::Start(start))?;
+        io::copy(&mut file.take(count), &mut stream)?;
+    }
+    Ok(())
+}
+
+/// A request's head, up to its empty line. `None` when it is too long or
+/// too slow: such a request gets no answer.
+fn request_head(mut stream: &TcpStream) -> io::Result<Option<String>> {
+    let deadline = Instant::now() + HEAD_TIME;
+    let mut head = Vec::new();
+    let mut buf = [0u8; 1024];
+    loop {
+        if let Some(end) = head.windows(4).position(|w| w == b"\r\n\r\n") {
+            return Ok(Some(String::from_utf8_lossy(&head[..end]).into_owned()));
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        if head.len() > MAX_HEAD || left.is_zero() {
+            return Ok(None);
+        }
+        stream.set_read_timeout(Some(left))?;
+        match stream.read(&mut buf)? {
+            0 => return Ok(None),
+            n => head.extend_from_slice(&buf[..n]),
+        }
+    }
+}
+
+/// The webview asks the server itself, whatever proxy this computer is set
+/// to use: a proxy would be sent the secret and the file's path, and could
+/// not reach the server anyway. The page loads nothing from elsewhere.
+pub fn bypass_proxy(context: &webkit2gtk::WebContext) {
+    use webkit2gtk::{NetworkProxyMode, WebContextExt, WebsiteDataManagerExt};
+    match context.website_data_manager() {
+        Some(data) => data.set_network_proxy_settings(NetworkProxyMode::NoProxy, None),
+        None => tracing::warn!("audio may not play behind a proxy: no WebKit data manager"),
+    }
+}
+
+/// `bypass_proxy` for every window of the app.
+pub fn bypass_proxy_in<R: tauri::Runtime>(app: &tauri::App<R>) {
+    use tauri::Manager;
+    use webkit2gtk::WebViewExt;
+    for window in app.webview_windows().values() {
+        let asked = window.with_webview(|webview| match webview.inner().context() {
+            Some(context) => bypass_proxy(&context),
+            None => tracing::warn!("audio may not play behind a proxy: no WebKit context"),
+        });
+        if let Err(e) = asked {
+            tracing::warn!("audio may not play behind a proxy: {e}");
+        }
+    }
+}
+
+fn refuse(mut stream: TcpStream, status: &str, headers: &str) -> io::Result<()> {
+    write!(
+        stream,
+        "HTTP/1.1 {status}\r\nContent-Length: 0\r\n{headers}Connection: close\r\n\r\n"
+    )
+}
+
+/// The file a request target names, when it carries the secret and the file
+/// is inside an allowed folder once its links are followed.
+fn asked_file(
+    target: &str,
+    prefix: &str,
+    roots: &RwLock<Vec<PathBuf>>,
+) -> Option<(PathBuf, std::fs::File, u64)> {
+    let target = target.split(['?', '#']).next()?;
+    let (secret, path) = target.split_at_checked(prefix.len())?;
+    if !same(secret.as_bytes(), prefix.as_bytes()) || !path.starts_with('/') {
+        return None;
+    }
+    let path = PathBuf::from(std::ffi::OsString::from_vec(unescaped(path)?));
+    let path = std::fs::canonicalize(path).ok()?;
+    let roots = roots.read().unwrap_or_else(|e| e.into_inner());
+    let mut roots = roots.iter().filter_map(|r| std::fs::canonicalize(r).ok());
+    if !roots.any(|r| path.starts_with(r)) {
+        return None;
+    }
+    let file = std::fs::File::open(&path).ok()?;
+    let meta = file.metadata().ok()?;
+    meta.is_file().then_some((path, file, meta.len()))
+}
+
+/// Whether two byte strings are equal, in a time that does not tell how
+/// much of a guessed secret was right.
+fn same(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0, |d, (x, y)| d | (x ^ y)) == 0
+}
+
+/// A URL path with its `%XX` escapes turned back into bytes.
+fn unescaped(path: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(path.len());
+    let mut bytes = path.bytes();
+    while let Some(b) = bytes.next() {
+        if b == b'%' {
+            let hex = [bytes.next()?, bytes.next()?];
+            let hex = std::str::from_utf8(&hex).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+        } else {
+            out.push(b);
+        }
+    }
+    Some(out)
+}
+
+/// The first and last byte a `Range` header asks for, of a file `len` long.
+/// `None`: not a range this server reads, send the whole file.
+/// `Some(None)`: a range the file does not have.
+fn byte_range(header: &str, len: u64) -> Option<Option<(u64, u64)>> {
+    let (start, end) = header.strip_prefix("bytes=")?.split_once('-')?;
+    let last = len.checked_sub(1);
+    let range = match (start.trim(), end.trim()) {
+        // the last n bytes
+        ("", n) => {
+            let n: u64 = n.parse().ok()?;
+            last.filter(|_| n > 0)
+                .map(|last| (len.saturating_sub(n), last))
+        }
+        (start, end) => {
+            let start: u64 = start.parse().ok()?;
+            let end = match end {
+                "" => u64::MAX,
+                end => end.parse().ok()?,
+            };
+            last.filter(|last| start <= *last && start <= end)
+                .map(|last| (start, end.min(last)))
+        }
+    };
+    Some(range)
+}
+
+fn content_type(path: &Path) -> &'static str {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    match ext.to_ascii_lowercase().as_str() {
+        "wav" => "audio/wav",
+        "flac" => "audio/flac",
+        "mp3" => "audio/mpeg",
+        "m4a" | "mp4" | "aac" => "audio/mp4",
+        "ogg" | "opus" => "audio/ogg",
+        _ => "application/octet-stream",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A folder the server is allowed, with `a clip #1 é%.wav` in it, and a
+    /// file beside the folder that it is not allowed.
+    struct Fixture {
+        _tmp: tempfile::TempDir,
+        server: MediaServer,
+        clip: PathBuf,
+        other: PathBuf,
+    }
+
+    fn fixture(bytes: &[u8]) -> Fixture {
+        let tmp = tempfile::tempdir().unwrap();
+        let lib = tmp.path().join("Lake");
+        std::fs::create_dir_all(&lib).unwrap();
+        let clip = lib.join("a clip #1 é%.wav");
+        let other = tmp.path().join("taxes.wav");
+        std::fs::write(&clip, bytes).unwrap();
+        std::fs::write(&other, bytes).unwrap();
+        let server = MediaServer::start().unwrap();
+        server.allow(&[lib]);
+        Fixture {
+            _tmp: tmp,
+            server,
+            clip,
+            other,
+        }
+    }
+
+    /// A path as the UI's `mediaUrl` escapes it.
+    fn escaped(path: &Path) -> String {
+        path.to_str()
+            .unwrap()
+            .bytes()
+            .map(|b| match b {
+                b'/' | b'.' | b'-' | b'_' | b'0'..=b'9' | b'a'..=b'z' | b'A'..=b'Z' => {
+                    (b as char).to_string()
+                }
+                b => format!("%{b:02X}"),
+            })
+            .collect()
+    }
+
+    fn url(server: &MediaServer, path: &Path) -> String {
+        format!("{}{}", server.base, escaped(path))
+    }
+
+    /// Sends `method url` with `headers` and gives back the status line, the
+    /// response's headers and its body.
+    fn ask(method: &str, url: &str, headers: &str) -> (String, String, Vec<u8>) {
+        let rest = url.strip_prefix("http://").unwrap();
+        let (host, target) = rest.split_at(rest.find('/').unwrap());
+        let headers = if headers.contains("Host:") {
+            headers.to_string()
+        } else {
+            format!("Host: {host}\r\n{headers}")
+        };
+        let mut stream = TcpStream::connect(host).unwrap();
+        write!(stream, "{method} {target} HTTP/1.1\r\n{headers}\r\n").unwrap();
+        let mut response = Vec::new();
+        stream.read_to_end(&mut response).unwrap();
+        let split = response.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+        let head = String::from_utf8_lossy(&response[..split]).to_string();
+        let (status, headers) = head.split_once("\r\n").unwrap_or((&head, ""));
+        (
+            status.to_string(),
+            headers.to_string(),
+            response[split + 4..].to_vec(),
+        )
+    }
+
+    #[test]
+    fn a_file_in_an_allowed_folder_is_sent_whole_or_in_part() {
+        let f = fixture(b"0123456789");
+        let url = url(&f.server, &f.clip);
+        let (status, headers, body) = ask("GET", &url, "");
+        assert_eq!(status, "HTTP/1.1 200 OK");
+        assert_eq!(body, b"0123456789");
+        assert!(headers.contains("Content-Type: audio/wav"), "{headers}");
+        assert!(headers.contains("Cache-Control: no-store"), "{headers}");
+
+        let (status, headers, body) = ask("GET", &url, "Range: bytes=2-5\r\n");
+        assert_eq!(status, "HTTP/1.1 206 Partial Content");
+        assert_eq!(body, b"2345");
+        assert!(headers.contains("Content-Range: bytes 2-5/10"), "{headers}");
+        // as the webview asks after a seek
+        assert_eq!(ask("GET", &url, "Range: bytes=7-\r\n").2, b"789");
+        assert_eq!(ask("GET", &url, "Range: bytes=-3\r\n").2, b"789");
+        assert_eq!(ask("GET", &url, "Range: bytes=8-99\r\n").2, b"89");
+        let (status, headers, _) = ask("GET", &url, "Range: bytes=10-\r\n");
+        assert_eq!(status, "HTTP/1.1 416 Range Not Satisfiable");
+        assert!(headers.contains("Content-Range: bytes */10"), "{headers}");
+
+        let (status, headers, body) = ask("HEAD", &url, "");
+        assert_eq!(status, "HTTP/1.1 200 OK");
+        assert!(headers.contains("Content-Length: 10"), "{headers}");
+        assert!(body.is_empty());
+    }
+
+    #[test]
+    fn nothing_else_is_sent() {
+        let f = fixture(b"0123456789");
+        let good = url(&f.server, &f.clip);
+        let refused = |method: &str, url: &str, headers: &str| {
+            let (status, _, body) = ask(method, url, headers);
+            assert_eq!(status, "HTTP/1.1 404 Not Found", "{method} {url} {headers}");
+            assert!(body.is_empty());
+        };
+        // a file outside the folder, by its name, by a climb and by a link
+        refused("GET", &url(&f.server, &f.other), "");
+        let lib = f.clip.parent().unwrap();
+        refused(
+            "GET",
+            &format!("{}{}/../taxes.wav", f.server.base, escaped(lib)),
+            "",
+        );
+        std::os::unix::fs::symlink(&f.other, lib.join("out.wav")).unwrap();
+        refused("GET", &url(&f.server, &lib.join("out.wav")), "");
+        // a folder, a file that is not there
+        refused("GET", &url(&f.server, lib), "");
+        refused("GET", &url(&f.server, &lib.join("none.wav")), "");
+        // without the secret, or with another
+        let (start, path) = good.split_at(f.server.base.len());
+        let port = &start[..start.rfind('/').unwrap()];
+        refused("GET", &format!("{port}{path}"), "");
+        refused("GET", &format!("{port}/{}{path}", "0".repeat(32)), "");
+        // asked for under another name, or to change something
+        refused("GET", &good, "Host: evil.example\r\n");
+        refused("POST", &good, "");
+        refused("DELETE", &good, "");
+        // and the file is still there, and still served
+        assert_eq!(ask("GET", &good, "").2, b"0123456789");
+    }
+
+    #[test]
+    fn nothing_is_sent_before_a_folder_is_allowed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let clip = tmp.path().join("clip.wav");
+        std::fs::write(&clip, b"x").unwrap();
+        let server = MediaServer::start().unwrap();
+        assert_eq!(
+            ask("GET", &url(&server, &clip), "").0,
+            "HTTP/1.1 404 Not Found"
+        );
+        server.allow(&[tmp.path().to_path_buf()]);
+        assert_eq!(ask("GET", &url(&server, &clip), "").2, b"x");
+    }
+
+    #[test]
+    fn a_folder_made_after_it_was_allowed_is_served() {
+        let tmp = tempfile::tempdir().unwrap();
+        let playback = tmp.path().join("playback");
+        let server = MediaServer::start().unwrap();
+        server.allow(std::slice::from_ref(&playback));
+        std::fs::create_dir(&playback).unwrap();
+        std::fs::write(playback.join("copy.wav"), b"x").unwrap();
+        assert_eq!(
+            ask("GET", &url(&server, &playback.join("copy.wav")), "").2,
+            b"x"
+        );
+    }
+
+    #[test]
+    fn a_request_that_never_ends_gets_no_answer_and_does_not_stop_the_next() {
+        let f = fixture(b"0123456789");
+        let host = f.server.base["http://".len()..].split('/').next().unwrap();
+        let mut long = TcpStream::connect(host).unwrap();
+        // the server may hang up before all of it is written
+        let _ = long.write_all(&vec![b'a'; MAX_HEAD * 2]);
+        let mut answer = Vec::new();
+        let _ = long.read_to_end(&mut answer);
+        assert!(answer.is_empty());
+        assert_eq!(ask("GET", &url(&f.server, &f.clip), "").2, b"0123456789");
+    }
+
+    /// What a connection that sent `sent` reads back before the server
+    /// hangs up, and how long that took.
+    fn unanswered(host: &str, sent: &[u8]) -> (Vec<u8>, Duration) {
+        let start = Instant::now();
+        let mut stream = TcpStream::connect(host).unwrap();
+        stream.write_all(sent).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(8)))
+            .unwrap();
+        let mut answer = Vec::new();
+        let _ = stream.read_to_end(&mut answer);
+        (answer, start.elapsed())
+    }
+
+    #[test]
+    fn a_request_whose_head_is_slow_is_dropped() {
+        let f = fixture(b"0123456789");
+        let host = f.server.base["http://".len()..].split('/').next().unwrap();
+        let (answer, took) = unanswered(host, b"GET /x HTTP/1.1\r\n");
+        assert!(answer.is_empty());
+        // HEAD_TIME is two seconds in tests; the read above gives up at eight
+        assert!(took < Duration::from_secs(5), "{took:?}");
+    }
+
+    #[test]
+    fn no_more_than_the_limit_are_answered_at_once() {
+        let f = fixture(b"0123456789");
+        let host = f.server.base["http://".len()..].split('/').next().unwrap();
+        // these send nothing, so each holds a place until its head is late
+        let held: Vec<_> = (0..MAX_AT_ONCE)
+            .map(|_| TcpStream::connect(host).unwrap())
+            .collect();
+        // connections are taken in order, so all of them are ahead of this one
+        let head = format!("GET /x HTTP/1.1\r\nHost: {host}\r\n\r\n");
+        let (answer, _) = unanswered(host, head.as_bytes());
+        assert!(answer.is_empty(), "one past the limit was answered");
+        drop(held);
+        // the places come back
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while unanswered(host, head.as_bytes()).0.is_empty() {
+            assert!(Instant::now() < deadline, "the server stopped answering");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    #[test]
+    fn each_start_has_its_own_secret() {
+        let (a, b) = (MediaServer::start().unwrap(), MediaServer::start().unwrap());
+        let secret = |s: &MediaServer| s.base.rsplit('/').next().unwrap().to_string();
+        assert_eq!(secret(&a).len(), 32);
+        assert_ne!(secret(&a), secret(&b));
+    }
+
+    // The rest opens a real WebKitGTK webview.
+
+    use gtk::prelude::*;
+    use webkit2gtk::{SecurityManagerExt, URISchemeRequestExt, WebContextExt, WebViewExt};
+
+    /// The page plays what `SRC` evaluates to and reports in its title.
+    const SCRIPT: &str = r#"
+        const a = new Audio();
+        a.preload = "metadata";
+        a.onloadedmetadata = () => { a.currentTime = 1.5; };
+        a.onseeked = () => {
+            document.title = "loaded " + a.duration.toFixed(1) + ", at " + a.currentTime.toFixed(1);
+        };
+        a.onerror = () => { document.title = "error " + (a.error ? a.error.code : "?"); };
+        a.src = SRC;
+    "#;
+
+    /// The Linux app's content-security policy.
+    fn app_csp() -> String {
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.linux.conf.json")).unwrap();
+        conf["app"]["security"]["csp"].as_str().unwrap().to_string()
+    }
+
+    /// What the built app's page reports when its `<audio>` is given `src`:
+    /// a page on the `tauri` scheme, under the app's CSP.
+    fn built_app_outcome(src: &str) -> String {
+        let html = format!(
+            r#"<meta http-equiv="Content-Security-Policy" content="{}"><script src="/t.js"></script>"#,
+            app_csp()
+        );
+        let script = SCRIPT.replace("SRC", &serde_json::to_string(src).unwrap());
+        let context = webkit2gtk::WebContext::new_ephemeral();
+        context.register_uri_scheme("tauri", move |request| {
+            let (body, mime) = match request.path().as_deref() {
+                Some("/t.js") => (script.clone(), "text/javascript"),
+                _ => (html.clone(), "text/html"),
+            };
+            let bytes = gtk::glib::Bytes::from_owned(body.into_bytes());
+            let stream = gtk::gio::MemoryInputStream::from_bytes(&bytes);
+            request.finish(&stream, bytes.len() as i64, Some(mime));
+        });
+        // as wry registers the app's scheme
+        context
+            .security_manager()
+            .unwrap()
+            .register_uri_scheme_as_secure("tauri");
+        bypass_proxy(&context);
+        let view = webkit2gtk::WebView::with_context(&context);
+        let window = gtk::Window::new(gtk::WindowType::Toplevel);
+        window.add(&view);
+        window.show_all();
+        view.load_uri("tauri://localhost/");
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let outcome = loop {
+            gtk::main_iteration_do(false);
+            match view.title() {
+                Some(t) if !t.is_empty() => break t.to_string(),
+                _ if Instant::now() > deadline => break "nothing in 20 s".to_string(),
+                _ => std::thread::sleep(Duration::from_millis(5)),
+            }
+        };
+        window.close();
+        outcome
+    }
+
+    /// A server on localhost with the page, as Vite's is under `tauri dev`.
+    fn dev_server(script: String) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!(
+            "http://localhost:{}/",
+            listener.local_addr().unwrap().port()
+        );
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let mut request = [0u8; 2048];
+                let n = stream.read(&mut request).unwrap_or(0);
+                let request = String::from_utf8_lossy(&request[..n]).to_lowercase();
+                let (body, mime) = if request.starts_with("get /t.js") {
+                    (script.as_str(), "text/javascript")
+                } else {
+                    (
+                        r#"<script type="module" src="/t.js"></script>"#,
+                        "text/html",
+                    )
+                };
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        url
+    }
+
+    /// What the page reports in a real Tauri app that has the server's
+    /// plugin, as Lake has: the page finds the server by the global the
+    /// plugin sets. Its window is the one in the config and its page the dev
+    /// server's, as under `tauri dev`; a test build is a dev build.
+    fn dev_app_outcome(server: &MediaServer, clip: &Path) -> String {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use tauri::Manager;
+        // the path escaped as the UI's `mediaUrl` escapes it
+        let src = format!(
+            r#"window.{GLOBAL} + {}.split("/").map(encodeURIComponent).join("/")"#,
+            serde_json::to_string(clip.to_str().unwrap()).unwrap()
+        );
+        let mut context = tauri::generate_context!();
+        let config = context.config_mut();
+        config.build.dev_url = Some(dev_server(SCRIPT.replace("SRC", &src)).parse().unwrap());
+        // nothing of this app lands in the real Lake's folders
+        config.identifier = "audio.droplet.lake.test".into();
+        for window in &mut config.app.windows {
+            window.incognito = true;
+        }
+        let app = tauri::Builder::default()
+            .any_thread()
+            .plugin(server.plugin())
+            .setup(|app| {
+                bypass_proxy_in(app);
+                Ok(())
+            })
+            .build(context)
+            .unwrap();
+
+        // a watcher asks the running app for the page's title, then closes
+        // its window, which ends the app
+        let handle = app.handle().clone();
+        let over = Arc::new(AtomicBool::new(false));
+        let app_over = over.clone();
+        let watcher = std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(20);
+            let (tx, rx) = std::sync::mpsc::channel();
+            let outcome = loop {
+                if app_over.load(Ordering::SeqCst) {
+                    return "the app quit first".to_string();
+                }
+                if let Some(window) = handle.webview_windows().values().next() {
+                    let tx = tx.clone();
+                    let _ = window.with_webview(move |webview| {
+                        let _ = tx.send(webview.inner().title());
+                    });
+                }
+                match rx.recv_timeout(Duration::from_millis(50)) {
+                    Ok(Some(t)) if !t.is_empty() => break t.to_string(),
+                    _ if Instant::now() > deadline => break "nothing in 20 s".to_string(),
+                    _ => std::thread::sleep(Duration::from_millis(20)),
+                }
+            };
+            for window in handle.webview_windows().values() {
+                let _ = window.destroy();
+            }
+            outcome
+        });
+        app.run_return(|_, _| {});
+        over.store(true, Ordering::SeqCst);
+        watcher.join().unwrap()
+    }
+
+    /// The tracked recording, played as the app's pages play it. One test
+    /// for all of it: GTK belongs to the thread that started it.
+    #[test]
+    fn a_recording_plays_in_the_linux_webview_and_no_other_file_does() {
+        // software rendering, so a virtual display is enough
+        std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1");
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+        // a proxy that is not there: the player must not ask it for the
+        // server (the test's own page on localhost is let past it)
+        std::env::set_var("http_proxy", "http://127.0.0.1:9");
+        std::env::set_var("no_proxy", "localhost");
+        gtk::init().expect("needs a display: xvfb-run -a cargo test --workspace");
+        let recording = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/recording.wav"
+        ))
+        .unwrap();
+        let f = fixture(&recording);
+
+        let good = url(&f.server, &f.clip);
+        assert_eq!(
+            built_app_outcome(&good),
+            "loaded 2.0, at 1.5",
+            "the built app"
+        );
+        // a recording outside the library: not from the server, not from disk
+        let outside = url(&f.server, &f.other);
+        assert_eq!(built_app_outcome(&outside), "error 4", "outside");
+        let on_disk = format!("file://{}", escaped(&f.clip));
+        assert_eq!(built_app_outcome(&on_disk), "error 4", "a file URL");
+
+        assert_eq!(
+            dev_app_outcome(&f.server, &f.clip),
+            "loaded 2.0, at 1.5",
+            "tauri dev"
+        );
+    }
+}

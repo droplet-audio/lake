@@ -4,14 +4,12 @@ const labelName: Record<string, string> = {
   memory: "Memory",
   conversation: "Conversation",
   reminder: "Reminder",
-  research: "Research",
 };
 
 const labelPlural: Record<string, string> = {
   memory: "Memories",
   conversation: "Conversations",
   reminder: "Reminders",
-  research: "Research",
 };
 
 export const strings = {
@@ -438,8 +436,8 @@ export const strings = {
     title: "Download the speech model",
     routerTitle: "Downloading the sorting model",
     routerBody: (size: string) =>
-      `Lake can transcribe already. This model (${size}) tells conversations, reminders and research apart from your other memories, on this computer.`,
-    thenRouter: (size: string) => `The sorting model (${size}) follows, so Lake can tell conversations, reminders and research apart.`,
+      `Lake can transcribe already. This model (${size}) tells conversations and reminders apart from your other memories, on this computer.`,
+    thenRouter: (size: string) => `The sorting model (${size}) follows, so Lake can tell conversations and reminders apart.`,
     body: (name: string, size: string) =>
       `Lake needs ${name} (${size}) to transcribe on this computer. It downloads once and stays on this computer.`,
     bodyUnknown: "Lake needs a speech model to transcribe on this computer. It downloads once and stays on this computer.",
@@ -754,7 +752,7 @@ export const strings = {
     },
     labels: {
       title: "Labels",
-      hint: "Every memory gets a label, on this computer: Conversation, Reminder or Research where they fit (more than one if so), and Memory for everything else. Click a label on a memory to correct it: Lake learns from that and sorts similar memories your way.",
+      hint: "Every memory gets a label, on this computer: Conversation or Reminder where they fit (both if so), and Memory for everything else. Click a label on a memory to correct it: Lake learns from that and sorts similar memories your way.",
       newName: "Name of a new label",
       add: "Add label",
       newHint: "A label of your own is put on memories by you or by a rule. Lake does not sort into it by itself.",
@@ -865,7 +863,6 @@ export const strings = {
   notice: {
     dismiss: "Dismiss",
     recordingTooShort: "That recording was too short to keep.",
-    recordingSaved: (duration: string) => `Recording saved (${duration}). Lake is transcribing it.`,
     imported: (n: number) => (n === 1 ? "1 file queued." : `${n} files queued.`),
     nothingImported: "No audio files were found in what you dropped.",
     alreadyInLibrary: (name: string) => `${name} is already in your library. Here it is.`,
