@@ -7,7 +7,7 @@ import { ActionPicker } from "./ActionPicker";
 import { MakesChip, PromptStep, type Made } from "./RuleSteps";
 import { TryRule } from "./TryRule";
 import { undoLeavesScript } from "../lib/today";
-import { FolderIcon, PencilIcon, PlayIcon, PlusIcon, TrashIcon, UndoIcon } from "./Icons";
+import { CheckIcon, FolderIcon, PencilIcon, PlayIcon, PlusIcon, TrashIcon, UndoIcon } from "./Icons";
 import { ValueTable } from "./StepCard";
 import { strings } from "../strings";
 
@@ -234,6 +234,7 @@ function Editor({ api, rule, labels, scripts, onSave, onCancel, onDelete }: Edit
                 />
               )}
               <button type="button" className="btn btn--quiet btn--small" onClick={() => setDraft((d) => ({ ...d, conds: d.conds.filter((_, n) => n !== i) }))}>
+                <TrashIcon />
                 {t.remove}
               </button>
             </div>
@@ -326,6 +327,7 @@ function Editor({ api, rule, labels, scripts, onSave, onCancel, onDelete }: Edit
               )}
               {draft.then.length > 1 && (
                 <button type="button" className="btn btn--quiet btn--small" onClick={() => setDraft((d) => ({ ...d, then: d.then.filter((_, n) => n !== i) }))}>
+                  <TrashIcon />
                   {t.remove}
                 </button>
               )}
@@ -371,6 +373,7 @@ function Editor({ api, rule, labels, scripts, onSave, onCancel, onDelete }: Edit
           {t.cancel}
         </button>
         <button type="submit" className="btn btn--primary btn--small" disabled={saving || lacks !== null}>
+          <CheckIcon />
           {t.save}
         </button>
       </div>

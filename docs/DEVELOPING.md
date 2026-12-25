@@ -127,6 +127,24 @@ compared before and after.
   `crates/lake-core/tests/hooks.rs` with it.
 - Commit at green checkpoints; `just check` before pushing (fmt, clippy, lint).
 
+## Buttons in the app
+
+- A button that starts something (New rule, Show folder, Delete, Send, Save) carries an icon
+  before its name when a plain picture of the action exists. Answers to a question (Yes, No,
+  Cancel, Not now, Next, Done, Close) and switches of a view (See details, Open) stay text
+  only. Reuse the icon the same action already has elsewhere: a bin for delete, forget and
+  remove, a folder for show and choose, a pencil for edit and rename, a circular arrow for
+  try again, check and rebuild, a tick for save and done.
+- Icons come from `apps/desktop/src/components/Icons.tsx`: 16-unit view box, 1.5 stroke,
+  the drawing centred on y = 8. Put the icon as the first child of the `.btn`, then the text.
+- Two sizes. `btn btn--small` (24 px) everywhere inside a page, panel, row or card. Plain
+  `btn` (28 px) only for the one main action of a page, an empty screen, a dialog's footer
+  or a full-screen step. Buttons that sit side by side are the same size.
+- `.btn` centres the capital letters and the icon in the button in any font (see the comment
+  on `.btn` in `app.css`). Do not give a `.btn` its own `height`, `line-height`, `gap`,
+  `align-items` or `::before`; set `--btn-h`, `--btn-gap` or, on an icon of another size,
+  `--icon`. A row with plain text beside buttons uses `align-items: baseline`.
+
 ## Releases
 
 CI (`.github/workflows/ci.yml`) builds and tests on Linux, macOS and Windows and builds the

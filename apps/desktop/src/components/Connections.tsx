@@ -3,6 +3,7 @@ import type { ConnectionChoice, ConnectionStatus, LakeApi } from "../api/types";
 import { keyStepDone } from "../lib/connections";
 import { errorMessage } from "../lib/format";
 import { strings } from "../strings";
+import { CheckIcon, ExternalIcon, GearIcon, TrashIcon } from "./Icons";
 
 type Api = Pick<LakeApi, "listConnections" | "testConnection" | "connectionChoices" | "connect" | "disconnect" | "openKeyPage">;
 
@@ -106,7 +107,8 @@ function Setup({ c, api, onClose }: { c: ConnectionStatus; api: Api; onClose: (c
 
       {step === 1 && (
         <>
-          <button type="button" className="btn" onClick={() => void api.openKeyPage(c.id).catch((e) => setError(errorMessage(e)))}>
+          <button type="button" className="btn btn--small" onClick={() => void api.openKeyPage(c.id).catch((e) => setError(errorMessage(e)))}>
+            <ExternalIcon />
             {t.openKeyPage(c.name)}
           </button>
           <label className="setup__field">
@@ -125,6 +127,7 @@ function Setup({ c, api, onClose }: { c: ConnectionStatus; api: Api; onClose: (c
             />
           </label>
           <button type="button" className="btn btn--small" disabled={busy || (!key.trim() && !kept)} onClick={check}>
+            <CheckIcon />
             {busy ? t.checking : kept && !key.trim() ? t.checkSaved : t.check}
           </button>
           {checked !== null && (
@@ -224,6 +227,7 @@ export function Connections({ api }: { api: Api }) {
               </span>
             </div>
             <button type="button" className="btn btn--small" onClick={() => setSetting(c.id)}>
+              <GearIcon />
               {c.on ? t.change : t.setUp}
             </button>
             {c.on && (
@@ -233,6 +237,7 @@ export function Connections({ api }: { api: Api }) {
             )}
             {(c.on || c.has_key) && (
               <button type="button" className="btn btn--quiet btn--small" title={t.forgetHint} onClick={() => act(api.disconnect(c.id, true))}>
+                <TrashIcon />
                 {t.forget}
               </button>
             )}

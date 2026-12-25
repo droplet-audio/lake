@@ -81,6 +81,7 @@ function NeedCard({ need, memory, ruleTitles, steps, onOpen, onDone, onResume }:
           </button>
         ) : (
           <button type="button" className="btn btn--primary btn--small" onClick={() => onDone(memory.id, need.text)}>
+            <CheckIcon />
             {t.done}
           </button>
         )}

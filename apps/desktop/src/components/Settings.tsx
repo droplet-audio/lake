@@ -6,7 +6,7 @@ import { currentPlatform } from "../lib/platform";
 import { PAGE_PANELS, SETTINGS_PAGES, matchingPanels, searchWords, textMatches, type SettingsPage, type SettingsPanel } from "../lib/settingsNav";
 import { applyTheme, loadTheme, type Theme } from "../lib/theme";
 import { strings } from "../strings";
-import { ChipIcon, CloseIcon, ExportIcon, FolderIcon, GearIcon, ImportIcon, LinkIcon, PersonIcon, PlusIcon, SearchIcon, TagIcon, TrashIcon } from "./Icons";
+import { ChipIcon, CloseIcon, ExportIcon, FolderIcon, GearIcon, ImportIcon, LinkIcon, PersonIcon, PlusIcon, RefreshIcon, SearchIcon, TagIcon, TrashIcon } from "./Icons";
 import { UpdatesPanel } from "./UpdatesPanel";
 
 const PAGE_ICONS: Record<SettingsPage, ReactNode> = {
@@ -454,6 +454,7 @@ export function Settings({
                 </div>
                 <div className="field__control">
                   <button type="button" className="btn btn--small" disabled={searchesKept === 0 || busy === "searches"} onClick={() => void run("searches", onClearSearches)}>
+                    <TrashIcon />
                     {s.search.clear}
                   </button>
                 </div>
@@ -484,6 +485,7 @@ export function Settings({
                     })
                   }
                 >
+                  <RefreshIcon />
                   {s.maintenance.reindex}
                 </button>
               </div>
@@ -539,6 +541,7 @@ export function Settings({
                       title={s.labels.removeHint}
                       onClick={() => onRemoveLabel(l.id).catch((e) => setLabelError(errorMessage(e)))}
                     >
+                      <TrashIcon />
                       {s.labels.remove}
                     </button>
                   ) : (
@@ -617,6 +620,7 @@ export function Settings({
                         </span>
                       ) : (
                         <button type="button" className="btn btn--quiet btn--small" onClick={() => setForgetting(v.id)}>
+                          <TrashIcon />
                           {s.speakers.forget}
                         </button>
                       )}
@@ -772,7 +776,7 @@ export function Settings({
             <div className="panel__footer">
               <button
                 type="button"
-                className="btn"
+                className="btn btn--small"
                 disabled={busy === "export"}
                 onClick={() =>
                   void run("export", async () => {

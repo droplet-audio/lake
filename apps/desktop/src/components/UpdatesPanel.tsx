@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { UpdateChannel, UpdateInfo } from "../api/types";
 import { formatMB, formatPercent, formatRelative } from "../lib/format";
 import { strings } from "../strings";
+import { ImportIcon, RefreshIcon } from "./Icons";
 
 interface Props {
   update: UpdateInfo;
@@ -81,11 +82,13 @@ export function UpdatesPanel({ update, busyReason, onCheck, onDownload, onSetPre
           {phase.state === "ready" ? (
             <span title={busyReason ?? undefined}>
               <button type="button" className="btn btn--primary btn--small" disabled={busyReason !== null} onClick={onRestart}>
+                <RefreshIcon />
                 {s.restart}
               </button>
             </span>
           ) : phase.state === "available" ? (
             <button type="button" className="btn btn--primary btn--small" onClick={() => void onDownload()}>
+              <ImportIcon />
               {s.install}
             </button>
           ) : (
@@ -95,6 +98,7 @@ export function UpdatesPanel({ update, busyReason, onCheck, onDownload, onSetPre
               disabled={!update.supported || working}
               onClick={() => void onCheck()}
             >
+              <RefreshIcon />
               {phase.state === "checking" ? s.checking : s.checkNow}
             </button>
           )}

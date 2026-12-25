@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { formatMB, formatPercent } from "../lib/format";
 import { canClose, type UpdateOffer } from "../lib/updateOffer";
 import { strings } from "../strings";
+import { ImportIcon } from "./Icons";
 
 interface Props {
   offer: UpdateOffer;
@@ -96,6 +97,7 @@ export function UpdateDialog({ offer, onClose, onUpdate }: Props) {
         </button>
         {(offer.step === "offer" || offer.step === "failed") && (
           <button type="button" className="btn btn--primary" onClick={onUpdate}>
+            <ImportIcon />
             {offer.step === "failed" ? s.tryAgain : s.update}
           </button>
         )}

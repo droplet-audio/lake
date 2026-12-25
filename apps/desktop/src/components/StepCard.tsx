@@ -4,6 +4,7 @@ import { errorMessage } from "../lib/format";
 import { byModel } from "../lib/rules";
 import { showValue, stopAskingByDefault, typedValue, type Ask } from "../lib/today";
 import { strings } from "../strings";
+import { CheckIcon, LinkIcon, RefreshIcon, SendIcon } from "./Icons";
 
 /** What a card needs from the host to show and answer a step that asks. */
 export interface StepActions {
@@ -102,6 +103,7 @@ export function StepCard({ memoryId, text, ask, steps, onOpen, onDismiss }: { me
         {ask.kind === "approve" && (
           <>
             <button type="button" className="btn btn--primary btn--small" disabled={busy || values === null} onClick={() => answer("send", { stopAsking })}>
+              <SendIcon />
               {t.send}
             </button>
             <button type="button" className="btn btn--quiet btn--small" disabled={busy || values === null} onClick={() => setEditing((e) => !e)}>
@@ -114,26 +116,31 @@ export function StepCard({ memoryId, text, ask, steps, onOpen, onDismiss }: { me
         )}
         {(ask.kind === "setup" || ask.kind === "cap") && steps.openConnections && (
           <button type="button" className="btn btn--primary btn--small" onClick={steps.openConnections}>
+            <LinkIcon />
             {t.openConnections}
           </button>
         )}
         {(ask.kind === "setup" || ask.kind === "cap") && (
           <button type="button" className="btn btn--quiet btn--small" disabled={busy} onClick={() => answer("retry", { step: ask.step })}>
+            <RefreshIcon />
             {t.retryFrom(ask.step)}
           </button>
         )}
         {(ask.kind === "failed" || ask.kind === "unknown") && (
           <button type="button" className="btn btn--primary btn--small" disabled={busy} onClick={() => answer("retry", { step: ask.step })}>
+            <RefreshIcon />
             {t.retryFrom(ask.step)}
           </button>
         )}
         {ask.kind === "unknown" && (
           <button type="button" className="btn btn--quiet btn--small" disabled={busy} onClick={() => answer("done")}>
+            <CheckIcon />
             {t.markDone}
           </button>
         )}
         {ask.kind === "edited" && (
           <button type="button" className="btn btn--primary btn--small" onClick={onDismiss}>
+            <CheckIcon />
             {strings.today.done}
           </button>
         )}
