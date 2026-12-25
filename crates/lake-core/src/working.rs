@@ -258,15 +258,23 @@ fn remove_run(run: &Path, held: std::fs::File) {
 /// Where copies may live, best first: a place in memory that is this
 /// account's alone where the system has one, then its temporary folder.
 fn bases() -> Vec<PathBuf> {
-    let mut bases = Vec::new();
-    #[cfg(all(unix, not(target_os = "macos")))]
-    if let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from) {
-        if runtime.is_absolute() && runtime.is_dir() {
-            bases.push(runtime);
-        }
-    }
-    bases.push(std::env::temp_dir());
-    bases
+    in_memory()
+        .into_iter()
+        .chain([std::env::temp_dir()])
+        .collect()
+}
+
+/// The folder Linux keeps in memory for this account, where there is one.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn in_memory() -> Option<PathBuf> {
+    std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|runtime| runtime.is_absolute() && runtime.is_dir())
+}
+
+#[cfg(not(all(unix, not(target_os = "macos"))))]
+fn in_memory() -> Option<PathBuf> {
+    None
 }
 
 /// Lake's folder for copies under `base`: made if it is missing, and used
