@@ -1619,6 +1619,35 @@ p {
   width: 260px;
 }
 
+/* a passphrase field: the input, and inside its right end the button that shows what is typed */
+.passphrase {
+  position: relative;
+  display: inline-flex;
+}
+
+.passphrase__input {
+  padding-right: 30px;
+}
+
+.passphrase__eye {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 24px;
+  height: 24px;
+  color: var(--text-3);
+}
+
+/* Windows' web view draws a show button of its own in a password field: Lake's is enough */
+.passphrase__input::-ms-reveal {
+  display: none;
+}
+
+/* a login form's user name, for a password manager: never seen */
+.passphrase__account {
+  display: none;
+}
+
 .unlock__error {
   min-height: calc(var(--fs) * var(--lh));
   max-width: 380px;

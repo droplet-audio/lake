@@ -3,6 +3,7 @@ import type { LakeApi } from "../api/types";
 import { errorMessage } from "../lib/format";
 import { strings } from "../strings";
 import { LockIcon } from "./Icons";
+import { PassphraseAccount, PassphraseField } from "./PassphraseField";
 
 /** A passphrase shorter than this is not taken (the backend checks it too). */
 const SHORTEST_PASSPHRASE = 8;
@@ -30,6 +31,8 @@ export function Protect({
   const [step, setStep] = useState<Step>("choose");
   const [passphrase, setPassphrase] = useState("");
   const [again, setAgain] = useState("");
+  // one button for both fields: they are compared by eye
+  const [shown, setShown] = useState(false);
   const [words, setWords] = useState<string[]>([]);
   const [ask, setAsk] = useState<number[]>([]);
   const [typed, setTyped] = useState<string[]>([]);
@@ -111,34 +114,29 @@ export function Protect({
           ))}
         </ul>
         <div className="protect__fields">
-          <input
-            className="input unlock__input"
-            type="password"
-            aria-label={t.passphrase}
-            placeholder={t.passphrase}
-            ref={first}
-            autoComplete="new-password"
-            autoCapitalize="off"
-            spellCheck={false}
+          <PassphraseAccount path={path} />
+          <PassphraseField
+            label={t.passphrase}
+            kind="new"
+            inputRef={first}
             value={passphrase}
             disabled={busy}
-            onChange={(e) => {
-              setPassphrase(e.target.value);
+            shown={shown}
+            onShown={setShown}
+            onChange={(typed) => {
+              setPassphrase(typed);
               setError(null);
             }}
           />
-          <input
-            className="input unlock__input"
-            type="password"
-            aria-label={t.again}
-            placeholder={t.again}
-            autoComplete="new-password"
-            autoCapitalize="off"
-            spellCheck={false}
+          <PassphraseField
+            label={t.again}
+            kind="new"
             value={again}
             disabled={busy}
-            onChange={(e) => {
-              setAgain(e.target.value);
+            shown={shown}
+            onShown={setShown}
+            onChange={(typed) => {
+              setAgain(typed);
               setError(null);
             }}
           />

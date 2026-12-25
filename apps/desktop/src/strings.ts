@@ -28,6 +28,12 @@ export const strings = {
     where: (path: string) => `Library: ${path}`,
   },
 
+  /** The button in a passphrase field that shows or hides what is typed. */
+  passphrase: {
+    show: "Show the passphrase",
+    hide: "Hide the passphrase",
+  },
+
   /** Asked once: after a library was protected, or after the passphrase opened one that Touch ID could open. */
   touchIdOffer: {
     title: "Open Lake with Touch ID?",

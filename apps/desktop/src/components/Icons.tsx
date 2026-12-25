@@ -289,6 +289,25 @@ export function DropletIcon({ className }: IconProps) {
   );
 }
 
+/** Show what is typed. */
+export function EyeIcon({ className }: IconProps) {
+  return (
+    <svg {...base(className)}>
+      <path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8Z" />
+      <circle cx="8" cy="8" r="2" />
+    </svg>
+  );
+}
+
+/** Hide what is typed. */
+export function EyeOffIcon({ className }: IconProps) {
+  return (
+    <svg {...base(className)}>
+      <path d="M6.3 3.7A6.3 6.3 0 0 1 8 3.5C12 3.5 14.5 8 14.5 8a11.6 11.6 0 0 1-1.9 2.4M10.8 11.7A5.8 5.8 0 0 1 8 12.5C4 12.5 1.5 8 1.5 8a11.3 11.3 0 0 1 2.7-3.1M6.6 6.6a2 2 0 0 0 2.8 2.8M2.5 2.5l11 11" />
+    </svg>
+  );
+}
+
 /** Lake's mark: the moon over its reflection, from the app icon. */
 export function LockIcon({ className }: IconProps) {
   return (

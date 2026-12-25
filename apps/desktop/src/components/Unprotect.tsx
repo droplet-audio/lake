@@ -3,6 +3,7 @@ import type { LakeApi } from "../api/types";
 import { errorMessage } from "../lib/format";
 import { strings } from "../strings";
 import { FingerprintIcon, LockIcon } from "./Icons";
+import { PassphraseAccount, PassphraseField } from "./PassphraseField";
 
 /**
  * All the window shows after "Protect this library" was switched off in
@@ -91,19 +92,15 @@ export function Unprotect({
       <h1 className="unlock__title">{t.title}</h1>
       <p className="unlock__body">{unfinished ? t.unfinished : t.body}</p>
       <div className="unlock__row">
-        <input
-          className="input unlock__input"
-          type="password"
-          aria-label={strings.unlock.label}
-          placeholder={strings.unlock.label}
-          ref={input}
-          autoComplete="off"
-          autoCapitalize="off"
-          spellCheck={false}
+        <PassphraseAccount path={path} />
+        <PassphraseField
+          label={strings.unlock.label}
+          kind="current"
+          inputRef={input}
           value={secret}
           disabled={busy}
-          onChange={(e) => {
-            setSecret(e.target.value);
+          onChange={(typed) => {
+            setSecret(typed);
             setError(null);
           }}
         />

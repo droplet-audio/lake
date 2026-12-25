@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { errorMessage } from "../lib/format";
 import { strings } from "../strings";
 import { FingerprintIcon, LockIcon } from "./Icons";
+import { PassphraseAccount, PassphraseField } from "./PassphraseField";
 
 /**
  * All the window shows of a protected library until it is unlocked: one
@@ -69,19 +70,15 @@ export function Unlock({
       <h1 className="unlock__title">{t.title}</h1>
       <p className="unlock__body">{t.body}</p>
       <div className="unlock__row">
-        <input
-          className="input unlock__input"
-          type="password"
-          aria-label={t.label}
-          placeholder={t.label}
-          ref={input}
-          autoComplete="off"
-          autoCapitalize="off"
-          spellCheck={false}
+        <PassphraseAccount path={path} />
+        <PassphraseField
+          label={t.label}
+          kind="current"
+          inputRef={input}
           value={secret}
           disabled={busy}
-          onChange={(e) => {
-            setSecret(e.target.value);
+          onChange={(typed) => {
+            setSecret(typed);
             setError(null);
           }}
         />
