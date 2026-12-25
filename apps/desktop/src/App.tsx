@@ -35,6 +35,7 @@ import { SearchField } from "./components/SearchField";
 import { Connections } from "./components/Connections";
 import { Settings } from "./components/Settings";
 import { StatusPill } from "./components/StatusPill";
+import { noticeAfterRecording } from "./lib/recording";
 import { Rules } from "./components/Rules";
 import { Today } from "./components/Today";
 import type { StepActions } from "./components/StepCard";
@@ -44,14 +45,14 @@ import { Unlock } from "./components/Unlock";
 import { UpdateChip } from "./components/UpdateChip";
 import { UpdateDialog } from "./components/UpdateDialog";
 import { UpdatePrompt } from "./components/UpdatePrompt";
-import { dayKey, errorMessage, formatDuration, weekday } from "./lib/format";
+import { dayKey, errorMessage, weekday } from "./lib/format";
 import { markOffered, offersTouchId, wasOffered } from "./lib/touchIdOffer";
 import {
   DEFAULT_LAYOUT, LIST_MAX, LIST_MIN, RAIL_MAX, RAIL_MIN_OPEN,
   clampList, clampRail, loadLayout, railWidth, saveLayout, type Layout,
 } from "./lib/layout";
 import { completed, latestDay, needsYou, type NeedInput } from "./lib/today";
-import { NONE, range, still, targets, toggle, type Picked } from "./lib/selection";
+import { deleteEach, NONE, range, still, targets, toggle, type Picked } from "./lib/selection";
 import { tagCounts, tagQuery, withTag } from "./lib/tags";
 import { currentPlatform } from "./lib/platform";
 import { useEvent } from "./lib/useEvent";
@@ -502,9 +503,7 @@ function Shell({ api, lock, onTouchId }: { api: LakeApi; lock: LibraryLock; onTo
         const r = await api.stopRecording();
         setRecording({ state: "idle" });
         setRecordLevels([]);
-        if (st === "recording") {
-          setNotice(r.imported ? strings.notice.recordingSaved(formatDuration(r.duration_ms)) : strings.notice.recordingTooShort, true);
-        }
+        if (st === "recording") setNotice(noticeAfterRecording(r.imported), true);
         scheduleRefresh();
       } else {
         // show the take at once; the host confirms when audio is flowing
@@ -673,26 +672,10 @@ function Shell({ api, lock, onTouchId }: { api: LakeApi; lock: LibraryLock; onTo
 
   const deleteMemories = useCallback(
     async (ids: string[]) => {
-      const list = orderedRef.current;
-      const going = new Set(ids);
-      // the open memory's nearest neighbour that stays takes its place
-      let next = selectedRef.current;
-      if (next && going.has(next)) {
-        const i = list.indexOf(next);
-        next = list.slice(i + 1).find((id) => !going.has(id)) ?? list.slice(0, Math.max(i, 0)).reverse().find((id) => !going.has(id)) ?? null;
-      }
-      let gone = 0;
-      try {
-        for (const id of ids) {
-          await api.deleteMemory(id);
-          gone += 1;
-        }
-      } catch (e) {
-        fail(e);
-      }
+      const { gone, error } = await deleteEach(ids, orderedRef.current, selectedRef.current, api.deleteMemory, setSelectedId);
+      if (error !== undefined) fail(error);
       clearPick();
-      if (gone === 0) return;
-      setSelectedId(next);
+      if (gone.length === 0) return;
       await refresh().catch(fail);
     },
     [api, refresh, fail, clearPick],

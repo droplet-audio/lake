@@ -55,3 +55,11 @@ block2 = "0.6"
 
 [target.'cfg(not(windows))'.dev-dependencies]
 tauri = { version = "2", features = ["test"] }
+
+# Both are in the tree through tauri. The app tells its webview to use no
+# proxy; the audio test opens a webview of its own.
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = { version = "2.0", features = ["v2_16"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+gtk = "0.18"

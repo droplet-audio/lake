@@ -46,3 +46,39 @@ export function still(picked: Picked, ordered: readonly string[]): Picked {
 export function targets(picked: Picked, id: string): string[] {
   return picked.ids.has(id) ? [...picked.ids] : [id];
 }
+
+/** The memory to show once `going` are deleted: the open one if it stays, else its nearest neighbour that does, the next one first. */
+export function afterDelete(ordered: readonly string[], open: string | null, going: ReadonlySet<string>): string | null {
+  if (!open || !going.has(open)) return open;
+  const i = ordered.indexOf(open);
+  return ordered.slice(i + 1).find((id) => !going.has(id)) ?? ordered.slice(0, Math.max(i, 0)).reverse().find((id) => !going.has(id)) ?? null;
+}
+
+/**
+ * Deletes memories one after another and says which are gone. It stops at the
+ * first that fails and hands back what that one threw.
+ * The open memory steps aside before it is deleted, so nothing asks for a
+ * memory that is no longer there, and comes back if it could not be deleted.
+ */
+export async function deleteEach(
+  ids: readonly string[],
+  ordered: readonly string[],
+  open: string | null,
+  remove: (id: string) => Promise<void>,
+  show: (id: string | null) => void,
+): Promise<{ gone: string[]; error?: unknown }> {
+  const next = afterDelete(ordered, open, new Set(ids));
+  if (next !== open) show(next);
+  const gone: string[] = [];
+  let error: unknown;
+  try {
+    for (const id of ids) {
+      await remove(id);
+      gone.push(id);
+    }
+  } catch (e) {
+    error = e;
+  }
+  if (next !== open && open && !gone.includes(open)) show(open);
+  return error === undefined ? { gone } : { gone, error };
+}

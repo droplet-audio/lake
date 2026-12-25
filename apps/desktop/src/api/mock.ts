@@ -130,10 +130,10 @@ const modelSpecs = [
     name: "multilingual-e5-base (Microsoft)",
     url: "https://example.invalid/me5b",
     sha256: "3".repeat(64),
-    size: 573193982,
+    size: 392245722,
     license: "MIT",
     languages: [],
-    notes: "Tells conversations, reminders and research apart from your other memories.",
+    notes: "Tells conversations and reminders apart from your other memories.",
   },
   {
     id: "pyannote-segmentation-3.0",
@@ -165,7 +165,6 @@ const LABELS = [
   { id: "memory", name: "Memory", description: "Something you said or heard that is none of the others: a thought, a note, a moment." },
   { id: "conversation", name: "Conversation", description: "You and other people talking, in person or on a call." },
   { id: "reminder", name: "Reminder", description: "Something you told yourself to do: a to-do, an appointment, a deadline, something for a list." },
-  { id: "research", name: "Research", description: "Something you want looked up or found out later." },
 ] as const;
 type LabelId = (typeof LABELS)[number]["id"];
 type SpecificId = Exclude<LabelId, "memory">;
@@ -230,7 +229,7 @@ const prompts = [{ name: "Deal hunt", text: "Find the three best current deals f
 
 const WAITING_RULE = { id: "ideas.send", title: "Ideas go to my workflow" };
 
-const THRESHOLDS: Record<SpecificId, number> = { conversation: 0.67, reminder: 0.66, research: 0.65 };
+const THRESHOLDS: Record<SpecificId, number> = { conversation: 0.67, reminder: 0.66 };
 
 /** Lake's labels with the person's overrides on top, in LABELS order (memory.rs settle_labels). */
 function settle(routing: LabelScore[], overrides: Record<string, boolean>, hook: string[]): string[] {
@@ -291,7 +290,7 @@ const seeds: SeedMemory[] = [
     id: "m09",
     daysAgo: 0, hour: 9, minute: 12, durationMs: 14 * 60_000 + 2_000,
     title: "Standup with Anna and Tom",
-    scores: { conversation: 0.55, reminder: 0.91, research: 0.13 },
+    scores: { conversation: 0.55, reminder: 0.91 },
     evidence: { reminder: 5 },
     overrides: { conversation: true },
     people: ["Anna", "Tom"], tags: ["rev-a3", "jlcpcb", "soak-test"],
@@ -314,7 +313,7 @@ const seeds: SeedMemory[] = [
     id: "m08",
     daysAgo: 0, hour: 11, minute: 40, durationMs: 2 * 60_000 + 17_000,
     title: "Idea: enclosure gasket",
-    scores: { conversation: 0.53, reminder: 0.17, research: 0.62 },
+    scores: { conversation: 0.53, reminder: 0.17 },
     evidence: {  },
     people: [], tags: ["enclosure", "gasket"],
     summary: "A moulded silicone gasket between the two shell halves could replace the adhesive ring and make the mic ports easier to seal.",
@@ -331,7 +330,7 @@ const seeds: SeedMemory[] = [
     id: "m07",
     daysAgo: 0, hour: 13, minute: 5, durationMs: 48_000,
     title: "Dentist and groceries",
-    scores: { conversation: 0.1, reminder: 0.99, research: 0.02 },
+    scores: { conversation: 0.1, reminder: 0.99 },
     evidence: { reminder: 0 },
     people: [], tags: ["errands"],
     summary: "Book the dentist for next week and pick up coffee, oat milk and batteries on the way home.",
@@ -346,7 +345,7 @@ const seeds: SeedMemory[] = [
     id: "m06",
     daysAgo: 1, hour: 16, minute: 5, durationMs: 41 * 60_000 + 12_000,
     title: "Walk with Tom about hiring",
-    scores: { conversation: 0.46, reminder: 0.61, research: 0.34 },
+    scores: { conversation: 0.46, reminder: 0.61 },
     evidence: {  },
     overrides: { conversation: true },
     people: ["Tom"], tags: ["hiring"],
@@ -374,7 +373,7 @@ const seeds: SeedMemory[] = [
     id: "m04",
     daysAgo: 3, hour: 18, minute: 40, durationMs: 28 * 60_000 + 50_000,
     title: "Dinner plans with Maya",
-    scores: { conversation: 0.86, reminder: 0.3, research: 0.1 },
+    scores: { conversation: 0.86, reminder: 0.3 },
     evidence: {  },
     people: ["Maya"], tags: ["weekend"],
     summary: "Maya suggests the new Georgian place on Saturday; you will book for four at eight and invite Sam.",
@@ -391,7 +390,7 @@ const seeds: SeedMemory[] = [
     id: "m03",
     daysAgo: 3, hour: 9, minute: 0, durationMs: 52 * 60_000 + 10_000,
     title: "Lecture: room acoustics and small microphones",
-    scores: { conversation: 0.49, reminder: 0.11, research: 0.5 },
+    scores: { conversation: 0.49, reminder: 0.11 },
     evidence: {  },
     people: [], tags: ["acoustics", "mems"],
     summary: "A lecture on how room reflections and port geometry shape what a MEMS microphone captures, with a section on wind noise and mesh.",
@@ -409,7 +408,7 @@ const seeds: SeedMemory[] = [
     id: "m02",
     daysAgo: 6, hour: 8, minute: 15, durationMs: 90_000,
     title: "Note: CPL rotations for rev A3",
-    scores: { conversation: 0.13, reminder: 0.63, research: 0.42 },
+    scores: { conversation: 0.13, reminder: 0.63 },
     evidence: {  },
     people: [], tags: ["rev-a3", "cpl"],
     summary: "Remember that the pick-and-place rotations are relative to the fab's footprint, not KiCad's; run the checker before sending the files.",
@@ -424,7 +423,7 @@ const seeds: SeedMemory[] = [
     id: "m01",
     daysAgo: 8, hour: 15, minute: 30, durationMs: 12 * 60_000 + 5_000,
     title: "Pricing conversation with Priya",
-    scores: { conversation: 0.85, reminder: 0.33, research: 0.36 },
+    scores: { conversation: 0.85, reminder: 0.33 },
     evidence: {  },
     people: ["Priya"], tags: ["pricing"],
     summary: "Priya argues for one price with no subscription; you agree to model a one-off price with optional cloud sync later.",
@@ -599,7 +598,7 @@ function build(seed: SeedMemory, libraryPath: string): Stored {
     started_at: iso,
     duration_ms: seed.durationMs,
     title: seed.title,
-    labels: settle(routing, { ...seed.overrides } as Record<string, boolean>, seed.title.startsWith("Idea") && seed.status === "done" ? ["notes-to-self"] : []),
+    labels: settle(routing, { ...seed.overrides } as Record<string, boolean>, []),
     tags: seed.tags,
     people: seed.people,
     summary: seed.summary,
@@ -620,8 +619,7 @@ function build(seed: SeedMemory, libraryPath: string): Stored {
     start_estimated: seed.sourceKind === "file",
     routing,
     label_overrides: { ...seed.overrides } as Record<string, boolean>,
-    // the mock has no words to search: a title that says "Idea" stands in for "note to self"
-    hook_labels: seed.title.startsWith("Idea") && seed.status === "done" ? ["notes-to-self"] : [],
+    hook_labels: [],
     // one memory shows what a rule with Add to memory leaves behind
     ...(seed.id === "m08" && {
       additions: [
@@ -794,12 +792,10 @@ export function createMockApi(): LakeApi {
 
   const droplet = mockDroplet(params, bus);
   const store = new Map<string, Stored>();
-  // Rules, as the three Lake starts with would have run over the mock memories.
+  // Rules, as the two Lake starts with would have run over the mock memories.
   const rulesOff = new Set<string>();
   const undone = new Set<string>();
-  const ownLabels: { id: string; name: string; description: string; color: number; own: boolean }[] = [
-    { id: "notes-to-self", name: "Notes to self", description: "What you said after \"note to self\". A rule puts it here.", color: 1, own: false },
-  ];
+  const ownLabels: { id: string; name: string; description: string; color: number; own: boolean }[] = [];
   const builtIn = (id: string, title: string, cond: string, conds: SimpleCond[], then: SimpleAct[]): Omit<RuleView, "on" | "ran_week" | "last_ran"> => ({
     id, title, cond, file: "built in", editable: false,
     when: conds.some((c) => c.field === "labels") ? ["memory.ready", "memory.changed"] : ["memory.ready"],
@@ -807,12 +803,8 @@ export function createMockApi(): LakeApi {
     simple: { id, title, groups: conds.length ? [conds] : [], then },
   });
   const mockRules = [
-    builtIn("default.ideas", "\"Note to self\" is labelled Notes to self", 'text any_of ["note to self"]',
-      [{ field: "text", op: "any_of", values: ["note to self"] }], [{ action: "label.add", args: { label: "notes-to-self" } }]),
     builtIn("default.remind-me", "\"Remind me\" is labelled Reminder", 'text any_of ["remind me", "set a reminder", "don\'t let me forget"]',
       [{ field: "text", op: "any_of", values: ["remind me", "set a reminder", "don't let me forget"] }], [{ action: "label.add", args: { label: "reminder" } }]),
-    builtIn("default.reading-list", "Research goes on the Reading list", 'labels has "research"',
-      [{ field: "labels", op: "has", values: ["research"] }], [{ action: "note.append", args: { note: "Reading list" } }]),
     builtIn("default.reminders", "Reminders show in Needs you", 'labels has "reminder"',
       [{ field: "labels", op: "has", values: ["reminder"] }], [{ action: "needs-you.add", args: {} }]),
   ];
@@ -827,9 +819,6 @@ export function createMockApi(): LakeApi {
           undone: undone.has(`${m.id}/${rule}`), can_undo: !undone.has(`${m.id}/${rule}`),
         });
         return [
-          // the mock has no words to search: a title that says "Idea" stands in for "note to self"
-          ...(m.title.startsWith("Idea") ? [ran("default.ideas", ["label.add", "labelled notes-to-self"])] : []),
-          ...(m.labels.includes("research") ? [ran("default.reading-list", ["note.append", `added "${m.title}" to the note Reading list`])] : []),
           ...(m.needs?.length || undone.has(`${m.id}/default.reminders`)
             ? [ran("default.reminders", ["needs-you.add", `showed "${m.title}" in Needs you`])] : []),
         ];
@@ -1487,11 +1476,6 @@ export function createMockApi(): LakeApi {
       const s = get(id);
       undone.add(`${id}/${rule}`);
       if (rule === "default.reminders") s.memory.needs = [];
-      if (rule === "default.ideas") {
-        s.memory.hook_labels = [];
-        s.memory.labels = settle(s.memory.routing, s.memory.label_overrides, []);
-        updateSummary(s, { labels: s.memory.labels });
-      }
       touched(id);
       return structuredClone(s.memory);
     },
