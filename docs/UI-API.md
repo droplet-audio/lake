@@ -156,11 +156,12 @@ What the window may reach on its own: the commands on this page, the file and fo
 (`dialog`), and through the asset protocol the files inside the library and inside
 `<app cache>/playback`, which the backend allows when it starts (`allow_assets`;
 `tauri.conf.json` allows none). It has no permission to open a path or an address: the
-backend does that (`reveal`, `open_key_page`).
+backend does that (`reveal`, `open_key_page`). On Linux the player's audio comes another
+way, held to the same folders (below).
 
-Audio playback: `convertFileSrc(path)` from `@tauri-apps/api/core` gives a URL the webview's
-`<audio>` can play (asset protocol), where `path` is what `playback_audio` returns
-(`audio_path` if it fails). The player is not given compressed audio: a webview finds a time
+Audio playback: `audioUrl(path)` gives a URL the webview's `<audio>` can play, where `path`
+is what `playback_audio` returns (`audio_path` if it fails). On macOS and Windows it is
+`convertFileSrc(path)` from `@tauri-apps/api/core` (asset protocol). The player is not given compressed audio: a webview finds a time
 in it by guessing from the bitrate, and on macOS a 5-minute Droplet FLAC played about 20 s
 behind the time the player reported, so the transcript's highlight ran ahead of the sound
 (a guess from the clip's quiet first seconds lands 11 to 26 s early in its second half; the
@@ -170,14 +171,18 @@ as it was imported.
 
 On Linux the webview's `<audio>` cannot load the asset protocol at all: WebKitGTK before 2.54
 gives media to GStreamer, which has no way to read it
-([WebKit bug 146351](https://bugs.webkit.org/show_bug.cgi?id=146351)). So when the element
-reports an error for its address, the player fetches that same address once
-(`lib/heldAudio.ts`) and plays the bytes from memory through a `blob:` URL, which plays and
-seeks as a file does; a file that cannot be fetched either is shown as not available. The
-whole WAV is held while its memory is open (16 kHz stereo: about 4 MB a minute).
-`tauri.linux.conf.json` carries the two content-security rules this needs, `connect-src` for
-the asset protocol and `blob:` in `media-src`; macOS and Windows keep the rules in
-`tauri.conf.json`, where the fetch is refused and a failed load stays failed.
+([WebKit bug 146351](https://bugs.webkit.org/show_bug.cgi?id=146351)). So on Linux the
+backend runs a server for the player (`media_server.rs`). It listens on `127.0.0.1` only, on
+a port the system picks, and sends a file only to a request that carries a secret made at
+each start and names a file inside the folders `allow_assets` is given, links followed.
+Before the page's scripts run, the backend puts the server's address and secret in
+`window.__LAKE_MEDIA__`, and `audioUrl` builds the URL from it. The webview reads the file a
+piece at a time as it plays and seeks, so a long recording is never held whole. The page can
+play a file through the server and cannot read one. The webview is told to use no proxy
+(`bypass_proxy`), so the request, which carries the secret and the file's path, goes to the
+server and nowhere else; the page loads nothing from another computer. `tauri.linux.conf.json` carries the one
+content-security rule this needs, `http://127.0.0.1:*` in `media-src`; macOS and Windows keep
+the rules in `tauri.conf.json`.
 
 The Linux packages get GStreamer differently. The `.deb` and `.rpm` use the system's, which
 the WebKitGTK package they depend on brings in (on Ubuntu its base and good plugins, enough
