@@ -23,6 +23,7 @@ pub mod searches;
 pub mod speakers;
 pub mod transcript;
 pub mod trash;
+pub mod vault;
 
 pub use config::Config;
 pub use index::Index;
