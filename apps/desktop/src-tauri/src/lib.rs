@@ -2148,7 +2148,7 @@ pub fn run() {
     let builder = tauri::Builder::default();
     // Linux: the player's audio comes from a server of Lake's own
     #[cfg(target_os = "linux")]
-    let media = media_server::MediaServer::start()
+    let media = media_server::MediaServer::start_retrying()
         .inspect_err(|e| tracing::warn!("audio will not play: {e}"))
         .ok();
     #[cfg(target_os = "linux")]

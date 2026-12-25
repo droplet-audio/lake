@@ -832,6 +832,58 @@ fn stopped_halfway_a_library_still_reads_and_goes_on_or_back() -> Result<()> {
     Ok(())
 }
 
+/// A Lake that is killed while it locks or unlocks a file leaves the copy it
+/// was making beside the file, half made. The run that goes on, or takes it
+/// back, finds that copy as a file of its own.
+#[test]
+fn a_half_made_copy_left_beside_a_file_stops_neither_way() -> Result<()> {
+    use lake_core::vault::switch::{self, Stopped};
+    let tmp = tempfile::tempdir()?;
+    let lib = plain_library(tmp.path())?;
+    let before = on_disk(&lib);
+    let flac = lib
+        .root
+        .join("droplet")
+        .join("D1")
+        .join("Droplet 2026-12-20 11.44.34.flac");
+    let copy = flac.with_extension("flac.tmp");
+    let whole = std::fs::read(&flac)?;
+    let key = Key::generate();
+    // as far as the lock got: the first of the file's pieces and some more
+    let half_locked = key.lock().seal(&whole)?[..70_000].to_vec();
+
+    // killed while it locked the recording; then it goes on
+    std::fs::write(&copy, &half_locked)?;
+    let report = switch::turn_on(&lib, &key, test_vault(&key)?, &mut |_| true)?;
+    assert_eq!(report.changed, before.len());
+    assert!(!copy.exists());
+    switch::check(&lib, &key, &mut |_| true)?;
+    assert_eq!(as_read(&lib), before);
+
+    // killed while it unlocked the recording; then it goes on
+    std::fs::write(&copy, &whole[..70_000])?;
+    let report = switch::turn_off(&lib, &key, &mut |_| true)?;
+    assert_eq!(report.changed, before.len());
+    let lib = start_again(&lib)?;
+    assert!(!lib.is_protected() && !copy.exists());
+    assert_eq!(on_disk(&lib), before);
+
+    // killed while it locked the recording, which is plain still; then it
+    // is taken back: the copy is a locked file that cannot be read to its
+    // end, and it is the only thing that goes
+    let key = Key::generate();
+    let half_locked = key.lock().seal(&whole)?[..70_000].to_vec();
+    let stopped = switch::turn_on(&lib, &key, test_vault(&key)?, &mut |step| step.done < 1);
+    assert!(stopped.unwrap_err().is::<Stopped>());
+    assert_eq!(std::fs::read(&flac)?, whole, "not locked yet");
+    std::fs::write(&copy, &half_locked)?;
+    switch::turn_off(&lib, &key, &mut |_| true)?;
+    let lib = start_again(&lib)?;
+    assert!(!lib.is_protected() && !copy.exists());
+    assert_eq!(on_disk(&lib), before);
+    Ok(())
+}
+
 #[test]
 fn a_locked_file_that_is_damaged_keeps_the_library_protected() -> Result<()> {
     use lake_core::vault::switch::{self, Damaged};
