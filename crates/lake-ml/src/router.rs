@@ -1,5 +1,5 @@
-//! The memory router: gives every transcript at least one label. Conversation,
-//! reminder and research are found by trained heads and can come together;
+//! The memory router: gives every transcript at least one label. Conversation
+//! and reminder are found by trained heads and can come together;
 //! memory is what a clip is when it is none of them.
 //!
 //! How: the transcript is cut into sentence-sized spans and into passages of
@@ -12,7 +12,7 @@
 //! at or over the media threshold is someone else's programme and is set
 //! aside; the labels are read from what is left. So a film in the room is not
 //! a conversation, and a line of its script is never the wearer's reminder.
-//! The span labels (reminder, research) take their best span among the
+//! The span label (reminder) takes its best span among the
 //! wearer's own, so one "remind me to bring wine" at the end of a long chat
 //! is enough. Something to add to a list is a reminder too: a list head, not
 //! a label either, counts towards it.

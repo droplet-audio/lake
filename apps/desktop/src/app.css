@@ -2282,7 +2282,6 @@ button.seg__speaker:hover {
 .label-dot--conversation, .label-toggle--conversation { --label: var(--label-conversation); }
 .label-dot--reminder, .label-toggle--reminder { --label: var(--label-reminder); }
 .label-dot--memory, .label-toggle--memory { --label: var(--label-memory); }
-.label-dot--research, .label-toggle--research { --label: var(--label-research); }
 
 .labels {
   display: flex;
