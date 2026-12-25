@@ -1,14 +1,15 @@
 //! Titles from a fine-tuned flan-t5: an encoder-decoder of a few hundred
 //! million parameters, run on the CPU by candle from a GGUF file.
 //!
-//! Lake has no download for such a model. It is a folder somebody put in the
-//! library's `models` directory and named in `[models] titler`:
+//! The model is a folder in the library's `models` directory, named in
+//! `[models] titler`. The manifest has a download for the default name
+//! (`models/manifest.toml`); any other folder is one somebody put there:
 //!
 //! - `model.gguf`: the weights, quantized or not;
 //! - `config.json` and `tokenizer.json`: as transformers saved them.
 //!
 //! - `input.json`, if the model was not taught on plain tidied words: how it
-//!   reads a clip (`title::Reading`).
+//!   reads a clip, and which marks it may never write (`title::Reading`).
 //!
 //! The model reads its prefix ("Title this transcript: " unless `input.json`
 //! names another) and the passage, 400 tokens at most, and writes at most 20
@@ -42,6 +43,8 @@ pub struct T5Titler {
     model: Mutex<t5::T5ForConditionalGeneration>,
     start: u32,
     eos: u32,
+    /// `reading.banned` as the tokens the model would write them with.
+    banned: Vec<Vec<u32>>,
 }
 
 impl T5Titler {
@@ -94,6 +97,16 @@ impl T5Titler {
             }))
             .map_err(|e| anyhow!("{}: {e}", at(TOKENIZER_FILE).display()))?;
         tokenizer.with_padding(None);
+        let mut banned = vec![];
+        for mark in &reading.banned {
+            let tokens = tokenizer
+                .encode(mark.as_str(), false)
+                .map_err(|e| anyhow!("{}: {e}", at(TOKENIZER_FILE).display()))?;
+            if tokens.get_ids().is_empty() {
+                bail!("{}: nothing to ban in {mark:?}", dir.display());
+            }
+            banned.push(tokens.get_ids().to_vec());
+        }
         Ok(T5Titler {
             id: id.to_string(),
             reading,
@@ -101,6 +114,7 @@ impl T5Titler {
             model: Mutex::new(model),
             start: config.decoder_start_token_id.unwrap_or(config.pad_token_id) as u32,
             eos: config.eos_token_id as u32,
+            banned,
         })
     }
 }
@@ -126,7 +140,14 @@ impl TitleModel for T5Titler {
         let device = Device::Cpu;
         let read = model.encode(&Tensor::new(input.get_ids(), &device)?.unsqueeze(0)?)?;
         model.clear_kv_cache();
-        let tokens = beam_search(self.start, self.eos, BEAMS, MAX_NEW_TOKENS, |grown| {
+        let search = Search {
+            start: self.start,
+            eos: self.eos,
+            beams: BEAMS,
+            max_new: MAX_NEW_TOKENS,
+            banned: &self.banned,
+        };
+        let tokens = beam_search(&search, |grown| {
             let (from, newest): (Vec<u32>, Vec<u32>) = grown
                 .iter()
                 .map(|&(from, token)| (from as u32, token))
@@ -146,6 +167,17 @@ impl TitleModel for T5Titler {
     }
 }
 
+/// What a beam search is run with.
+struct Search<'a> {
+    start: u32,
+    eos: u32,
+    beams: usize,
+    max_new: usize,
+    /// Token sequences no candidate may hold: a candidate that ends with all
+    /// but the last token of one is not grown with that last token.
+    banned: &'a [Vec<u32>],
+}
+
 /// The best of `beams` candidates grown side by side, without `start` and
 /// the end token.
 ///
@@ -157,14 +189,18 @@ impl TitleModel for T5Titler {
 /// A candidate's score is the sum of its tokens' log-probabilities over
 /// their number. This is the beam search of transformers' `generate`
 /// (`num_beams`, `length_penalty` 1, `early_stopping` false), which wrote
-/// the titles the model was graded on.
+/// the titles the model was graded on, and `banned` is its `bad_words_ids`.
 fn beam_search(
-    start: u32,
-    eos: u32,
-    beams: usize,
-    max_new: usize,
+    search: &Search,
     mut step: impl FnMut(&[(usize, u32)]) -> Result<Vec<Vec<f32>>>,
 ) -> Result<Vec<u32>> {
+    let &Search {
+        start,
+        eos,
+        beams,
+        max_new,
+        banned,
+    } = search;
     let by_score = |a: &(Vec<u32>, f32), b: &(Vec<u32>, f32)| b.1.total_cmp(&a.1);
     let mut live: Vec<(Vec<u32>, f32)> = vec![(vec![start], 0.0)];
     let mut grown_from: Vec<(usize, u32)> = vec![(0, start)];
@@ -172,10 +208,20 @@ fn beam_search(
     for _ in 0..max_new {
         let len = live[0].0.len();
         let mut next: Vec<(usize, u32, f32)> = vec![];
-        for (i, log_probs) in step(&grown_from)?.into_iter().enumerate() {
+        for (i, mut log_probs) in step(&grown_from)?.into_iter().enumerate() {
+            for mark in banned {
+                if let Some((&last, before)) = mark.split_last() {
+                    if live[i].0.ends_with(before) && (last as usize) < log_probs.len() {
+                        log_probs[last as usize] = f32::NEG_INFINITY;
+                    }
+                }
+            }
             let mut order: Vec<usize> = (0..log_probs.len()).collect();
             order.sort_by(|a, b| log_probs[*b].total_cmp(&log_probs[*a]));
             for &token in order.iter().take(2 * beams) {
+                if log_probs[token] == f32::NEG_INFINITY {
+                    continue;
+                }
                 next.push((i, token as u32, live[i].1 + log_probs[token]));
             }
         }
@@ -231,6 +277,16 @@ mod tests {
 
     use super::*;
 
+    fn search(start: u32, eos: u32, beams: usize, max_new: usize) -> Search<'static> {
+        Search {
+            start,
+            eos,
+            beams,
+            max_new,
+            banned: &[],
+        }
+    }
+
     /// T5's position buckets (32 of them, distances to 128) as the Python
     /// reference computes them. candle 0.11.1's quantized T5 gave the decoder
     /// the encoder's two-way buckets and let far distances run past the last
@@ -274,15 +330,51 @@ mod tests {
                 .collect())
         };
         // one candidate follows the likeliest token each time
-        assert_eq!(beam_search(9, END, 1, 5, step).unwrap(), vec![1]);
+        assert_eq!(beam_search(&search(9, END, 1, 5), step).unwrap(), vec![1]);
         // two keep "2" alive, and "2, end" is likelier than "1, end"
-        assert_eq!(beam_search(9, END, 2, 5, step).unwrap(), vec![2]);
+        assert_eq!(beam_search(&search(9, END, 2, 5), step).unwrap(), vec![2]);
+    }
+
+    /// The same model as above, with marks it may not write.
+    #[test]
+    fn beam_search_never_writes_a_banned_mark() {
+        const END: u32 = 0;
+        let step = |grown: &[(usize, u32)]| {
+            Ok(grown
+                .iter()
+                .map(|(_, newest)| match newest {
+                    9 => vec![f32::MIN, 0.6_f32.ln(), 0.4_f32.ln()],
+                    1 => vec![0.34_f32.ln(), 0.33_f32.ln(), 0.33_f32.ln()],
+                    _ => vec![1.0_f32.ln(), f32::MIN, f32::MIN],
+                })
+                .collect())
+        };
+        let with = |banned: &[Vec<u32>]| {
+            let search = Search {
+                banned,
+                ..search(9, END, 2, 5)
+            };
+            beam_search(&search, step).unwrap()
+        };
+        // without a ban the title is "2"
+        assert_eq!(with(&[]), vec![2]);
+        // a mark of one token is never written
+        assert_eq!(with(&[vec![2]]), vec![1]);
+        // a mark of two tokens bars the second only after the first: "1, 1"
+        // may not be written, so after 1 the title ends or goes on with 2
+        assert_eq!(with(&[vec![2], vec![1, 1]]), vec![1]);
+        assert_eq!(with(&[vec![1, 1]]), vec![2]);
+        // a token past the model's vocabulary bans nothing
+        assert_eq!(with(&[vec![7]]), vec![2]);
     }
 
     #[test]
     fn beam_search_stops_at_the_token_limit() {
         let never_ends = |grown: &[(usize, u32)]| Ok(vec![vec![f32::MIN, 0.0]; grown.len()]);
-        assert_eq!(beam_search(9, 0, 4, 3, never_ends).unwrap(), vec![1, 1, 1]);
+        assert_eq!(
+            beam_search(&search(9, 0, 4, 3), never_ends).unwrap(),
+            vec![1, 1, 1]
+        );
     }
 
     /// A model that keeps each candidate's tokens itself, as the decoder
@@ -316,7 +408,7 @@ mod tests {
         };
         // 8, then 1 (even sum), 2 (odd), 2 (odd), 2 (odd): the likelier each time
         assert_eq!(
-            beam_search(8, END, 3, 6, with_kept_rows).unwrap(),
+            beam_search(&search(8, END, 3, 6), with_kept_rows).unwrap(),
             vec![1, 2, 2, 2]
         );
     }
@@ -348,6 +440,32 @@ mod tests {
                 case["input_tokens"]
             );
         }
+    }
+
+    /// The fixture would end its last title with "outside". Its folder may
+    /// name that a mark the model never writes.
+    #[test]
+    fn a_banned_mark_stays_out_of_the_title() {
+        let dir = tempfile::tempdir().unwrap();
+        for f in [MODEL_FILE, CONFIG_FILE, TOKENIZER_FILE] {
+            std::fs::copy(fixture().join(f), dir.path().join(f)).unwrap();
+        }
+        let expected = std::fs::read_to_string(fixture().join("expected.json")).unwrap();
+        let expected: Vec<serde_json::Value> = serde_json::from_str(&expected).unwrap();
+        let case = expected.last().unwrap();
+        let passage = case["passage"].as_str().unwrap();
+        assert!(case["title"].as_str().unwrap().contains("outside"));
+        let reading = dir.path().join(crate::title::READING_FILE);
+
+        std::fs::write(&reading, r#"{"banned": ["outside"]}"#).unwrap();
+        let model = T5Titler::open("x", dir.path()).unwrap();
+        let title = model.title(passage).unwrap();
+        assert!(!title.is_empty() && !title.contains("outside"), "{title}");
+
+        // a mark the tokenizer makes nothing of cannot be kept out
+        std::fs::write(&reading, r#"{"banned": [""]}"#).unwrap();
+        let error = T5Titler::open("x", dir.path()).err().unwrap();
+        assert!(error.to_string().contains("nothing to ban"), "{error}");
     }
 
     #[test]

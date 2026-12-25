@@ -126,7 +126,7 @@ jobs:
         if: env.RUN == 'true' && runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf libasound2-dev libbz2-dev
+          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf libasound2-dev libbz2-dev xvfb gstreamer1.0-plugins-good
       - name: Format
         if: env.RUN == 'true'
         run: cargo fmt --all -- --check
@@ -134,8 +134,11 @@ jobs:
         if: env.RUN == 'true'
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test
-        if: env.RUN == 'true'
+        if: env.RUN == 'true' && runner.os != 'Linux'
         run: cargo test --workspace
+      - name: Test (Linux, with a virtual display for the webview test)
+        if: env.RUN == 'true' && runner.os == 'Linux'
+        run: xvfb-run -a cargo test --workspace
       - name: Build CLI
         if: env.RUN == 'true' && needs.changes.outputs.cli == 'true'
         run: cargo build --release -p lake-cli
@@ -181,6 +184,9 @@ jobs:
         if: env.RUN == 'true'
         working-directory: apps/desktop
       - run: pnpm lint
+        if: env.RUN == 'true'
+        working-directory: apps/desktop
+      - run: pnpm test
         if: env.RUN == 'true'
         working-directory: apps/desktop
       - run: pnpm build
