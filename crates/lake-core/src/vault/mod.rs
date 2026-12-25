@@ -12,12 +12,14 @@ use std::path::Path;
 use std::str::FromStr;
 
 use age::secrecy::zeroize::Zeroizing;
-use age::secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 
 pub mod open;
 pub mod switch;
 mod words;
+/// What a passphrase and the recovery words are handed around in: wiped
+/// from memory when dropped, and not printed by accident.
+pub use age::secrecy::{ExposeSecret, SecretString};
 pub use words::WordsError;
 
 pub const VAULT_FILE: &str = "vault.json";
