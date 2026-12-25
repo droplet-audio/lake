@@ -7,6 +7,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+- A long message at the top right, such as the one for a file Lake cannot read, no longer stretches the app wider than its window.
+
 - On Linux, Lake plays a recording straight from disk using a local loopback server to workaround the unsupported `asset://` URl scheme in Tauri. It replaces the workaround that used to load entire audio files into memory.
 
 - Stopping a recording no longer puts a "Recording saved" bar across the top of the window: the status at the top right already shows Lake working on it.
