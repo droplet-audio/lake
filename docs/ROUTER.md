@@ -173,8 +173,25 @@ data, and a router that has seen real films finds some of those written dialogue
 
 Speed, measured with the shipped candle build on a 4-core Linux container: 50 to 250 ms for
 clips under a minute, about 2 s for a five-minute clip (every sentence is embedded once), plus
-1.5 to 2 s to load the model once. The model is a 573 MB download (its weights in 16 bits, which loses nothing:
-every value of the original 32-bit file is an exact 16-bit number), verified by SHA-256.
+1.5 to 2 s to load the model once. The model is a 392 MB download, verified by SHA-256.
+Its word table (192 of its 278 million weights) is stored at 8 bits a weight and every other
+matrix as 16-bit floats, which lose nothing: every value of the original 32-bit file is an
+exact 16-bit number. Lake expands the file to 32-bit floats when it loads the model, so the
+model runs as it does from floats. Against the float weights, on the 160 held-out clips no
+label and no media part changes and the largest score difference is 0.004. On the recall
+benchmark's 8,498 searches (docs/RECALL.md), run by Lake with each file, the first result is
+the same for 8,414, 8 searches come out better and 10 worse, and the stored vectors differ in
+0.4% of their bytes, each by one step: results that were nearly tied sometimes swap places.
+A library that has the 573 MB float file Lake 0.4 downloaded keeps using it.
+
+Smaller files were measured and rejected. With the encoder's own matrices at 8 bits as well
+(312 MB) every vector moves the same way: the media score rises on 151 of 167 passages and
+falls on none, by 0.03 to 0.05 near the threshold, so 3 of the 160 clips become media and one
+of them loses its reminder. With only the attention matrices left as floats (339 MB) the
+media score holds, but the conversation score drifts up by 0.002 on average and 3 of 83
+benchmark video clips that sat just under the threshold became conversations. Either file
+would need heads trained on its own vectors.
+
 A bag of words would need no download and a few milliseconds; that was weighed and the
 labels were judged worth it.
 
@@ -236,6 +253,18 @@ python3 models/router/train.py --embedder DIR \
   --prefix "query: " --massive MASSIVE_1.1_DIR --external ~/router-data --external-train 800 \
   --cache ~/router-data/vectors.pkl --out models/router/heads.json --fixtures
 LAKE_ROUTER_MODEL=<library>/models/multilingual-e5-base cargo test -p lake-ml router
+```
+
+The last line holds the Rust scores to train.py's: within 0.002 from a folder with the float
+weights train.py read, as `model.safetensors`, and within 0.01 from the folder Lake downloads
+(`model.gguf`, word table at 8 bits). The float file is
+`https://huggingface.co/mlx-community/multilingual-e5-base-mlx/resolve/576fdf3eab52a419f6d126a0c4d7c59b3882ffde/weights.00.safetensors`
+(SHA-256 `458f963b0526da91fde95c0e61a3097a9a84e02a8d2f8114a53ff26bbc40d5dd`, intfloat's weights
+as 16-bit floats), and Lake's file is written from it:
+
+```sh
+cargo run --release -p lake-ml --no-default-features --example pack_embedder -- \
+    model.safetensors model.gguf
 ```
 
 The bag-of-words baseline is the same command with `--features bow` and without `--out` and

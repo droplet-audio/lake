@@ -7,6 +7,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+- The model that sorts memories and searches them by meaning is a 392 MB download instead of 573 MB, and sorts and finds as before. If you already have it, nothing changes and nothing is downloaded again.
+
 - Stopping a recording no longer puts a "Recording saved" bar across the top of the window: the status at the top right already shows Lake working on it.
 
 - Deleting several memories at once no longer ends with a "memory … not found" message.
