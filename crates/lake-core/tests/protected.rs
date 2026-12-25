@@ -1009,3 +1009,65 @@ fn a_file_locked_with_somebody_elses_key_is_left_alone() -> Result<()> {
     assert!(!start_again(&lib)?.is_protected());
     Ok(())
 }
+
+/// A hook reads a memory's files and may write beside them. In a protected
+/// library those are locked files, so a hook that ran before the library was
+/// protected does not run after.
+#[test]
+fn a_hook_runs_in_a_plain_library_and_not_in_a_protected_one() -> Result<()> {
+    use lake_core::vault::switch;
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir()?;
+    let lib = Library::open_or_create(tmp.path().join("Lake"))?;
+    let ran = tmp.path().join("ran.txt");
+    let hook = lib.hooks_dir().join("on-memory").join("10-mark.sh");
+    std::fs::write(
+        &hook,
+        format!(
+            "#!/bin/sh\ncat >/dev/null\necho ran >> '{}'\necho mine >> memory.md\n",
+            ran.display()
+        ),
+    )?;
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755))?;
+    let wav = tmp.path().join("memo.wav");
+    std::fs::write(&wav, wav_bytes())?;
+    let hooks_ran = |index: &Index| {
+        index
+            .events_of(lake_core::events::HOOK_RAN, 100)
+            .map(|e| e.len())
+    };
+
+    {
+        let index = Index::open(&lib)?;
+        let m = import(&lib, &index, &wav)?;
+        assert_eq!(std::fs::read_to_string(&ran)?, "ran\n");
+        assert_eq!(hooks_ran(&index)?, 1);
+        assert_eq!(m.runs.len(), 1, "{:?}", m.runs);
+    }
+
+    let key = Key::generate();
+    switch::turn_on(&lib, &key, test_vault(&key)?, &mut |_| true)?;
+    let index = Index::open(&lib)?;
+    let other = tmp.path().join("second.wav");
+    let mut second = wav_bytes();
+    let last = second.len() - 1;
+    second[last] ^= 1;
+    std::fs::write(&other, second)?;
+    let m = import(&lib, &index, &other)?;
+    assert_eq!(
+        std::fs::read_to_string(&ran)?,
+        "ran\n",
+        "it ran once, before"
+    );
+    assert_eq!(hooks_ran(&index)?, 1);
+    assert!(m.runs.is_empty(), "{:?}", m.runs);
+    assert!(
+        m.stage_done("hooks"),
+        "and the memory is finished all the same"
+    );
+    // the note the hook would have written into is a whole locked file
+    let dir = lib.find_dir(&m.id).expect("memory dir");
+    assert!(lake_core::library::read_to_string(&dir.join("memory.md"))?.contains("buy milk"));
+    assert_nothing_plain(&lib);
+    Ok(())
+}

@@ -169,7 +169,8 @@ pub fn run(
     run_scripts(lib, event, dir, m, timeout, &scripts(lib, event))
 }
 
-/// Run these scripts of `event`, in the order given.
+/// Run these scripts of `event`, in the order given. None of them in a
+/// protected library.
 pub fn run_scripts(
     lib: &Library,
     event: &str,
@@ -179,6 +180,12 @@ pub fn run_scripts(
     scripts: &[std::path::PathBuf],
 ) -> Vec<HookResult> {
     if scripts.is_empty() {
+        return Vec::new();
+    }
+    // a memory's files are locked files there, which a script cannot read
+    // and must not write into (docs/VAULT.md)
+    if lib.is_protected() {
+        tracing::info!("{event}: hooks do not run in a protected library");
         return Vec::new();
     }
     let payload = serde_json::to_vec(&event_for(lib, event, dir, m)).unwrap_or_default();

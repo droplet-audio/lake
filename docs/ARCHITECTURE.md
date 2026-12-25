@@ -185,8 +185,9 @@ Its index is a SQLCipher file locked with a key made from the library's
 with on a Mac and on Linux, and without a key it reads and writes plain SQLite files. A
 Windows build keeps plain SQLite and cannot open a protected library yet. `vault::switch`
 turns a library into a protected one and back, file by file, each copy read back and
-compared before it takes the original's place; no command or screen calls it yet. Format and
-what is still missing: docs/VAULT.md.
+compared before it takes the original's place; no command or screen calls it yet. A
+protected library runs no hooks and starts no plugin's program, and the app does not open
+one yet. Format and what is still missing: docs/VAULT.md.
 
 ## Labels and learning
 
