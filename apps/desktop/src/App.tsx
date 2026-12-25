@@ -34,6 +34,7 @@ import { Rail, type View } from "./components/Rail";
 import { SearchField } from "./components/SearchField";
 import { Connections } from "./components/Connections";
 import { Settings } from "./components/Settings";
+import type { SettingsPage } from "./lib/settingsNav";
 import { StatusPill } from "./components/StatusPill";
 import { noticeAfterRecording } from "./lib/recording";
 import { Rules } from "./components/Rules";
@@ -103,6 +104,7 @@ function Shell({ api, protectedLibrary }: { api: LakeApi; protectedLibrary: bool
   const [modelProgress, setModelProgress] = useState<ModelProgressEvent | null>(null);
   const [progress, setProgress] = useState<Record<string, ProgressEvent>>({});
   const [view, setView] = useState<View>({ kind: "today" });
+  const [settingsPage, setSettingsPage] = useState<SettingsPage>("general");
   const [layout, setLayoutState] = useState<Layout>(loadLayout);
   const setLayout = useCallback((patch: Partial<Layout>) => {
     setLayoutState((cur) => {
@@ -927,9 +929,8 @@ function Shell({ api, protectedLibrary }: { api: LakeApi; protectedLibrary: bool
           scheduleRefresh();
         }),
       openConnections: () => {
+        setSettingsPage("connections");
         setView({ kind: "settings" });
-        // the panel is on the page once Settings has drawn
-        window.setTimeout(() => document.getElementById("connections")?.scrollIntoView({ block: "start" }), 50);
       },
     }),
     [api, applied, scheduleRefresh],
@@ -1126,8 +1127,10 @@ function Shell({ api, protectedLibrary }: { api: LakeApi; protectedLibrary: bool
   );
 
   const settingsPane = info && (
-    <section className="detail">
+    <section className="detail detail--settings">
         <Settings
+          page={settingsPage}
+          onPage={setSettingsPage}
           config={info.config}
           labels={info.labels}
           onAddLabel={(name) => api.addLabel(name).then(() => refresh())}
