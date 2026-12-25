@@ -52,28 +52,10 @@ title = "Reminders show in Needs you"
 when = ["memory.ready", "memory.changed"]
 if = { labels.has = "reminder" }
 then = [{ action = "needs-you.add" }]
-
-[[rule]]
-id = "default.reading-list"
-title = "Research goes on the Reading list"
-when = ["memory.ready", "memory.changed"]
-if = { labels.has = "research" }
-then = [{ action = "note.append", note = "Reading list" }]
-
-[[rule]]
-id = "default.ideas"
-title = "\"Note to self\" is labelled Notes to self"
-if = { text.any_of = ["note to self"] }
-then = [{ action = "label.add", label = "notes-to-self" }]
 "#;
 
 /// The ids of the rules in `DEFAULT_RULES`.
-pub const DEFAULT_IDS: [&str; 4] = [
-    "default.remind-me",
-    "default.reminders",
-    "default.reading-list",
-    "default.ideas",
-];
+pub const DEFAULT_IDS: [&str; 2] = ["default.remind-me", "default.reminders"];
 
 /// The log consumer rules read events as.
 pub const CONSUMER: &str = "rules";

@@ -7,9 +7,9 @@ default:
 build:
     cargo build --workspace
 
-# run every Rust test, the UI's tests and the UI build
+# run every Rust test, the UI's tests and the UI build (Linux: on a virtual display, needs xvfb)
 test:
-    cargo test --workspace
+    {{ if os() == "linux" { "xvfb-run -a " } else { "" } }}cargo test --workspace
     cd apps/desktop && pnpm test
     cd apps/desktop && pnpm build
 
