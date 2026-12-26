@@ -191,6 +191,8 @@ that fails is tried again a few times, and if none succeeds nothing plays until 
 again. It listens on `127.0.0.1` only, on
 a port the system picks, and sends a file only to a request that carries a secret made at
 each start and names a file inside the folders `allow_assets` is given, links followed.
+A connection that sends no request within two seconds is dropped, and at most 32 are
+answered at once.
 Before the page's scripts run, the backend puts the server's address and secret in
 `window.__LAKE_MEDIA__`, and `audioUrl` builds the URL from it. The webview reads the file a
 piece at a time as it plays and seeks, so a long recording is never held whole. The page can
@@ -198,7 +200,8 @@ play a file through the server and cannot read one. The webview is told to use n
 (`bypass_proxy`), so the request, which carries the secret and the file's path, goes to the
 server and nowhere else; the page loads nothing from another computer. `tauri.linux.conf.json` carries the one
 content-security rule this needs, `http://127.0.0.1:*` in `media-src`; macOS and Windows keep
-the rules in `tauri.conf.json`.
+the rules in `tauri.conf.json`. The server's port is not known when Lake is built, so the
+rule lets the page play media from any port of this computer, not only Lake's.
 
 The Linux packages get GStreamer differently. The `.deb` and `.rpm` use the system's, which
 the WebKitGTK package they depend on brings in (on Ubuntu its base and good plugins, enough

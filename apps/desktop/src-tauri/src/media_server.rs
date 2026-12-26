@@ -24,10 +24,13 @@ use std::time::{Duration, Instant};
 const GLOBAL: &str = "__LAKE_MEDIA__";
 /// The longest request head read; ours are a few hundred bytes.
 const MAX_HEAD: usize = 8192;
-/// How long a request's head may take to arrive.
-const HEAD_TIME: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 10 });
+/// How long a request's head may take to arrive. The webview's comes at
+/// once; short, so a connection that sends nothing holds its place briefly.
+const HEAD_TIME: Duration = Duration::from_secs(2);
 /// Requests answered at once; a player holds one or two. More are dropped,
-/// so nobody on this computer can use up Lake's threads or open files.
+/// so nobody on this computer can use up Lake's threads or open files. A
+/// program here that keeps opening connections can still keep audio from
+/// playing; it can read nothing.
 const MAX_AT_ONCE: usize = 32;
 /// How often `start_retrying` tries, and how long it waits between tries.
 /// Lake's start is held up by at most four waits, and only when a try fails.
@@ -220,6 +223,8 @@ fn answer(
     match asked {
         Asked::File(_, mut file, _) => {
             file.seek(SeekFrom::Start(start))?;
+            // no write timeout: WebKitGTK (2.52) takes an answer cut short
+            // as the recording's end, and drops a connection it has no use for
             io::copy(&mut file.take(count), &mut stream)?;
         }
         Asked::Memory(wav) => {
@@ -295,11 +300,12 @@ fn asked_file(target: &str, prefix: &str, roots: &RwLock<Vec<PathBuf>>) -> Optio
     let path = PathBuf::from(std::ffi::OsString::from_vec(unescaped(path)?));
     let path = std::fs::canonicalize(path).ok()?;
     let roots = roots.read().unwrap_or_else(|e| e.into_inner());
-    let mut roots = roots.iter().filter_map(|r| std::fs::canonicalize(r).ok());
-    if !roots.any(|r| path.starts_with(r)) {
+    let roots = roots.iter().filter_map(|r| std::fs::canonicalize(r).ok());
+    let roots: Vec<PathBuf> = roots.collect();
+    if !roots.iter().any(|r| path.starts_with(r)) {
         return None;
     }
-    let file = std::fs::File::open(&path).ok()?;
+    let file = open_inside(&path, &roots)?;
     let meta = file.metadata().ok()?;
     meta.is_file().then(|| Asked::File(path, file, meta.len()))
 }
@@ -319,6 +325,21 @@ fn asked_memory(
     let id = rest.strip_prefix(MEMORY)?;
     let memories = memories.read().unwrap_or_else(|e| e.into_inner());
     memories.as_ref()?(id).map(Asked::Memory)
+}
+
+/// Opens `path`, which was just checked to be inside `roots`, if the file
+/// that opens still is: a link may have taken its place since the check.
+fn open_inside(path: &Path, roots: &[PathBuf]) -> Option<std::fs::File> {
+    use std::os::fd::AsRawFd;
+    // where an open file or folder really is; the folders are asked the same
+    // way, so both are spelled as the disk spells them
+    let real = |f: &std::fs::File| std::fs::read_link(format!("/proc/self/fd/{}", f.as_raw_fd()));
+    let file = std::fs::File::open(path).ok()?;
+    let at = real(&file).ok()?;
+    let mut roots = roots
+        .iter()
+        .filter_map(|r| real(&std::fs::File::open(r).ok()?).ok());
+    roots.any(|r| at.starts_with(r)).then_some(file)
 }
 
 /// Whether two byte strings are equal, in a time that does not tell how
@@ -518,6 +539,17 @@ mod tests {
     }
 
     #[test]
+    fn a_link_put_in_a_file_s_place_after_the_check_is_not_followed_out() {
+        let f = fixture(b"0123456789");
+        let lib = std::fs::canonicalize(f.clip.parent().unwrap()).unwrap();
+        // the path passed the check as a file; now it is a link out
+        let swapped = lib.join("swapped.wav");
+        std::os::unix::fs::symlink(&f.other, &swapped).unwrap();
+        assert!(open_inside(&swapped, std::slice::from_ref(&lib)).is_none());
+        assert!(open_inside(&lib.join("a clip #1 é%.wav"), &[lib]).is_some());
+    }
+
+    #[test]
     fn nothing_is_sent_before_a_folder_is_allowed() {
         let tmp = tempfile::tempdir().unwrap();
         let clip = tmp.path().join("clip.wav");
@@ -630,7 +662,7 @@ mod tests {
         let host = f.server.base["http://".len()..].split('/').next().unwrap();
         let (answer, took) = unanswered(host, b"GET /x HTTP/1.1\r\n");
         assert!(answer.is_empty());
-        // HEAD_TIME is two seconds in tests; the read above gives up at eight
+        // HEAD_TIME is two seconds; the read above gives up at eight
         assert!(took < Duration::from_secs(5), "{took:?}");
     }
 
