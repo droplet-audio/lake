@@ -193,9 +193,12 @@ a port the system picks, and sends a file only to a request that carries a secre
 each start and names a file inside the folders `allow_assets` is given, links followed.
 A connection that sends no request within two seconds is dropped, and at most 32 are
 answered at once.
+It finds where an opened file really is through `/proc`; where that cannot be read no file
+plays, and the log says so.
 Before the page's scripts run, the backend puts the server's address and secret in
-`window.__LAKE_MEDIA__`, and `audioUrl` builds the URL from it. The webview reads the file a
-piece at a time as it plays and seeks, so a long recording is never held whole. The page can
+`window.__LAKE_MEDIA__`, and `audioUrl` builds the URL from it. The webview takes the file
+in pieces, ahead of playing and after a seek, and closes each connection itself; a long
+recording is not held whole in memory. The page can
 play a file through the server and cannot read one. The webview is told to use no proxy
 (`bypass_proxy`), so the request, which carries the secret and the file's path, goes to the
 server and nowhere else; the page loads nothing from another computer. `tauri.linux.conf.json` carries the one

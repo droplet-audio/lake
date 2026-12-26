@@ -3584,6 +3584,7 @@ dependencies = [
  "lake-core",
  "lake-device",
  "lake-ml",
+ "libc",
  "minisign-verify",
  "objc2",
  "objc2-foundation",
