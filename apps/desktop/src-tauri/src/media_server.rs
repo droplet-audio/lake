@@ -24,10 +24,13 @@ use std::time::{Duration, Instant};
 const GLOBAL: &str = "__LAKE_MEDIA__";
 /// The longest request head read; ours are a few hundred bytes.
 const MAX_HEAD: usize = 8192;
-/// How long a request's head may take to arrive.
-const HEAD_TIME: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 10 });
+/// How long a request's head may take to arrive. The webview's comes at
+/// once; short, so a connection that sends nothing holds its place briefly.
+const HEAD_TIME: Duration = Duration::from_secs(2);
 /// Requests answered at once; a player holds one or two. More are dropped,
-/// so nobody on this computer can use up Lake's threads or open files.
+/// so nobody on this computer can use up Lake's threads or open files. A
+/// program here that keeps opening connections can still keep audio from
+/// playing; it can read nothing.
 const MAX_AT_ONCE: usize = 32;
 /// How often `start_retrying` tries, and how long it waits between tries.
 /// Lake's start is held up by at most four waits, and only when a try fails.
@@ -45,6 +48,9 @@ pub struct MediaServer {
     base: String,
     roots: Arc<RwLock<Vec<PathBuf>>>,
     memories: Arc<RwLock<Option<Box<Memories>>>>,
+    /// How many requests are being answered now.
+    #[cfg(test)]
+    busy: Arc<AtomicUsize>,
 }
 
 /// What a request asks for.
@@ -70,13 +76,15 @@ impl MediaServer {
         let host = format!("127.0.0.1:{}", listener.local_addr()?.port());
         let roots = Arc::new(RwLock::new(Vec::new()));
         let memories = Arc::new(RwLock::new(None));
+        let busy = Arc::new(AtomicUsize::new(0));
         let server = MediaServer {
             base: format!("http://{host}/{secret}"),
             roots: roots.clone(),
             memories: memories.clone(),
+            #[cfg(test)]
+            busy: busy.clone(),
         };
         let prefix = format!("/{secret}");
-        let busy = Arc::new(AtomicUsize::new(0));
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(stream) = stream else {
@@ -220,6 +228,8 @@ fn answer(
     match asked {
         Asked::File(_, mut file, _) => {
             file.seek(SeekFrom::Start(start))?;
+            // no write timeout: WebKitGTK (2.52) takes an answer cut short
+            // as the recording's end, and drops a connection it has no use for
             io::copy(&mut file.take(count), &mut stream)?;
         }
         Asked::Memory(wav) => {
@@ -287,6 +297,17 @@ fn refuse(mut stream: TcpStream, status: &str, headers: &str) -> io::Result<()> 
 /// The file a request target names, when it carries the secret and the file
 /// is inside an allowed folder once its links are followed.
 fn asked_file(target: &str, prefix: &str, roots: &RwLock<Vec<PathBuf>>) -> Option<Asked> {
+    asked_file_after(target, prefix, roots, |_| ())
+}
+
+/// `asked_file`, with `checked` run between the check of the path and its
+/// opening: a test changes the file there.
+fn asked_file_after(
+    target: &str,
+    prefix: &str,
+    roots: &RwLock<Vec<PathBuf>>,
+    checked: impl FnOnce(&Path),
+) -> Option<Asked> {
     let target = target.split(['?', '#']).next()?;
     let (secret, path) = target.split_at_checked(prefix.len())?;
     if !same(secret.as_bytes(), prefix.as_bytes()) || !path.starts_with('/') {
@@ -295,11 +316,13 @@ fn asked_file(target: &str, prefix: &str, roots: &RwLock<Vec<PathBuf>>) -> Optio
     let path = PathBuf::from(std::ffi::OsString::from_vec(unescaped(path)?));
     let path = std::fs::canonicalize(path).ok()?;
     let roots = roots.read().unwrap_or_else(|e| e.into_inner());
-    let mut roots = roots.iter().filter_map(|r| std::fs::canonicalize(r).ok());
-    if !roots.any(|r| path.starts_with(r)) {
+    let roots = roots.iter().filter_map(|r| std::fs::canonicalize(r).ok());
+    let roots: Vec<PathBuf> = roots.collect();
+    if !roots.iter().any(|r| path.starts_with(r)) {
         return None;
     }
-    let file = std::fs::File::open(&path).ok()?;
+    checked(&path);
+    let file = open_inside(&path, &roots)?;
     let meta = file.metadata().ok()?;
     meta.is_file().then(|| Asked::File(path, file, meta.len()))
 }
@@ -319,6 +342,38 @@ fn asked_memory(
     let id = rest.strip_prefix(MEMORY)?;
     let memories = memories.read().unwrap_or_else(|e| e.into_inner());
     memories.as_ref()?(id).map(Asked::Memory)
+}
+
+/// Opens `path`, which was just checked to be inside `roots`, if the file
+/// that opens still is: a link may have taken its place since the check.
+fn open_inside(path: &Path, roots: &[PathBuf]) -> Option<std::fs::File> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::OpenOptionsExt;
+    // where an open file or folder really is; the folders are asked the same
+    // way, so both are spelled as the disk spells them
+    let real = |f: &std::fs::File| std::fs::read_link(format!("/proc/self/fd/{}", f.as_raw_fd()));
+    // not waiting: a pipe opens only when something writes to it, and the
+    // request would hold its place until then
+    let mut open = std::fs::OpenOptions::new();
+    let file = open.read(true).custom_flags(libc::O_NONBLOCK);
+    let file = file.open(path).ok()?;
+    let at = match real(&file) {
+        Ok(at) => at,
+        Err(e) => {
+            static TOLD: std::sync::Once = std::sync::Once::new();
+            TOLD.call_once(|| tracing::warn!("no file plays: /proc/self/fd is not read: {e}"));
+            return None;
+        }
+    };
+    let mut roots = roots
+        .iter()
+        .filter_map(|r| real(&std::fs::File::open(r).ok()?).ok());
+    if !roots.any(|r| at.starts_with(r)) || !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    // the same file, opened again to be read as usual, so that no disk can
+    // answer a read with "later" and cut a recording short
+    std::fs::File::open(format!("/proc/self/fd/{}", file.as_raw_fd())).ok()
 }
 
 /// Whether two byte strings are equal, in a time that does not tell how
@@ -518,6 +573,47 @@ mod tests {
     }
 
     #[test]
+    fn a_link_put_in_a_file_s_place_after_the_check_is_not_followed_out() {
+        let f = fixture(b"0123456789");
+        let prefix = &f.server.base[f.server.base.rfind('/').unwrap()..];
+        let target = format!("{prefix}{}", escaped(&f.clip));
+        let roots = &f.server.roots;
+        let Some(Asked::File(_, file, _)) = asked_file_after(&target, prefix, roots, |_| ()) else {
+            panic!("the clip was refused");
+        };
+        // it is read as usual: its reads wait
+        let info = format!(
+            "/proc/self/fdinfo/{}",
+            std::os::fd::AsRawFd::as_raw_fd(&file)
+        );
+        let info = std::fs::read_to_string(info).unwrap();
+        let flags = info.lines().find_map(|l| l.strip_prefix("flags:")).unwrap();
+        let flags = i32::from_str_radix(flags.trim(), 8).unwrap();
+        assert_eq!(flags & libc::O_NONBLOCK, 0, "{flags:o}");
+        // the path passed the check as a file; now it is a link out
+        let swap = |checked: &Path| {
+            std::fs::remove_file(checked).unwrap();
+            std::os::unix::fs::symlink(&f.other, checked).unwrap();
+        };
+        assert!(asked_file_after(&target, prefix, roots, swap).is_none());
+    }
+
+    #[test]
+    fn a_pipe_in_an_allowed_folder_is_refused_at_once() {
+        let f = fixture(b"0123456789");
+        let pipe = f.clip.with_file_name("pipe.wav");
+        let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+        assert!(made.unwrap().success());
+        let rest = url(&f.server, &pipe);
+        let rest = rest.strip_prefix("http://").unwrap();
+        let (host, target) = rest.split_at(rest.find('/').unwrap());
+        let head = format!("GET {target} HTTP/1.1\r\nHost: {host}\r\n\r\n");
+        // nothing writes to the pipe: an open that waited would never answer
+        let (answer, _) = unanswered(host, head.as_bytes());
+        assert!(answer.starts_with(b"HTTP/1.1 404"), "{answer:?}");
+    }
+
+    #[test]
     fn nothing_is_sent_before_a_folder_is_allowed() {
         let tmp = tempfile::tempdir().unwrap();
         let clip = tmp.path().join("clip.wav");
@@ -630,7 +726,7 @@ mod tests {
         let host = f.server.base["http://".len()..].split('/').next().unwrap();
         let (answer, took) = unanswered(host, b"GET /x HTTP/1.1\r\n");
         assert!(answer.is_empty());
-        // HEAD_TIME is two seconds in tests; the read above gives up at eight
+        // HEAD_TIME is two seconds; the read above gives up at eight
         assert!(took < Duration::from_secs(5), "{took:?}");
     }
 
@@ -716,11 +812,19 @@ mod tests {
     /// What the built app's page reports when its `<audio>` is given `src`:
     /// a page on the `tauri` scheme, under the app's CSP.
     fn built_app_outcome(src: &str) -> String {
+        let (window, view) = built_app_page(SCRIPT, src);
+        let outcome = title_of(&view);
+        window.close();
+        outcome
+    }
+
+    /// The built app's page running `script` with `src` for its `SRC`.
+    fn built_app_page(script: &str, src: &str) -> (gtk::Window, webkit2gtk::WebView) {
         let html = format!(
             r#"<meta http-equiv="Content-Security-Policy" content="{}"><script src="/t.js"></script>"#,
             app_csp()
         );
-        let script = SCRIPT.replace("SRC", &serde_json::to_string(src).unwrap());
+        let script = script.replace("SRC", &serde_json::to_string(src).unwrap());
         let context = webkit2gtk::WebContext::new_ephemeral();
         context.register_uri_scheme("tauri", move |request| {
             let (body, mime) = match request.path().as_deref() {
@@ -742,17 +846,57 @@ mod tests {
         window.add(&view);
         window.show_all();
         view.load_uri("tauri://localhost/");
+        (window, view)
+    }
+
+    /// What the page reports in its title.
+    fn title_of(view: &webkit2gtk::WebView) -> String {
         let deadline = Instant::now() + Duration::from_secs(20);
-        let outcome = loop {
+        loop {
             gtk::main_iteration_do(false);
             match view.title() {
                 Some(t) if !t.is_empty() => break t.to_string(),
                 _ if Instant::now() > deadline => break "nothing in 20 s".to_string(),
                 _ => std::thread::sleep(Duration::from_millis(5)),
             }
+        }
+    }
+
+    /// The page plays what `SRC` evaluates to, pauses and reports.
+    const PAUSING: &str = r#"
+        const a = new Audio();
+        a.muted = true;
+        a.ontimeupdate = () => {
+            if (a.currentTime > 0.2 && !a.paused) { a.pause(); document.title = "paused"; }
         };
-        window.close();
-        outcome
+        a.onerror = () => { document.title = "error " + (a.error ? a.error.code : "?"); };
+        a.src = SRC;
+        a.play().catch((e) => { document.title = "no play: " + e; });
+    "#;
+
+    /// Twenty minutes of silence (16 kHz, 16 bits, one channel) that take
+    /// no room on the disk: more than the webview takes in one request.
+    fn long_recording(path: &Path) {
+        let data: u32 = 1200 * 32000;
+        let mut head = Vec::new();
+        head.extend_from_slice(b"RIFF");
+        head.extend_from_slice(&(36 + data).to_le_bytes());
+        head.extend_from_slice(b"WAVEfmt ");
+        head.extend_from_slice(&16u32.to_le_bytes());
+        for n in [1u16, 1] {
+            head.extend_from_slice(&n.to_le_bytes());
+        }
+        for n in [16000u32, 32000] {
+            head.extend_from_slice(&n.to_le_bytes());
+        }
+        for n in [2u16, 16] {
+            head.extend_from_slice(&n.to_le_bytes());
+        }
+        head.extend_from_slice(b"data");
+        head.extend_from_slice(&data.to_le_bytes());
+        let mut file = std::fs::File::create(path).unwrap();
+        file.write_all(&head).unwrap();
+        file.set_len(44 + data as u64).unwrap();
     }
 
     /// A server on localhost with the page, as Vite's is under `tauri dev`.
@@ -888,6 +1032,29 @@ mod tests {
         assert_eq!(built_app_outcome(&held), "loaded 2.0, at 1.5", "held");
         let not_held = format!("{}{MEMORY}m2", f.server.base);
         assert_eq!(built_app_outcome(&not_held), "error 4", "not held");
+
+        // the server has no write timeout, so a paused player must hold no
+        // place. It holds none because the webview takes a long recording
+        // ahead of playing, in pieces, and hangs up after each: this does
+        // not show a player that waits with a connection open
+        let long = f.clip.with_file_name("long.wav");
+        long_recording(&long);
+        let (window, view) = built_app_page(PAUSING, &url(&f.server, &long));
+        assert_eq!(title_of(&view), "paused");
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut free_since = None;
+        loop {
+            gtk::main_iteration_do(false);
+            if f.server.busy.load(Ordering::SeqCst) > 0 {
+                free_since = None;
+            } else if free_since.get_or_insert_with(Instant::now).elapsed() > Duration::from_secs(2)
+            {
+                break;
+            }
+            assert!(Instant::now() < deadline, "a paused player holds a place");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        window.close();
 
         assert_eq!(
             dev_app_outcome(&f.server, &f.clip),
