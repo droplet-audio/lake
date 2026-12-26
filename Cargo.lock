@@ -3508,7 +3508,7 @@ dependencies = [
 
 [[package]]
 name = "lake-audio"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "anyhow",
  "cpal",
@@ -3525,7 +3525,7 @@ dependencies = [
 
 [[package]]
 name = "lake-cli"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -3543,7 +3543,7 @@ dependencies = [
 
 [[package]]
 name = "lake-core"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "age",
  "aho-corasick",
@@ -3572,7 +3572,7 @@ dependencies = [
 
 [[package]]
 name = "lake-desktop"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "anyhow",
  "auto-launch",
@@ -3607,7 +3607,7 @@ dependencies = [
 
 [[package]]
 name = "lake-device"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "crc32fast",
  "nusb",
@@ -3618,7 +3618,7 @@ dependencies = [
 
 [[package]]
 name = "lake-ml"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "anyhow",
  "bzip2 0.6.1",

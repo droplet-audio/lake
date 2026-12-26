@@ -7,6 +7,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+## 0.5.1 (2026-12-26)
+
 - Every field that asks for or sets a library's passphrase has an eye button that shows what you are typing, which helps most with the 24 recovery words. The fields are now marked the way a sign-in form is, so a password manager that fills other apps (1Password's Universal Autofill, right-click > AutoFill > Passwords on macOS 14 or newer, an auto-type tool) knows where the passphrase goes.
 
 - "Protect this library with a passphrase" in Settings can be switched off again: Lake restarts, asks for your passphrase (your 24 recovery words or Touch ID work too) and removes the encryption from every file. No terminal is needed any more, and the text under the switch says in plain words what it does. If that is ever cut off, Lake finishes it the next time it starts.
