@@ -1153,8 +1153,19 @@ export function createMockApi(): LakeApi {
   // `?library=protect`: a plain one that was asked to be protected in Settings
   // `?library=unprotect`: a protected one whose protection was switched off in Settings
   // `?library=unfinished`: a protected one whose unlocking was cut off
+  // `?library=halfway`: one whose protecting was cut off
   const asked = params.get("library");
-  let protectedLibrary = asked === "locked" || asked === "unprotect" || asked === "unfinished";
+  let protectedLibrary = asked === "locked" || asked === "unprotect" || asked === "unfinished" || asked === "halfway";
+  let halfway = asked === "halfway";
+  const finishProtecting = async () => {
+    if (!halfway) return;
+    const files = store.size * 6;
+    for (let done = 1; done <= files; done++) {
+      await new Promise((r) => setTimeout(r, 40));
+      bus.emit("lake://protecting", [done, files]);
+    }
+    halfway = false;
+  };
   let locked = protectedLibrary;
   let settingUp = asked === "protect";
   let turningOff: LibraryLock["turning_off"] = asked === "unprotect" ? "asked" : asked === "unfinished" ? "unfinished" : null;
@@ -1181,6 +1192,7 @@ export function createMockApi(): LakeApi {
       path: libraryPath,
       protected: protectedLibrary,
       locked,
+      unfinished: halfway,
       setting_up: settingUp,
       turning_off: turningOff,
       can_protect: !protectedLibrary,
@@ -1191,6 +1203,7 @@ export function createMockApi(): LakeApi {
       // the system's own prompt, and the finger
       await new Promise((r) => setTimeout(r, 700));
       if (touchId !== "on") throw "Touch ID is not set up for this library on this computer. Type the passphrase.";
+      await finishProtecting();
       locked = false;
     },
     setTouchId: async (on) => {
@@ -1270,6 +1283,7 @@ export function createMockApi(): LakeApi {
       // checking a passphrase takes about a second by design
       await new Promise((r) => setTimeout(r, 900));
       if (secret !== passphraseNow) throw "That does not open this library. Check the passphrase, or type the 24 recovery words.";
+      await finishProtecting();
       locked = false;
     },
     libraryInfo: async () => info(),

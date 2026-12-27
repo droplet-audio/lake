@@ -2337,6 +2337,10 @@ pub struct LibraryLock {
     protected: bool,
     /// Lake has not been given that key yet.
     locked: bool,
+    /// Protecting this library was started and cut off, in the app or in a
+    /// terminal: some files are locked and some are plain. `unlock_library`
+    /// and `unlock_with_touch_id` lock the rest before they open it.
+    unfinished: bool,
     /// The library is a plain one waiting to be protected (`prepare_protecting`,
     /// `protect_library`, `cancel_protecting`): nothing else works until then.
     setting_up: bool,
@@ -2402,16 +2406,8 @@ fn touch_id_why_of(lib: &Library, reader: &Result<(), Option<String>>) -> Option
     }
 }
 
-/// Opens the protected library with the key the key store holds, once
-/// `present` has let the person through (their fingerprint). The key is not
-/// read before that.
-fn unlock_with_kept_key(
-    lib: &Library,
-    store: &dyn lake_core::connections::keys::KeyStore,
-    present: &mut dyn FnMut(&str) -> Result<(), String>,
-) -> anyhow::Result<()> {
-    lib.unlock(kept_key(lib, store, "open your library", present)?)
-}
+/// What a fingerprint is asked for when it opens the library.
+const TO_OPEN: &str = "open your library";
 
 /// The key the key store holds for the protected library, once `present`
 /// has let the person through (their fingerprint, asked for `what`). The
@@ -2584,11 +2580,8 @@ async fn unlock_with_touch_id(app: AppHandle) -> CmdResult<()> {
             return Err(NOT_BEFORE_SETUP.into());
         }
         let store = lake_core::connections::keys::store();
-        unlock_with_kept_key(&door.lib, store, &mut presence::check).map_err(err)?;
-        start(&app, &door.lib).map_err(|e| {
-            door.lib.lock();
-            err(e)
-        })
+        let key = kept_key(&door.lib, store, TO_OPEN, &mut presence::check).map_err(err)?;
+        open_and_start(&app, &door, key)
     })
     .await
 }
@@ -2622,6 +2615,7 @@ fn lock_of(door: &Door) -> LibraryLock {
         path: lib.root.to_string_lossy().into_owned(),
         protected: lib.is_protected(),
         locked: !lib.is_unlocked(),
+        unfinished: protecting_unfinished(lib),
         setting_up,
         turning_off,
         can_protect: !lib.is_protected() && lake_core::index::can_lock(),
@@ -2762,8 +2756,8 @@ fn protect_now(
     };
     let report = lake_core::vault::switch::turn_on_from(&door.lib, &key, vault, playback, progress)
         .context(
-            "Protecting stopped. Nothing is lost: quit Lake, and `lake protect` in a terminal \
-             goes on where it stopped",
+            "Protecting stopped. Nothing is lost: quit Lake and open it again, and it goes on \
+             where it stopped once the passphrase is typed",
         )?;
     door.lib.unlock(key)?;
     *door.setup.lock().unwrap() = None;
@@ -3005,13 +2999,71 @@ async fn cancel_protecting(app: AppHandle) -> CmdResult<()> {
     .await
 }
 
-/// Unlocks a protected library with what was typed: its passphrase, or its
-/// 24 recovery words.
-fn unlock(lib: &Library, typed: lake_core::vault::SecretString) -> anyhow::Result<()> {
+/// The key of a protected library, from what was typed: its passphrase, or
+/// its 24 recovery words.
+fn typed_key(
+    lib: &Library,
+    typed: &lake_core::vault::SecretString,
+) -> anyhow::Result<lake_core::vault::Key> {
     let vault = lib
         .vault()?
         .ok_or_else(|| anyhow::anyhow!("This library is not a protected one."))?;
-    lib.unlock(vault.unlock_with(&typed)?)
+    Ok(vault.unlock_with(typed)?)
+}
+
+/// Whether the locking of this library's files was started and not finished
+/// (`vault::switch::turn_on`): it goes on once the library is opened.
+fn protecting_unfinished(lib: &Library) -> bool {
+    use lake_core::vault::switch::TURNING_ON;
+    let state = lib.vault().ok().flatten().and_then(|v| v.state);
+    state.as_deref() == Some(TURNING_ON)
+}
+
+/// Opens a protected library with its key. One whose protecting was cut off
+/// is finished first, as `lake protect` does: the files that are still plain
+/// are locked (`progress` after each), then the index. `playback` is the
+/// folder of the player's copies, which go.
+fn open_with(
+    lib: &Library,
+    key: lake_core::vault::Key,
+    playback: Option<&Path>,
+    progress: &mut dyn FnMut(&lake_core::vault::switch::Step) -> bool,
+) -> anyhow::Result<()> {
+    use anyhow::Context as _;
+    if protecting_unfinished(lib) {
+        let vault = lib
+            .vault()?
+            .context("This library is not a protected one.")?;
+        lake_core::vault::switch::turn_on_from(lib, &key, vault, playback, progress)
+            // the locking holds the key while it works; a library that
+            // did not open keeps none
+            .inspect_err(|_| lib.lock())
+            .context(
+                "Protecting stopped. Nothing is lost: what is locked stays locked, and \
+                 trying again goes on where it stopped",
+            )?;
+    }
+    lib.unlock(key)
+}
+
+/// Opens the protected library with its key (`open_with`; `lake://protecting`
+/// says how far the locking is, where there is some left to do), and starts
+/// everything a plain library has from the start.
+fn open_and_start(app: &AppHandle, door: &Door, key: lake_core::vault::Key) -> CmdResult<()> {
+    let playback = lake_core::trash::playback_cache();
+    let mut told = std::time::Instant::now() - PROTECTING_TICK;
+    open_with(&door.lib, key, playback.as_deref(), &mut |step| {
+        if step.done == step.of || told.elapsed() >= PROTECTING_TICK {
+            told = std::time::Instant::now();
+            let _ = app.emit("lake://protecting", (step.done, step.of));
+        }
+        true
+    })
+    .map_err(err)?;
+    start(app, &door.lib).map_err(|e| {
+        door.lib.lock();
+        err(e)
+    })
 }
 
 /// Why the library is not opened while it waits to be protected or to be
@@ -3046,15 +3098,13 @@ fn unlock_and_start(app: &AppHandle, secret: lake_core::vault::SecretString) -> 
     if door.setup.lock().unwrap().is_some() {
         return Err(NOT_BEFORE_SETUP.into());
     }
-    unlock(&door.lib, secret).map_err(not_opened)?;
-    start(app, &door.lib).map_err(|e| {
-        door.lib.lock();
-        err(e)
-    })
+    let key = typed_key(&door.lib, &secret).map_err(not_opened)?;
+    open_and_start(app, &door, key)
 }
 
 /// `secret` is the passphrase of the protected library, or its 24 recovery
-/// words. The work is done on a thread of its own: checking a passphrase
+/// words. A library whose protecting was cut off is finished with it first
+/// (`LibraryLock.unfinished`). The work is done on a thread of its own: checking a passphrase
 /// takes about a second by design, and what `start` starts must not be
 /// started from inside the async runtime (the connections' network client
 /// is a blocking one, which panics there).
@@ -3069,24 +3119,6 @@ async fn unlock_library(app: AppHandle, secret: String) -> CmdResult<()> {
     result
         .await
         .unwrap_or_else(|_| Err("Lake could not open the library.".into()))
-}
-
-/// A library whose protecting stopped half way is neither plain nor
-/// protected until a terminal finishes it. What the app says instead of
-/// opening one; `None` for any other library. (One whose unlocking stopped
-/// half way is finished by the app itself: `setup_of`.)
-fn half_switched(lib: &Library) -> anyhow::Result<Option<String>> {
-    use lake_core::vault::switch::TURNING_OFF;
-    let state = lib.vault()?.and_then(|v| v.state);
-    if state.is_none() || state.as_deref() == Some(TURNING_OFF) {
-        return Ok(None);
-    }
-    Ok(Some(format!(
-        "Protecting this library was started and not finished. In a terminal, `lake protect` \
-         finishes it and `lake unprotect` takes it back. Then open Lake again. The library \
-         is at {}.",
-        lib.root.display()
-    )))
 }
 
 /// What the app keeps of a library while it runs, and the work its last run
@@ -3263,11 +3295,6 @@ pub fn run() {
         }
         Err(e) => panic!("create the library folder: {e:#}"),
     };
-    match half_switched(&lib) {
-        Ok(None) => {}
-        Ok(Some(why)) => return say_and_quit(context, why),
-        Err(e) => return say_and_quit(context, format!("{e:#}")),
-    }
     // asked for in Settings just before this start; no later start inherits it
     let setup = setup_of(&lib, std::env::var(SETUP_ENV).ok().as_deref());
     let setting_up = setup.is_some();
@@ -3578,6 +3605,26 @@ mod tests {
 
     /// A library holding one recording that is not transcribed yet, then
     /// protected with a passphrase, as a new start of Lake finds it: locked.
+    /// What `unlock_library` does with what was typed, short of starting
+    /// the library.
+    fn unlock(lib: &Library, typed: lake_core::vault::SecretString) -> anyhow::Result<()> {
+        open_with(lib, typed_key(lib, &typed)?, None, &mut |_| true)
+    }
+
+    /// What `unlock_with_touch_id` does, short of starting the library.
+    fn unlock_with_kept_key(
+        lib: &Library,
+        store: &dyn lake_core::connections::keys::KeyStore,
+        present: &mut dyn FnMut(&str) -> Result<(), String>,
+    ) -> anyhow::Result<()> {
+        open_with(
+            lib,
+            kept_key(lib, store, TO_OPEN, present)?,
+            None,
+            &mut |_| true,
+        )
+    }
+
     fn protected(tmp: &Path, passphrase: &str) -> (Library, lake_core::vault::Key) {
         use lake_core::vault::{switch, Key, Vault};
         let lib = Library::open_or_create(tmp.join("Lake")).unwrap();
@@ -3602,7 +3649,7 @@ mod tests {
         let lib = Library::open_or_create(tmp.path().join("Lake")).unwrap();
         let lock = lock_of(&door(&lib, None));
         assert!(!lock.protected && !lock.locked, "{lock:?}");
-        assert_eq!(half_switched(&lib).unwrap(), None);
+        assert!(!protecting_unfinished(&lib));
         let (state, _jobs) = open_state(&lib).unwrap();
         assert_eq!(state.index.lock().unwrap().count().unwrap(), 0);
         // and it has nothing to unlock
@@ -3625,7 +3672,7 @@ mod tests {
         let (lib, _key) = protected(tmp.path(), "correct horse battery");
         let lock = lock_of(&door(&lib, None));
         assert!(lock.protected && lock.locked, "{lock:?}");
-        assert_eq!(half_switched(&lib).unwrap(), None);
+        assert!(!protecting_unfinished(&lib));
 
         // locked, and after a wrong passphrase: nothing opens, nothing changes
         let before = files(&lib.root);
@@ -4084,26 +4131,75 @@ mod tests {
     }
 
     #[test]
-    fn a_library_left_half_protected_is_not_opened_by_the_app() {
-        use lake_core::vault::{switch, Key, Vault};
+    fn a_library_left_half_protected_is_finished_as_it_is_opened() {
+        use lake_core::vault::{is_sealed, switch, Key, Vault};
         let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().join("Lake");
-        Library::open_or_create(&root).unwrap();
+        let lib = Library::open_or_create(tmp.path().join("Lake")).unwrap();
+        let take = tmp.path().join("take.wav");
+        std::fs::write(&take, wav()).unwrap();
+        {
+            let index = Index::open(&lib).unwrap();
+            lake_core::pipeline::ingest(&lib, &index, &take, &mut |_| {}).unwrap();
+        }
         let key = Key::generate();
         let mut vault = Vault::new(&key);
-        vault.state = Some(switch::TURNING_ON.into());
-        vault.save(&root).unwrap();
-        let lib = Library::open_or_create(&root).unwrap();
-        let why = half_switched(&lib).unwrap().expect("a reason");
-        assert!(why.contains("`lake protect`"), "{why}");
-        assert!(why.contains(&root.display().to_string()), "{why}");
+        vault
+            .set_passphrase_at(&key, "correct horse battery".into(), 4)
+            .unwrap();
+        // cut off after its first file, as a crash or a closed terminal does
+        assert!(switch::turn_on_from(&lib, &key, vault, None, &mut |_| false).is_err());
+        lib.lock();
+        let sealed = |lib: &Library| {
+            let all = files(&lib.root.join("memories"));
+            let locked = all.iter().filter(|(_, bytes)| is_sealed(bytes)).count();
+            (locked, all.len())
+        };
+        let (locked, all) = sealed(&lib);
+        assert!(0 < locked && locked < all, "{locked} of {all}");
+
+        // the app shuts it like any protected library, and says what is left
+        let lib = Library::open_or_create(&lib.root).unwrap();
+        let door = door(&lib, None);
+        let lock = lock_of(&door);
+        assert!(lock.protected && lock.locked && lock.unfinished, "{lock:?}");
         assert!(setup_of(&lib, None).is_none());
 
-        // one whose unlocking stopped half way is finished by the app itself
+        // what does not open it changes nothing
+        let before = files(&lib.root);
+        assert!(typed_key(&lib, &"correct horse batterx".into()).is_err());
+        assert!(files(&lib.root) == before);
+
+        // stopped again, it stays shut and unfinished
+        let typed = || typed_key(&lib, &"correct horse battery".into()).unwrap();
+        let stopped = open_with(&lib, typed(), None, &mut |_| false).unwrap_err();
+        assert!(format!("{stopped:#}").contains("stopped"), "{stopped:#}");
+        let lock = lock_of(&door);
+        assert!(lock.locked && lock.unfinished, "{lock:?}");
+
+        // the passphrase finishes it: every file locked, and the library open
+        let playback = tmp.path().join("playback");
+        let mut steps = Vec::new();
+        open_with(&lib, typed(), Some(&playback), &mut |step| {
+            steps.push((step.done, step.of));
+            true
+        })
+        .unwrap();
+        assert!(steps.last().is_some_and(|(done, of)| done == of));
+        let (locked, all) = sealed(&lib);
+        assert_eq!(locked, all);
+        let lock = lock_of(&door);
+        assert!(
+            lock.protected && !lock.locked && !lock.unfinished,
+            "{lock:?}"
+        );
+        let (state, _jobs) = open_state(&lib).unwrap();
+        assert_eq!(state.index.lock().unwrap().list(10).unwrap().len(), 1);
+
+        // one whose unlocking stopped half way is asked about before it opens
+        let mut vault = lib.vault().unwrap().unwrap();
         vault.state = Some(switch::TURNING_OFF.into());
-        vault.save(&root).unwrap();
-        let lib = Library::open_or_create(&root).unwrap();
-        assert_eq!(half_switched(&lib).unwrap(), None);
+        vault.save(&lib.root).unwrap();
+        assert!(!protecting_unfinished(&lib));
         assert!(matches!(setup_of(&lib, None), Some(Setup::Off)));
     }
 
@@ -4324,7 +4420,7 @@ mod tests {
         // that cannot be called off, and a later start asks again by itself
         assert!(cancel_setup(&door).is_err());
         assert!(matches!(setup_of(&lib, None), Some(Setup::Off)));
-        assert_eq!(half_switched(&lib).unwrap(), None);
+        assert!(!protecting_unfinished(&lib));
 
         // asked again, it goes on where it stopped
         unprotect_now(&door, &key, &store, &mut |_| true).unwrap();

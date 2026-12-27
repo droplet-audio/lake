@@ -10,8 +10,9 @@ before.
 The Lake app opens a protected library after asking for its passphrase (or its 24 recovery
 words) on a screen of its own. Until then it reads nothing of the library, and every part
 of the app that does starts only once it is unlocked. Quitting Lake locks it again. A library
-whose protecting stopped half way is not opened: the app says which `lake` command finishes
-it.
+whose protecting stopped half way, in the app or in a terminal, gets the same screen, which
+says so: with the passphrase Lake first locks the files that are still plain, as `lake
+protect` does, and then opens the library.
 
 The app plays a protected library's recordings from its own memory: the recording is
 unlocked there (a compressed one decoded to the WAV the player needs), handed to the window
@@ -45,7 +46,8 @@ the library it asks for a passphrase (8 characters or more), shows the 24 recove
 and asks three of them back. Only then are the files locked, with the same steps as `lake
 protect`. Until that moment nothing is written and "Not now" opens the library as it is.
 Lake does not restart for this while it is recording or working on an import. If the locking
-is cut off, `lake protect` in a terminal goes on where it stopped.
+is cut off, the next start of Lake asks for the passphrase and goes on where it stopped; the
+library opens when it is done.
 
 Protection is turned off with the same box. Lake starts again, so that nothing has the
 library open, and asks for the passphrase (the 24 recovery words and, where it is on, a
@@ -153,7 +155,8 @@ memory while the library is unlocked.
 
 Anything wrong up to step 3 ends it with nothing changed. Stopped during step 3 (Ctrl-C, a
 crash), `lake protect` again asks for the passphrase and goes on, and `lake unprotect` takes
-it back; every other command says which of the two to run.
+it back; every other command says which of the two to run. The app goes on with it too, once
+it is given the passphrase.
 
 On a protected library `lake protect` locks any plain file found where locked files live, and
 `lake protect --check` reads every locked file to its end and opens the index, changing

@@ -228,6 +228,8 @@ export interface LibraryLock {
   protected: boolean;
   /** Nothing in the library can be read until `unlockLibrary` succeeds. */
   locked: boolean;
+  /** Protecting it was started and cut off: `unlockLibrary` and `unlockWithTouchId` lock the files that are still plain first (`onProtecting`). */
+  unfinished: boolean;
   /** A plain library waiting to be protected (`prepareProtecting`, `protectLibrary`, `cancelProtecting`): nothing else works until then. */
   setting_up: boolean;
   /**

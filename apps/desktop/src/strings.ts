@@ -23,6 +23,11 @@ export const strings = {
     label: "Passphrase",
     open: "Open",
     opening: "Opening…",
+    /** In place of `title`, `body` and `open` when protecting this library was started and cut off. */
+    unfinishedTitle: "Protecting this library did not finish",
+    unfinished:
+      "Some of its files are locked and some are not yet. Type its passphrase and Lake locks the rest, then opens the library. Its 24 recovery words work too.",
+    finish: "Finish and open",
     touchId: "Use Touch ID",
     /** Under the field: where the library is. */
     where: (path: string) => `Library: ${path}`,
