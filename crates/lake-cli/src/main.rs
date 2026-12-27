@@ -240,6 +240,14 @@ enum Cmd {
     /// Make a protected library a plain one again: every file unlocked, as
     /// it was before `lake protect`
     Unprotect,
+    /// Change the passphrase of a protected library. Asks for the one it
+    /// has (or the 24 recovery words) and then for the new one. The
+    /// recovery words stay the same
+    Passphrase {
+        /// Change nothing: show the 24 recovery words again
+        #[arg(long)]
+        words: bool,
+    },
     /// Check the library, the models and the machine
     Doctor,
     /// Models: list, pull <id>, remove <id>
@@ -469,7 +477,8 @@ fn open(cli: &Cli) -> Result<(Library, Index)> {
         }
         // nothing is asked of a `lake` that a hook, a plugin's program or a
         // script runs while Lake has the library open: Lake gave that
-        // program a pass. `lake protect` and `lake unprotect` take none.
+        // program a pass. `lake protect`, `lake unprotect` and `lake passphrase`
+        // take none.
         match lake_core::vault::pass::from_env(&vault) {
             Some(key) => lib.unlock(key)?,
             None => drop(unlock(&lib, &vault)?),
@@ -615,35 +624,14 @@ fn protect(cli: &Cli, check: bool) -> Result<()> {
     if read_line("Type yes to go on: ")? != "yes" {
         bail!("Nothing was changed.");
     }
-    let passphrase = read_secret("Choose a passphrase: ")?;
-    if passphrase.expose_secret().chars().count() < lake_core::vault::SHORTEST_PASSPHRASE {
-        bail!(
-            "A passphrase needs at least {} characters. Nothing was changed.",
-            lake_core::vault::SHORTEST_PASSPHRASE
-        );
-    }
-    let again = read_secret("The same passphrase again: ")?;
-    if again.expose_secret() != passphrase.expose_secret() {
-        bail!("The two were not the same. Nothing was changed.");
-    }
+    let passphrase = choose_passphrase()?;
     let key = Key::generate();
     let mut vault = Vault::new(&key);
     vault.set_passphrase(&key, passphrase)?;
 
     let words = key.recovery_words();
     let words: Vec<&str> = words.expose_secret().split_whitespace().collect();
-    eprintln!("\nYour 24 recovery words. Write them on paper, in this order, and keep the paper");
-    eprintln!("somewhere safe. They open the library if the passphrase is ever forgotten.\n");
-    for row in 0..6 {
-        let line: Vec<String> = (0..4)
-            .map(|col| {
-                let n = row + col * 6;
-                format!("{:>2}. {:<10}", n + 1, words[n])
-            })
-            .collect();
-        eprintln!("  {}", line.join(" "));
-    }
-    eprintln!();
+    show_words(&words);
     for n in lake_core::vault::asked_back(words.len()) {
         let typed = read_line(&format!("Word {}: ", n + 1))?;
         if !typed.eq_ignore_ascii_case(words[n]) {
@@ -658,6 +646,72 @@ fn protect(cli: &Cli, check: bool) -> Result<()> {
         megabytes(report.bytes)
     );
     say_left(&report);
+    Ok(())
+}
+
+/// Asks for a new passphrase, twice.
+fn choose_passphrase() -> Result<SecretString> {
+    let passphrase = read_secret("Choose a passphrase: ")?;
+    if passphrase.expose_secret().chars().count() < lake_core::vault::SHORTEST_PASSPHRASE {
+        bail!(
+            "A passphrase needs at least {} characters. Nothing was changed.",
+            lake_core::vault::SHORTEST_PASSPHRASE
+        );
+    }
+    let again = read_secret("The same passphrase again: ")?;
+    if again.expose_secret() != passphrase.expose_secret() {
+        bail!("The two were not the same. Nothing was changed.");
+    }
+    Ok(passphrase)
+}
+
+/// The 24 recovery words on the terminal, down the columns as they are
+/// written on paper. Never on standard output, which may be a file.
+fn show_words(words: &[&str]) {
+    eprintln!("\nYour 24 recovery words. Write them on paper, in this order, and keep the paper");
+    eprintln!("somewhere safe. They open the library if the passphrase is ever forgotten.\n");
+    for row in 0..6 {
+        let line: Vec<String> = (0..4)
+            .map(|col| {
+                let n = row + col * 6;
+                format!("{:>2}. {:<10}", n + 1, words[n])
+            })
+            .collect();
+        eprintln!("  {}", line.join(" "));
+    }
+    eprintln!();
+}
+
+/// `lake passphrase`: another passphrase for a protected library, or with
+/// `words` its recovery words once more. Either way the person is asked
+/// for the passphrase the library has (or the words): a pass is not taken.
+fn passphrase(cli: &Cli, words: bool) -> Result<()> {
+    let root = cli.library.clone().unwrap_or_else(Library::default_root);
+    let lib = Library::open_or_create(&root)?;
+    let Some(vault) = lib.vault()? else {
+        bail!("This library is not a protected one.");
+    };
+    if vault.state.is_some() {
+        bail!(
+            "Protecting this library, or unprotecting it, was started and not finished. \
+             `lake protect` or `lake unprotect` finishes it."
+        );
+    }
+    let key = unlock(&lib, &vault)?;
+    if words {
+        let words = key.recovery_words();
+        let words: Vec<&str> = words.expose_secret().split_whitespace().collect();
+        show_words(&words);
+        return Ok(());
+    }
+    let passphrase = choose_passphrase()?;
+    lake_core::vault::change_passphrase(
+        &lib.root,
+        &key,
+        passphrase,
+        lake_core::vault::PASSPHRASE_WORK,
+    )?;
+    println!("The passphrase is changed. The 24 recovery words are the same as before.");
     Ok(())
 }
 
@@ -2234,6 +2288,7 @@ fn run() -> Result<()> {
         }
         Cmd::Protect { check } => protect(&cli, *check)?,
         Cmd::Unprotect => unprotect(&cli)?,
+        Cmd::Passphrase { words } => passphrase(&cli, *words)?,
         Cmd::Reindex => {
             let (lib, index) = open(&cli)?;
             let n = index.rebuild(&lib)?;

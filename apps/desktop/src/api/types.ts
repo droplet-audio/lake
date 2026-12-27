@@ -700,6 +700,10 @@ export interface LakeApi {
   unprotectWithTouchId(): Promise<Unprotected>;
   /** Calls it off before anything was unlocked: the library stays protected and locked. Rejects once the unlocking has started. */
   cancelUnprotecting(): Promise<void>;
+  /** Settings > Library: `passphrase` opens the protected library from now on. `current` is the passphrase it has or the 24 recovery words; `null` asks for a fingerprint, when `LibraryLock.touch_id` is `on`. The recovery words stay the same. Rejects with a sentence and changes nothing when `current` does not open the library or `passphrase` is too short. */
+  changePassphrase(current: string | null, passphrase: string): Promise<void>;
+  /** Settings > Library: the 24 recovery words of the protected library, in order. `secret` as `current` of `changePassphrase`. */
+  recoveryWords(secret: string | null): Promise<string[]>;
   libraryInfo(): Promise<LibraryInfo>;
   listMemories(limit?: number): Promise<MemorySummary[]>;
   getMemory(id: string): Promise<MemoryDetail>;

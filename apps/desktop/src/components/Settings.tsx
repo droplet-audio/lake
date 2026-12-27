@@ -7,6 +7,7 @@ import { PAGE_PANELS, SETTINGS_PAGES, matchingPanels, searchWords, textMatches, 
 import { applyTheme, loadTheme, type Theme } from "../lib/theme";
 import { strings } from "../strings";
 import { ChipIcon, CloseIcon, ExportIcon, FolderIcon, GearIcon, ImportIcon, LinkIcon, PersonIcon, PlusIcon, RefreshIcon, SearchIcon, TagIcon, TrashIcon } from "./Icons";
+import { LibraryKeys } from "./LibraryKeys";
 import { UpdatesPanel } from "./UpdatesPanel";
 
 const PAGE_ICONS: Record<SettingsPage, ReactNode> = {
@@ -66,6 +67,9 @@ interface Props {
   onProtect: () => Promise<void>;
   /** Lake starts again to turn protection off; rejects with a sentence when it cannot right now. */
   onUnprotect: () => Promise<void>;
+  /** A protected library's passphrase and recovery words (`LakeApi.changePassphrase`, `LakeApi.recoveryWords`). */
+  onChangePassphrase: (current: string | null, passphrase: string) => Promise<void>;
+  onRecoveryWords: (secret: string | null) => Promise<string[]>;
   /** `null` until the system has answered. */
   loginItem: LoginItem | null;
   onLoginItem: (enabled: boolean) => Promise<void>;
@@ -106,6 +110,8 @@ export function Settings({
   protection,
   onProtect,
   onUnprotect,
+  onChangePassphrase,
+  onRecoveryWords,
   onTouchId,
   loginItem,
   onLoginItem,
@@ -414,6 +420,14 @@ export function Settings({
                   )}
                 </div>
               </div>
+            )}
+            {protection.protected && (
+              <LibraryKeys
+                path={libraryPath}
+                touchId={protection.touch_id === "on"}
+                onChangePassphrase={onChangePassphrase}
+                onRecoveryWords={onRecoveryWords}
+              />
             )}
             {(protection.touch_id !== "unavailable" || protection.touch_id_why !== null) && (
               <label className="field">

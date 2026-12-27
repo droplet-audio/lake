@@ -4,6 +4,7 @@ import { errorMessage } from "../lib/format";
 import { strings } from "../strings";
 import { LockIcon } from "./Icons";
 import { PassphraseAccount, PassphraseField } from "./PassphraseField";
+import { RecoveryWords } from "./RecoveryWords";
 
 /** A passphrase shorter than this is not taken (the backend checks it too). */
 const SHORTEST_PASSPHRASE = 8;
@@ -158,25 +159,11 @@ export function Protect({
   }
 
   if (step === "words") {
-    // down the columns, six to a column, as they are read from paper
-    const rows = [0, 1, 2, 3, 4, 5];
-    const columns = [0, 1, 2, 3];
     return (
       <div className="unlock protect">
         <h1 className="unlock__title">{t.wordsTitle}</h1>
         <p className="unlock__body">{t.wordsBody}</p>
-        <ol className="protect__words mono" aria-label={t.wordsTitle}>
-          {rows.flatMap((row) =>
-            columns.map((column) => {
-              const n = row + column * 6;
-              return (
-                <li key={n} value={n + 1} style={{ gridRow: row + 1, gridColumn: column + 1 }}>
-                  <span className="protect__n">{n + 1}</span> {words[n]}
-                </li>
-              );
-            }),
-          )}
-        </ol>
+        <RecoveryWords words={words} label={t.wordsTitle} />
         <div className="unlock__row">
           <button type="button" className="btn" disabled={busy} onClick={cancel}>
             {t.notNow}

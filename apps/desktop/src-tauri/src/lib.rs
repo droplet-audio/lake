@@ -2431,6 +2431,124 @@ fn kept_key(
         .context("Touch ID is not set up for this library on this computer. Type the passphrase.")
 }
 
+/// The key of the open protected library, once the person has shown that it
+/// is theirs to have: `secret` is its passphrase or its 24 recovery words,
+/// and without one a fingerprint is asked for `what`, where one opens this
+/// library. That Lake holds the key already is not enough for changing the
+/// passphrase or showing the recovery words: the window may be open in
+/// front of somebody else.
+fn proven_key(
+    lib: &Library,
+    secret: Option<lake_core::vault::SecretString>,
+    store: &dyn lake_core::connections::keys::KeyStore,
+    what: &str,
+    present: &mut dyn FnMut(&str) -> Result<(), String>,
+) -> Result<lake_core::vault::Key, String> {
+    let Some(secret) = secret else {
+        return kept_key(lib, store, what, present).map_err(err);
+    };
+    let vault = lib
+        .vault()
+        .map_err(err)?
+        .ok_or("This library is not a protected one.")?;
+    vault.unlock_with(&secret).map_err(not_opened)
+}
+
+/// Settings > Library > Change passphrase: `passphrase` opens the library
+/// from now on, in place of the one before. `work` is how hard it is made to
+/// guess (`vault::PASSPHRASE_WORK`). The recovery words stay as they are.
+fn change_passphrase_in(
+    lib: &Library,
+    current: Option<lake_core::vault::SecretString>,
+    passphrase: lake_core::vault::SecretString,
+    work: u8,
+    store: &dyn lake_core::connections::keys::KeyStore,
+    present: &mut dyn FnMut(&str) -> Result<(), String>,
+) -> Result<(), String> {
+    let key = proven_key(
+        lib,
+        current,
+        store,
+        "change your library's passphrase",
+        present,
+    )?;
+    lake_core::vault::change_passphrase(&lib.root, &key, passphrase, work).map_err(|e| match e {
+        lake_core::vault::VaultError::ShortPassphrase => format!(
+            "A passphrase needs at least {} characters.",
+            lake_core::vault::SHORTEST_PASSPHRASE
+        ),
+        e => err(e),
+    })
+}
+
+/// Settings > Library > Show recovery words: the 24 words that are the
+/// library's key, in their order.
+fn recovery_words_in(
+    lib: &Library,
+    secret: Option<lake_core::vault::SecretString>,
+    store: &dyn lake_core::connections::keys::KeyStore,
+    present: &mut dyn FnMut(&str) -> Result<(), String>,
+) -> Result<Vec<String>, String> {
+    use lake_core::vault::ExposeSecret;
+    let key = proven_key(
+        lib,
+        secret,
+        store,
+        "show your library's recovery words",
+        present,
+    )?;
+    Ok(key
+        .recovery_words()
+        .expose_secret()
+        .split_whitespace()
+        .map(str::to_string)
+        .collect())
+}
+
+/// `current` is the passphrase the library has or its 24 recovery words;
+/// `null` asks for a fingerprint instead, where one opens this library.
+#[tauri::command]
+async fn change_passphrase(
+    app: AppHandle,
+    current: Option<String>,
+    passphrase: String,
+) -> CmdResult<()> {
+    let current = current.map(lake_core::vault::SecretString::from);
+    let passphrase = lake_core::vault::SecretString::from(passphrase);
+    on_a_thread(move || {
+        let state = app
+            .try_state::<AppState>()
+            .ok_or("The library is not open.")?;
+        change_passphrase_in(
+            &state.lib,
+            current,
+            passphrase,
+            lake_core::vault::PASSPHRASE_WORK,
+            lake_core::connections::keys::store(),
+            &mut presence::check,
+        )
+    })
+    .await
+}
+
+/// `secret` as `current` of `change_passphrase`. Answers with the 24 words.
+#[tauri::command]
+async fn recovery_words(app: AppHandle, secret: Option<String>) -> CmdResult<Vec<String>> {
+    let secret = secret.map(lake_core::vault::SecretString::from);
+    on_a_thread(move || {
+        let state = app
+            .try_state::<AppState>()
+            .ok_or("The library is not open.")?;
+        recovery_words_in(
+            &state.lib,
+            secret,
+            lake_core::connections::keys::store(),
+            &mut presence::check,
+        )
+    })
+    .await
+}
+
 /// Settings: lets a fingerprint open the library from now on (the key goes
 /// into the key store, after one fingerprint), or no longer.
 fn set_touch_id_in(
@@ -3227,6 +3345,8 @@ pub fn run() {
             cancel_protecting,
             begin_unprotecting,
             unprotect_library,
+            change_passphrase,
+            recovery_words,
             unprotect_with_touch_id,
             cancel_unprotecting,
             library_info,
@@ -4057,6 +4177,126 @@ mod tests {
         assert!(cannot_unprotect_now(&state)
             .unwrap()
             .contains("not protected"));
+    }
+
+    #[test]
+    fn the_passphrase_is_changed_and_the_words_shown_only_to_who_can_open_the_library() {
+        use lake_core::connections::keys::InMemory;
+        use lake_core::vault::ExposeSecret;
+        let tmp = tempfile::tempdir().unwrap();
+        let (lib, key) = protected(tmp.path(), "correct horse battery");
+        unlock(&lib, "correct horse battery".into()).unwrap();
+        let store = InMemory::default();
+        let before = files(&lib.root.join("memories"));
+        let words = key.recovery_words();
+        let mut no_finger = |_: &str| -> Result<(), String> { Err("No fingerprint.".into()) };
+
+        // not for a wrong passphrase, not without one where no fingerprint
+        // opens the library, and not a passphrase that is too short
+        let wrong = change_passphrase_in(
+            &lib,
+            Some("not the passphrase".into()),
+            "staple battery horse".into(),
+            4,
+            &store,
+            &mut no_finger,
+        )
+        .unwrap_err();
+        assert!(wrong.contains("does not open this library"), "{wrong}");
+        assert!(change_passphrase_in(
+            &lib,
+            None,
+            "staple battery horse".into(),
+            4,
+            &store,
+            &mut no_finger
+        )
+        .is_err());
+        assert!(recovery_words_in(&lib, None, &store, &mut no_finger).is_err());
+        assert!(recovery_words_in(&lib, Some("nope".into()), &store, &mut no_finger).is_err());
+        let short = change_passphrase_in(
+            &lib,
+            Some("correct horse battery".into()),
+            "short".into(),
+            4,
+            &store,
+            &mut no_finger,
+        )
+        .unwrap_err();
+        assert_eq!(short, "A passphrase needs at least 8 characters.");
+        let vault = lib.vault().unwrap().unwrap();
+        assert!(vault.unlock_with(&"correct horse battery".into()).is_ok());
+
+        // the words are shown for the passphrase
+        let shown = recovery_words_in(
+            &lib,
+            Some("correct horse battery".into()),
+            &store,
+            &mut no_finger,
+        )
+        .unwrap();
+        assert_eq!(shown.join(" "), words.expose_secret());
+
+        // changed: the new one opens, the old one does not, the words still
+        // do, and no file of the library was touched
+        change_passphrase_in(
+            &lib,
+            Some("correct horse battery".into()),
+            "staple battery horse".into(),
+            4,
+            &store,
+            &mut no_finger,
+        )
+        .unwrap();
+        let vault = lib.vault().unwrap().unwrap();
+        assert!(vault.unlock_with(&"correct horse battery".into()).is_err());
+        assert!(vault.unlock_with(&"staple battery horse".into()).is_ok());
+        assert!(vault.unlock_with(&words).is_ok());
+        assert!(files(&lib.root.join("memories")) == before);
+        lib.lock();
+        unlock(&lib, "staple battery horse".into()).unwrap();
+
+        // the recovery words stand in for a forgotten passphrase
+        change_passphrase_in(
+            &lib,
+            Some(words.expose_secret().into()),
+            "horse staple correct".into(),
+            4,
+            &store,
+            &mut no_finger,
+        )
+        .unwrap();
+        // and so does a fingerprint, where one opens the library
+        set_touch_id_in(&lib, &store, true, &mut |_| Ok(())).unwrap();
+        let mut asked = Vec::new();
+        let mut finger = |what: &str| -> Result<(), String> {
+            asked.push(what.to_string());
+            Ok(())
+        };
+        change_passphrase_in(
+            &lib,
+            None,
+            "battery correct staple".into(),
+            4,
+            &store,
+            &mut finger,
+        )
+        .unwrap();
+        let shown = recovery_words_in(&lib, None, &store, &mut finger).unwrap();
+        assert_eq!(shown.join(" "), words.expose_secret());
+        assert_eq!(
+            asked,
+            [
+                "change your library's passphrase",
+                "show your library's recovery words"
+            ]
+        );
+        let vault = lib.vault().unwrap().unwrap();
+        assert!(vault.unlock_with(&"battery correct staple".into()).is_ok());
+        // the key a fingerprint opens is the same key as before
+        assert!(lake_core::vault::kept::kept_in(&store, &vault)
+            .unwrap()
+            .is_some());
     }
 
     #[test]
