@@ -298,7 +298,8 @@ fn in_a_protected_library_a_hook_gets_plain_files_and_what_it_writes_is_kept() {
     script(
         &f.lib,
         "10-copy.sh",
-        "cat >/dev/null; pwd > where; cp transcript.json \"$LAKE_MEMORY_DIR/heard.txt\"",
+        "cat >/dev/null; pwd > where; cp transcript.json \"$LAKE_MEMORY_DIR/heard.txt\"; \
+         printf '%s' \"${LAKE_PASS:+given}\" > pass",
         0o755,
     );
 
@@ -319,4 +320,21 @@ fn in_a_protected_library_a_hook_gets_plain_files_and_what_it_writes_is_kept() {
     assert!(!ran_in.starts_with(&f.lib.root));
     assert_eq!(ran_in.file_name(), f.dir.file_name());
     assert!(!ran_in.exists(), "the copy is removed when the hooks ended");
+    // and a pass for `lake`, which a plain library has no use for
+    assert_eq!(
+        library::read_to_string(&f.dir.join("pass")).unwrap(),
+        "given"
+    );
+    let plain = fixture();
+    script(
+        &plain.lib,
+        "10-pass.sh",
+        "cat >/dev/null; printf '%s' \"${LAKE_PASS:-none}\" > pass",
+        0o755,
+    );
+    run(&plain, Duration::from_secs(10));
+    assert_eq!(
+        std::fs::read_to_string(plain.dir.join("pass")).unwrap(),
+        "none"
+    );
 }

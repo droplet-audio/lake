@@ -562,6 +562,14 @@ pub(crate) fn run_program(
         payload.insert("action".into(), json!(action.id));
         payload.extend(extra);
     }
+    // so a `lake connect call` it makes is for this library, and Lake
+    // knows which plugin is asking; in a protected library, also what lets
+    // that `lake` open it
+    let mut env = vec![
+        ("LAKE_LIBRARY", lib.root.to_string_lossy().into_owned()),
+        ("LAKE_PLUGIN", action.plugin.clone()),
+    ];
+    env.extend(working.iter().flat_map(|copy| copy.env()));
     let result = hooks::run_one(
         program,
         payload.to_string().as_bytes(),
@@ -569,12 +577,7 @@ pub(crate) fn run_program(
         &m.id,
         event,
         timeout,
-        // so a `lake connect call` it makes is for this library, and Lake
-        // knows which plugin is asking
-        &[
-            ("LAKE_LIBRARY", lib.root.to_string_lossy().into_owned()),
-            ("LAKE_PLUGIN", action.plugin.clone()),
-        ],
+        &env,
     );
     crate::working::finish(working, dir, m.source.file.as_deref());
     hooks::result_ok(&result).map_err(|e| e.to_string())?;

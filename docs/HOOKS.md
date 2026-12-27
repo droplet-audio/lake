@@ -35,7 +35,11 @@ read, so Lake gives the event's hooks a plain copy of the memory's folder:
   written into the memory's folder, locked, and the copy is removed. A file a hook removed
   from the copy stays in the library, and a change to the recording is not taken: source
   audio is never modified.
-- A hook that runs `lake` itself is asked for the passphrase by it.
+- A hook that runs `lake` itself (`lake label`, `lake show`) is not asked for the
+  passphrase: Lake gives the hook a pass in `LAKE_PASS`, which the hook's `lake` and what
+  the hook starts inherit. It opens this library for as long as the event's hooks run and
+  nothing after that. `lake protect` and `lake unprotect` do not take it. A plain library
+  sets no `LAKE_PASS`.
 
 Where the copy is, and what is on the disk while a hook runs: docs/VAULT.md.
 
