@@ -83,6 +83,7 @@ export default function App() {
             path: "",
             protected: false,
             locked: false,
+            unfinished: false,
             setting_up: false,
             turning_off: null,
             can_protect: false,
@@ -118,11 +119,13 @@ export default function App() {
   if (lock.locked) {
     const opened = (by: "passphrase" | "touch_id") => {
       setOffering(offersTouchId(lock.touch_id, by, wasOffered(lock.path)));
-      setLock({ ...lock, locked: false });
+      setLock({ ...lock, locked: false, unfinished: false });
     };
     return (
       <Unlock
         path={lock.path}
+        unfinished={lock.unfinished}
+        onProgress={api.onProtecting}
         onUnlock={(secret) => api.unlockLibrary(secret).then(() => opened("passphrase"))}
         onTouchId={lock.touch_id === "on" ? () => api.unlockWithTouchId().then(() => opened("touch_id")) : undefined}
       />
