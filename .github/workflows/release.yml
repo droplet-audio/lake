@@ -360,10 +360,13 @@ jobs:
     steps: *mac_steps
 
   # Try 3 of a build that got no machine on try 2 either: the same three jobs again.
+  # It looks whenever a second try was started, and not at how that try ended:
+  # for 0.5.0 one of the two Mac builds got no machine again, the result of the
+  # pair read as neither failed nor cancelled, and try 3 never started.
   starved-2:
     name: Which builds got no machine, after try 2
     needs: [prepare, starved, build-again, build-mac-again]
-    if: ${{ !cancelled() && needs.starved.result == 'success' && (needs.build-again.result == 'failure' || needs.build-again.result == 'cancelled' || needs.build-mac-again.result == 'failure' || needs.build-mac-again.result == 'cancelled') }}
+    if: ${{ !cancelled() && needs.starved.result == 'success' && (needs.starved.outputs.builds != '[]' || needs.starved.outputs.mac-builds != '[]') }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -415,7 +418,7 @@ jobs:
   starved-3:
     name: Which builds got no machine, after try 3
     needs: [prepare, starved-2, build-again-2, build-mac-again-2]
-    if: ${{ !cancelled() && needs.starved-2.result == 'success' && (needs.build-again-2.result == 'failure' || needs.build-again-2.result == 'cancelled' || needs.build-mac-again-2.result == 'failure' || needs.build-mac-again-2.result == 'cancelled') }}
+    if: ${{ !cancelled() && needs.starved-2.result == 'success' && (needs.starved-2.outputs.builds != '[]' || needs.starved-2.outputs.mac-builds != '[]') }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read

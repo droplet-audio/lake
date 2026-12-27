@@ -326,6 +326,65 @@ fn a_library_is_protected_used_and_unprotected_from_the_terminal() {
         ran.err
     );
 
+    // another passphrase: asked for the one it has, which a wrong answer
+    // is not, and then the new one opens it and the old one does not
+    let ran = lake(&root, &["passphrase"], &mut |prompt, _| match prompt {
+        PASSPHRASE => Some("not the passphrase".into()),
+        _ => Some("staple battery horse".into()),
+    });
+    assert!(
+        !ran.ok && ran.err.contains("does not open this library"),
+        "{}",
+        ran.err
+    );
+    let ran = lake(&root, &["passphrase"], &mut |prompt, _| match prompt {
+        PASSPHRASE => Some("correct horse battery".into()),
+        CHOOSE => Some("staple battery horse".into()),
+        _ => Some("staple battery hors".into()),
+    });
+    assert!(
+        !ran.ok && ran.err.contains("were not the same"),
+        "{}",
+        ran.err
+    );
+    let ran = lake(&root, &["list"], pass);
+    assert!(ran.ok, "{}", ran.err);
+    let ran = lake(&root, &["passphrase"], &mut |prompt, _| match prompt {
+        PASSPHRASE => Some("correct horse battery".into()),
+        _ => Some("staple battery horse".into()),
+    });
+    assert!(
+        ran.ok && ran.out.contains("The passphrase is changed"),
+        "{} {}",
+        ran.out,
+        ran.err
+    );
+    assert_eq!(locked_places(&root), locked);
+    let ran = lake(&root, &["list"], pass);
+    assert!(
+        !ran.ok && ran.err.contains("does not open this library"),
+        "{}",
+        ran.err
+    );
+    // the words open it as before, and are shown again for the passphrase,
+    // on the terminal only
+    let ran = lake(&root, &["list"], &mut |prompt, _| {
+        (prompt == PASSPHRASE).then(|| all.join(" "))
+    });
+    assert!(ran.ok, "{}", ran.err);
+    let ran = lake(&root, &["passphrase", "--words"], &mut |prompt, _| {
+        (prompt == PASSPHRASE).then(|| "staple battery horse".to_string())
+    });
+    assert!(ran.ok, "{}", ran.err);
+    assert_eq!(words_shown(&ran.err), words);
+    assert!(ran.out.is_empty(), "{}", ran.out);
+    // and back, with the words in place of a passphrase that was forgotten
+    let ran = lake(&root, &["passphrase"], &mut |prompt, _| match prompt {
+        PASSPHRASE => Some(all.join(" ")),
+        _ => Some("correct horse battery".into()),
+    });
+    assert!(ran.ok, "{}", ran.err);
+
     // every locked file reads to its end; asking to protect again finds
     // nothing left to do
     let ran = lake(&root, &["protect", "--check"], pass);
@@ -378,4 +437,109 @@ fn a_library_is_protected_used_and_unprotected_from_the_terminal() {
         "{}",
         ran.err
     );
+}
+
+/// A hook that runs `lake` itself works in a protected library as it does
+/// in a plain one: Lake hands the hook a pass (docs/HOOKS.md), so the
+/// hook's `lake` opens the library without a passphrase. The pass is good
+/// while the hook runs and not after, and it does not turn protection off.
+#[cfg(unix)]
+#[test]
+fn a_hook_runs_lake_in_a_protected_library_without_the_passphrase() {
+    use lake_core::vault::{switch, Key, SecretString, Vault};
+    use std::os::unix::fs::PermissionsExt;
+    const WORDS: &str = "correct horse battery";
+
+    let tmp = tempfile::tempdir().unwrap();
+    let (root, id, _) = library(tmp.path());
+    let out = tmp.path().join("seen");
+    std::fs::create_dir_all(&out).unwrap();
+    let hook = root.join("hooks").join("on-export").join("10-ask-lake.sh");
+    std::fs::write(
+        &hook,
+        format!(
+            "#!/bin/sh\n\
+             lake='{lake}'\n\
+             cat > /dev/null\n\
+             \"$lake\" --library '{root}' show \"$LAKE_MEMORY_ID\" > '{out}/show' 2> '{out}/show.err'\n\
+             echo $? > '{out}/show.exit'\n\
+             \"$lake\" --library '{root}' unprotect < /dev/null > /dev/null 2> '{out}/unprotect.err'\n\
+             echo $? > '{out}/unprotect.exit'\n\
+             \"$lake\" --library '{root}' passphrase --words < /dev/null > '{out}/words' 2> '{out}/words.err'\n\
+             echo $? > '{out}/words.exit'\n\
+             printf '%s' \"$LAKE_PASS\" > '{out}/pass'\n",
+            lake = env!("CARGO_BIN_EXE_lake"),
+            root = root.display(),
+            out = out.display(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let seen = |name: &str| std::fs::read_to_string(out.join(name)).unwrap();
+    let export = |answers: &mut dyn FnMut(&str, &str) -> Option<String>| {
+        let to = tmp.path().join("notes-out");
+        let _ = std::fs::remove_dir_all(&to);
+        lake(&root, &["export", "--to", to.to_str().unwrap()], answers)
+    };
+
+    // a plain library: the hook's `lake` shows the memory
+    let ran = export(&mut |_, _| panic!("a plain library asks nothing"));
+    assert!(ran.ok, "{}", ran.err);
+    assert_eq!(seen("show.exit").trim(), "0", "{}", seen("show.err"));
+    assert!(seen("show").contains("buy milk"));
+    assert_eq!(seen("pass"), "", "a plain library needs no pass");
+
+    // the same library protected: the same, and nothing was asked of the hook
+    let recovery = {
+        use lake_core::vault::ExposeSecret;
+        let lib = Library::open_or_create(&root).unwrap();
+        let key = Key::generate();
+        let mut vault = Vault::new(&key);
+        vault
+            .set_passphrase_at(&key, SecretString::from(WORDS), 10)
+            .unwrap();
+        switch::turn_on(&lib, &key, vault, &mut |_| true).unwrap();
+        key.recovery_words().expose_secret().to_string()
+    };
+    std::fs::remove_dir_all(&out).unwrap();
+    std::fs::create_dir_all(&out).unwrap();
+    let ran = export(&mut |prompt, _| (prompt == PASSPHRASE).then(|| WORDS.to_string()));
+    assert!(ran.ok, "{}", ran.err);
+    assert_eq!(seen("show.exit").trim(), "0", "{}", seen("show.err"));
+    assert!(seen("show").contains("buy milk"));
+    assert!(
+        !seen("show.err").contains("Passphrase"),
+        "{}",
+        seen("show.err")
+    );
+
+    // the pass does not stand in for the passphrase where protection ends
+    assert_ne!(seen("unprotect.exit").trim(), "0");
+    assert!(root.join("vault.json").exists());
+    assert!(std::fs::read(root.join("about-me.md"))
+        .unwrap()
+        .starts_with(LOCKED));
+
+    // nor where the recovery words are shown
+    assert_ne!(seen("words.exit").trim(), "0");
+    let first = recovery.split_whitespace().next().unwrap();
+    assert!(
+        !seen("words").contains(first) && !seen("words.err").contains(&recovery),
+        "the hook was shown the recovery words"
+    );
+
+    // and once the hook has ended, what it was given opens nothing
+    let pass = seen("pass");
+    assert!(!pass.is_empty());
+    let late = Command::new(env!("CARGO_BIN_EXE_lake"))
+        .arg("--library")
+        .arg(&root)
+        .args(["show", &id])
+        .env("LAKE_PASS", &pass)
+        .env("HOME", home(&root))
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(!late.status.success());
+    assert!(late.stdout.is_empty());
 }

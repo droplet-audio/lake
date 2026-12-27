@@ -202,10 +202,13 @@ pub fn run_scripts(
         }
     };
     let at = working.as_ref().map_or(dir, |copy| copy.dir());
+    // so that `lake`, run by a hook, opens the library as it does a plain one
+    let env = working.as_ref().map(|copy| copy.env());
+    let env = env.as_ref().map_or(&[][..], |env| &env[..]);
     let payload = serde_json::to_vec(&event_for(lib, event, at, m)).unwrap_or_default();
     let results = scripts
         .iter()
-        .map(|script| run_one(script, &payload, at, &m.id, event, timeout, &[]))
+        .map(|script| run_one(script, &payload, at, &m.id, event, timeout, env))
         .collect();
     crate::working::finish(working, dir, m.source.file.as_deref());
     results

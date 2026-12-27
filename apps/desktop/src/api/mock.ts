@@ -1181,6 +1181,8 @@ export function createMockApi(): LakeApi {
     return { files, bytes: files * 400_000, left: 0 };
   };
   let chosen = false;
+  /** What opens the mock library now: `changePassphrase` sets another. */
+  let passphraseNow = MOCK_PASSPHRASE;
   // `?touchid=on` or `off`: a computer with a fingerprint reader; `notnow`: one whose reader cannot be used
   let touchId: TouchId = params.get("touchid") === "on" ? "on" : params.get("touchid") === "off" ? "off" : "unavailable";
   const touchIdWhy = params.get("touchid") === "notnow" ? "Biometry is not available on this device." : null;
@@ -1250,13 +1252,28 @@ export function createMockApi(): LakeApi {
     },
     unprotectLibrary: async (secret) => {
       await new Promise((r) => setTimeout(r, 900));
-      if (secret !== MOCK_PASSPHRASE) throw "That does not open this library. Check the passphrase, or type the 24 recovery words.";
+      if (secret !== passphraseNow) throw "That does not open this library. Check the passphrase, or type the 24 recovery words.";
       return unprotect();
     },
     unprotectWithTouchId: async () => {
       await new Promise((r) => setTimeout(r, 700));
       if (touchId !== "on") throw "Touch ID is not set up for this library on this computer. Type the passphrase.";
       return unprotect();
+    },
+    changePassphrase: async (current, passphrase) => {
+      await new Promise((r) => setTimeout(r, 900));
+      if (current === null ? touchId !== "on" : current !== passphraseNow && current !== MOCK_RECOVERY_WORDS.join(" ")) {
+        throw "That does not open this library. Check the passphrase, or type the 24 recovery words.";
+      }
+      if ([...passphrase].length < 8) throw "A passphrase needs at least 8 characters.";
+      passphraseNow = passphrase;
+    },
+    recoveryWords: async (secret) => {
+      await new Promise((r) => setTimeout(r, 900));
+      if (secret === null ? touchId !== "on" : secret !== passphraseNow && secret !== MOCK_RECOVERY_WORDS.join(" ")) {
+        throw "That does not open this library. Check the passphrase, or type the 24 recovery words.";
+      }
+      return [...MOCK_RECOVERY_WORDS];
     },
     cancelUnprotecting: async () => {
       if (turningOff === "unfinished") throw "Turning protection off was started and has to be finished before the library opens.";
@@ -1265,7 +1282,7 @@ export function createMockApi(): LakeApi {
     unlockLibrary: async (secret) => {
       // checking a passphrase takes about a second by design
       await new Promise((r) => setTimeout(r, 900));
-      if (secret !== MOCK_PASSPHRASE) throw "That does not open this library. Check the passphrase, or type the 24 recovery words.";
+      if (secret !== passphraseNow) throw "That does not open this library. Check the passphrase, or type the 24 recovery words.";
       await finishProtecting();
       locked = false;
     },

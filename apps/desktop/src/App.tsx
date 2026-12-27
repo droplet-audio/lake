@@ -1243,6 +1243,8 @@ function Shell({ api, lock, onTouchId }: { api: LakeApi; lock: LibraryLock; onTo
           protection={lock}
           onProtect={() => api.beginProtecting()}
           onUnprotect={() => api.beginUnprotecting()}
+          onChangePassphrase={api.changePassphrase}
+          onRecoveryWords={api.recoveryWords}
           onTouchId={onTouchId}
           voices={voices}
           onForgetVoice={forgetVoice}
