@@ -83,8 +83,6 @@ and is not:
 What a protected library does not do yet:
 
 - get checked from the app: that is `lake protect --check` in a terminal;
-- let a hook, a plugin's program or a script use `lake` without the passphrase: `lake` asks
-  for it at each start, also when a program Lake started runs it.
 
 Protection is a choice about privacy and not about features: what Lake does in a plain
 library it does in a protected one that is unlocked. A new feature is built and tested for
@@ -115,6 +113,14 @@ run Lake lays the memory's folder out as plain files (`lake-core/src/working.rs`
   beside each copy, held by the Lake that made it, tells a copy in use from one left behind.
 - A program is not started in a library that is still locked: the hook or the action fails
   and says so.
+- `lake` run by such a program opens the library without asking, as it does in a plain
+  one. Lake gives the program a pass (`lake-core/src/vault/pass.rs`) in two halves: a file
+  beside the copy that holds the library's key locked with a key made for this run, and
+  that one-time key with the file's path in the program's environment as `LAKE_PASS`.
+  The file goes with the copy when the programs have ended, and what the environment held
+  opens nothing after that. `lake protect` and `lake unprotect` ask for the passphrase all
+  the same. While it runs, the program can read the whole library through `lake`, as a
+  program can in a plain library.
 
 `lake protect` removes the copies the app's player made before the library was protected
 and, run again, locks any plain file it finds where locked files live.

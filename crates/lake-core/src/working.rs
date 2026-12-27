@@ -50,6 +50,9 @@ pub struct WorkingCopy {
     /// The memory's folder inside it, under the name it has in the library.
     dir: PathBuf,
     laid: BTreeMap<PathBuf, Laid>,
+    /// What lets `lake`, run by the programs, open the library unasked
+    /// (`vault::pass`): its file lies beside `dir` and goes with the copy.
+    pass: String,
     /// Held for as long as the copy is in use, so that nobody sweeps it.
     held: Option<std::fs::File>,
 }
@@ -58,6 +61,11 @@ impl WorkingCopy {
     /// Where the programs run: the memory's files, plain.
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    /// What the programs' environment is given beside the usual.
+    pub(crate) fn env(&self) -> [(&'static str, String); 1] {
+        [(crate::vault::pass::ENV, self.pass.clone())]
     }
 
     /// Writes into the library, locked, every file the programs made in the
@@ -115,10 +123,11 @@ pub fn lay_out(lib: &Library, memory_dir: &Path) -> Result<WorkingCopy> {
     let vault = lib
         .vault()?
         .context("this library is not a protected one")?;
+    let key = crate::vault::open::key_of(&lib.root)?.context("this library has no key")?;
     sweep(&vault.id);
     let mut last = None;
     for base in bases() {
-        match lay_out_in(&base, &vault.id, memory_dir) {
+        match lay_out_in(&base, &vault.id, &key, memory_dir) {
             Ok(copy) => return Ok(copy),
             // no room in memory for a long recording, say: the next place
             Err(e) => last = Some(e),
@@ -128,7 +137,12 @@ pub fn lay_out(lib: &Library, memory_dir: &Path) -> Result<WorkingCopy> {
         .context("could not make a readable copy of the memory for the program")
 }
 
-fn lay_out_in(base: &Path, library_id: &str, memory_dir: &Path) -> Result<WorkingCopy> {
+fn lay_out_in(
+    base: &Path,
+    library_id: &str,
+    key: &crate::vault::Key,
+    memory_dir: &Path,
+) -> Result<WorkingCopy> {
     let copies = private_folder(base)?.join(library_id);
     let mut tries = 0;
     let (run, held) = loop {
@@ -148,10 +162,12 @@ fn lay_out_in(base: &Path, library_id: &str, memory_dir: &Path) -> Result<Workin
         dir: run.join(name),
         run,
         laid: BTreeMap::new(),
+        pass: String::new(),
         held: Some(held),
     };
     // from here on a failure removes what was laid out (the copy is dropped)
     library::create_private(&copy.dir)?;
+    copy.pass = crate::vault::pass::issue(key, &copy.run)?;
     for entry in walkdir::WalkDir::new(memory_dir).sort_by_file_name() {
         let entry = entry?;
         let inside = entry

@@ -7,6 +7,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+- In a protected library, a hook, plugin or script of yours that runs `lake` itself is no longer asked for the passphrase: it works as it does in a plain library, for as long as Lake has the library open.
+
 ## 0.5.1 (2026-12-26)
 
 - Every field that asks for or sets a library's passphrase has an eye button that shows what you are typing, which helps most with the 24 recovery words. The fields are now marked the way a sign-in form is, so a password manager that fills other apps (1Password's Universal Autofill, right-click > AutoFill > Passwords on macOS 14 or newer, an auto-type tool) knows where the passphrase goes.
