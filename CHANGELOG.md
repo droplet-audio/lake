@@ -7,6 +7,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+- New for a protected library: Settings > Library can change the passphrase and show the 24 recovery words again, after you type the passphrase or the words (or use Touch ID where it is on). In a terminal, `lake passphrase` and `lake passphrase --words` do the same.
+
 ## 0.5.1 (2026-12-26)
 
 - Every field that asks for or sets a library's passphrase has an eye button that shows what you are typing, which helps most with the 24 recovery words. The fields are now marked the way a sign-in form is, so a password manager that fills other apps (1Password's Universal Autofill, right-click > AutoFill > Passwords on macOS 14 or newer, an auto-type tool) knows where the passphrase goes.

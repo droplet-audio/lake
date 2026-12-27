@@ -56,6 +56,13 @@ plain one. Lake does not restart for this while it is recording or working on an
 the unlocking is cut off, the next start of Lake asks for the passphrase again and goes on
 where it stopped; the library opens when it is done.
 
+Settings > Library also changes the passphrase of a protected library and shows its 24
+recovery words again. That Lake has the library open is not enough for either: each asks
+first for the passphrase, the recovery words or, where a fingerprint opens the library, a
+fingerprint. So a passphrase that was forgotten is replaced with the words or the
+fingerprint, and words that were lost are shown for the passphrase. A new passphrase
+changes `vault.json` and no other file; the words are never written anywhere by Lake.
+
 On a Mac with Touch ID a fingerprint can open the library in place of the passphrase. It is
 off until the person says yes, and Lake asks by itself, once: "Open Lake with Touch ID?" is
 the last step of protecting a library in the app, and for a library protected without it
@@ -148,6 +155,12 @@ nothing.
 
 `lake unprotect` asks for the passphrase and a "yes", and unlocks everything
 (`switch::turn_off`).
+
+`lake passphrase` asks for the passphrase the library has (or the 24 recovery words) and
+then twice for a new one, which opens the library from then on (`vault::change_passphrase`).
+Only `vault.json` is written: the key, the recovery words and every locked file stay as
+they are, and so does the key a fingerprint opens. `lake passphrase --words` changes
+nothing and shows the 24 recovery words again, on the terminal only.
 
 Every other `lake` command on a protected library first prints "This library is protected."
 and asks for the passphrase or the 24 recovery words (three tries at a terminal, one line

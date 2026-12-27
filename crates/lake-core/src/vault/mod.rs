@@ -64,6 +64,29 @@ pub fn asked_back(of: usize) -> Vec<usize> {
     places.sort();
     places
 }
+/// Gives the protected library at `root` another passphrase in place of the
+/// one it has. `key` proves the caller has the library open (by the old
+/// passphrase, the recovery words or a fingerprint: that is the caller's to
+/// ask). Only `vault.json` is written: the key, the 24 recovery words and
+/// every locked file stay as they are. `work` is how hard the passphrase is
+/// made to guess ([`PASSPHRASE_WORK`]).
+pub fn change_passphrase(
+    root: &Path,
+    key: &Key,
+    passphrase: SecretString,
+    work: u8,
+) -> Result<(), VaultError> {
+    let mut vault = Vault::load(root)?.ok_or(VaultError::NotProtected)?;
+    if vault.state.is_some() {
+        return Err(VaultError::Unfinished);
+    }
+    if passphrase.expose_secret().chars().count() < SHORTEST_PASSPHRASE {
+        return Err(VaultError::ShortPassphrase);
+    }
+    vault.set_passphrase_at(key, passphrase, work)?;
+    vault.save(root)
+}
+
 /// The most work a `vault.json` may ask of this computer before a passphrase
 /// is even checked (N = 2^22, about 16 times [`PASSPHRASE_WORK`]).
 const PASSPHRASE_WORK_MOST: u8 = 22;
@@ -80,6 +103,10 @@ pub enum VaultError {
     NoPassphrase,
     #[error("a passphrase cannot be empty")]
     EmptyPassphrase,
+    #[error("a passphrase needs at least {SHORTEST_PASSPHRASE} characters")]
+    ShortPassphrase,
+    #[error("protecting this library, or unprotecting it, was started and not finished")]
+    Unfinished,
     #[error("the file is not locked with this library's key, or it is damaged")]
     CannotOpen,
     #[error("this library is locked")]
@@ -645,6 +672,60 @@ mod tests {
             Err(VaultError::EmptyPassphrase)
         ));
         assert!(vault.unlock_with_passphrase(secret("second")).is_ok());
+    }
+
+    #[test]
+    fn a_librarys_passphrase_is_changed_in_its_vault_file_and_nothing_else() {
+        let tmp = tempfile::tempdir().unwrap();
+        let key = Key::generate();
+        let mut vault = Vault::new(&key);
+        vault
+            .set_passphrase_at(&key, secret("the first one"), QUICK)
+            .unwrap();
+        vault.save(tmp.path()).unwrap();
+        let change = |key: &Key, to: &str| change_passphrase(tmp.path(), key, secret(to), QUICK);
+
+        // not with another library's key, not to one too short
+        assert!(matches!(
+            change(&Key::generate(), "the second one"),
+            Err(VaultError::AnotherLibrary)
+        ));
+        assert!(matches!(
+            change(&key, "short"),
+            Err(VaultError::ShortPassphrase)
+        ));
+        let kept = Vault::load(tmp.path()).unwrap().unwrap();
+        assert!(kept.unlock_with_passphrase(secret("the first one")).is_ok());
+
+        change(&key, "the second one").unwrap();
+        let changed = Vault::load(tmp.path()).unwrap().unwrap();
+        assert!(matches!(
+            changed.unlock_with_passphrase(secret("the first one")),
+            Err(VaultError::WrongPassphrase)
+        ));
+        assert!(changed
+            .unlock_with_passphrase(secret("the second one"))
+            .is_ok());
+        // the key and the words that are the key stay
+        assert_eq!((&changed.id, &changed.lock), (&kept.id, &kept.lock));
+        assert!(changed
+            .unlock_with_recovery_words(key.recovery_words().expose_secret())
+            .is_ok());
+
+        // not while protection is being turned on or off, and not in a
+        // folder that is no protected library
+        let mut half = changed.clone();
+        half.state = Some(switch::TURNING_OFF.into());
+        half.save(tmp.path()).unwrap();
+        assert!(matches!(
+            change(&key, "the third one"),
+            Err(VaultError::Unfinished)
+        ));
+        let plain = tempfile::tempdir().unwrap();
+        assert!(matches!(
+            change_passphrase(plain.path(), &key, secret("the third one"), QUICK),
+            Err(VaultError::NotProtected)
+        ));
     }
 
     #[test]
