@@ -462,7 +462,7 @@ fn dataset_row(
 fn open(cli: &Cli) -> Result<(Library, Index)> {
     let root = cli.library.clone().unwrap_or_else(Library::default_root);
     let lib = Library::open_or_create(&root)?;
-    // a protected library is opened by the person, each time
+    // a protected library is opened by the person, each time they run `lake`
     if let Some(vault) = lib.vault()? {
         match vault.state.as_deref() {
             None => {}
@@ -475,7 +475,14 @@ fn open(cli: &Cli) -> Result<(Library, Index)> {
                  finishes it, `lake unprotect` takes it back."
             ),
         }
-        unlock(&lib, &vault)?;
+        // nothing is asked of a `lake` that a hook, a plugin's program or a
+        // script runs while Lake has the library open: Lake gave that
+        // program a pass. `lake protect`, `lake unprotect` and `lake passphrase`
+        // take none.
+        match lake_core::vault::pass::from_env(&vault) {
+            Some(key) => lib.unlock(key)?,
+            None => drop(unlock(&lib, &vault)?),
+        }
     }
     let index = Index::open(&lib)?;
     Ok((lib, index))

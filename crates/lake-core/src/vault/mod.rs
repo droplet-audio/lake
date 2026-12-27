@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod kept;
 pub mod open;
+pub mod pass;
 pub mod switch;
 mod words;
 /// What a passphrase and the recovery words are handed around in: wiped

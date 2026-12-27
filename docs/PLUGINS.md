@@ -150,12 +150,11 @@ added on undo. On Windows it must be an `.exe`, `.cmd` or `.bat`.
 In a protected library (docs/VAULT.md) a plugin's program and a script of yours run as they
 do in a plain one, whenever the library is unlocked. They are told about a plain copy of
 the memory's folder, which Lake makes for the run and takes the new and changed files back
-from, as it does for a hook ([HOOKS.md](HOOKS.md)). `LAKE_LIBRARY` still names the library.
+from, as it does for a hook ([HOOKS.md](HOOKS.md)). `LAKE_LIBRARY` still names the library,
+and `LAKE_PASS` lets a `lake` the program runs (`lake connect call`, say) open it unasked.
 
 ## Not there yet
 
 - On Windows a plugin cannot be a PowerShell or Python script by itself: wrap it in a `.cmd`.
 - A program is only started, and a note only added to, for an event about a memory.
 - No plugin for a reminders app (Apple Reminders and the like) yet.
-- A program that runs `lake` itself (`lake connect call`, say) in a protected library is
-  asked for the passphrase by it.
