@@ -2089,6 +2089,13 @@ class Workflows(unittest.TestCase):
         self.assertIn("needs: [prepare, build, build-mac]", jobs["starved"])
         self.assertIn("needs: [prepare, starved, build-again, build-mac-again]", jobs["starved-2"])
         self.assertIn("needs: [prepare, starved-2, build-again-2, build-mac-again-2]", jobs["starved-3"])
+        # tries 3 and 4 are looked for whenever the try before was started at all. How a pair of
+        # builds ended is not asked: with one built and one starved (0.5.0) it read as neither
+        # failed nor cancelled, try 3 never started, and signing needed a second approval.
+        for looker, before in (("starved-2", "starved"), ("starved-3", "starved-2")):
+            self.assertIn("    if: ${{ !cancelled() && needs.%s.result == 'success' && (needs.%s.outputs.builds != '[]' "
+                          "|| needs.%s.outputs.mac-builds != '[]') }}\n" % (before, before, before), jobs[looker])
+            self.assertNotRegex(jobs[looker], r"needs\.build[a-z0-9-]*\.result", looker)
         self.assertRegex(jobs["starved-2"], r"(?m)^    name: Which builds got no machine, after try 2$")
         self.assertRegex(jobs["starved-3"], r"(?m)^    name: Which builds got no machine, after try 3$")
 
