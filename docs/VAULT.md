@@ -157,8 +157,9 @@ nothing.
 
 Every other `lake` command on a protected library first prints "This library is protected."
 and asks for the passphrase or the 24 recovery words (three tries at a terminal, one line
-when it is piped in). The key is held for that one run. So a script can use `lake` on a
-protected library only if it has been given the passphrase.
+when it is piped in). The key is held for that one run. A script of the person's own can
+use `lake` on a protected library only if it has been given the passphrase; a program that
+Lake itself started there is given a pass instead (above).
 
 ## The key
 
