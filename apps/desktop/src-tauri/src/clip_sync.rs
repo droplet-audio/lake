@@ -169,6 +169,16 @@ impl Ledger {
 /// the clock was set carries the device's estimate; if the device has not
 /// restarted since, its boot clock places the clip exactly on this
 /// computer's clock (as droplet_sync.py does).
+///
+/// A Droplet that lost power since (a flat cell, or one that runs from a
+/// cable and was moved to this computer) forgot the time with it: its
+/// estimate is the last time it knew plus the seconds it has run since,
+/// which is the earliest the clip can be and may be days early. Such a clip
+/// ended before the Droplet came on again, so it is placed at the latest it
+/// can have started, still as a guess: right when the Droplet was plugged in
+/// here soon after the recording, and where the person looks for a clip
+/// that has just come in. The device's own estimate stays in the name of
+/// the clip's bytes under `raw/` and in `synced.txt`.
 pub fn clip_start(
     c: &ClipInfo,
     stamp: Option<&ClipMeta>,
@@ -183,6 +193,11 @@ pub fn clip_start(
             if boot_id == m.boot_id && boot_ms >= m.boot_ms {
                 let ago = ((boot_ms - m.boot_ms) / 1000).min(now_unix as u64) as u32;
                 return (now_unix - ago, false);
+            }
+            if boot_id != m.boot_id {
+                let on_for = boot_ms / 1000 + u64::from(c.duration_ms / 1000);
+                let latest = (now_unix as u64).saturating_sub(on_for) as u32;
+                return (latest.max(c.start), true);
             }
         }
     }
@@ -789,8 +804,8 @@ mod tests {
         assert_eq!(note.start_unix, now - 6);
         assert!(!note.start_estimated);
         assert_eq!(f.set_time, Some(now));
-        // after a restart the boot clock no longer reaches the clip: the
-        // device's guess is kept and marked as one
+        // after a restart the boot clock no longer reaches the clip: it ended
+        // before the Droplet came on again (66 s ago), which is a guess too
         let st = DeviceStatus {
             boot_id: Some(99),
             ..f.status().unwrap()
@@ -798,9 +813,67 @@ mod tests {
         let stamp = parse_meta(&f.clips[0].1[..36]);
         assert_eq!(
             clip_start(&c, stamp.as_ref(), Some(&st), now),
-            (c.start, true)
+            (now - 66 - 1, true)
         );
         assert!(clip_name(c.start, true, 1).starts_with("Droplet ~"));
+    }
+
+    /// The Droplet lost its clock (flat battery), was switched on days later,
+    /// recorded, and lost power again before it reached this computer. Its
+    /// own guess is the last time it knew plus the seconds it has run since.
+    #[test]
+    fn a_clip_from_an_earlier_power_cycle_is_dated_just_before_this_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        earlier_power_cycle(tmp.path());
+    }
+
+    fn earlier_power_cycle(root: &Path) {
+        let mut f = Fake::new();
+        f.approx = true;
+        f.unix = 1_797_822_405; // nine days before `now`
+        let c = f.record(100, 3000.0); // 2 s
+        f.cold_boot();
+        f.boot_ms = 4_000;
+        f.unix += 6;
+        let now = 1_798_580_711;
+        let mut queued = Vec::new();
+        let s = sync_clips(&mut f, root, false, now, &mut |_, _, _, _| {}, &mut |p| {
+            queued.push(p);
+            Ok(())
+        });
+        assert_eq!(s.imported, 1, "{:?}", s.errors);
+        let note = ClipNote::read(&queued[0]).unwrap();
+        // on 4 s ago, and the 2 s clip ended before that
+        assert_eq!(note.start_unix, now - 4 - 2);
+        assert!(note.start_estimated);
+        assert!(flacs(root)[0].starts_with("Droplet ~"));
+        // the Droplet's own guess stays in the name of its bytes
+        assert!(note.raw.starts_with("raw/1797822405_"), "{}", note.raw);
+        assert_eq!(f.set_time, Some(now));
+
+        let st = f.status().unwrap();
+        let stamp = parse_meta(&f.clips[0].1[..36]);
+        // a guess later than that is not moved back
+        let late = ClipInfo {
+            start: now - 1,
+            ..c.clone()
+        };
+        assert_eq!(
+            clip_start(&late, stamp.as_ref(), Some(&st), now),
+            (now - 1, true)
+        );
+        // without a stamp, or a Droplet that does not say which power cycle
+        // it is in, nothing says the clip is from an earlier one
+        assert_eq!(clip_start(&c, None, Some(&st), now), (c.start, true));
+        let old = DeviceStatus {
+            boot_id: None,
+            boot_ms: None,
+            ..st
+        };
+        assert_eq!(
+            clip_start(&c, stamp.as_ref(), Some(&old), now),
+            (c.start, true)
+        );
     }
 
     #[test]
@@ -938,6 +1011,13 @@ mod tests {
             f.record(1500, 3000.0);
             assert!(f.clips[1].1.len() > 64 * 1024);
             f
+        }
+
+        #[test]
+        fn a_clip_from_an_earlier_power_cycle_is_dated_the_same_way() {
+            let tmp = tempfile::tempdir().unwrap();
+            let (lib, _key) = library(tmp.path());
+            earlier_power_cycle(&lib.root);
         }
 
         #[test]
