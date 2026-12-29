@@ -218,7 +218,13 @@ pub(crate) fn finish(copy: Option<WorkingCopy>, memory_dir: &Path, source: Optio
     let Some(copy) = copy else {
         return;
     };
-    let never: Vec<&OsStr> = source.iter().map(OsStr::new).collect();
+    // nor is a Droplet clip's original a program's to alter
+    let never: Vec<&OsStr> = source
+        .iter()
+        .copied()
+        .chain([crate::clip_note::ORIGINAL_FILE])
+        .map(OsStr::new)
+        .collect();
     if let Err(e) = copy.take_back(memory_dir, &never) {
         tracing::warn!("what a program wrote was not all kept: {e:#}");
     }

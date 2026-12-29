@@ -136,8 +136,9 @@ and, run again, locks any plain file it finds where locked files live.
 
 A Droplet sync writes its copies under `droplet/` locked (the FLAC, its note, the device's
 own bytes in `raw/`, the ledger), each flushed to the disk and read back through the key
-before the clip may be removed from the Droplet (`library::write_durable`). While the
-library is locked a sync copies nothing and removes nothing from the Droplet.
+before the clip may be removed from the Droplet (`library::write_durable`). The import puts
+the device's own bytes into the memory's folder too (`original.drp`), locked the same way.
+While the library is locked a sync copies nothing and removes nothing from the Droplet.
 
 Protection is against whoever gets at the files: a copied folder, a backup, a lost disk,
 another account, a program that reads files. It does not hide a library from a program that

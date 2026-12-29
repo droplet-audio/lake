@@ -206,22 +206,12 @@ pub(crate) fn remove_copies(
     }
     match ClipNote::read(&flac) {
         Some(note) => {
-            let same = m.source.clip_id.is_none_or(|id| id == note.clip_id)
-                && m.source
-                    .clip_start_unix
-                    .is_none_or(|s| s == note.start_unix);
-            if !same {
+            if !note.is_of(m) {
                 return problems;
             }
             // `raw/<file>` beside the clip, never a path that leads elsewhere
-            let raw = Path::new(&note.raw);
-            let plain = raw.components().count() == 2
-                && raw.starts_with("raw")
-                && raw
-                    .components()
-                    .all(|c| matches!(c, std::path::Component::Normal(_)));
-            if let (true, Some(folder)) = (plain, flac.parent()) {
-                remove(&folder.join(raw));
+            if let Some(raw) = note.raw_path(&flac) {
+                remove(&raw);
             }
             remove(&ClipNote::path_for(&flac));
             remove(&flac);

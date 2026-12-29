@@ -7,6 +7,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+- "Show files" on a clip from your Droplet now shows every file of it. Beside the stereo recording (`source.flac`) the memory's folder holds `original.drp`, the sound of both microphones exactly as the Droplet stored it. Clips you synced before get the file the next time Lake starts.
+
 - In a protected library, a hook, plugin or script of yours that runs `lake` itself is no longer asked for the passphrase: it works as it does in a plain library, for as long as Lake has the library open.
 
 - New for a protected library: Settings > Library can change the passphrase and show the 24 recovery words again, after you type the passphrase or the words (or use Touch ID where it is on). In a terminal, `lake passphrase` and `lake passphrase --words` do the same.

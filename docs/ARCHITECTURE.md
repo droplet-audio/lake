@@ -32,6 +32,17 @@ kept it gets it from that note the next time it is worked on, `lake resume <id>`
 the transcript) and the app (a flag on the waveform, a mark among the words, one line on what
 was kept). A file, and a clip no press made, have none.
 
+A memory's folder holds every file of its clip, so "Show files" in the app shows them all:
+`source.flac` is the stereo FLAC the sync made (left is the top microphone) and
+`original.drp` is the Droplet's own bytes, the Opus of both microphones exactly as the device
+stored it (`clip_note::keep_original`). The import copies them from the sync's `raw/` folder,
+only if they are the bytes the clip's note names (`raw_sha256`), written like the sync's copy
+(`library::write_durable`) and never over a file that is there. A memory imported before Lake
+did this gets the file when the app next starts or the memory is worked on again; a clip
+synced before notes were written gets it only when one `raw/<start second>_<number>.drp` fits
+and the FLAC it came from is still the memory's recording. A hook may read `original.drp` and
+cannot change it in a protected library, as with the recording.
+
 ## Events
 
 `lake-core/src/events.rs`: an append-only `events` table in `lake.sqlite`. The pipeline
@@ -162,7 +173,8 @@ Settings are opened, on `lake trash` and after every delete. A folder with no `d
 gets one when it is first seen, so nothing deleted before this existed goes early.
 `trash::empty` removes everything at once (Settings > Maintenance, `lake trash empty`). Until
 then a memory comes back by moving its folder under `memories/` and running `lake reindex`;
-a Droplet clip's copies under `droplet/` do not come back with it.
+a Droplet clip's copies under `droplet/` do not come back with it, but its folder has the
+recording and the Droplet's own bytes (`original.drp`).
 
 `inbox/` holds a recording from the moment Record is pressed until its import succeeds
 (then the copy inside the memory is the only one). A crash leaves the WAV there. In a

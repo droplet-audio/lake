@@ -424,6 +424,73 @@ fn a_locked_library_gives_nothing_and_loses_nothing() -> Result<()> {
     Ok(())
 }
 
+/// A clip synced from a Droplet has every file of it in its memory's
+/// folder: the stereo FLAC and the device's own bytes (both microphones'
+/// Opus). In a protected library as in a plain one; they go to the trash
+/// with the memory, and a memory imported before this gets them too.
+#[test]
+fn a_droplet_clip_has_the_devices_own_bytes_in_its_folder_plain_or_protected() -> Result<()> {
+    use lake_core::clip_note::{keep_original, ClipNote, ORIGINAL_FILE};
+    use lake_core::library::{read, sha256_bytes, write_durable};
+    for protected in [false, true] {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path().join("Lake");
+        let lib = if protected {
+            protected_library(&root)?.0
+        } else {
+            Library::open_or_create(&root)?
+        };
+        let index = Index::open(&lib)?;
+        // a clip as a sync leaves it: the device's bytes, the FLAC, its note
+        let clips = root.join("droplet").join("AB12");
+        std::fs::create_dir_all(clips.join("raw"))?;
+        let device: Vec<u8> = (0..50_000u32).map(|i| (i % 251) as u8).collect();
+        let raw = clips.join("raw").join("1797767074_7_3_123456.drp");
+        write_durable(&raw, &device)?;
+        let flac = clips.join("Droplet 2026-12-20 11.44.34.flac");
+        write_durable(&flac, &wav_bytes())?;
+        let note = ClipNote {
+            serial: Some("AB12".into()),
+            clip_id: 7,
+            start_unix: 1_797_767_074,
+            start_estimated: false,
+            duration_ms: 1_500,
+            press_ms: None,
+            boot_id: Some(3),
+            boot_ms: Some(123_456),
+            raw: "raw/1797767074_7_3_123456.drp".into(),
+            raw_sha256: sha256_bytes(&device),
+        };
+        write_durable(&ClipNote::path_for(&flac), &serde_json::to_vec(&note)?)?;
+
+        let m = import(&lib, &index, &flac)?;
+        let dir = lib.find_dir(&m.id).expect("memory dir");
+        let original = dir.join(ORIGINAL_FILE);
+        assert!(dir.join("source.flac").is_file(), "protected: {protected}");
+        assert!(read(&original)? == device, "protected: {protected}");
+        assert_eq!(vault::is_sealed(&std::fs::read(&original)?), protected);
+
+        // a memory from before Lake did this gets the file when it is next
+        // looked at, and it is the same bytes
+        std::fs::remove_file(&original)?;
+        assert!(keep_original(&dir, &m)?);
+        assert!(read(&original)? == device);
+        assert_eq!(vault::is_sealed(&std::fs::read(&original)?), protected);
+        assert!(!keep_original(&dir, &m)?);
+
+        // deleted, the sync's copies go and the one in the trash is whole
+        lake_core::edit::delete(&lib, &index, &m.id)?;
+        assert!(!raw.exists() && !flac.exists());
+        let kept = root.join("trash").join(dir.file_name().unwrap());
+        assert!(read(&kept.join(ORIGINAL_FILE))? == device);
+        assert!(kept.join("source.flac").is_file());
+        if protected {
+            assert_nothing_plain(&lib);
+        }
+    }
+    Ok(())
+}
+
 /// What must not be lost (the copy of a clip that is then removed from a
 /// Droplet) is written locked, flushed, and read back through the key.
 #[test]

@@ -295,11 +295,13 @@ fn in_a_protected_library_a_hook_gets_plain_files_and_what_it_writes_is_kept() {
     f.dir = f.lib.root.join("memories/2026/12/25/01TEST");
     std::fs::create_dir_all(&f.dir).unwrap();
     library::write_atomic(&f.dir.join("transcript.json"), b"said").unwrap();
+    library::write_atomic(&f.dir.join("original.drp"), b"from the Droplet").unwrap();
     script(
         &f.lib,
         "10-copy.sh",
         "cat >/dev/null; pwd > where; cp transcript.json \"$LAKE_MEMORY_DIR/heard.txt\"; \
-         printf '%s' \"${LAKE_PASS:+given}\" > pass",
+         printf '%s' \"${LAKE_PASS:+given}\" > pass; cp original.drp read.drp; \
+         printf altered > original.drp",
         0o755,
     );
 
@@ -315,6 +317,14 @@ fn in_a_protected_library_a_hook_gets_plain_files_and_what_it_writes_is_kept() {
         library::read_to_string(&f.dir.join("heard.txt")).unwrap(),
         "said"
     );
+    // a Droplet clip's original is the hook's to read and nobody's to alter
+    for name in ["read.drp", "original.drp"] {
+        assert_eq!(
+            library::read_to_string(&f.dir.join(name)).unwrap(),
+            "from the Droplet",
+            "{name}"
+        );
+    }
     let ran_in = library::read_to_string(&f.dir.join("where")).unwrap();
     let ran_in = PathBuf::from(ran_in.trim());
     assert!(!ran_in.starts_with(&f.lib.root));

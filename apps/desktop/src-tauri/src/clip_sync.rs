@@ -990,6 +990,37 @@ mod tests {
             );
         }
 
+        /// A synced clip, once imported, has the Droplet's own bytes in its
+        /// memory's folder, where "Show files" opens: in a plain library
+        /// and, locked, in a protected one.
+        #[test]
+        fn an_imported_clip_has_the_droplets_own_bytes_in_its_memorys_folder() {
+            use lake_core::clip_note::ORIGINAL_FILE;
+            for protected in [false, true] {
+                let tmp = tempfile::tempdir().unwrap();
+                let lib = if protected {
+                    library(tmp.path()).0
+                } else {
+                    Library::open_or_create(tmp.path().join("Lake")).unwrap()
+                };
+                let index = lake_core::Index::open(&lib).unwrap();
+                let mut f = droplet();
+                let on_device: Vec<Vec<u8>> = f.clips.iter().map(|c| c.1.clone()).collect();
+                let (s, queued) = run(&mut f, &lib.root, true);
+                assert_eq!((s.imported, s.deleted), (2, 2), "{:?}", s.errors);
+                for (flac, device) in queued.iter().zip(&on_device) {
+                    let made =
+                        lake_core::pipeline::ingest(&lib, &index, flac, &mut |_| {}).unwrap();
+                    let original = made.dir.join(ORIGINAL_FILE);
+                    assert!(library::read(&original).unwrap() == *device);
+                    assert_eq!(
+                        vault::is_sealed(&std::fs::read(&original).unwrap()),
+                        protected
+                    );
+                }
+            }
+        }
+
         #[test]
         fn while_the_library_is_locked_no_clip_is_copied_and_none_leaves_the_droplet() {
             let tmp = tempfile::tempdir().unwrap();

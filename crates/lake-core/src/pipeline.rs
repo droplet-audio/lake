@@ -183,6 +183,7 @@ pub fn ingest(lib: &Library, index: &Index, path: &Path, on: OnProgress) -> Resu
         return Err(e);
     }
     index.upsert(&dir, &m, None)?;
+    keep_original(&dir, &m);
     decode_stage(index, &dir, &mut m, on)?;
     let cfg = lib.config()?;
     if !run_hooks(lib, index, &cfg, "on-import", None, &dir, &mut m)?.is_empty() {
@@ -257,6 +258,15 @@ pub fn prep_options(m: &Memory, cfg: &Config) -> PrepOptions {
     }
 }
 
+/// A Droplet clip's own bytes go into its memory's folder, so the folder
+/// holds every file of the clip. The memory is whole without them (the sync
+/// keeps its copy), so a failure is a warning and the next run tries again.
+fn keep_original(dir: &Path, m: &Memory) {
+    if let Err(e) = crate::clip_note::keep_original(dir, m) {
+        tracing::warn!("the Droplet's original of {}: {e:#}", m.id);
+    }
+}
+
 /// Run the stages a memory still needs. Safe to call again after a crash.
 pub fn process(
     lib: &Library,
@@ -280,6 +290,8 @@ pub fn process(
         m.stages.remove("write");
         Library::write_memory(dir, &m)?;
     }
+    // and from before it kept the Droplet's own bytes in the memory's folder
+    keep_original(dir, &m);
     let mut audio: Option<Audio> = None;
     // the prepared 16 kHz track, kept so the speaker stage hears exactly
     // what the recogniser heard

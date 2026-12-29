@@ -34,7 +34,7 @@ read, so Lake gives the event's hooks a plain copy of the memory's folder:
 - When the event's last hook has ended, every file a hook made or changed in the copy is
   written into the memory's folder, locked, and the copy is removed. A file a hook removed
   from the copy stays in the library, and a change to the recording is not taken: source
-  audio is never modified.
+  audio is never modified. The same holds for `original.drp`, a Droplet clip's own bytes.
 - A hook that runs `lake` itself (`lake label`, `lake show`) is not asked for the
   passphrase: Lake gives the hook a pass in `LAKE_PASS`, which the hook's `lake` and what
   the hook starts inherit. It opens this library for as long as the event's hooks run and
