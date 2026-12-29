@@ -13,6 +13,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 - If protecting a library is cut off halfway (Lake quit, the computer slept or lost power), Lake now finishes it by itself: the next time it starts it asks for the passphrase, locks the files that were left, and opens the library. Before, it sent you to a terminal.
 
+- When clips come in from your Droplet, a bar across the top says how many and which day of the Timeline they are under, since a clip is filed under the day it was recorded, and Show opens the newest one. Before, a sync that ran by itself said nothing outside the Droplet tab.
+
 ## 0.5.1 (2026-12-26)
 
 - Every field that asks for or sets a library's passphrase has an eye button that shows what you are typing, which helps most with the 24 recovery words. The fields are now marked the way a sign-in form is, so a password manager that fills other apps (1Password's Universal Autofill, right-click > AutoFill > Passwords on macOS 14 or newer, an auto-type tool) knows where the passphrase goes.
