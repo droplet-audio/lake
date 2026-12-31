@@ -258,9 +258,10 @@ pub fn prep_options(m: &Memory, cfg: &Config) -> PrepOptions {
     }
 }
 
-/// A Droplet clip's own bytes go into its memory's folder, so the folder
-/// holds every file of the clip. The memory is whole without them (the sync
-/// keeps its copy), so a failure is a warning and the next run tries again.
+/// A Droplet clip's own bytes move into its memory's folder, so the folder
+/// holds every file of the clip. The memory is whole without them (they stay
+/// where the sync put them), so a failure is a warning and the next run
+/// tries again.
 fn keep_original(dir: &Path, m: &Memory) {
     if let Err(e) = crate::clip_note::keep_original(dir, m) {
         tracing::warn!("the Droplet's original of {}: {e:#}", m.id);

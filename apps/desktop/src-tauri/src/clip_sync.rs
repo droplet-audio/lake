@@ -991,10 +991,11 @@ mod tests {
         }
 
         /// A synced clip, once imported, has the Droplet's own bytes in its
-        /// memory's folder, where "Show files" opens: in a plain library
-        /// and, locked, in a protected one.
+        /// memory's folder, where "Show files" opens, and nowhere else: in a
+        /// plain library and, locked, in a protected one. The Droplet still
+        /// holds the clips here, and Lake still knows it has them.
         #[test]
-        fn an_imported_clip_has_the_droplets_own_bytes_in_its_memorys_folder() {
+        fn an_imported_clips_own_bytes_are_in_its_memorys_folder_alone() {
             use lake_core::clip_note::ORIGINAL_FILE;
             for protected in [false, true] {
                 let tmp = tempfile::tempdir().unwrap();
@@ -1006,8 +1007,10 @@ mod tests {
                 let index = lake_core::Index::open(&lib).unwrap();
                 let mut f = droplet();
                 let on_device: Vec<Vec<u8>> = f.clips.iter().map(|c| c.1.clone()).collect();
-                let (s, queued) = run(&mut f, &lib.root, true);
-                assert_eq!((s.imported, s.deleted), (2, 2), "{:?}", s.errors);
+                let (s, queued) = run(&mut f, &lib.root, false);
+                assert_eq!((s.imported, s.kept), (2, 2), "{:?}", s.errors);
+                let raw = clip_dir(&lib.root, Some("AB12")).join("raw");
+                assert_eq!(files(&raw).len(), 2);
                 for (flac, device) in queued.iter().zip(&on_device) {
                     let made =
                         lake_core::pipeline::ingest(&lib, &index, flac, &mut |_| {}).unwrap();
@@ -1018,7 +1021,56 @@ mod tests {
                         protected
                     );
                 }
+                assert_eq!(files(&raw).len(), 0, "the bytes are stored once");
+                // the clips are still Lake's: none is copied a second time
+                let listed: Vec<ClipInfo> = f.clips.iter().map(|c| c.0.clone()).collect();
+                assert_eq!(held(&mut f, &lib.root, Some("AB12"), &listed), [true, true]);
+                let (s, queued) = run(&mut f, &lib.root, true);
+                assert_eq!((s.imported, queued.len()), (0, 0), "{:?}", s.errors);
+                assert_eq!(files(&raw).len(), 0);
             }
+        }
+
+        /// A clip Lake holds by a ledger line from before clips were told
+        /// apart by their stamp is found by its bytes under `raw/`: the
+        /// import leaves those where they are, so the clip is not copied
+        /// again from a Droplet that still has it.
+        #[test]
+        fn a_clip_held_by_an_old_ledger_line_is_still_held_once_imported() {
+            use lake_core::clip_note::{keep_original, ORIGINAL_FILE};
+            let tmp = tempfile::tempdir().unwrap();
+            let lib = Library::open_or_create(tmp.path().join("Lake")).unwrap();
+            let index = lake_core::Index::open(&lib).unwrap();
+            let mut f = Fake::new();
+            let c = f.record(50, 3000.0);
+            let (s, queued) = run(&mut f, &lib.root, false);
+            assert_eq!((s.imported, s.kept), (1, 1), "{:?}", s.errors);
+            // as an older Lake left it: the line and the bytes named by the
+            // clip's time and number, and a note that says so
+            let dir = clip_dir(&lib.root, Some("AB12"));
+            let old = dir.join("raw").join(format!("{}_{}.drp", c.start, c.id));
+            let mut note = ClipNote::read(&queued[0]).unwrap();
+            std::fs::rename(dir.join(&note.raw), &old).unwrap();
+            note.raw = format!("raw/{}_{}.drp", c.start, c.id);
+            std::fs::write(
+                ClipNote::path_for(&queued[0]),
+                serde_json::to_vec(&note).unwrap(),
+            )
+            .unwrap();
+            std::fs::write(dir.join("synced.txt"), format!("{} {}\n", c.start, c.id)).unwrap();
+
+            let made = lake_core::pipeline::ingest(&lib, &index, &queued[0], &mut |_| {}).unwrap();
+            assert!(std::fs::read(made.dir.join(ORIGINAL_FILE)).unwrap() == f.clips[0].1);
+            assert!(old.is_file());
+            let m = Library::read_memory(&made.dir).unwrap();
+            assert!(!keep_original(&made.dir, &m).unwrap());
+            assert!(old.is_file());
+            assert_eq!(
+                held(&mut f, &lib.root, Some("AB12"), std::slice::from_ref(&c)),
+                [true]
+            );
+            let (s, queued) = run(&mut f, &lib.root, true);
+            assert_eq!((s.imported, queued.len()), (0, 0), "{:?}", s.errors);
         }
 
         #[test]

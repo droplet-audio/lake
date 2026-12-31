@@ -426,8 +426,9 @@ fn a_locked_library_gives_nothing_and_loses_nothing() -> Result<()> {
 
 /// A clip synced from a Droplet has every file of it in its memory's
 /// folder: the stereo FLAC and the device's own bytes (both microphones'
-/// Opus). In a protected library as in a plain one; they go to the trash
-/// with the memory, and a memory imported before this gets them too.
+/// Opus), which move there from where the sync put them. In a protected
+/// library as in a plain one; they go to the trash with the memory, and a
+/// memory imported before this gets them too.
 #[test]
 fn a_droplet_clip_has_the_devices_own_bytes_in_its_folder_plain_or_protected() -> Result<()> {
     use lake_core::clip_note::{keep_original, ClipNote, ORIGINAL_FILE};
@@ -469,18 +470,21 @@ fn a_droplet_clip_has_the_devices_own_bytes_in_its_folder_plain_or_protected() -
         assert!(dir.join("source.flac").is_file(), "protected: {protected}");
         assert!(read(&original)? == device, "protected: {protected}");
         assert_eq!(vault::is_sealed(&std::fs::read(&original)?), protected);
+        assert!(!raw.exists(), "the device's bytes are stored once");
 
-        // a memory from before Lake did this gets the file when it is next
-        // looked at, and it is the same bytes
+        // a memory from before Lake did this, its bytes still where the sync
+        // put them, gets them moved when it is next looked at
         std::fs::remove_file(&original)?;
+        write_durable(&raw, &device)?;
         assert!(keep_original(&dir, &m)?);
         assert!(read(&original)? == device);
         assert_eq!(vault::is_sealed(&std::fs::read(&original)?), protected);
+        assert!(!raw.exists());
         assert!(!keep_original(&dir, &m)?);
 
-        // deleted, the sync's copies go and the one in the trash is whole
+        // deleted, the sync's files go and the folder in the trash is whole
         lake_core::edit::delete(&lib, &index, &m.id)?;
-        assert!(!raw.exists() && !flac.exists());
+        assert!(!flac.exists() && !ClipNote::path_for(&flac).exists());
         let kept = root.join("trash").join(dir.file_name().unwrap());
         assert!(read(&kept.join(ORIGINAL_FILE))? == device);
         assert!(kept.join("source.flac").is_file());

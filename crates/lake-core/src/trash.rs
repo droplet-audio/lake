@@ -173,7 +173,7 @@ pub fn playback_cache() -> Option<PathBuf> {
 /// was just deleted and whose folder is now `kept` in the trash: the
 /// player's WAV in `playback`, and for a clip synced from a Droplet its
 /// files under `<library>/droplet/` (the FLAC, its note, the device's own
-/// bytes in `raw/`). `synced.txt` there still lists the clip, so a Droplet
+/// bytes if they are still in `raw/`). `synced.txt` there still lists the clip, so a Droplet
 /// that holds it does not hand it over again. Returns what could not be
 /// removed, in words; the delete itself stands.
 pub(crate) fn remove_copies(

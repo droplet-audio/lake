@@ -35,12 +35,17 @@ was kept). A file, and a clip no press made, have none.
 A memory's folder holds every file of its clip, so "Show files" in the app shows them all:
 `source.flac` is the stereo FLAC the sync made (left is the top microphone) and
 `original.drp` is the Droplet's own bytes, the Opus of both microphones exactly as the device
-stored it (`clip_note::keep_original`). The import copies them from the sync's `raw/` folder,
-only if they are the bytes the clip's note names (`raw_sha256`), written like the sync's copy
-(`library::write_durable`) and never over a file that is there. A memory imported before Lake
-did this gets the file when the app next starts or the memory is worked on again; a clip
-synced before notes were written gets it only when one `raw/<start second>_<number>.drp` fits
-and the FLAC it came from is still the memory's recording. A hook may read `original.drp` and
+stored it (`clip_note::keep_original`). The import moves them there from the sync's `raw/`
+folder, so they are stored once: only if they are the bytes the clip's note names
+(`raw_sha256`), written like the sync's copy (`library::write_durable`: flushed and read back)
+and never over a file that is there, and the file under `raw/` is removed after that. The
+note's `raw` keeps the name the bytes had, which carries the Droplet's own guess of the time.
+A memory imported before Lake did this gets the file when the app next starts or the memory
+is worked on again. Two kinds of clip keep the file under `raw/` as well, because a line of
+`synced.txt` from before clips were told apart by their stamp counts only with it
+(`clip_note::ledger_needs`): one whose bytes are named `<start second>_<number>.drp`, and one
+synced before notes were written, which gets `original.drp` only when one such file fits and
+the FLAC it came from is still the memory's recording. A hook may read `original.drp` and
 cannot change it in a protected library, as with the recording.
 
 ## Events
@@ -163,7 +168,7 @@ lost its `vault.json` is refused the same way (`library::MissingVault`).
 `trash/` holds deleted memories (`lake-core/src/trash.rs`). `edit::delete` moves a memory's
 folder there, writes `deleted.json` (`{"at": …}`) into it, and removes the other copies Lake
 made of the recording: the player's WAV in the app's cache, and for a clip synced from a
-Droplet its FLAC, note and `raw/` bytes under `droplet/<serial>/`, when the memory was imported
+Droplet its FLAC, note and what is left under `raw/` in `droplet/<serial>/`, when the memory was imported
 from that FLAC and no other memory was. `synced.txt` keeps the clip's line, so a Droplet that
 still holds the clip does not hand it over again. A clip synced before notes were written
 loses its FLAC only, and only when its bytes are the memory's. What the notes export wrote into

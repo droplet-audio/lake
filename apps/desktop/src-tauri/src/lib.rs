@@ -2231,8 +2231,9 @@ fn startup_jobs(lib: &Library, index: &Index) -> Vec<Job> {
 /// Droplet clips from before two things Lake does at import now. Synced
 /// before their FLACs carried a seek table: add one, so the player lands
 /// where the transcript says (see droplet::add_seek_table). Imported before
-/// the Droplet's own bytes were kept in the memory's folder: put them there,
-/// so "Show files" shows every file of the clip (clip_note::keep_original).
+/// the Droplet's own bytes were kept in the memory's folder: move them
+/// there, so "Show files" shows every file of the clip
+/// (clip_note::keep_original).
 fn tend_clips(lib: &Library) {
     let Ok(index) = Index::open(lib) else {
         return;
