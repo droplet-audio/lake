@@ -1060,8 +1060,7 @@ mod tests {
             std::fs::write(dir.join("synced.txt"), format!("{} {}\n", c.start, c.id)).unwrap();
 
             let made = lake_core::pipeline::ingest(&lib, &index, &queued[0], &mut |_| {}).unwrap();
-            assert!(std::fs::read(made.dir.join(ORIGINAL_FILE)).unwrap() == f.clips[0].1);
-            assert!(old.is_file());
+            assert!(old.is_file() && !made.dir.join(ORIGINAL_FILE).exists());
             let m = Library::read_memory(&made.dir).unwrap();
             assert!(!keep_original(&made.dir, &m).unwrap());
             assert!(old.is_file());

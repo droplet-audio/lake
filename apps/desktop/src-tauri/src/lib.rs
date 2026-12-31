@@ -2228,13 +2228,9 @@ fn startup_jobs(lib: &Library, index: &Index) -> Vec<Job> {
     jobs
 }
 
-/// Droplet clips from before two things Lake does at import now. Synced
-/// before their FLACs carried a seek table: add one, so the player lands
-/// where the transcript says (see droplet::add_seek_table). Imported before
-/// the Droplet's own bytes were kept in the memory's folder: move them
-/// there, so "Show files" shows every file of the clip
-/// (clip_note::keep_original).
-fn tend_clips(lib: &Library) {
+/// Droplet clips synced before their FLACs carried a seek table: add one, so
+/// the player lands where the transcript says (see droplet::add_seek_table).
+fn seek_tables(lib: &Library) {
     let Ok(index) = Index::open(lib) else {
         return;
     };
@@ -2256,9 +2252,6 @@ fn tend_clips(lib: &Library) {
             if let Err(e) = lake_audio::droplet::add_seek_table(&src) {
                 tracing::warn!("seek table for {}: {e:#}", src.display());
             }
-        }
-        if let Err(e) = lake_core::clip_note::keep_original(&dir, &mem) {
-            tracing::warn!("the Droplet's original of {}: {e:#}", mem.id);
         }
     }
 }
@@ -3203,7 +3196,7 @@ fn start(app: &AppHandle, lib: &Library) -> anyhow::Result<()> {
         }
     }
     let lib2 = lib.clone();
-    std::thread::spawn(move || tend_clips(&lib2));
+    std::thread::spawn(move || seek_tables(&lib2));
     // memories deleted thirty days ago or more go for good
     let lib3 = lib.clone();
     std::thread::spawn(move || {

@@ -7,7 +7,7 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
-- "Show files" on a clip from your Droplet now shows every file of it. Beside the stereo recording (`source.flac`) the memory's folder holds `original.drp`, the sound of both microphones exactly as the Droplet stored it. Lake moves it there from the `droplet` folder, so it is stored once, and does the same for clips you synced before the next time it starts.
+- "Show files" on a clip from your Droplet now shows every file of it. Beside the stereo recording (`source.flac`) the memory's folder holds `original.drp`, the sound of both microphones exactly as the Droplet stored it. Lake moves it there from the `droplet` folder when the clip is imported, so it is stored once. Clips imported before this keep theirs in the `droplet` folder.
 
 - In a protected library, a hook, plugin or script of yours that runs `lake` itself is no longer asked for the passphrase: it works as it does in a plain library, for as long as Lake has the library open.
 

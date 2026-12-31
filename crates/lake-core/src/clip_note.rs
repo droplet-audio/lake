@@ -130,46 +130,35 @@ impl ClipNote {
 /// not be lost (flushed, read back, locked in a protected library) and never
 /// over a file that is there; the sync's copy is removed after that, and
 /// after a move that was cut off between the two. True if the file was
-/// written now. Nothing happens when the memory is no synced clip or the
-/// sync's copy is not there to be had.
-///
-/// Two kinds of clip keep the sync's copy as well, because the sync finds
-/// the clip again by it ([`ledger_needs`]): one synced before notes were
-/// written, and one whose bytes are named the way they were then.
+/// written now. Nothing happens when the memory is no synced clip, when the
+/// sync's copy is not there to be had, or when the sync still finds the
+/// clip by it ([`ledger_needs`]).
 pub fn keep_original(dir: &Path, m: &Memory) -> Result<bool> {
     use anyhow::Context;
-    // one at a time: the app tends the clips it holds while it imports new
-    // ones, and two writers of one file would share its temporary file
+    // one at a time: two writers of one file would share its temporary file
     static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-    let to = dir.join(ORIGINAL_FILE);
     if !m.source.is_droplet() {
         return Ok(false);
     }
     let Some(flac) = m.source.original_path.as_deref().map(Path::new) else {
         return Ok(false);
     };
-    let Some(note) = ClipNote::read(flac) else {
-        let data = (!to.exists()).then(|| unnoted_bytes(flac, m)).flatten();
-        return match data {
-            Some(data) => crate::library::write_durable(&to, &data).map(|_| true),
-            None => Ok(false),
-        };
-    };
-    let Some(raw) = note.raw_path(flac).filter(|_| note.is_of(m)) else {
+    let raw = ClipNote::read(flac)
+        .filter(|note| note.is_of(m))
+        .and_then(|note| Some((note.raw_path(flac)?, note.raw_sha256)))
+        .filter(|(raw, _)| !ledger_needs(raw));
+    let Some((raw, sha)) = raw else {
         return Ok(false);
     };
-    let stays = ledger_needs(&raw);
-    if stays && to.exists() {
-        return Ok(false);
-    }
     // not there: moved already, or never kept
     let Ok(data) = crate::library::read(&raw) else {
         return Ok(false);
     };
-    if crate::library::sha256_bytes(&data) != note.raw_sha256 {
+    if crate::library::sha256_bytes(&data) != sha {
         return Ok(false);
     }
+    let to = dir.join(ORIGINAL_FILE);
     let wrote = if to.exists() {
         // a move that was cut off after the copy was made: the sync's copy
         // goes only if the folder holds these very bytes
@@ -181,59 +170,24 @@ pub fn keep_original(dir: &Path, m: &Memory) -> Result<bool> {
         crate::library::write_durable(&to, &data)?;
         true
     };
-    if !stays {
-        std::fs::remove_file(&raw).with_context(|| format!("remove {}", raw.display()))?;
-    }
+    std::fs::remove_file(&raw).with_context(|| format!("remove {}", raw.display()))?;
     Ok(wrote)
-}
-
-/// The parts of a name the sync gave a clip's bytes before clips were told
-/// apart by their stamp: `<start second>_<clip number>.drp`.
-fn old_name(raw: &Path) -> Option<(&str, &str)> {
-    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-    raw.file_name()?
-        .to_str()?
-        .strip_suffix(".drp")?
-        .split_once('_')
-        .filter(|(at, number)| digits(at) && digits(number))
 }
 
 /// Whether the sync still needs a clip's bytes where it put them. A line of
 /// `synced.txt` from before clips were told apart by their stamp counts
-/// only while the bytes it stands for are there under their old name (the
-/// app's `clip_sync::Ledger::has`): without them a Droplet that still holds
-/// the clip would hand it over again. A clip named the newer way is held by
-/// its ledger line alone.
+/// only while the bytes it stands for are there under the name they were
+/// given then, `<start second>_<clip number>.drp` (the app's
+/// `clip_sync::Ledger::has`): without them a Droplet that still holds the
+/// clip would hand it over again. No clip is named that way any more; one
+/// named the newer way is held by its ledger line alone.
 pub fn ledger_needs(raw: &Path) -> bool {
-    old_name(raw).is_some()
-}
-
-/// The device's bytes of a clip synced before notes were written. Its FLAC
-/// was named by the second the clip started and its bytes are
-/// `raw/<that second>_<clip number>.drp` beside it. They are taken only if
-/// the FLAC is still there and is this memory's recording, and one file
-/// alone carries that second.
-fn unnoted_bytes(flac: &Path, m: &Memory) -> Option<Vec<u8>> {
-    let start = m
-        .started_at
-        .as_deref()?
-        .parse::<jiff::Timestamp>()
-        .ok()?
-        .as_second()
-        .to_string();
-    let mut found = std::fs::read_dir(flac.parent()?.join("raw"))
-        .ok()?
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .filter(|p| old_name(p).is_some_and(|(at, _)| at == start));
-    let (raw, None) = (found.next()?, found.next()) else {
-        return None;
-    };
-    let sha = m.source.sha256.as_deref()?;
-    crate::library::sha256_file(flac)
-        .is_ok_and(|have| have == sha)
-        .then(|| crate::library::read(&raw).ok())
-        .flatten()
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    raw.file_name()
+        .and_then(|n| n.to_str())
+        .and_then(|n| n.strip_suffix(".drp"))
+        .and_then(|n| n.split_once('_'))
+        .is_some_and(|(at, number)| digits(at) && digits(number))
 }
 
 #[cfg(test)]
@@ -454,9 +408,9 @@ mod tests {
     }
 
     /// The sync finds a clip from before clips were told apart by their
-    /// stamp by its bytes under `raw/`: those are copied and stay.
+    /// stamp by its bytes under `raw/`: those stay where they are.
     #[test]
-    fn bytes_the_sync_still_finds_a_clip_by_are_copied_and_stay() {
+    fn bytes_the_sync_still_finds_a_clip_by_stay_where_they_are() {
         let tmp = tempfile::tempdir().unwrap();
         let clips = tmp.path().join("droplet").join("AB12");
         std::fs::create_dir_all(clips.join("raw")).unwrap();
@@ -490,57 +444,7 @@ mod tests {
         let m = imported(&flac, &note);
         let dir = tmp.path().join("memory");
         std::fs::create_dir_all(&dir).unwrap();
-        assert!(keep_original(&dir, &m).unwrap());
-        assert_eq!(
-            std::fs::read(dir.join(ORIGINAL_FILE)).unwrap(),
-            b"both microphones"
-        );
-        assert!(raw.exists());
         assert!(!keep_original(&dir, &m).unwrap());
-        assert!(raw.exists());
-    }
-
-    #[test]
-    fn a_clip_synced_before_notes_gets_its_bytes_by_the_second_it_started() {
-        let tmp = tempfile::tempdir().unwrap();
-        let clips = tmp.path().join("droplet");
-        std::fs::create_dir_all(clips.join("raw")).unwrap();
-        let flac = clips.join("Droplet 2026-12-17 15.41.48.flac");
-        std::fs::write(&flac, b"fLaC stereo").unwrap();
-        std::fs::write(clips.join("raw").join("1797550908_1.drp"), b"clip one").unwrap();
-        std::fs::write(clips.join("raw").join("1797551013_2.drp"), b"clip two").unwrap();
-        // a clip named the newer way carries a note, so it is no candidate
-        std::fs::write(clips.join("raw").join("1797550908_1_3_500.drp"), b"x").unwrap();
-        let mut m = Memory::new(
-            "01".into(),
-            Source {
-                kind: "file".into(),
-                original_name: Some("Droplet 2026-12-17 15.41.48.flac".into()),
-                original_path: Some(flac.to_string_lossy().into_owned()),
-                sha256: Some(crate::library::sha256_bytes(b"fLaC stereo")),
-                ..Default::default()
-            },
-        );
-        m.started_at = Some("2026-12-17T23:41:48Z".into());
-        let dir = tmp.path().join("memory");
-        std::fs::create_dir_all(&dir).unwrap();
-        let kept = || std::fs::read(dir.join(ORIGINAL_FILE)).ok();
-
-        // the FLAC there now is not this memory's recording: nothing is taken
-        let mut another = m.clone();
-        another.source.sha256 = Some("00".into());
-        assert!(!keep_original(&dir, &another).unwrap());
-        // two clips of that second: Lake does not guess
-        let twin = clips.join("raw").join("1797550908_9.drp");
-        std::fs::write(&twin, b"clip nine").unwrap();
-        assert!(!keep_original(&dir, &m).unwrap());
-        assert_eq!(kept(), None);
-        std::fs::remove_file(&twin).unwrap();
-
-        assert!(keep_original(&dir, &m).unwrap());
-        assert_eq!(kept().as_deref(), Some(&b"clip one"[..]));
-        // the sync's old ledger line counts only with these bytes: they stay
-        assert!(clips.join("raw").join("1797550908_1.drp").exists());
-        assert!(!keep_original(&dir, &m).unwrap());
+        assert!(raw.exists() && !dir.join(ORIGINAL_FILE).exists());
     }
 }

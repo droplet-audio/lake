@@ -291,7 +291,8 @@ pub fn process(
         m.stages.remove("write");
         Library::write_memory(dir, &m)?;
     }
-    // and from before it kept the Droplet's own bytes in the memory's folder
+    // an import that was stopped before the Droplet's own bytes moved into
+    // the memory's folder
     keep_original(dir, &m);
     let mut audio: Option<Audio> = None;
     // the prepared 16 kHz track, kept so the speaker stage hears exactly

@@ -40,13 +40,13 @@ folder, so they are stored once: only if they are the bytes the clip's note name
 (`raw_sha256`), written like the sync's copy (`library::write_durable`: flushed and read back)
 and never over a file that is there, and the file under `raw/` is removed after that. The
 note's `raw` keeps the name the bytes had, which carries the Droplet's own guess of the time.
-A memory imported before Lake did this gets the file when the app next starts or the memory
-is worked on again. Two kinds of clip keep the file under `raw/` as well, because a line of
-`synced.txt` from before clips were told apart by their stamp counts only with it
-(`clip_note::ledger_needs`): one whose bytes are named `<start second>_<number>.drp`, and one
-synced before notes were written, which gets `original.drp` only when one such file fits and
-the FLAC it came from is still the memory's recording. A hook may read `original.drp` and
-cannot change it in a protected library, as with the recording.
+An import that was stopped before the move finishes it when the memory is next worked on.
+Bytes named the way they were before clips were told apart by their stamp
+(`<start second>_<number>.drp`) stay under `raw/`, because a line of `synced.txt` from then
+counts only with them (`clip_note::ledger_needs`); the sync has not named any that way since.
+A memory imported before Lake did this keeps its bytes under `raw/` until it is worked on
+again (`lake resume <id>`); Lake does not go through the library to move them. A hook may read
+`original.drp` and cannot change it in a protected library, as with the recording.
 
 ## Events
 
