@@ -981,6 +981,10 @@ export const strings = {
     imported: (n: number) => (n === 1 ? "1 file queued." : `${n} files queued.`),
     nothingImported: "No audio files were found in what you dropped.",
     alreadyInLibrary: (name: string) => `${name} is already in your library. Here it is.`,
+    /** `from` and `to` are the list's own day headings: the oldest and the newest day the clips are under. */
+    clipsArrived: (n: number, from: string, to: string) =>
+      `${n === 1 ? "1 clip from your Droplet is" : `${n} clips from your Droplet are`} in the Timeline${from === to ? ` under ${to}` : `, from ${from} to ${to}`}.`,
+    show: "Show",
   },
 
   dialog: {

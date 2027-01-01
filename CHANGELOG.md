@@ -9,11 +9,15 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 - "Show files" on a clip from your Droplet now shows every file of it. Beside the stereo recording (`source.flac`) the memory's folder holds `original.drp`, the sound of both microphones exactly as the Droplet stored it. Lake moves it there from the `droplet` folder when the clip is imported, so it is stored once. Clips imported before this keep theirs in the `droplet` folder.
 
+- A clip recorded on a Droplet that lost power before it reached your computer (a flat battery, or a Droplet that runs from a cable) no longer lands under the last date the Droplet knew, which could be days ago. Lake now dates it just before the Droplet was plugged in, and still marks the time as estimated.
+
 - In a protected library, a hook, plugin or script of yours that runs `lake` itself is no longer asked for the passphrase: it works as it does in a plain library, for as long as Lake has the library open.
 
 - New for a protected library: Settings > Library can change the passphrase and show the 24 recovery words again, after you type the passphrase or the words (or use Touch ID where it is on). In a terminal, `lake passphrase` and `lake passphrase --words` do the same.
 
 - If protecting a library is cut off halfway (Lake quit, the computer slept or lost power), Lake now finishes it by itself: the next time it starts it asks for the passphrase, locks the files that were left, and opens the library. Before, it sent you to a terminal.
+
+- When clips come in from your Droplet, a bar across the top says how many and which day of the Timeline they are under, since a clip is filed under the day it was recorded, and Show opens the newest one. Before, a sync that ran by itself said nothing outside the Droplet tab.
 
 ## 0.5.1 (2026-12-26)
 
