@@ -36,6 +36,7 @@ import { Connections } from "./components/Connections";
 import { Settings } from "./components/Settings";
 import type { SettingsPage } from "./lib/settingsNav";
 import { StatusPill } from "./components/StatusPill";
+import { arrivalNotice, arrived } from "./lib/arrivals";
 import { noticeAfterRecording } from "./lib/recording";
 import { Rules } from "./components/Rules";
 import { Today } from "./components/Today";
@@ -47,7 +48,7 @@ import { Unlock } from "./components/Unlock";
 import { UpdateChip } from "./components/UpdateChip";
 import { UpdateDialog } from "./components/UpdateDialog";
 import { UpdatePrompt } from "./components/UpdatePrompt";
-import { dayKey, errorMessage, weekday } from "./lib/format";
+import { dayKey, dayLabel, errorMessage, weekday } from "./lib/format";
 import { forgetOffered, markOffered, offersTouchId, wasOffered } from "./lib/touchIdOffer";
 import {
   DEFAULT_LAYOUT, LIST_MAX, LIST_MIN, RAIL_MAX, RAIL_MIN_OPEN,
@@ -61,7 +62,7 @@ import { useEvent } from "./lib/useEvent";
 import { shouldRestart, updateOffer } from "./lib/updateOffer";
 import { strings } from "./strings";
 import { ContextMenu, type MenuEntry } from "./components/ContextMenu";
-import { ChevronIcon, CloseIcon, TrashIcon } from "./components/Icons";
+import { ChevronIcon, CloseIcon, TimelineIcon, TrashIcon } from "./components/Icons";
 import { menuFor } from "./lib/menu";
 
 /** A search left standing this long without a result opened counts as one that found nothing wanted. */
@@ -217,6 +218,9 @@ function Shell({ api, lock, onTouchId }: { api: LakeApi; lock: LibraryLock; onTo
   const setNotice = useCallback((text: string | null, transient = false) => {
     setNoticeState(text ? { text, transient } : null);
   }, []);
+  // Droplet clips that came into the library while Lake was open, until the bar that says so is answered.
+  const [arrivedIds, setArrivedIds] = useState<string[]>([]);
+  const listed = useRef<MemorySummary[] | null>(null);
   const [dropActive, setDropActive] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
   const [recording, setRecording] = useState<RecordingStatus>({ state: "idle" });
@@ -252,6 +256,10 @@ function Shell({ api, lock, onTouchId }: { api: LakeApi; lock: LibraryLock; onTo
           setStatus(i.status);
           setMemories(list);
           setLoaded(true);
+          // what the library held when Lake opened did not arrive
+          const fresh = listed.current ? arrived(listed.current, list) : [];
+          listed.current = list;
+          if (fresh.length > 0) setArrivedIds((ids) => [...ids, ...fresh]);
         })
         .catch(fail),
     [api, fail],
@@ -316,6 +324,7 @@ function Shell({ api, lock, onTouchId }: { api: LakeApi; lock: LibraryLock; onTo
     return opened?.id === activeId ? landingOf(hit, opened.moment, opened.play, opened.turn) : landingOf(hit, hit, false, 0);
   }, [searching, tag, activeId, hits, opened]);
   const tagsInUse = useMemo(() => tagCounts(memories), [memories]);
+  const arrival = useMemo(() => arrivalNotice(arrivedIds, byId, dayKey, dayLabel), [arrivedIds, byId]);
   const tagChoices = useMemo(
     () => (tag === null ? undefined : tagsInUse.filter((t) => t.tag.toLowerCase().startsWith(tag)).slice(0, 12)),
     [tag, tagsInUse],
@@ -1352,6 +1361,28 @@ function Shell({ api, lock, onTouchId }: { api: LakeApi; lock: LibraryLock; onTo
           <span className="notice__text">{notice.text}</span>
           <button type="button" className="btn btn--quiet btn--small" onClick={() => setNotice(null)}>
             {strings.notice.dismiss}
+          </button>
+        </div>
+      ) : arrival ? (
+        <div className="notice notice--info" role="status">
+          <span className="notice__text">{arrival.text}</span>
+          <button type="button" className="btn btn--quiet btn--small" onClick={() => setArrivedIds([])}>
+            {strings.notice.dismiss}
+          </button>
+          <button
+            type="button"
+            className="btn btn--primary btn--small"
+            onClick={() => {
+              // the whole Timeline, not a search or one label, so the clip is in the list
+              setQuery("");
+              setPeriod("any");
+              setView({ kind: "timeline" });
+              setSelectedId(arrival.show);
+              setArrivedIds([]);
+            }}
+          >
+            <TimelineIcon />
+            {strings.notice.show}
           </button>
         </div>
       ) : askAboutUpdates ? (

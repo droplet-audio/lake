@@ -683,7 +683,8 @@ function build(seed: SeedMemory, libraryPath: string): Stored {
 
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-function mockDroplet(params: URLSearchParams, bus: Emitter) {
+/** `onClip`: a clip the sync copied, to be brought into the library as the app's import does. */
+function mockDroplet(params: URLSearchParams, bus: Emitter, onClip: (clip: DeviceClip) => void) {
   const mode = params.get("droplet");
   let rules: GestureRule[] = [
     { gesture: { kind: "click", count: 1 }, when: "always", effects: ["toggle"] },
@@ -695,7 +696,8 @@ function mockDroplet(params: URLSearchParams, bus: Emitter) {
   let prerollS = 30;
   const now = Math.floor(Date.now() / 1000);
   let clips: DeviceClip[] = [
-    [41, 3 * 3600 + 120, 95_000],
+    // recorded nine days ago and left on the Droplet: it lands far down the Timeline
+    [41, 9 * 86_400 + 3 * 3600 + 120, 95_000],
     [42, 2 * 3600 + 300, 31_000],
     [43, 47 * 60, 412_000],
     [44, 12 * 60, 30_500],
@@ -760,6 +762,7 @@ function mockDroplet(params: URLSearchParams, bus: Emitter) {
           clips = clips.filter((x) => x.id !== c.id);
           deleted++;
         } else c.synced = true;
+        onClip(c);
       }
       syncing = false;
       bus.emit<SyncEvent>("lake://device-sync", { state: "done", imported: todo.length, deleted, kept: todo.length - deleted, errors: [] });
@@ -791,7 +794,9 @@ export function createMockApi(): LakeApi {
     installed.delete(config.models.router);
   }
 
-  const droplet = mockDroplet(params, bus);
+  // set once the store and the mock pipeline below exist
+  let importClip: (clip: DeviceClip) => void = () => {};
+  const droplet = mockDroplet(params, bus, (clip) => importClip(clip));
   const store = new Map<string, Stored>();
   // Rules, as the two Lake starts with would have run over the mock memories.
   const rulesOff = new Set<string>();
@@ -1186,6 +1191,26 @@ export function createMockApi(): LakeApi {
   // `?touchid=on` or `off`: a computer with a fingerprint reader; `notnow`: one whose reader cannot be used
   let touchId: TouchId = params.get("touchid") === "on" ? "on" : params.get("touchid") === "off" ? "off" : "unavailable";
   const touchIdWhy = params.get("touchid") === "notnow" ? "Biometry is not available on this device." : null;
+
+  // A synced clip becomes a memory dated by when it was recorded, imported now.
+  importClip = (clip) => {
+    const at = new Date(clip.start * 1000);
+    const midnight = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+    const id = `m${String(nextId++).padStart(2, "0")}`;
+    const name = `Droplet clip ${clip.id}`;
+    const seed: SeedMemory = {
+      id, daysAgo: Math.round((midnight(new Date()) - midnight(at)) / 86_400_000), hour: at.getHours(), minute: at.getMinutes(),
+      durationMs: clip.duration_ms,
+      title: name, people: [], tags: [],
+      summary: null, language: null, sourceKind: "droplet", sourceName: `${name}.flac`, status: "transcribing", actions: [], lines: [],
+    };
+    const stored = build(seed, libraryPath);
+    stored.peaks = null;
+    stored.memory.created_at = stored.summary.created_at = new Date().toISOString();
+    store.set(id, stored);
+    enqueue(stored);
+    touched("");
+  };
 
   return {
     libraryLock: async () => ({
