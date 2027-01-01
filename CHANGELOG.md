@@ -7,6 +7,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+- A clip recorded on a Droplet that lost power before it reached your computer (a flat battery, or a Droplet that runs from a cable) no longer lands under the last date the Droplet knew, which could be days ago. Lake now dates it just before the Droplet was plugged in, and still marks the time as estimated.
+
 - In a protected library, a hook, plugin or script of yours that runs `lake` itself is no longer asked for the passphrase: it works as it does in a plain library, for as long as Lake has the library open.
 
 - New for a protected library: Settings > Library can change the passphrase and show the 24 recovery words again, after you type the passphrase or the words (or use Touch ID where it is on). In a terminal, `lake passphrase` and `lake passphrase --words` do the same.
