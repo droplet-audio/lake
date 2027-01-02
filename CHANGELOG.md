@@ -7,6 +7,8 @@ write for the person using Lake: one plain sentence per line, starting with "- "
 
 ## Unreleased
 
+- A new Lake install can download its speech model again. The file's publisher replaced it on December 25, and Lake, which only installs a download that matches the copy it was built against, turned the new one away. If you already have the model, nothing changes.
+
 - A clip recorded on a Droplet that lost power before it reached your computer (a flat battery, or a Droplet that runs from a cable) no longer lands under the last date the Droplet knew, which could be days ago. Lake now dates it just before the Droplet was plugged in, and still marks the time as estimated.
 
 - In a protected library, a hook, plugin or script of yours that runs `lake` itself is no longer asked for the passphrase: it works as it does in a plain library, for as long as Lake has the library open.
