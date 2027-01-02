@@ -1050,6 +1050,41 @@ mod tests {
         }
     }
 
+    /// The speech model's encoder keeps its weights in a file beside it
+    /// (`encoder.int8.weights`) that the manifest's `files` does not name.
+    #[test]
+    fn an_archive_pull_keeps_the_files_the_manifest_does_not_name() {
+        let mut tar = tar::Builder::new(bzip2::write::BzEncoder::new(
+            Vec::new(),
+            bzip2::Compression::fast(),
+        ));
+        for (name, body) in [
+            ("m/model.bin", &b"graph"[..]),
+            ("m/model.weights", &b"weights"[..]),
+            ("m/ort.config", &b"config"[..]),
+        ] {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(body.len() as u64);
+            header.set_mode(0o644);
+            header.set_cksum();
+            tar.append_data(&mut header, name, body).unwrap();
+        }
+        let archive = tar.into_inner().unwrap().finish().unwrap();
+
+        let server = serve(archive.clone(), None, vec![Reply::Whole]);
+        let tmp = tempfile::tempdir().unwrap();
+        let mut spec = single_file_spec(&server.url.replace("model.bin", "m.tar.bz2"), &archive);
+        spec.archive_root = Some("m".into());
+        let mm = manager_with(tmp.path(), spec);
+        let dir = mm.pull("m", &mut |_, _, _| {}).unwrap();
+        assert_eq!(std::fs::read(dir.join("model.bin")).unwrap(), b"graph");
+        assert_eq!(
+            std::fs::read(dir.join("model.weights")).unwrap(),
+            b"weights"
+        );
+        assert_eq!(std::fs::read(dir.join("ort.config")).unwrap(), b"config");
+    }
+
     #[test]
     fn a_model_made_of_parts_names_the_check_of_each_part() {
         let body = payload();

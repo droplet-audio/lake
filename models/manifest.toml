@@ -9,10 +9,13 @@ id = "parakeet-tdt-0.6b-v3-int8"
 kind = "asr-transducer"
 name = "NVIDIA Parakeet TDT 0.6B v3 (int8)"
 url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2"
-# sherpa-onnx re-uploaded this archive on 2026-12-14 (same files and layout,
-# re-exported); hash and size re-pinned 2026-12-20.
-sha256 = "a2bc508667e1016024d4a335627c1f3d866a0b9e70a2279fed299b18e756e3d1"
-size = 488251891
+# sherpa-onnx re-uploads this archive under the same name: on 2026-12-14 (same
+# layout, re-exported) and on 2026-12-25, when the encoder's weights moved to
+# `encoder.int8.weights` beside `encoder.int8.onnx` and `ort.config` was added.
+# Lake keeps every file of the archive, and sherpa-onnx finds the weights next
+# to the encoder. Hash and size re-pinned 2027-01-02. About 0.67 GB unpacked.
+sha256 = "45894326b0394a80b928be7f80dad937e94275acd0ebbd8de356c95f4d539f9d"
+size = 488140948
 license = "CC-BY-4.0"
 languages = ["bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de", "el", "hu", "it", "lv", "lt", "mt", "pl", "pt", "ro", "sk", "sl", "es", "sv", "ru", "uk"]
 archive_root = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8"
